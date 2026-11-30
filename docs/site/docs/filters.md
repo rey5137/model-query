@@ -36,20 +36,23 @@ The available filters:
 ## What the rules mean for you
 
 - **Skipping is local.** A skipped filter disappears from its group. An `or` whose branches were all skipped is
-  skipped, rather than turning into `FALSE` and matching nothing. Use `exists(path)` with no inner group to ask for
-  "has at least one" explicitly.
+  skipped, rather than turning into `FALSE` and matching nothing — whereas an empty `or(List.of())` *does* render
+  `FALSE` and match no row (like `in(COLUMN, List.of())`), so an empty "allowed tenants" list never returns every row.
+  Use `exists(path)` with no inner group to ask for "has at least one" explicitly.
 - **An empty collection is not "skip".** `in(COLUMN, List.of())` matches nothing, and `notIn(COLUMN, List.of())`
   adds no condition, because an empty selection in a UI means "none of these". To skip, pass `Optional.empty()`.
 - **Negation includes NULLs.** `ne` and `notIn` on a nullable column also match rows where the column is NULL, which
   is what a report filter means by "not X". Add `isNotNull` for the strict SQL meaning. `not(group)` is plain
-  `NOT (...)`, so rows where the group is unknown are excluded.
+  `NOT (...)`, so rows where the group is unknown are excluded. `compare(left, Op, right)` is also plain SQL
+  comparison: a `NULL` on either side never matches, `Op.NE` included (use `notDistinctFromColumn` / `distinctFromColumn`
+  for null-safe column comparison).
 - **Strings are escaped.** `CONTAINS`, `STARTS_WITH` and `ENDS_WITH` escape `%`, `_` and the escape character, so a
   search for `50%` finds that literal text. `EXACT` passes the pattern through unchanged.
 - **Filtering by entity type.** `ofType(table, Subtype.class)` restricts rows to the named entity subtype and its
   subclasses, and `notOfType` negates it; see
   [Inheritance roots](inheritance-roots.md#entity-type-typeof-oftype-and-notoftype).
-- **`likeIgnoreCase` lower-cases the column**, so it needs a functional index to be fast. Without it, case
-  sensitivity follows the column's collation; see [Vendor notes](vendors.md).
+- **`likeIgnoreCase` and `eqIgnoreCase` lower-case the column**, so they need a functional index on `lower(column)` to
+  be fast. Without it, `like` follows the column's collation; see [Vendor notes](vendors.md).
 - **Every value is a bind parameter.** The library never inlines a value into SQL.
 - **Inline value handling (`hibernate.criteria.value_handling_mode=inline`).** Under this factory setting, Hibernate
   normally renders criteria values without an explicit parameter as inline SQL literals. ModelQuery detects this mode
@@ -82,6 +85,22 @@ The available filters:
   while MySQL 8.0 was 1.4–3.6x slower due to duplicate weedout and a second root lookup. These are single-laptop
   EXPLAIN observations; check real execution plans and indexes. There is no unique-per-root escape hatch to force a
   join.
+
+## `range` vs. `between`
+
+Both `range` and `between` filter a `Comparable` column against lower and upper bounds, but differ in upper-bound
+inclusivity and overloads:
+
+- **`range(column, fromInclusive, toExclusive)`** is **half-open** (`[from, to)`): it renders
+  `column >= fromInclusive AND column < toExclusive`, with an exclusive upper bound. It takes `Optional` bounds only;
+  each bound is skipped independently when empty, and with both empty the filter is skipped. Prefer `range` for
+  timestamp or date windows (such as `[startOfDay, startOfNextDay)`).
+- **`between(column, fromInclusive, toInclusive)`** is **closed** (`[from, to]`): both bounds are inclusive. It has
+  two overloads:
+  - `between(column, fromInclusive, toInclusive)` with required values renders `column BETWEEN fromInclusive AND toInclusive`.
+  - `between(column, Optional<fromInclusive>, Optional<toInclusive>)` delegates to `BETWEEN` when both bounds are
+    present, renders `column >= fromInclusive` or `column <= toInclusive` when only one is present, and skips the
+    filter when both are empty.
 
 ## Null-safe equality
 
