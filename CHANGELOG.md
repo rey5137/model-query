@@ -4,6 +4,20 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html); the public API may change in any `0.x`
 release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
+## [Unreleased]
+
+Planned for 0.17.0.
+
+### Changed
+
+- Fetch-plan child statements key on the child's own foreign-key column (D-266, R-FCH-04): a child whose
+  `foreignKey` is the `@Id` of a plain to-one join no longer renders a `left join` to the parent and a filter on the
+  parent's id, so PostgreSQL can use the index on the child's key column. The join stays when another clause of the
+  child statement needs it, or when the join has an `on(...)`, a treat or a bound `joinFilter(...)`. Rows are the same.
+- A child load whose plan has no fetch work keeps no model rows while no hand-off observer is installed, and groups its
+  children by parent as it reads them (R-INS-18, D-228). In the project's benchmark (86,000 parents with their lines,
+  PostgreSQL, Hibernate 7.4) such a fetch plan reads 1.27× faster and allocates about 4% less.
+
 ## [0.16.0] - 2026-11-23
 
 0.16.0 covers milestone M39 (RFC 0027, D-245 to D-263): `@ElementCollection`s read as value children, element models

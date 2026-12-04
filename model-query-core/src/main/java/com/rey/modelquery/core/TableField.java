@@ -424,6 +424,24 @@ public final class TableField<P, T> {
         return node.joinName != null ? node.property : null;
     }
 
+    /**
+     * The {@code From} this node's association hangs off, when this node is a plain to-one join that a child's key
+     * may skip (D-266): a join along one attribute with no {@code on(...)} condition, no treat and no bound
+     * {@code joinFilter(...)}, below a root or other plain joins of the query's own entity. Otherwise {@code null}.
+     */
+    From<?, P> plainJoinParent(JoinContext ctx, Object owner) {
+        if (parent == null || subtype != null || joinName != null || source || rootEntity != null
+                || condition != null || ctx.filteredAtOrAbove(key) != null) {
+            return null;
+        }
+        for (TableField<?, ?> node = parent; node != null; node = node.parent) {
+            if (node.subtype != null || node.source || node.joinName != null) {
+                return null;
+            }
+        }
+        return parent.resolve(ctx, owner, false);
+    }
+
     /** Whether {@link #on} gave this join a condition. */
     boolean hasCondition() {
         return condition != null;

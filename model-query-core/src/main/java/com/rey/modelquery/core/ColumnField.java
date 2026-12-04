@@ -366,7 +366,14 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
         if (liftedFrom != null) {
             return ctx.liftedColumn(this);
         }
-        From<?, T> from = table.resolve(Objects.requireNonNull(ctx, "ctx"), this);
+        Objects.requireNonNull(ctx, "ctx");
+        if (ctx.isAssociationKey(this)) {
+            Path<C> byAssociation = associationIdPath(ctx);
+            if (byAssociation != null) {
+                return byAssociation;
+            }
+        }
+        From<?, T> from = table.resolve(ctx, this);
         if (table.isSource()) {
             // The CTE column is aliased by name and holds the source column's own type, checked by the processor
             // against the source model (R-SRC-10): a provider reports a tuple element's Java type, which is not the
@@ -400,6 +407,36 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
                             + idNamed(from, ctx)));
         }
         return path;
+    }
+
+    /**
+     * A child load's foreign key that is the id of a plain to-one join: the parent's association id path, so the
+     * join isn't made unless another clause resolves it (D-266). {@code null} when the column isn't that, and reads
+     * as any column does.
+     */
+    @SuppressWarnings("unchecked")
+    private Path<C> associationIdPath(JoinContext ctx) {
+        if (attribute.indexOf('.') >= 0 || attribute.equals(ELEMENT)) {
+            return null;
+        }
+        From<?, ?> above = table.plainJoinParent(ctx, this);
+        ManagedType<?> owner = above == null ? null : managedType(above);
+        Attribute<?, ?> association = null;
+        if (owner != null) {
+            try {
+                association = owner.getAttribute(table.key().attribute());
+            } catch (IllegalArgumentException e) {
+                return null; // MQ1002 from the join itself
+            }
+        }
+        if (!(association instanceof SingularAttribute<?, ?> toOne) || !toOne.isAssociation()) {
+            return null;
+        }
+        SingularAttribute<?, ?> id = basicId(toOne.getType());
+        if (id == null || !id.getName().equals(attribute) || !reads(attributeType, id.getJavaType())) {
+            return null;
+        }
+        return (Path<C>) above.get(toOne.getName()).get(id.getName());
     }
 
     /**

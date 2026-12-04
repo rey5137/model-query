@@ -4608,8 +4608,16 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         private final ModelQuery<?, ?, C> q;
         private final CriteriaBuilder cb;
         private final PrimaryKey<C, ?> childKey;
+        /**
+         * With no fetch work in the child's plan and no observer, the children by key as read, and no row is kept;
+         * otherwise {@code null}, and each child is kept with its row and its key in {@link #loaded} and
+         * {@link #parents} until {@link #children()} (R-INS-18, D-228).
+         */
+        private final Map<Object, List<C>> byParent;
         private final List<Loaded<C>> loaded = new ArrayList<>();
         private final List<Object> parents = new ArrayList<>();
+        /** The keys the rounds found a child for, to size {@link #children()}'s map. */
+        private int parentsFound;
         private int size;
         /** The run whose first round {@link #size} built, its statement and its probe, until that round reads. */
         private KeyRun probed;
@@ -4621,6 +4629,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             this.q = q;
             this.cb = cb;
             this.childKey = q.primaryKey().orElse(null);
+            this.byParent = q.fetch().filter(DefaultModelQueryExecutor::hasFetchWork).isEmpty() && !observing()
+                    ? new HashMap<>() : null;
         }
 
         /**
@@ -4669,9 +4679,10 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             }
             List<Tuple> tuples = rows(load, built, query);
             Set<Object> wanted = new HashSet<>(roundKeys);
-            // Per key: the children kept, by primary key, and the rows read, which MQ2603 names the most of.
-            Map<Object, Set<Object>> kept = new HashMap<>();
-            Map<Object, Integer> read = new HashMap<>();
+            // Per key: the children kept, by primary key, and, under a bound, the rows read, which MQ2603 names the
+            // most of.
+            Map<Object, Set<Object>> kept = new HashMap<>(Math.max(16, roundKeys.size() * 4 / 3 + 1));
+            Map<Object, Integer> read = load.maxPerParent() > 0 ? new HashMap<>() : null;
             for (Tuple tuple : tuples) {
                 Row row = built.selection().row(tuple);
                 Object parent = load.key(built, tuple, row);
@@ -4682,7 +4693,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                             + "statement that matched it; the column's collation equates values Java tells apart, "
                             + "by case or trailing spaces, so key the child on a column with a binary collation");
                 }
-                read.merge(parent, 1, Integer::sum);
+                if (read != null) {
+                    read.merge(parent, 1, Integer::sum);
+                }
                 Set<Object> children = kept.computeIfAbsent(parent, k -> new HashSet<>());
                 // A child filter through a to-many join repeats a child, and a many-to-many child belongs to several
                 // keys, so a child is kept once per key (R-FCH-04, D-99). Without a primary key, every row is one.
@@ -4694,10 +4707,15 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                                 + "distinct rows for key " + parent + "; key it on a column unique per child, or "
                                 + "declare the field a List");
                     }
-                    loaded.add(new Loaded<>(built.map(row), row));
-                    parents.add(parent);
+                    if (byParent != null) {
+                        byParent.computeIfAbsent(parent, k -> new ArrayList<>()).add(built.map(row));
+                    } else {
+                        loaded.add(new Loaded<>(built.map(row), row));
+                        parents.add(parent);
+                    }
                 }
             }
+            parentsFound += kept.size();
             if (load.maxPerParent() > 0) {
                 checkBound(load, roundKeys.size(), tuples.size() >= cap, kept, read);
             }
@@ -4705,14 +4723,18 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
 
         /** The keys of {@code keys} no round found a row for, in order. */
         List<Object> missing(List<Object> keys) {
-            Set<Object> found = new HashSet<>(parents);
+            Set<Object> found = found();
             return keys.stream().filter(key -> !found.contains(key)).toList();
         }
 
         /** The first key of {@code keys} a round found a row for. */
         Optional<Object> foundAmong(List<Object> keys) {
-            Set<Object> found = new HashSet<>(parents);
+            Set<Object> found = found();
             return keys.stream().filter(found::contains).findFirst();
+        }
+
+        private Set<Object> found() {
+            return byParent != null ? byParent.keySet() : new HashSet<>(parents);
         }
 
         /**
@@ -4720,11 +4742,14 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
          * (R-FCH-05, R-INS-18).
          */
         Map<Object, List<C>> children() {
+            if (byParent != null) {
+                return byParent;
+            }
             // Children are deduplicated per parent; a many-to-many child can still belong to several (R-FCH-04).
             // Handed off from the child query's own rows, once its plan ran (R-INS-18, D-228).
             List<C> children = loaded.isEmpty() ? List.of() : handOff(q, load, q.fetch()
                     .map(plan -> run(plan, q.toString(), loaded)).orElseGet(() -> modelsOf(loaded)), loaded);
-            Map<Object, List<C>> grouped = new HashMap<>();
+            Map<Object, List<C>> grouped = new HashMap<>(Math.max(16, parentsFound * 4 / 3 + 1));
             for (int i = 0; i < children.size(); i++) {
                 grouped.computeIfAbsent(parents.get(i), k -> new ArrayList<>()).add(children.get(i));
             }
