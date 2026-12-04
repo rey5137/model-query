@@ -58,7 +58,10 @@ final class Keys {
     }
 
     private static Object keyValue(Object label, ColumnField<?, ?, ?> column, Row row) {
-        Object value = row.raw(column);
+        return keyValue(label, column, row.raw(column));
+    }
+
+    static Object keyValue(Object label, ColumnField<?, ?, ?> column, Object value) {
         if (value == null) {
             // A null key cannot identify a row for dedupe or for step 2 of primary-key-first paging.
             throw new ModelQueryExecutionException(MqCode.MQ2201, label + ": primary-key column "

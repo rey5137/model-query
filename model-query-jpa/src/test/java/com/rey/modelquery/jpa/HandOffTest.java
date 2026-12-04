@@ -1,7 +1,9 @@
 package com.rey.modelquery.jpa;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.rey.modelquery.core.BuiltQuery;
 import com.rey.modelquery.core.ChildField;
 import com.rey.modelquery.core.ChildLoad;
 import com.rey.modelquery.core.ColumnField;
@@ -10,18 +12,27 @@ import com.rey.modelquery.core.Enricher;
 import com.rey.modelquery.core.ExportOptions;
 import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.InsertColumns;
+import com.rey.modelquery.core.JoinField;
+import com.rey.modelquery.core.JoinScope;
 import com.rey.modelquery.core.KeysetSpec;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelPersist;
 import com.rey.modelquery.core.ModelQuery;
+import com.rey.modelquery.core.ModelQueryExecutionException;
+import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.PageSpec;
+import com.rey.modelquery.core.Phase;
 import com.rey.modelquery.core.PrimaryKey;
+import com.rey.modelquery.core.RenderOptions;
 import com.rey.modelquery.core.Row;
+import com.rey.modelquery.core.SelectField;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.jpa.vendor.ChildStatements;
 import com.rey.modelquery.jpa.vendor.HandOffObserver;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.Tuple;
+import jakarta.persistence.TypedQuery;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -351,6 +362,179 @@ class HandOffTest {
         assertThat(handedOff).as(name).hasSameSizeAs(result);
         for (int i = 0; i < result.size(); i++) {
             assertThat(handedOff.get(i)).as(name + " model " + i).isSameAs(result.get(i));
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void ac_fch_50_direct_fetch_matches_retained_rows_for_children_and_enrichers() throws Exception {
+        try (EntityManager em = sessions.createEntityManager()) {
+            var executor = ModelQueryExecutor.create(em, KeysetRowEntity.class, ModelQueryConfig.defaults());
+            List<Parent> general = executor.list(PARENTS, Limit.unlimited());
+            var built = PARENTS.buildQuery(em.getCriteriaBuilder(), Phase.MODEL,
+                    RenderOptions.portable());
+            var method = DefaultModelQueryExecutor.class.getDeclaredMethod("mapFetch", ModelQuery.class,
+                    BuiltQuery.class, TypedQuery.class);
+            method.setAccessible(true);
+            List<Parent> direct = (List<Parent>) method.invoke(executor, PARENTS, built,
+                    em.createQuery(built.query()));
+            assertThat(direct).hasSize(3).isEqualTo(general);
+            // A second call must capture its own keys, irrespective of statement selection order (INV-9).
+            var reordered = PARENTS.withFetch(FetchPlan.of(SelectSet.of(PARENT_A, PARENT_ID))
+                    .child(CHILD, FetchPlan.of(SelectSet.of(A, ID))));
+            var next = reordered.buildQuery(em.getCriteriaBuilder(), Phase.MODEL,
+                    RenderOptions.portable());
+            List<Parent> repeated = (List<Parent>) method.invoke(executor, reordered, next,
+                    em.createQuery(next.query()));
+            assertThat(repeated).isEqualTo(executor.list(reordered, Limit.unlimited()));
+        }
+    }
+
+    @Test
+    void ac_fch_50_direct_fetch_captures_shared_raw_keys_once_and_keeps_no_rows() {
+        try (EntityManager em = sessions.createEntityManager()) {
+            var built = PARENTS.buildQuery(em.getCriteriaBuilder(), Phase.MODEL,
+                    RenderOptions.portable());
+            var captured = new FetchRows<>(PARENTS.fetch().orElseThrow(), List.of(PARENT_ID), 3);
+            for (Tuple tuple : em.createQuery(built.query()).getResultList()) {
+                Row row = built.selection().row(tuple);
+                Map<SelectField<?, ?>, Integer> reads = new LinkedHashMap<>();
+                captured.append(new Row() {
+                    @Override
+                    public <C> C get(SelectField<?, C> column) {
+                        return row.get(column);
+                    }
+
+                    @Override
+                    public Object raw(SelectField<?, ?> column) {
+                        reads.merge(column, 1, Integer::sum);
+                        return row.raw(column);
+                    }
+
+                    @Override
+                    public boolean isSelected(SelectField<?, ?> column) {
+                        return row.isSelected(column);
+                    }
+
+                    @Override
+                    public Row scoped(JoinScope scope) {
+                        return row.scoped(scope);
+                    }
+                }, built.map(row));
+                assertThat(reads).containsExactly(Map.entry(PARENT_ID, 1));
+            }
+            assertThat(captured.values(PARENT_ID)).containsExactly(1L, 2L, 3L);
+            for (int i = 0; i < 3; i++) {
+                assertThat(captured.keyOf(PARENTS, PrimaryKey.of(PARENT_ID), i)).isEqualTo((long) i + 1);
+            }
+            assertThat(Arrays.stream(FetchRows.class.getDeclaredFields()).map(java.lang.reflect.Field::getType))
+                    .doesNotContain(Row.class, Tuple.class);
+        }
+    }
+
+    @Test
+    void ac_fch_50_direct_fetch_composite_and_missing_keys_match_row_keys() {
+        try (EntityManager em = sessions.createEntityManager()) {
+            var built = PARENTS.buildQuery(em.getCriteriaBuilder(), Phase.MODEL,
+                    RenderOptions.portable());
+            var key = PrimaryKey.composite(PARENT_ID, PARENT_A);
+            var captured = new FetchRows<>(PARENTS.fetch().orElseThrow(), key.columns(), 3);
+            int i = 0;
+            for (Tuple tuple : em.createQuery(built.query()).getResultList()) {
+                Row row = built.selection().row(tuple);
+                captured.append(row, built.map(row));
+                assertThat(captured.keyOf(PARENTS, key, i++)).isEqualTo(Keys.keyOf(PARENTS, key, row));
+            }
+            var missing = ColumnField.of(Parent.class, ROOT, "b", Integer.class);
+            var nullKey = PrimaryKey.of(missing);
+            var nulls = new FetchRows<>(FetchPlan.of(SelectSet.of(PARENT_ID)), nullKey.columns(), 1);
+            Row row = built.selection().row(em.createQuery(built.query()).getResultList().get(0));
+            nulls.append(row, built.map(row));
+            assertThat(nulls.isSelected(missing)).isFalse();
+            assertThatThrownBy(() -> nulls.keyOf(PARENTS, nullKey, 0))
+                    .isInstanceOf(ModelQueryExecutionException.class)
+                    .satisfies(failure -> assertThat(((ModelQueryExecutionException) failure)
+                            .code()).isEqualTo(MqCode.MQ2201));
+        }
+    }
+
+    @Test
+    void ac_fch_50_join_keys_are_scoped_only_for_present_models() {
+        JoinField<Parent, Parent> join = new JoinField<>() {
+            @Override
+            public String name() {
+                return "nested";
+            }
+
+            @Override
+            public Class<Parent> model() {
+                return Parent.class;
+            }
+
+            @Override
+            public TableField<?, ?> table() {
+                return ROOT;
+            }
+
+            @Override
+            public Optional<Parent> get(Parent parent) {
+                return parent.a() == null ? Optional.empty() : Optional.of(parent);
+            }
+
+            @Override
+            public Parent with(Parent parent, Parent nested) {
+                return nested;
+            }
+        };
+        var nested = FetchPlan.of(SelectSet.of(PARENT_ID)).child(CHILD, FetchPlan.of(SelectSet.of(ID)));
+        var plan = FetchPlan.of(SelectSet.of(PARENT_ID)).join(join, nested.join(join, nested));
+        var captured = new FetchRows<>(plan, List.of(PARENT_ID), 3);
+        var allAbsent = new FetchRows<>(plan, List.of(PARENT_ID), 3);
+        var absent = new Parent(1L, null, List.of(), null);
+        int[] scopes = {0};
+        try (EntityManager em = sessions.createEntityManager()) {
+            var built = PARENTS.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, RenderOptions.portable());
+            var tuples = em.createQuery(built.query()).getResultList();
+            for (int i = 0; i < tuples.size(); i++) {
+                Row row = built.selection().row(tuples.get(i));
+                Row counted = new Row() {
+                    @Override
+                    public <C> C get(SelectField<?, C> column) {
+                        return row.get(column);
+                    }
+
+                    @Override
+                    public Object raw(SelectField<?, ?> column) {
+                        return row.raw(column);
+                    }
+
+                    @Override
+                    public boolean isSelected(SelectField<?, ?> column) {
+                        return row.isSelected(column);
+                    }
+
+                    @Override
+                    public Row scoped(JoinScope scope) {
+                        scopes[0]++;
+                        return row.scoped(scope);
+                    }
+                };
+                allAbsent.append(counted, absent);
+                captured.append(counted, i == 1 ? built.map(row) : absent);
+                if (i == 0) {
+                    assertThat(scopes[0]).as("absent joins must not open a row scope").isZero();
+                }
+            }
+            assertThat(scopes[0]).isEqualTo(1);
+            var present = captured.joined(0, List.of(1));
+            assertThat(present.isSelected(PARENT_ID)).isTrue();
+            assertThat(present.values(PARENT_ID)).containsExactly(2L);
+            assertThat(present.joined(0, List.of(0)).values(PARENT_ID)).containsExactly(2L);
+            var absentRows = allAbsent.joined(0, List.of(0, 1, 2));
+            assertThat(absentRows.isSelected(PARENT_ID)).isFalse();
+            assertThat(absentRows.values(PARENT_ID)).containsExactly(null, null, null);
+            assertThat(absentRows.joined(0, List.of(0, 1, 2)).values(PARENT_ID))
+                    .containsExactly(null, null, null);
         }
     }
 

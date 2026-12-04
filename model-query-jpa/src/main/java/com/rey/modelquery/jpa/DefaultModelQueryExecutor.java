@@ -541,7 +541,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         if (isFlatEligible(q)) {
             return mapFlat(q, built, query);
         }
-        return models(q, mapAll(q, built, query));
+        return observing() ? models(q, mapAll(q, built, query)) : mapFetch(q, built, query);
     }
 
     // ---- single-row reads
@@ -3735,6 +3735,118 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         return models;
     }
 
+    /** Maps fetch rows once, retaining only raw keys needed after mapping (R-FCH-05, R-COL-11). */
+    private <M> List<M> mapFetch(ModelQuery<?, ?, M> q, BuiltQuery<M> built, TypedQuery<Tuple> query) {
+        List<Tuple> tuples = rows(q, built, query);
+        FetchPlan<M> plan = q.fetch().orElseThrow();
+        PrimaryKey<M, ?> key = hasFetchWork(plan) ? q.primaryKey().orElse(null) : null;
+        var captured = new FetchRows<>(plan, key == null ? List.of() : key.columns(), tuples.size());
+        List<M> models = new ArrayList<>(tuples.size());
+        for (Tuple tuple : tuples) {
+            Row row = built.selection().row(tuple);
+            M model = built.map(row);
+            models.add(model);
+            captured.append(row, model);
+        }
+        if (key != null) {
+            boolean filterOnly = filterOnlyToManyJoin(built).isPresent();
+            Set<Object> seen = new HashSet<>();
+            for (int i = 0; i < models.size(); i++) {
+                Object rowKey = captured.keyOf(q, key, i);
+                if (!filterOnly && !seen.add(rowKey)) {
+                    throw duplicateKey(q, rowKey);
+                }
+            }
+        }
+        return models.isEmpty() ? models : runCaptured(plan, q.toString(), models, captured);
+    }
+
+    private <M> List<M> runCaptured(FetchPlan<M> plan, String owner, List<M> models, FetchRows<?> rows) {
+        if (models.isEmpty()) {
+            return models;
+        }
+        for (ChildLoad<M, ?> load : plan.childLoads()) {
+            capturedChild(load, rows, models);
+        }
+        for (ValueLoad<M, ?> load : plan.valueLoads()) {
+            capturedValues(load, rows, models);
+        }
+        for (MapLoad<M, ?, ?> load : plan.mapLoads()) {
+            capturedMap(load, rows, models);
+        }
+        for (int i = 0; i < plan.joinPlans().size(); i++) {
+            capturedJoin(plan.joinPlans().get(i), owner, rows, i, models);
+        }
+        List<M> result = models;
+        for (Enricher<M> enricher : plan.enrichers()) {
+            result = enricher.enrich(owner, result);
+        }
+        return result;
+    }
+
+    private <M, C> void capturedChild(ChildLoad<M, C> load, FetchRows<?> rows, List<M> models) {
+        fillCaptured(load, load.field().key(), rows, models, "child", keys -> childrenOf(load, load.query(), keys),
+                load.field()::with);
+    }
+
+    private <M, V> void capturedValues(ValueLoad<M, V> load, FetchRows<?> rows, List<M> models) {
+        fillCaptured(load, load.field().key(), rows, models, "value", keys -> valuesOf(load, keys),
+                load.field()::with);
+    }
+
+    private <M, K, V> void capturedMap(MapLoad<M, K, V> load, FetchRows<?> rows, List<M> models) {
+        fillCaptured(load, load.field().key(), rows, models, "entry", keys -> mapsOf(load, keys),
+                load.field()::with);
+    }
+
+    private <M, C> void fillCaptured(Object load, ColumnField<?, ?, ?> key, FetchRows<?> rows, List<M> models,
+            String noun, Function<List<Object>, Map<Object, C>> fetch, BiFunction<M, C, M> with) {
+        if (!rows.isSelected(key)) {
+            throw new IllegalStateException(load + ": the parent key " + key + " is not selected, so no " + noun
+                    + " can be matched to a parent");
+        }
+        List<Object> keys = rows.values(key);
+        var distinct = new LinkedHashSet<Object>();
+        for (Object value : keys) {
+            if (value != null) {
+                distinct.add(value);
+            }
+        }
+        if (distinct.isEmpty()) {
+            LOG.log(DEBUG, () -> noun + " child " + load + ": no key on the page, so no child query");
+            return;
+        }
+        Map<Object, C> found = fetch.apply(List.copyOf(distinct));
+        for (int i = 0; i < keys.size(); i++) {
+            C child = keys.get(i) == null ? null : found.get(keys.get(i));
+            if (child != null) {
+                models.set(i, with.apply(models.get(i), child));
+            }
+        }
+    }
+
+    private <M, N> void capturedJoin(JoinPlan<M, N> join, String owner, FetchRows<?> rows, int position,
+            List<M> models) {
+        JoinField<M, N> field = join.field();
+        List<Integer> parents = new ArrayList<>();
+        List<N> nested = new ArrayList<>();
+        for (int i = 0; i < models.size(); i++) {
+            Optional<N> present = field.get(models.get(i));
+            if (present.isPresent()) {
+                parents.add(i);
+                nested.add(present.get());
+            }
+        }
+        if (nested.isEmpty()) {
+            return;
+        }
+        List<N> filled = runCaptured(join.plan(), owner + "." + field.name(), nested, rows.joined(position, parents));
+        for (int i = 0; i < parents.size(); i++) {
+            int parent = parents.get(i);
+            models.set(parent, field.with(models.get(parent), filled.get(i)));
+        }
+    }
+
     // ---- export
 
     /**
@@ -4616,6 +4728,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         private final Map<Object, List<C>> byParent;
         private final List<Loaded<C>> loaded = new ArrayList<>();
         private final List<Object> parents = new ArrayList<>();
+        private final FetchRows<C> directRows;
+        private final List<C> directModels = new ArrayList<>();
         /** The keys the rounds found a child for, to size {@link #children()}'s map. */
         private int parentsFound;
         private int size;
@@ -4630,8 +4744,11 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             this.q = q;
             this.cb = cb;
             this.childKey = q.primaryKey().orElse(null);
-            this.byParent = q.fetch().filter(DefaultModelQueryExecutor::hasFetchWork).isEmpty() && !observing()
+            boolean retainRows = observing();
+            this.byParent = q.fetch().filter(DefaultModelQueryExecutor::hasFetchWork).isEmpty() && !retainRows
                     ? new HashMap<>() : null;
+            this.directRows = byParent == null && !retainRows
+                    ? new FetchRows<>(q.fetch().orElseThrow(), List.of(), 0) : null;
         }
 
         /**
@@ -4735,7 +4852,13 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     if (byParent != null) {
                         byParent.computeIfAbsent(parent, k -> new ArrayList<>()).add(built.map(row));
                     } else {
-                        loaded.add(new Loaded<>(built.map(row), row));
+                        if (directRows != null) {
+                            C model = built.map(row);
+                            directModels.add(model);
+                            directRows.append(row, model);
+                        } else {
+                            loaded.add(new Loaded<>(built.map(row), row));
+                        }
                         parents.add(parent);
                     }
                 }
@@ -4772,8 +4895,10 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             }
             // Children are deduplicated per parent; a many-to-many child can still belong to several (R-FCH-04).
             // Handed off from the child query's own rows, once its plan ran (R-INS-18, D-228).
-            List<C> children = loaded.isEmpty() ? List.of() : handOff(q, load, q.fetch()
-                    .map(plan -> run(plan, q.toString(), loaded)).orElseGet(() -> modelsOf(loaded)), loaded);
+            List<C> children = directRows != null
+                    ? runCaptured(q.fetch().orElseThrow(), q.toString(), directModels, directRows)
+                    : loaded.isEmpty() ? List.of() : handOff(q, load, q.fetch()
+                            .map(plan -> run(plan, q.toString(), loaded)).orElseGet(() -> modelsOf(loaded)), loaded);
             Map<Object, List<C>> grouped = new HashMap<>(Math.max(16, parentsFound * 4 / 3 + 1));
             for (int i = 0; i < children.size(); i++) {
                 grouped.computeIfAbsent(parents.get(i), k -> new ArrayList<>()).add(children.get(i));

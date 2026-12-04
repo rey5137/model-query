@@ -3661,6 +3661,18 @@ key for the joined id, changes the rows. Per-build state of the child's `JoinCon
 (INV-9); `ColumnField.path` consults it. No public API, no new code.
 → `api/15` R-FCH-04, AC-FCH-04.
 
+**D-267 — Fetch-plan reads map each tuple straight to its model (0.17.0, 2026-12-04).** D-184's P-B.2 extends to
+fetch plans. With no observer installed, a fetch-plan `list` read and every nested child round map each `Tuple`
+straight to its model and keep, in per-call state, only the raw and scoped key values the later steps read (child
+keys, the D-99 dedupe key, nested keys), instead of a `Loaded` and its `Row` per model. Join-scoped keys are captured
+only for rows whose joined model is present. Eligibility is decided once per call. Observer calls (hand-off, select
+audit, `CallRecorder`), parent paging, export and the single-row reads keep the retained rows and their cursor values.
+`Tuple` values are still read by alias (R-COL-10, D-184 unchanged); models, child order, dedupe including filter-only
+to-many joins, key groups with `verifyMissing`, bounds and MQ2601/MQ2603/MQ2604 are unchanged. On Hibernate 7.4 the
+fetch-plan benchmark route spends 23% fewer CPU samples per call (17.2 → 13.3) and its ratio to hand-written JPQL
+falls from 1.39 to 1.28. No public API, no new `MQnnnn` code, no SQL snapshot change.
+→ `api/15` AC-FCH-50.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

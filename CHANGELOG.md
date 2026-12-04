@@ -23,6 +23,10 @@ Planned for 0.17.0.
   children are grouped by parent with cheaper key lookups. Every check on child rows (MQ2601, MQ2603, MQ2604) and the
   per-key de-duplication are unchanged. In the same benchmark, the fetch plan's CPU per read falls about 22%, and its
   time goes from 1.50× to 1.28× that of a hand-written JPQL projection with a second `in` query.
+- Without a hand-off observer, a fetch-plan `list` read and its child rounds map each result tuple straight to its
+  model and keep only the key values the children need, instead of a row object per model (D-267, AC-FCH-50); paging,
+  export, single-row reads and observed calls keep their rows. Results are the same. In the same benchmark the fetch
+  plan's CPU per read falls a further 23%.
 
 ## [0.16.0] - 2026-11-23
 
