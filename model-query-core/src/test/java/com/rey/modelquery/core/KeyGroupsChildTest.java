@@ -6,7 +6,15 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.rey.modelquery.core.KeyGroups.GroupingRule;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.ParameterExpression;
+import jakarta.persistence.criteria.Predicate;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Proxy;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -73,6 +81,48 @@ class KeyGroupsChildTest {
     private static FetchPlan<OrderView> plan(ChildField<OrderView, LineView> field,
             UnaryOperator<ChildQuery<LineView>> query) {
         return FetchPlan.of(SelectSet.of(ID)).child(field, LINE, query);
+    }
+
+    @Test
+    void ac_fch_03_a_key_list_uses_the_collection_in_overload_and_counts_each_bind() {
+        ParameterExpression<?> parameter = criteriaProxy(ParameterExpression.class, (proxy, method, args) ->
+                switch (method.getName()) {
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    case "equals" -> proxy == args[0];
+                    case "toString" -> "keys";
+                    default -> throw new UnsupportedOperationException(method.getName());
+                });
+        CriteriaBuilder cb = criteriaProxy(CriteriaBuilder.class, (proxy, method, args) -> {
+            assertThat(method.getName()).isEqualTo("parameter");
+            assertThat((Class<?>) args[0]).isAssignableTo(Collection.class);
+            return parameter;
+        });
+        var overloads = new ArrayList<Class<?>>();
+        Predicate predicate = criteriaProxy(Predicate.class, (proxy, method, args) -> {
+            throw new UnsupportedOperationException(method.getName());
+        });
+        Expression<?> key = criteriaProxy(Expression.class, (proxy, method, args) -> {
+            assertThat(method.getName()).isEqualTo("in");
+            overloads.add(method.getParameterTypes()[0]);
+            assertThat(method.getParameterTypes()).containsExactly(Expression.class);
+            assertThat(args).containsExactly(parameter);
+            return predicate;
+        });
+        var joins = JoinContext.rootless(cb, RenderOptions.portable());
+        var built = new BuiltQuery<LineView>(null, joins, RowSelection.of(List.of()), row -> new LineView(),
+                key, List.of(), 0, List.of());
+        var load = new ChildLoad<>(THROUGH, LINE, ChildQuery.empty());
+        List<Object> keys = List.of(11L, 22L, 33L);
+
+        assertThat(load.keyIn(built, keys)).isSameAs(predicate);
+        assertThat(overloads).containsExactly(Expression.class);
+        assertThat(joins.statementParameters()).containsOnlyKeys(parameter).containsEntry(parameter, keys);
+        assertThat(joins.statementParameters().size() + joins.repeatedExpressionBinds()).isEqualTo(keys.size());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> T criteriaProxy(Class<T> type, InvocationHandler handler) {
+        return (T) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, handler);
     }
 
     @Test

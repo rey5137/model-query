@@ -17,6 +17,12 @@ Planned for 0.17.0.
 - A child load whose plan has no fetch work keeps no model rows while no hand-off observer is installed, and groups its
   children by parent as it reads them (R-INS-18, D-228). In the project's benchmark (86,000 parents with their lines,
   PostgreSQL, Hibernate 7.4) such a fetch plan reads 1.27× faster and allocates about 4% less.
+- Fetch-plan reads take less work per row: rows read their values from the result tuple by alias directly, row
+  objects are built with less per-row work, a child round binds its keys as one collection parameter (the vendor bind
+  limit still counts every key), a child statement is reused across rounds of one read with the same key count, and
+  children are grouped by parent with cheaper key lookups. Every check on child rows (MQ2601, MQ2603, MQ2604) and the
+  per-key de-duplication are unchanged. In the same benchmark, the fetch plan's CPU per read falls about 22%, and its
+  time goes from 1.50× to 1.28× that of a hand-written JPQL projection with a second `in` query.
 
 ## [0.16.0] - 2026-11-23
 

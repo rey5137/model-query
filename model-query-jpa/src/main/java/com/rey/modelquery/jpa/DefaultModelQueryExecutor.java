@@ -4623,6 +4623,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         private KeyRun probed;
         private BuiltQuery<C> probeBuilt;
         private TypedQuery<Tuple> probe;
+        private ParameterExpression<?> probeKeyParameter;
 
         ChildRounds(ChildLoad<?, C> load, ModelQuery<?, ?, C> q, CriteriaBuilder cb) {
             this.load = load;
@@ -4650,26 +4651,42 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 probed = first;
                 probeBuilt = built;
                 probe = query;
+                probeKeyParameter = keyParameter(built, roundKeys);
             }
             return size;
         }
 
         /** Reads {@code run}'s keys in rounds of {@link #size} keys, each with the run's values bound. */
         void read(KeyRun run) {
+            BuiltQuery<C> built = null;
+            TypedQuery<Tuple> query = null;
+            ParameterExpression<?> keyParameter = null;
+            int roundSize = 0;
             for (int from = 0; from < run.keys().size(); from += size) {
                 List<Object> roundKeys = run.keys().subList(from, Math.min(run.keys().size(), from + size));
-                BuiltQuery<C> built;
-                TypedQuery<Tuple> query;
-                if (run == probed && from == 0) {
+                // Reuse only within this key group, at the same bind count; a short tail is built separately.
+                if (keyParameter != null && roundKeys.size() == roundSize) {
+                    bind(query, keyParameter, roundKeys);
+                    query = checked(load, query, null, null, built.joins());
+                } else if (run == probed && from == 0) {
                     built = probeBuilt;
                     query = checked(load, probe, null, null, built.joins());
+                    keyParameter = probeKeyParameter;
                     probed = null;
                 } else {
                     built = childRound(load, q, cb, roundKeys, run.values());
                     query = create(load, built);
+                    keyParameter = keyParameter(built, roundKeys);
                 }
+                roundSize = roundKeys.size();
                 read(roundKeys, built, query);
             }
+        }
+
+        private ParameterExpression<?> keyParameter(BuiltQuery<C> built, List<Object> keys) {
+            return built.joins().statementParameters().entrySet().stream()
+                    .filter(entry -> entry.getValue() == keys)
+                    .map(Map.Entry::getKey).findFirst().orElse(null);
         }
 
         private void read(List<Object> roundKeys, BuiltQuery<C> built, TypedQuery<Tuple> query) {
@@ -4678,15 +4695,19 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 query.setMaxResults((int) Math.min(cap, Integer.MAX_VALUE));
             }
             List<Tuple> tuples = rows(load, built, query);
-            Set<Object> wanted = new HashSet<>(roundKeys);
-            // Per key: the children kept, by primary key, and, under a bound, the rows read, which MQ2603 names the
-            // most of.
+            // Requested keys start empty: one lookup validates membership and finds the child dedupe set. Under a
+            // bound, count every row read as well, for MQ2603's diagnostic.
             Map<Object, Set<Object>> kept = new HashMap<>(Math.max(16, roundKeys.size() * 4 / 3 + 1));
+            for (Object key : roundKeys) {
+                kept.put(key, Set.of());
+            }
+            int matched = 0;
             Map<Object, Integer> read = load.maxPerParent() > 0 ? new HashMap<>() : null;
             for (Tuple tuple : tuples) {
                 Row row = built.selection().row(tuple);
                 Object parent = load.key(built, tuple, row);
-                if (!wanted.contains(parent)) {
+                Set<Object> children = kept.get(parent);
+                if (children == null) {
                     throw new ModelQueryExecutionException(MqCode.MQ2604, load + ": a child row's "
                             + load.field().foreignKey().<Object>map(column -> column).orElseGet(load.field()::key)
                             + " is " + parent + ", which equals none of the " + roundKeys.size() + " keys of the "
@@ -4696,7 +4717,11 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 if (read != null) {
                     read.merge(parent, 1, Integer::sum);
                 }
-                Set<Object> children = kept.computeIfAbsent(parent, k -> new HashSet<>());
+                if (children.isEmpty()) {
+                    children = new HashSet<>();
+                    kept.put(parent, children);
+                    matched++;
+                }
                 // A child filter through a to-many join repeats a child, and a many-to-many child belongs to several
                 // keys, so a child is kept once per key (R-FCH-04, D-99). Without a primary key, every row is one.
                 Object rowKey = childKey == null ? new Object() : Keys.keyOf(load, childKey, row);
@@ -4715,7 +4740,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     }
                 }
             }
-            parentsFound += kept.size();
+            parentsFound += matched;
             if (load.maxPerParent() > 0) {
                 checkBound(load, roundKeys.size(), tuples.size() >= cap, kept, read);
             }

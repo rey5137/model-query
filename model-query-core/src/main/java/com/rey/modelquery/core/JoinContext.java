@@ -472,7 +472,7 @@ public final class JoinContext {
         return rendered;
     }
 
-    /** The bind values the repeated renderings of memoised expressions add beyond what JPA reports (R-COL-19, D-80). */
+    /** The additional binds from repeated expressions and collection parameter expansion (R-COL-19, D-80). */
     @EngineFacing
     public int repeatedExpressionBinds() {
         return repeatedExpressionBinds[0];
@@ -486,6 +486,12 @@ public final class JoinContext {
         ParameterExpression<?> parameter = cb.parameter(type);
         parameters.put(parameter, value);
         return parameter;
+    }
+
+    /** A key list is one Criteria parameter, but still binds one SQL value per key (R-FCH-05). */
+    ParameterExpression<?> collectionParameter(List<?> values) {
+        repeatedExpressionBinds[0] += Math.max(0, values.size() - 1);
+        return parameter(List.class, values);
     }
 
     /** A statement parameter of {@code type} nothing binds: a key-group param of a check build (R-FCH-18). */
