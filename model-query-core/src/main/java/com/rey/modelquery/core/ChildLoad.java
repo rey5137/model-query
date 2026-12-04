@@ -5,6 +5,7 @@ import jakarta.persistence.Tuple;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Predicate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -163,7 +164,9 @@ public final class ChildLoad<M, C> {
         Expression<?> expression = keyExpression(built);
         JoinContext joins = built.joins();
         if (!joins.renderOptions().inlinesValues()) {
-            return expression.in(keys);
+            @SuppressWarnings("unchecked")
+            Expression<Collection<?>> parameter = (Expression<Collection<?>>) joins.collectionParameter(keys);
+            return expression.in(parameter);
         }
         ColumnField<?, ?, ?> column = keyColumn();
         return expression.in(keys.stream()

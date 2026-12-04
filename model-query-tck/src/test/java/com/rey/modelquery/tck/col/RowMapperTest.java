@@ -133,6 +133,34 @@ class RowMapperTest {
     }
 
     @TckTest
+    void ac_col_06_tuple_rows_keep_their_values_across_reordered_statements(TckDatabase db) {
+        List<Row> rows = new ArrayList<>();
+        try (SessionFactory sf = JoinTestSupport.sessionFactory(db)) {
+            sf.inSession(em -> {
+                for (List<ColumnField<ClassModel, OrderEntity, ?>> columns : List.of(
+                        List.<ColumnField<ClassModel, OrderEntity, ?>>of(ORDER_ID, STATUS),
+                        List.<ColumnField<ClassModel, OrderEntity, ?>>of(STATUS, ORDER_ID))) {
+                    CriteriaBuilder cb = em.getCriteriaBuilder();
+                    CriteriaQuery<Tuple> q = cb.createTupleQuery();
+                    Root<OrderEntity> root = q.from(OrderEntity.class);
+                    RowSelection selection = RowSelection.of(columns);
+                    q.multiselect(selection.selections(JoinContext.of(root, cb)))
+                            .where(cb.equal(root.get("id"), rows.size() + 1L));
+                    rows.add(selection.row(em.createQuery(q).getSingleResult()));
+                }
+            });
+        }
+        assertThat(rows).hasSize(2);
+        assertThat(rows.get(0).raw(ORDER_ID)).isEqualTo(1L);
+        assertThat(rows.get(1).raw(ORDER_ID)).isEqualTo(2L);
+        for (Row row : rows) {
+            assertThat(row.get(STATUS)).isNotNull().isEqualTo(row.raw(STATUS));
+            assertThat(row.get(ColumnField.of(ClassModel.class, ROOT, "id", Long.class)))
+                    .isEqualTo(row.get(ORDER_ID));
+        }
+    }
+
+    @TckTest
     void ac_col_06_a_column_that_was_not_selected_reads_null_and_a_scoped_row_reads_a_nested_models_columns(
             TckDatabase db) {
         ColumnField<CustomerView, CustomerEntity, String> nestedName =

@@ -151,6 +151,40 @@ class ChildKeyTest {
     }
 
     @TckTest
+    void ac_fch_03_key_rounds_keep_the_tail_and_repeat_calls_within_the_bind_limit(TckDatabase db) {
+        var q = customers(10, child -> child.maxPerParent(100));
+        var config = ModelQueryConfig.defaults().vendorProfiles(List.of(limited(db, 4, 5)));
+        Map<Long, List<Long>> expected = ordersOf(db, 10, "", "id");
+        List<String> sql = SqlSnapshots.capture(db, ds -> withExecutor(ds, CustomerEntity.class, config, executor -> {
+            for (int call = 0; call < 2; call++) {
+                assertThat(executor.list(q, Limit.unlimited())).hasSize(10).allSatisfy(customer ->
+                        assertThat(customer.orders()).extracting(OrderLines::id)
+                                .containsExactlyElementsOf(expected.get(customer.id())));
+            }
+        }));
+        assertThat(sql).hasSize(8);
+        for (int call = 0; call < 2; call++) {
+            assertThat(sql.subList(call * 4 + 1, call * 4 + 4)).extracting(FetchTestSupport::binds)
+                    .containsExactly(5L, 5L, 3L);
+        }
+    }
+
+    @TckTest
+    void ac_fch_03_bounded_rounds_keep_missing_parents_empty_on_repeated_calls(TckDatabase db) {
+        var q = customers(40, child -> child.where(f -> f.eq(QOrderLines.ID, 1L)).maxPerParent(1));
+        var config = ModelQueryConfig.defaults().vendorProfiles(List.of(limited(db, 4)));
+        Map<Long, List<Long>> expected = ordersOf(db, 40, " AND id = 1", "id");
+        assertThat(expected).hasSize(1).containsValue(List.of(1L));
+        withExecutor(JoinTestSupport.dataSource(db), CustomerEntity.class, config, executor -> {
+            for (int call = 0; call < 2; call++) {
+                assertThat(executor.list(q, Limit.unlimited())).hasSize(40).allSatisfy(customer ->
+                        assertThat(customer.orders()).extracting(OrderLines::id)
+                                .containsExactlyElementsOf(expected.getOrDefault(customer.id(), List.of())));
+            }
+        });
+    }
+
+    @TckTest
     void ac_fch_03_a_page_with_no_keys_runs_no_child_statement(TckDatabase db) {
         var plan = FetchPlan.of(QOrderBuyer.ALL).child(QOrderBuyer.REFERRER, BUYER);
 

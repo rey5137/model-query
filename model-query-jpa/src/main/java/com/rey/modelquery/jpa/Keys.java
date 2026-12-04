@@ -47,17 +47,24 @@ final class Keys {
      */
     static <M> Object keyOf(Object label, PrimaryKey<M, ?> key, Row row) {
         List<ColumnField<M, ?, ?>> columns = key.columns();
+        if (columns.size() == 1) {
+            return keyValue(label, columns.get(0), row);
+        }
         Object[] values = new Object[columns.size()];
         for (int i = 0; i < values.length; i++) {
-            values[i] = row.raw(columns.get(i));
-            if (values[i] == null) {
-                // A null key cannot tell this row from another, so the boundary dedupe could drop or keep it wrongly,
-                // and step 2 of primary-key-first paging could not read the row back.
-                throw new ModelQueryExecutionException(MqCode.MQ2201, label + ": primary-key column "
-                        + columns.get(i).name() + " is null in a row; export and primary-key-first paging need a key "
-                        + "that identifies every row");
-            }
+            values[i] = keyValue(label, columns.get(i), row);
         }
-        return values.length == 1 ? values[0] : List.of(values);
+        return List.of(values);
+    }
+
+    private static Object keyValue(Object label, ColumnField<?, ?, ?> column, Row row) {
+        Object value = row.raw(column);
+        if (value == null) {
+            // A null key cannot identify a row for dedupe or for step 2 of primary-key-first paging.
+            throw new ModelQueryExecutionException(MqCode.MQ2201, label + ": primary-key column "
+                    + column.name() + " is null in a row; export and primary-key-first paging need a key "
+                    + "that identifies every row");
+        }
+        return value;
     }
 }

@@ -9,6 +9,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,9 +44,11 @@ public final class RowSelection {
 
     private final Map<SelectField<?, ?>, String> aliases;
     private final Map<PathKey, String> byPath;
+    private final Map<SelectField<?, ?>, String> identityAliases;
 
     private RowSelection(Map<SelectField<?, ?>, String> aliases) {
         this.aliases = aliases;
+        this.identityAliases = Collections.unmodifiableMap(new IdentityHashMap<>(aliases));
         var paths = new HashMap<PathKey, String>();
         aliases.forEach((column, alias) -> {
             if (column instanceof ColumnField<?, ?, ?> field) {
@@ -107,7 +110,7 @@ public final class RowSelection {
 
     /** The row view of one tuple produced by {@link #selections(JoinContext)}. */
     public Row row(Tuple tuple) {
-        return new ValueRow(aliases, byPath, Objects.requireNonNull(tuple, "tuple")::get, null);
+        return new ValueRow(this, Objects.requireNonNull(tuple, "tuple"), null, null);
     }
 
     /**
@@ -122,7 +125,7 @@ public final class RowSelection {
                 byAlias.put(alias, values.apply(column));
             }
         });
-        return new ValueRow(aliases, byPath, byAlias::get, null);
+        return new ValueRow(this, null, byAlias::get, null);
     }
 
     /**
@@ -147,8 +150,8 @@ public final class RowSelection {
     }
 
     /** A row reading each column's value by its alias from {@code values}: a tuple's, or values read elsewhere. */
-    private record ValueRow(Map<SelectField<?, ?>, String> aliases, Map<PathKey, String> byPath,
-            Function<String, Object> values, Scopes scopes) implements Row {
+    private record ValueRow(RowSelection selection,
+            Tuple tuple, Function<String, Object> values, Scopes scopes) implements Row {
 
         // Select-audit seams (D-241, R-INS-19): the agent instruments get, raw and alias by name; the audit
         // also reads the frame name "raw". Keep these signatures.
@@ -162,7 +165,10 @@ public final class RowSelection {
         @Override
         public Object raw(SelectField<?, ?> column) {
             String alias = alias(column);
-            return alias == null ? null : values.apply(alias);
+            if (alias == null) {
+                return null;
+            }
+            return tuple == null ? values.apply(alias) : tuple.get(alias);
         }
 
         @Override
@@ -173,20 +179,22 @@ public final class RowSelection {
         @Override
         public Row scoped(JoinScope scope) {
             // Inside a scope, the new scope's table and outer joins are the nested model's: the chain resolves them.
-            return new ValueRow(aliases, byPath, values, new Scopes(Objects.requireNonNull(scope, "scope"), scopes));
+            return new ValueRow(selection, tuple, values,
+                    new Scopes(Objects.requireNonNull(scope, "scope"), scopes));
         }
 
         private String alias(SelectField<?, ?> column) {
             Objects.requireNonNull(column, "column");
             if (scopes == null) {
-                return aliases.get(column);
+                String alias = selection.identityAliases.get(column);
+                return alias != null ? alias : selection.aliases.get(column);
             }
             if (!(column instanceof ColumnField<?, ?, ?> wanted)) {
                 return null;
             }
             // The whole chain of join keys is translated, so a column on a join below the nested root matches that
             // join's column, not the same attribute on the scope itself; a joined root maps to its outer join.
-            return byPath.get(new PathKey(scopes.translate(wanted), wanted));
+            return selection.byPath.get(new PathKey(scopes.translate(wanted), wanted));
         }
     }
 }
