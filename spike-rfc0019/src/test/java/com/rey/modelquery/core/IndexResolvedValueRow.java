@@ -71,7 +71,7 @@ public final class IndexResolvedValueRow implements Row {
     }
 
     @Override
-    public Row scoped(TableField<?, ?> join) {
+    public Row scoped(JoinScope join) {
         throw new UnsupportedOperationException("scoped views not needed for flat projection spike");
     }
 }

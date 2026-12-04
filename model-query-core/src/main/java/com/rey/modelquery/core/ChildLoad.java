@@ -149,7 +149,7 @@ public final class ChildLoad<M, C> {
         Objects.requireNonNull(options, "options");
         Objects.requireNonNull(values, "values");
         return through == null
-                ? query.buildQuery(cb, Phase.MODEL, options, values)
+                ? query.buildQuery(cb, Phase.MODEL, options, values, foreignKey)
                 : query.buildThroughQuery(cb, options, through, field.key(), values, field.isElement(),
                         field.isOrderedElement(), toString());
     }

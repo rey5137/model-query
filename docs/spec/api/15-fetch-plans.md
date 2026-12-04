@@ -106,6 +106,8 @@ for one key throws `MQ2601` naming the child field. A to-one child without a `@P
 reached through a to-many path (a child filter or `foreignKey` crossing a collection) throws `MQ2601` on the repeated
 rows unless it has a `@PrimaryKey`. A child's own refusals, of its filters, order, selection or a one-key round over
 the bind limit, are thrown before the parent's statement, even when the page finds no parent (R-FCH-02, D-138).
+A `foreignKey` that is the id of a plain to-one join (no `on(...)`, no treat) is matched on the association's id
+path, `child.sale_id`, with no join unless another clause of the child statement uses that join (D-266).
 
 **R-FCH-05** Keys match on attribute values before any converter, as primary keys do (R-COL-11): the parent's key is
 read from its row when it is mapped, the child's `foreignKey` from the child's row, and the `IN` binds those values.

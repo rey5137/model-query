@@ -68,6 +68,7 @@ public final class BenchmarkDatabase {
             try (Connection conn = pgContainer.createConnection("")) {
                 createTables(conn, "POSTGRESQL");
                 PosDataset.seed(conn, true);
+                conn.setAutoCommit(true); // seed leaves autocommit off; an uncommitted ANALYZE loses its column stats
                 try (Statement st = conn.createStatement()) {
                     st.execute("ANALYZE");
                 }
@@ -83,6 +84,7 @@ public final class BenchmarkDatabase {
             try (Connection conn = myContainer.createConnection("")) {
                 createTables(conn, "MYSQL");
                 PosDataset.seed(conn, true);
+                conn.setAutoCommit(true); // seed leaves autocommit off; an uncommitted ANALYZE loses its column stats
                 try (Statement st = conn.createStatement()) {
                     st.execute("ANALYZE TABLE store, terminal, cashier, sale, sale_line");
                 }

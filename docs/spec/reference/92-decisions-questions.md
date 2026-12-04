@@ -3645,6 +3645,22 @@ module `net.bytebuddy` on a module path. Rejected: `warn` as the default (a run 
 report, the failure D-230 prevents); failing only under a recognised build tool (a guess from the environment).
 → `api/16` R-INS-22, AC-INS-24, AC-INS-26, AC-INS-27.
 
+**D-266 — A child keyed on a to-one join's id reads the foreign key without the join (0.17.0, 2026-12-03).** A
+fetch-plan child whose `foreignKey` is the `@Id` attribute of a plain to-one `TableField` (`ColumnField.of(Line.class,
+LINE_SALE, "id", Long.class)` with `LINE_SALE = TableField.join(LINE_ROOT, "sale", ...)`) rendered `from sale_line l
+left join sale s on s.id = l.sale_id where s.id in (?, ...)`, which on PostgreSQL scans the child table and hash-joins
+where the index on `sale_line.sale_id` serves the key list. In the child statement only, the key match and the key
+column the load selects now read the association id path of the join's parent, `parent.get("sale").get("id")`
+(`l.sale_id`), and the join is made only if another clause (a selected column, a child filter, the order, the
+tie-breaker) resolves that `TableField`; the key then still reads the association path. Applies to a single, basic id
+on a join with no `on(...)`, no treat, no bound `joinFilter(...)`, below the query's own entity root or plain joins; a
+`through` child, a joined entity or source, or any other key renders as before. Row-equivalent: the `IN` match drops
+null keys, and every bound key is a key of a parent row that exists, so a child row matches the same keys with the join
+left or inner, or absent. An ordinary query keeps its rendering, where dropping an `INNER` join, or reading the foreign
+key for the joined id, changes the rows. Per-build state of the child's `JoinContext`, armed by the load's build
+(INV-9); `ColumnField.path` consults it. No public API, no new code.
+→ `api/15` R-FCH-04, AC-FCH-04.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

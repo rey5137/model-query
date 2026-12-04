@@ -137,6 +137,8 @@ public final class JoinContext {
      */
     private final JoinContext outer;
     private boolean readsToOneLeft;
+    /** The child load's foreign key that reads by its association's id, or {@code null} (D-266). */
+    private ColumnField<?, ?, ?> associationKey;
     private Map<JoinKey, List<Filter>> joinFilters = Map.of();
     /** The filtered keys whose ON this statement (or a semi-join sub-query of it) built (R-COL-39, D-194). */
     private final Set<JoinKey> appliedFilters = new HashSet<>();
@@ -256,6 +258,19 @@ public final class JoinContext {
 
     boolean readsToOneLeft() {
         return readsToOneLeft;
+    }
+
+    /**
+     * Arms this statement's {@code key}, a child load's foreign key, to read through its association's id without
+     * joining the association, when it can (D-266). Per-build state, never part of a definition (INV-9).
+     */
+    void keyByAssociation(ColumnField<?, ?, ?> key) {
+        this.associationKey = key;
+    }
+
+    /** Whether {@code column} is the key {@link #keyByAssociation} armed. */
+    boolean isAssociationKey(ColumnField<?, ?, ?> column) {
+        return associationKey != null && associationKey.equals(column);
     }
 
     /** Request-bound ON terms, kept on the statement rather than its shared definitions (R-COL-39). */

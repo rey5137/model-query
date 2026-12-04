@@ -34,7 +34,7 @@ import org.openjdk.jmh.runner.options.TimeValue;
 
 public class Rfc0019TimingsTest {
 
-    private static final Path OUT_DIR = Path.of("..", "rfc", "0019-spike-data");
+    private static final Path OUT_DIR = Path.of(System.getProperty("spike.out.dir", "../rfc/0019-spike-data"));
 
     @BeforeAll
     static void init() throws Exception {

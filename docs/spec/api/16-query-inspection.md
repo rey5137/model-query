@@ -403,7 +403,9 @@ logged once as a `WARNING` and leaves the no-op default in place, never thrown. 
 provider is treated as absent and `installed()` returns the no-op default, so the executor keeps no rows for it
 (D-242). Under the default the executor reads
 one field per call and uses the no-op call scope without other hand-off work, so no result and no SQL change
-(AC-INS-24).
+(AC-INS-24). Flat reads, returning writes and child loads whose plan has no fetch work (selection only) keep
+no model rows while no observer is installed; the default `NONE` observer costs no retained rows on these paths
+(D-228).
 
 - **Where it is called.** The model a caller receives is not always the one the mapper built: a fetch plan's join
   plans and child loads replace a model through the generated `with` (R-GEN-25, R-GEN-26), and enrichers return new
