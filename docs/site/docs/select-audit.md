@@ -37,7 +37,7 @@ Buddy under a relocated package, so it must resolve at `model-query-jpa`'s exact
 
     ```kotlin
     dependencies {
-        testImplementation(platform("io.github.rey5137:model-query-bom:0.16.0"))
+        testImplementation(platform("io.github.rey5137:model-query-bom:0.17.0"))
         testImplementation("io.github.rey5137:model-query-select-audit")
     }
 
@@ -96,7 +96,7 @@ strict rule (`modelquery.selectAudit.attach=startup`, below):
     }
 
     dependencies {
-        selectAuditAgent("io.github.rey5137:model-query-select-audit:0.16.0")
+        selectAuditAgent("io.github.rey5137:model-query-select-audit:0.17.0")
     }
 
     tasks.test {
