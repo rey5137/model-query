@@ -4718,7 +4718,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     read.merge(parent, 1, Integer::sum);
                 }
                 if (children.isEmpty()) {
-                    children = new HashSet<>();
+                    children = new ChildKeys();
                     kept.put(parent, children);
                     matched++;
                 }
