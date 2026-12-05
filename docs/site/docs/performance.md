@@ -21,8 +21,9 @@ measurements.
 
 ## Large flat reads
 
-Since 0.11.0, `list` maps each tuple straight to its model when the query has no fetch plan. Queries with a fetch plan use the
-general mapping path and do not get this saving. The choice is automatic; SQL, results and the public API are unchanged.
+Since 0.11.0, `list` maps each tuple straight to its model. Since 0.17.0 this includes `list` with a fetch plan and
+each of its child reads. Paging, export, single-row reads and calls watched by a [select audit](select-audit.md) or a
+`CallRecorder` keep the general mapping path. The choice is automatic; SQL, results and the public API are unchanged.
 
 The large read projects all 86,000 sales into 12 columns: numbers, strings, timestamps, decimals and an enum read
 through a converter.
@@ -35,8 +36,7 @@ through a converter.
 | model-query `list`, before 0.11.0 | 193.5 ms | 203.2 ms |
 
 The direct mapping path is within a few milliseconds of Hibernate's tuple path. Allocation per call falls from
-393 / 429 MB to 109 / 155 MB. A fetch plan needs the general path's extra row processing, so the flat
-read figures do not describe that work.
+393 / 429 MB to 109 / 155 MB.
 
 Use `JdbcClient` for very large flat reads where saving the last roughly 15–30% of read time matters, or for SQL
 model-query cannot express. For ordinary lists, choose a limit that fits the caller's needs; `list` holds the result
@@ -53,6 +53,31 @@ in memory.
     ```java
     List<OrderView> rows = orders.findAll(query, Limit.of(100));
     ```
+
+## Fetch plans
+
+A [fetch plan](fetch-plans.md) reads the parents in one statement, then each child level in rounds of `in (...)`
+statements keyed on the child's foreign-key column. Since 0.17.0, a child keyed on the id of a plain to-one join reads
+that column without joining back to the parent, so the database can use the index on it.
+
+The measurement reads all 86,140 sales with their 387,653 lines into nested models. These figures are Hibernate 7.4
+only:
+
+| Read path | Time | Allocation |
+|---|---|---|
+| JDBC, two hand-written statements | 357 ms | 467 MB |
+| JPQL projection with a second `in` query, composed by hand | 435 ms | 636 MB |
+| model-query `list` with a fetch plan | 568 ms | 675 MB |
+| JPQL flat join, grouped by hand | 803 ms | 757 MB |
+| Entities with `JOIN FETCH` | 1,692 ms | 880 MB |
+
+The first page of 100 sales with their lines takes 1.8 ms with JDBC, 2.5 ms with the JPQL projection, 3.7 ms with
+model-query and 18.7 ms with `JOIN FETCH`. In 0.16.0 the full read took about 1.5× the JPQL projection; in 0.17.0 it
+takes about 1.3×.
+
+For pages and reports of a few thousand parents the difference is a few milliseconds. For a read of
+every row where saving up to about a third of the read time matters, write the two statements by hand. For exports,
+use keyset export below.
 
 ## Large exports
 
