@@ -231,6 +231,43 @@ it with `.leaveOut(UnmanagedEntity.class, "reason")`.
             .assertPortable();
     ```
 
+## Vendor error matrix
+
+The table below lists every feature whose built-in `VendorProfile` or Hibernate dialect raises an error on specific
+databases. `OTHER` is the conservative profile used when no profile is registered for the detected database (including
+MariaDB, Oracle, SQL Server, and unrecognised databases; see [Vendor notes](vendors.md)). Unless noted as runtime-only,
+every refusal happens before any SQL statement runs and is caught offline by `PortabilityCheck`.
+
+| Feature | H2 | PostgreSQL | MySQL | `OTHER` (MariaDB, …) |
+|---|---|---|---|---|
+| [`RowLock.exclusive(NO_WAIT)` / `SKIP_LOCKED`](row-locks.md) | **`MQ4010`** on Hibernate 6.6; OK on 7.x | OK | OK | Dialect-dependent (`MQ4010` if unrendered) |
+| [`RowLock.shared(NO_WAIT)` / `SKIP_LOCKED`](row-locks.md) | **`MQ4010`** | OK | OK | Dialect-dependent (`MQ4010` if unrendered) |
+| [`stream(...)` outside a transaction](queries.md) | OK | **`MQ2101`** (via `callOutsideTransaction`) | OK | OK |
+| [Keyset over `NULL` key without `nullsFirst()`/`nullsLast()`](paging-export.md) (`HONOUR_NULL_PRECEDENCE`, no provider default) | OK | OK | OK | **`MQ2202`** at runtime on `NULL` row (`FAIL` mode raises `MQ2202` on all vendors) |
+| [Single `in` / `notIn` filter over `maxBindParameters()`](filters.md) | **`MQ1306`** (> 100,000) | **`MQ1306`** (> 65,535) | **`MQ1306`** (> 65,535) | **`MQ1306`** (> 2,000) |
+| [Statement or keyset + worst cursor over `maxBindParameters()`](filters.md) | **`MQ1307`** (> 100,000) | **`MQ1307`** (> 65,535) | **`MQ1307`** (> 65,535) | **`MQ1307`** (> 2,000) |
+| [`HibernateOperators.ilike`](custom-operators.md) | OK | OK | **`MQ4015`** | **`MQ4015`** |
+| [`regexMatch`, `arrayContains`, `arrayOverlaps`, `jsonbContains`, `fullTextMatch`](custom-operators.md) | **`MQ4015`** | OK | **`MQ4015`** | **`MQ4015`** |
+| [`Expr.nextval` in `select` or write `setExpression`](subqueries-expressions.md) | OK | OK | **`MQ1509`** | **`MQ1509`** |
+| [`Agg.firstBy` / `@Aggregate(fn = FIRST_BY)`](grouped-queries.md) | OK | OK | **`MQ4015`** | **`MQ4015`** |
+| [`@SourceModel`, `joinSource`, or entity join anchored on a joined source](source-models.md) (`CTE`, `RECURSIVE`, `WINDOW`, `UNION`, `INTERSECT`, `EXCEPT`) | OK | OK | OK | **`MQ4015`** |
+| [Recursive source or joined walk over a composite `@PrimaryKey`](source-models.md) | **`MQ4015`** | OK | OK | **`MQ4015`** |
+| [Reading a recursive source through another source](source-models.md) | **`MQ4018`** before 2.3; OK on 2.3+ | OK | OK | **`MQ4015`** |
+| [Recursive source with `maxDepth > 998`](source-models.md) (`maxDepth + 2 > maxRecursionDepth()`) | OK | OK | **`MQ4015`** | **`MQ4015`** |
+| [Returning writes (`updateReturning`, `deleteReturning`, `insertReturning`)](bulk-writes.md) | OK | OK | **`MQ4011`** | **`MQ4011`** |
+| [`onConflict(...)` without `.anyUniqueKey()`](inserts.md#anyuniquekey) | OK | OK | **`MQ1804`** | **`MQ1804`** |
+| [`onConflict(...).doNothing()`](inserts.md#donothing) (with `.anyUniqueKey()` where required) | **`MQ1804`** on Hibernate 6.6; OK on 7.x | OK | OK | OK on MariaDB; **`MQ1804`** on 6.6 `MERGE` dialects |
+| [`onConstraint(name)`](inserts.md#onconstraint-and-the-arbiter-where) | **`MQ1804`** | OK | **`MQ1804`** | **`MQ1804`** |
+| [Conflict arbiter `onConflict(...).where(...)`](inserts.md#onconstraint-and-the-arbiter-where) | **`MQ1804`** | OK | **`MQ1804`** | **`MQ1804`** |
+| [`doUpdate(...).where(...)` reading 2+ assigned columns](inserts.md#conflictupdatewhereonassignedcolumns) (with `conflictUpdateWhereOnAssignedColumns(true)`) | OK | OK | **`MQ1804`** | **`MQ1804`** |
+| `PortabilityCheck` offline boot (`Target.of(vendor)`) | OK | OK | OK | OK on `MARIADB`; **`MQ4013`** on `ORACLE`, `SQLSERVER`, `OTHER` |
+
+Checks that depend on the persistence provider or entity mapping rather than the database vendor fail on every target
+alike: `MQ4012` when a target or factory vendor is outside `targetVendors`, `MQ4010` and `MQ4011` on a root entity
+mapped to multiple tables, `MQ4009` and `MQ4014` when a required `ProviderSupport` renderer is absent (or disabled by
+`hibernate.jpa.compliance.query=true`), and `MQ4016` on an unsupported [inheritance `treat`](inheritance-roots.md)
+site. See [Diagnostics](diagnostics.md) for every code.
+
 ## A fast net, not a database
 
 The dry run is a fast check in the unit-test phase. It does not replace running your tests on the databases that
