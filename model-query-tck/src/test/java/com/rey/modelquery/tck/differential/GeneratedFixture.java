@@ -14,6 +14,7 @@ import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.SplittableRandom;
 import javax.sql.DataSource;
 import org.hibernate.SessionFactory;
@@ -41,12 +42,15 @@ public final class GeneratedFixture implements AutoCloseable {
     private final Scale scale;
     private final DifferentialDatabases databases;
     private final Duration loadTime;
+    private final Map<String, Map<Long, Integer>> childCounts;
 
-    private GeneratedFixture(long seed, Scale scale, DifferentialDatabases databases, Duration loadTime) {
+    private GeneratedFixture(long seed, Scale scale, DifferentialDatabases databases, Duration loadTime,
+            Map<String, Map<Long, Integer>> childCounts) {
         this.seed = seed;
         this.scale = scale;
         this.databases = databases;
         this.loadTime = loadTime;
+        this.childCounts = childCounts;
     }
 
     public static GeneratedFixture of(long seed, Scale scale) throws SQLException {
@@ -57,13 +61,15 @@ public final class GeneratedFixture implements AutoCloseable {
         var databases = DifferentialDatabases.open(target);
         long start = System.nanoTime();
         try {
+            Map<String, Map<Long, Integer>> counts;
             try (var connection = databases.database().getConnection()) {
                 create(connection);
                 connection.setAutoCommit(false);
                 populate(connection, seed, scale);
+                counts = childCounts(connection);
                 connection.commit();
             }
-            return new GeneratedFixture(seed, scale, databases, Duration.ofNanos(System.nanoTime() - start));
+            return new GeneratedFixture(seed, scale, databases, Duration.ofNanos(System.nanoTime() - start), counts);
         } catch (Throwable failure) {
             try {
                 databases.close();
@@ -74,12 +80,46 @@ public final class GeneratedFixture implements AutoCloseable {
         }
     }
 
+    Map<Long, Integer> childCounts(String table) {
+        return childCounts.get(table);
+    }
+
+    Set<Long> parentPageKeys(int page, int size) {
+        long first = (long) page * size + 1;
+        return java.util.stream.LongStream.range(first, Math.min(first + size, 20))
+                .boxed().collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
+
+    private static Map<String, Map<Long, Integer>> childCounts(Connection connection) throws SQLException {
+        var result = new LinkedHashMap<String, Map<Long, Integer>>();
+        for (String table : List.of("diff_item", "diff_order_tags", "diff_order_labels", "diff_order")) {
+            var counts = new LinkedHashMap<Long, Integer>();
+            String key = table.equals("diff_order") ? "customer_id" : "order_id";
+            try (var statement = connection.createStatement(); var rows = statement.executeQuery(
+                    "select " + key + ", count(*) from " + table + " where " + key + " is not null group by " + key)) {
+                while (rows.next()) counts.put(rows.getLong(1), rows.getInt(2));
+            }
+            result.put(table, Map.copyOf(counts));
+        }
+        return Map.copyOf(result);
+    }
+
+    static int childKeyLimit(SessionFactory factory) {
+        var profile = com.rey.modelquery.jpa.vendor.VendorResolver.resolve(factory, java.util.Optional.empty(),
+                com.rey.modelquery.jpa.MysqlStreamingMode.ROW_BY_ROW).profile();
+        return Integer.highestOneBit(Math.min(profile.maxInListSize(), profile.maxBindParameters()));
+    }
+
     public TckDatabase database() {
         return databases.database();
     }
 
     public Duration loadTime() {
         return loadTime;
+    }
+
+    Scale scale() {
+        return scale;
     }
 
     public String context() {
@@ -110,6 +150,8 @@ public final class GeneratedFixture implements AutoCloseable {
                         + "group_key integer)",
                 "create table diff_item (id bigint primary key, order_id bigint, group_key integer, "
                         + "product_code varchar(80), amount decimal(12,2))",
+                "create table diff_order_tags (order_id bigint, tag varchar(80))",
+                "create table diff_order_labels (order_id bigint, label_key varchar(80), label_value varchar(80))",
                 "create table diff_key (tenant bigint, code varchar(80), label varchar(80), primary key(tenant, code))",
                 "create table diff_product (id bigint primary key, kind varchar(31) not null, label varchar(80))");
         try (var statement = connection.createStatement()) {
@@ -140,6 +182,11 @@ public final class GeneratedFixture implements AutoCloseable {
                     LocalDateTime.of(2024, 1, 1, 0, 0).plusSeconds(i).withNano(123_456_000)));
             s.setObject(8, i % 13 == 0 ? null : i % 4);
         });
+        try (var statement = connection.createStatement()) {
+            statement.executeUpdate("insert into diff_order_tags values (2,'same'),(2,'same'),(2,'z'),(3,'other')");
+            statement.executeUpdate("insert into diff_order_labels values (2,'first','one'),(2,'second','two'),"
+                    + "(3,'third','three')");
+        }
         int tail = scale == Scale.S ? 2_048 : 4_096;
         batch(connection, "insert into diff_item values (?,?,?,?,?)", scale.items, (s, i) -> {
             s.setLong(1, i);

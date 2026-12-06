@@ -1,6 +1,9 @@
 package com.rey.modelquery.tck.differential;
 
 import jakarta.persistence.Column;
+import jakarta.persistence.CollectionTable;
+import jakarta.persistence.ElementCollection;
+import jakarta.persistence.MapKeyColumn;
 import jakarta.persistence.DiscriminatorColumn;
 import jakarta.persistence.DiscriminatorValue;
 import jakarta.persistence.Entity;
@@ -16,6 +19,8 @@ import jakarta.persistence.Table;
 import java.io.Serializable;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
 import org.hibernate.annotations.SQLRestriction;
 
 /** Mappings owned solely by the differential fixture. */
@@ -47,6 +52,12 @@ public final class GeneratedEntities {
         @ManyToOne
         @JoinColumn(name = "second_customer_id", foreignKey = @ForeignKey(ConstraintMode.NO_CONSTRAINT))
         public Customer secondCustomer;
+        @ElementCollection
+        @CollectionTable(name = "diff_order_tags", joinColumns = @JoinColumn(name = "order_id"))
+        @Column(name = "tag") public List<String> tags;
+        @ElementCollection
+        @CollectionTable(name = "diff_order_labels", joinColumns = @JoinColumn(name = "order_id"))
+        @MapKeyColumn(name = "label_key") @Column(name = "label_value") public Map<String, String> labels;
     }
 
     @Entity(name = "DifferentialItem")

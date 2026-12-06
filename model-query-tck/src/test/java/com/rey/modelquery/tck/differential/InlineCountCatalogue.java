@@ -62,12 +62,14 @@ final class InlineCountCatalogue implements AutoCloseable {
             Pattern.CASE_INSENSITIVE);
     private final SessionFactory factory;
     private final String context;
+    private final int sourceRows;
     private DifferentialObservation active;
     private Fault fault = Fault.NONE;
     private int faultHits;
 
     InlineCountCatalogue(GeneratedFixture fixture) {
         context = fixture.context();
+        sourceRows = fixture.scale().orders;
         var source = DifferentialObservation.dataSource(
                 com.rey.modelquery.tck.col.JoinTestSupport.dataSource(fixture.database()), () -> active);
         StatementInspector inspector = sql -> {
@@ -124,7 +126,8 @@ final class InlineCountCatalogue implements AutoCloseable {
                 failure, () -> run(binding, true, Fault.NONE));
         var optimised = new DifferentialRunner.Path("INLINE_COUNT", expected, failure,
                 () -> run(binding, false, planted));
-        return new DifferentialRunner.Case(binding.toString(), reference, List.of(optimised));
+        return new DifferentialRunner.Case(binding + " sourceRows=" + sourceRows + " keyBatch=7",
+                reference, List.of(optimised));
     }
 
     private DifferentialRunner.Result run(Binding binding, boolean reference, Fault planted) {
@@ -141,7 +144,7 @@ final class InlineCountCatalogue implements AutoCloseable {
                     session.beginTransaction();
                 }
                 var executor = ModelQueryExecutor.create(session, GeneratedEntities.Order.class,
-                        ModelQueryConfig.defaults());
+                        ModelQueryConfig.defaults().primaryKeyFirstBatchSize(7));
                 if (reference) {
                     executor = DifferentialHooks.reference(executor, INLINE_COUNT);
                 } else if (planted == Fault.WRONG_PAGE_HAS_NEXT) {
@@ -149,6 +152,7 @@ final class InlineCountCatalogue implements AutoCloseable {
                 }
                 var query = definition(binding, callbacks);
                 observation.resetReads();
+                observation.bounds(sourceRows, sourceRows);
                 var selected = executor;
                 InlineCountFallback.observe(fallbacks::add,
                         () -> execute(binding, selected, query, observation, callbacks, visited, handedOn));
@@ -241,30 +245,32 @@ final class InlineCountCatalogue implements AutoCloseable {
         Function<Entry, ?> ties = binding.shape() == Shape.TIES ? Entry::sort : null;
         if (binding.operation() == Operation.TRAVERSE) {
             for (int page = 0; page < 4_096; page++) {
-                var slice = page(executor, query, page, binding.size(), CountMode.INLINE_COUNT, observation, callbacks);
+                var slice = page(executor, query, page, binding, CountMode.INLINE_COUNT, observation, callbacks);
                 record(observation, "page-" + page, slice, ties);
                 if (!slice.hasNext()) {
-                    record(observation, "past-end", page(executor, query, page + 1, binding.size(),
+                    record(observation, "past-end", page(executor, query, page + 1, binding,
                             CountMode.INLINE_COUNT, observation, callbacks), ties);
                     return;
                 }
             }
             throw new AssertionError("traversal exceeded 4096 pages: " + binding);
         }
-        var first = page(executor, query, binding.page(), binding.size(), CountMode.INLINE_COUNT,
+        var first = page(executor, query, binding.page(), binding, CountMode.INLINE_COUNT,
                 observation, callbacks);
         record(observation, "page", first, ties);
         if (binding.operation() == Operation.RELATIONS) {
             long count = executor.count(query);
+            observation.bounds(sourceRows, sourceRows);
             var streamed = executor.stream(query, Limit.unlimited(), java.util.stream.Stream::toList);
             observation.value("count", count);
             observation.rows("stream", streamed, ties);
             long exported;
-            observation.beginPage();
+            observation.bounds(2, sourceRows);
+            observation.beginPage(2);
             try {
                 exported = executor.export(query, ExportOptions.of(2), page -> {
                     observation.endPage();
-                    observation.beginPage();
+                    observation.beginPage(2);
                     visited.addAll(page);
                     return page;
                 }, handedOn::add);
@@ -276,17 +282,18 @@ final class InlineCountCatalogue implements AutoCloseable {
                 throw new AssertionError("count/stream/export disagree: " + binding);
             }
             for (CountMode mode : new CountMode[] {CountMode.NO_COUNT, CountMode.COUNT}) {
-                var related = page(executor, query, binding.page(), binding.size(), mode, observation, callbacks);
+                var related = page(executor, query, binding.page(), binding, mode, observation, callbacks);
                 if (!related.content().equals(first.content()) || related.hasNext() != first.hasNext()) {
                     throw new AssertionError("hasNext/rows disagree across count modes: " + binding);
                 }
             }
         } else if (binding.operation() == Operation.EXPORT_FAILURE) {
-            observation.beginPage();
+            observation.bounds(2, sourceRows);
+            observation.beginPage(2);
             try {
                 executor.export(query, ExportOptions.of(2), page -> {
                     observation.endPage();
-                    observation.beginPage();
+                    observation.beginPage(2);
                     visited.addAll(page);
                     return page;
                 }, row -> {
@@ -302,12 +309,14 @@ final class InlineCountCatalogue implements AutoCloseable {
     }
 
     private Slice<Entry> page(ModelQueryExecutor<GeneratedEntities.Order> executor,
-            ModelQuery<GeneratedEntities.Order, ?, Entry> query, int page, int size, CountMode mode,
+            ModelQuery<GeneratedEntities.Order, ?, Entry> query, int page, Binding binding, CountMode mode,
             DifferentialObservation observation, List<Object> callbacks) {
-        observation.beginPage();
+        int dataBound = binding.size() + (mode == CountMode.NO_COUNT ? 1 : 0);
+        observation.bounds(dataBound, sourceRows, binding.shape() == Shape.KEY_FIRST ? 7 : Integer.MAX_VALUE);
+        observation.beginPage(dataBound * (binding.shape() == Shape.KEY_FIRST ? 2 : 1));
         int start = callbacks.size();
         try {
-            var result = executor.page(query, PageSpec.of(page, size), mode);
+            var result = executor.page(query, PageSpec.of(page, binding.size()), mode);
             var events = callbacks.subList(start, callbacks.size());
             var mapped = events.stream().filter(event -> ((List<?>) event).get(0).equals("afterMap"))
                     .map(event -> ((List<?>) event).get(1)).toList();

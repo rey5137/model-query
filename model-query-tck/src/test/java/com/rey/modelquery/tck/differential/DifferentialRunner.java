@@ -102,18 +102,13 @@ final class DifferentialRunner {
         if (!left.warnings().equals(right.warnings())) {
             differences.add(new Difference(path.name(), "warn-once diagnostics", left.warnings(), right.warnings()));
         }
-        if (right.maxRowsPerStatement() > left.maxRowsPerStatement()) {
-            differences.add(new Difference(path.name(), "rows read per statement",
-                    left.maxRowsPerStatement(), right.maxRowsPerStatement()));
-        }
-        if (right.maxRowsPerPage() > left.maxRowsPerPage()) {
-            differences.add(new Difference(path.name(), "rows read per page",
-                    left.maxRowsPerPage(), right.maxRowsPerPage()));
-        }
         return List.copyOf(differences);
     }
 
     private void checkPath(Path path, Result result, List<Difference> differences, String context) {
+        for (var violation : result.snapshot().violations()) {
+            differences.add(new Difference(path.name(), violation.field(), violation.bound(), violation.actual()));
+        }
         if (result.snapshot().failure() == null && result.snapshot().values().isEmpty()) {
             throw new AssertionError(context + " path=" + path.name()
                     + ": harness defect: no observations recorded for successful execution");

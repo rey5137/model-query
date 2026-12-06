@@ -187,17 +187,191 @@ class DifferentialContractTest {
     }
 
     @Test
+    void aggregate_row_on_empty_input_does_not_exceed_reference_bound() throws Exception {
+        try (var fixture = GeneratedFixture.of(29, GeneratedFixture.Scale.S);
+                var empty = new DifferentialObservation(); var aggregate = new DifferentialObservation()) {
+            empty.bounds(0, 0);
+            aggregate.bounds(0, 0);
+            read(empty, fixture, 0);
+            var source = aggregate.dataSource(JoinTestSupport.dataSource(fixture.database()));
+            try (var connection = source.getConnection(); var statement = connection.createStatement();
+                    var rows = statement.executeQuery("select distinct count(*) from diff_order where 1 = 0")) {
+                while (rows.next()) {
+                    rows.getLong(1);
+                }
+            }
+            empty.value("rows", List.of());
+            aggregate.value("rows", List.of());
+            assertThat(mismatch(empty.snapshot(), aggregate.snapshot()).mismatches()).isEmpty();
+        }
+    }
+
+    @Test
+    void data_statement_over_its_bound_fails_even_when_reference_reads_the_same() throws Exception {
+        try (var fixture = GeneratedFixture.of(29, GeneratedFixture.Scale.S);
+                var reference = new DifferentialObservation(); var candidate = new DifferentialObservation()) {
+            reference.bounds(2, 2);
+            candidate.bounds(2, 2);
+            read(reference, fixture, 3);
+            read(candidate, fixture, 3);
+            reference.value("rows", List.of());
+            candidate.value("rows", List.of());
+            var report = mismatch(reference.snapshot(), candidate.snapshot());
+            assertThat(report.mismatches()).hasSize(1);
+            assertThat(report.mismatches().get(0).differences()).anyMatch(difference ->
+                    difference.path().equals("candidate") && difference.field().equals("rows read per statement")
+                            && difference.referenceValue().toString().contains("data bound=2")
+                            && difference.candidateValue().equals(3));
+        }
+    }
+
+    @Test
+    void ac_exe_18_child_statement_rejects_a_row_from_an_unbound_key() throws Exception {
+        try (var fixture = GeneratedFixture.of(29, GeneratedFixture.Scale.S);
+                var reference = new DifferentialObservation(); var candidate = new DifferentialObservation()) {
+            reference.childBound("from diff_item", fixture.childCounts("diff_item"), 1);
+            candidate.childBound("from diff_item", fixture.childCounts("diff_item"), 1);
+            readChildSql(reference, fixture, "select id from diff_item where order_id in (?)");
+            readChildSql(candidate, fixture, "select id from diff_item where order_id in (?) or id = 2");
+            reference.value("rows", List.of());
+            candidate.value("rows", List.of());
+            var report = mismatch(reference.snapshot(), candidate.snapshot());
+            assertThat(report.mismatches()).hasSize(1);
+            assertThat(report.mismatches().get(0).differences()).anyMatch(difference ->
+                    difference.field().equals("rows read per statement")
+                            && difference.referenceValue().toString().contains("child rows bound=1")
+                            && difference.referenceValue().toString().contains("key limit=1")
+                            && difference.candidateValue().equals(2));
+        }
+    }
+
+    @Test
+    void ac_exe_18_child_statement_rejects_excess_key_binds() throws Exception {
+        try (var fixture = GeneratedFixture.of(29, GeneratedFixture.Scale.S);
+                var observation = new DifferentialObservation()) {
+            observation.childBound("from diff_item", fixture.childCounts("diff_item"), 1);
+            var source = observation.dataSource(JoinTestSupport.dataSource(fixture.database()));
+            try (var connection = source.getConnection();
+                    var statement = connection.prepareStatement("select id from diff_item where order_id in (?, ?)")) {
+                statement.setLong(1, 1L);
+                statement.setLong(2, 2L);
+                try (var rows = statement.executeQuery()) {
+                    while (rows.next()) rows.getLong(1);
+                }
+            }
+            assertThat(observation.snapshot().violations()).anySatisfy(violation -> {
+                assertThat(violation.field()).isEqualTo("child key binds");
+                assertThat(violation.bound()).contains("limit=1", "child rows bound=1");
+                assertThat(violation.actual()).isEqualTo(2);
+            });
+        }
+    }
+
+    @Test
+    void ac_exe_18_child_page_rejects_repeated_read() throws Exception {
+        try (var fixture = GeneratedFixture.of(29, GeneratedFixture.Scale.S);
+                var observation = new DifferentialObservation()) {
+            observation.childBound("from diff_item", fixture.childCounts("diff_item"), 1);
+            observation.beginPage(10, java.util.Set.of(2L));
+            readChildSql(observation, fixture, "select id from diff_item where order_id in (?)");
+            readChildSql(observation, fixture, "select id from diff_item where order_id in (?)");
+            observation.endPage();
+            assertThat(observation.snapshot().violations()).anySatisfy(violation -> {
+                assertThat(violation.field()).isEqualTo("child rows read per page");
+                assertThat(violation.bound()).contains("bound=1");
+                assertThat(violation.actual()).isEqualTo(2);
+            });
+        }
+    }
+
+    @Test
+    void ac_exe_18_child_key_column_selects_the_right_in_predicate() throws Exception {
+        try (var fixture = GeneratedFixture.of(29, GeneratedFixture.Scale.S);
+                var observation = new DifferentialObservation()) {
+            observation.childBound("from diff_item", fixture.childCounts("diff_item"), 1);
+            var source = observation.dataSource(JoinTestSupport.dataSource(fixture.database()));
+            try (var connection = source.getConnection(); var statement = connection.prepareStatement(
+                    "select id from diff_item where id in (?) and order_id in (?)")) {
+                statement.setLong(1, 1L);
+                statement.setLong(2, 2L);
+                try (var rows = statement.executeQuery()) {
+                    while (rows.next()) rows.getLong(1);
+                }
+            }
+            assertThat(observation.snapshot().violations()).isEmpty();
+        }
+    }
+
+    @Test
+    void ac_exe_18_composite_child_keys_decode_each_full_tuple() throws Exception {
+        try (var fixture = GeneratedFixture.of(29, GeneratedFixture.Scale.S);
+                var observation = new DifferentialObservation()) {
+            observation.childBound("from diff_key", List.of("tenant", "code"),
+                    Map.of(List.of(1L, "key-1"), 1, List.of(1L, "key-2"), 1), 1);
+            var source = observation.dataSource(JoinTestSupport.dataSource(fixture.database()));
+            try (var connection = source.getConnection(); var statement = connection.prepareStatement(
+                    "select tenant from diff_key where (tenant, code) in ((?, ?), (?, ?))")) {
+                statement.setLong(1, 1L);
+                statement.setString(2, "key-1");
+                statement.setLong(3, 1L);
+                statement.setString(4, "key-2");
+                try (var rows = statement.executeQuery()) {
+                    while (rows.next()) rows.getLong(1);
+                }
+            }
+            assertThat(observation.snapshot().violations()).anySatisfy(violation -> {
+                assertThat(violation.field()).isEqualTo("child key binds");
+                assertThat(violation.bound()).contains("child rows bound=2", "key limit=1");
+                assertThat(violation.actual()).isEqualTo(2);
+            });
+        }
+    }
+
+    private static void readChildSql(DifferentialObservation observation, GeneratedFixture fixture, String sql)
+            throws Exception {
+        var source = observation.dataSource(JoinTestSupport.dataSource(fixture.database()));
+        try (var connection = source.getConnection(); var statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, 2L);
+            try (var rows = statement.executeQuery()) {
+                while (rows.next()) rows.getLong(1);
+            }
+        }
+    }
+
+    @Test
+    void key_batch_statements_use_the_configured_batch_bound() throws Exception {
+        try (var fixture = GeneratedFixture.of(29, GeneratedFixture.Scale.S);
+                var reference = new DifferentialObservation(); var candidate = new DifferentialObservation()) {
+            reference.bounds(4, 4, 2);
+            candidate.bounds(4, 4, 2);
+            readSql(reference, fixture, "select id from diff_order where id in (1, 2)");
+            readSql(candidate, fixture, "select id from diff_order where id in (1, 2, 3)");
+            reference.value("rows", List.of());
+            candidate.value("rows", List.of());
+            var report = mismatch(reference.snapshot(), candidate.snapshot());
+            assertThat(report.mismatches()).hasSize(1);
+            assertThat(report.mismatches().get(0).differences()).anyMatch(difference ->
+                    difference.field().equals("rows read per statement")
+                            && difference.referenceValue().toString().contains("key batch bound=2")
+                            && difference.candidateValue().equals(3));
+        }
+    }
+
+    @Test
     void ac_exe_18_datasource_proxy_enforces_rows_per_statement_and_page() throws Exception {
         try (var fixture = GeneratedFixture.of(29, GeneratedFixture.Scale.S);
                 var two = new DifferentialObservation(); var three = new DifferentialObservation();
                 var twoStatements = new DifferentialObservation()) {
-            two.beginPage();
+            two.bounds(2, 2);
+            three.bounds(2, 2);
+            twoStatements.bounds(2, 2);
+            two.beginPage(2);
             read(two, fixture, 2);
             two.endPage();
-            three.beginPage();
+            three.beginPage(2);
             read(three, fixture, 3);
             three.endPage();
-            twoStatements.beginPage();
+            twoStatements.beginPage(2);
             read(twoStatements, fixture, 2);
             read(twoStatements, fixture, 2);
             twoStatements.endPage();
@@ -209,6 +383,11 @@ class DifferentialContractTest {
             twoStatements.value("rows", List.of());
             assertMismatch(two.snapshot(), three.snapshot(), "rows read per statement");
             assertMismatch(two.snapshot(), twoStatements.snapshot(), "rows read per page");
+            assertThat(mismatch(three.snapshot(), three.snapshot()).mismatches().get(0).differences())
+                    .anyMatch(difference -> difference.path().equals("candidate")
+                            && difference.field().equals("rows read per statement")
+                            && difference.referenceValue().toString().contains("data bound=2")
+                            && difference.candidateValue().equals(3));
         }
     }
 
@@ -243,6 +422,21 @@ class DifferentialContractTest {
     }
 
     @Test
+    void ac_exe_03_each_grouped_count_call_requires_its_own_path_evidence() throws Exception {
+        var snapshot = value("count", 1);
+        var reference = new DifferentialRunner.Path("reference", DifferentialRunner.Expected.FALLBACK,
+                () -> new DifferentialRunner.Result(snapshot, List.of(true, true, true)));
+        var candidate = new DifferentialRunner.Path("grouped", DifferentialRunner.Expected.OPTIMISED,
+                () -> new DifferentialRunner.Result(snapshot, List.of(false, false, true)));
+        var report = new DifferentialRunner().run("seed=29 scale=S",
+                List.of(new DifferentialRunner.Case("count and two pages", reference, List.of(candidate))), 29);
+        assertThat(report.mismatches()).singleElement().satisfies(mismatch ->
+                assertThat(mismatch.differences()).contains(new DifferentialRunner.Difference(
+                        "grouped", "execution path", DifferentialRunner.Expected.OPTIMISED,
+                        List.of(false, false, true))));
+    }
+
+    @Test
     void ac_exe_18_empty_catalogues_wrong_paths_shared_failures_and_warning_asymmetry_fail() throws Exception {
         assertThatThrownBy(() -> new DifferentialRunner().run("seed=29 scale=S", List.of(), 29))
                 .isInstanceOf(IllegalArgumentException.class);
@@ -271,9 +465,14 @@ class DifferentialContractTest {
 
     private static void read(DifferentialObservation observation, GeneratedFixture fixture, int limit)
             throws Exception {
+        readSql(observation, fixture, "select id from diff_order order by id limit " + limit);
+    }
+
+    private static void readSql(DifferentialObservation observation, GeneratedFixture fixture, String sql)
+            throws Exception {
         var source = observation.dataSource(JoinTestSupport.dataSource(fixture.database()));
         try (var connection = source.getConnection(); var statement = connection.createStatement();
-                var rows = statement.executeQuery("select id from diff_order order by id limit " + limit)) {
+                var rows = statement.executeQuery(sql)) {
             while (rows.next()) {
                 rows.getLong(1);
             }
