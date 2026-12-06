@@ -40,6 +40,9 @@ runs. Only the key lists the library builds itself, for primary-key-first paging
 several statements, each holding the largest power of two of keys within the limits, so Hibernate's
 `hibernate.query.in_clause_parameter_padding` cannot push one over.
 
+See the [vendor error matrix](portability.md#vendor-error-matrix) for every feature that raises an error per database
+vendor.
+
 ## How the vendor is detected
 
 1. `ModelQueryConfig.vendor(...)` or `modelquery.vendor`, if set. Nothing is detected.
