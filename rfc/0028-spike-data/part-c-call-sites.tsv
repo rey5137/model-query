@@ -1,0 +1,266 @@
+file	line	expression
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/AggregatesTest.java	89	count(ITEMS), Long.class);
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/AggregatesTest.java	129	count(ORDERS);
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/AggregatesTest.java	346	"count(ROOT);"","
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/AggregatesTest.java	445	"count(OrderEntity): ordered by an aggregate on an ungrouped query"");"
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/AggregatesTest.java	577	count(ORDERS);
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/ExpressionAggregateTest.java	78	count(QUANTITY);
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/ExpressionAggregateTest.java	87	count(MANY_ITEMS);
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/ExpressionAggregateTest.java	213	count(GROUP_ID);
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/ExpressionAggregateTest.java	228	count(query);
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/FilteredAggregateTest.java	76	count(ID).filter(paid), Agg.count(one)),
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/FilteredAggregateTest.java	76	count(one)),
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/FilteredAggregateTest.java	77	count(one)),
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/FilteredAggregateTest.java	103	"count(ID).filter(f -> f.eq(REFERRER_COUNTRY, ""US""));"
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/FilteredAggregateTest.java	104	count(ID);
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/FilteredAggregateTest.java	132	count(ID).filter(f -> f.gt(ITEM_QUANTITY, 4));
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/FilteredAggregateTest.java	153	count(ID).filter(f -> f.exists(ITEMS, i -> i.gt(ITEM_QUANTITY, 4)));
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/FilteredAggregateTest.java	169	"count(id).filter(f -> f.gt(total, new BigDecimal(""500.00"")));"
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/FirstByTest.java	193	count(ITEM_CODE);
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/FirstByTest.java	227	count(ITEM_CODE);
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/RowCountTest.java	86	count(ORDERS));
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/RowCountTest.java	87	count(ID));
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/RowCountTest.java	88	count(CUSTOMER));
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/RowCountTest.java	96	count(ORDERS))).isEqualTo((long) TckFixture.ORDERS);
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/RowCountTest.java	97	count(ID))).isEqualTo((long) TckFixture.ORDERS);
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/RowCountTest.java	98	count(CUSTOMER))).isEqualTo(((Number) counts[1]).longValue());
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/RowCountTest.java	114	count(Line.class,
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/RowCountTest.java	139	"count(ColumnField.of(Box.class, ORDERS, ""referrer"", Long.class));"
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/RowCountTest.java	140	"count(ColumnField.of(Box.class, ORDERS, ""referrerId"", Long.class));"
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/RowCountTest.java	161	count(throughItems);
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/RowCountTest.java	162	count(predicateOnly);
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/RowCountTest.java	174	count(throughItems)).isEqualTo(((Number) oracle(db,
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/RowCountTest.java	176	count(predicateOnly)).isPositive().isEqualTo(((Number) oracle(db,
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/RowCountTest.java	192	count(paid);
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/RowCountTest.java	193	count(inUs);
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/RowCountTest.java	197	count(paid)).isPositive().isEqualTo(((Number) oracle(db,
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/RowCountTest.java	199	count(inUs)).isPositive().isEqualTo(((Number) oracle(db,
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/RowCountTest.java	208	"count(ID).filter(f -> f.eq(STATUS, ""PAID""));"
+model-query-tck/src/test/java/com/rey/modelquery/tck/agg/RowCountTest.java	282	count(countedId);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/BoundArgumentTest.java	83	count(CUSTOMERS);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/BoundArgumentTest.java	148	count(usFiltered().build())));
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/BoundArgumentTest.java	289	count(marked.build());
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/BoundArgumentTest.java	318	count(ordered.build());
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/ColumnFieldTest.java	108	count(CUSTOMER_ROOT).expression(ctx))
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/CorrelatedExecutionTest.java	78	count(Value.class,
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/CorrelatedExecutionTest.java	197	count(Value.class, firstRows, (f, outer) -> {
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/CorrelatedExecutionTest.java	201	count(Value.class, secondRows, (f, outer) -> {
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/CorrelatedExecutionTest.java	222	count(Group.class, rows(INNER_ID),
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/CorrelatedExecutionTest.java	237	count(selecting(COUNT).build())).isEqualTo(8L);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/CorrelatedExecutionTest.java	238	count(selecting(EXISTS).build())).isEqualTo(8L);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/CorrelatedExecutionTest.java	239	count(selecting(SUM).build())).isEqualTo(8L);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/CorrelatedExecutionTest.java	240	count(selecting(COUNT).where(f -> f.lte(ID, 8L).eq(COUNT, 2L)).build()))
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/CorrelatedExecutionTest.java	242	count(selecting(EXISTS).where(f -> f.lte(ID, 8L).eq(EXISTS, false)).build()))
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/CorrelatedExecutionTest.java	244	count(selecting(SUM).where(f -> f.lte(ID, 8L).isNull(SUM)).build()))
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/CorrelatedExecutionTest.java	343	count(Value.class, rows(column),
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/CorrelatedFirstTest.java	124	count(query))
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/CorrelatedFirstTest.java	130	count(Value.class, SubSelect.of(INNER_ID),
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/CorrelatedResolutionTest.java	49	count(Model.class, SubSelect.of(INNER_ID),
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/CorrelatedResolutionTest.java	58	count(Model.class, rows,
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/CorrelatedResolutionTest.java	63	count(Model.class, SubSelect.of(TOTAL),
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/CorrelatedResolutionTest.java	77	count(Model.class, rows,
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/CorrelatedResolutionTest.java	111	count(ID.expression(ctx));
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/ExpressionTest.java	228	count(manyItems);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/ExpressionTest.java	358	count(EXPR_ID);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/LiftedColumnTest.java	188	count(Row.class, CUSTOMERS_100, (s, outer) -> s.or(
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/LiftedColumnTest.java	242	count(selecting(COUNT).build())).isEqualTo(inner);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/LiftedColumnTest.java	243	count(selecting(ID).where(f -> f.lte(ID, 12L).eq(COUNT, 1L)).build()))
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/LiftedColumnTest.java	245	count(selecting(ID).where(f -> f.lte(ID, 12L)
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/LiftedColumnTest.java	247	count(selecting(ID).where(f -> f.lte(ID, 12L)
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/LiftedColumnTest.java	261	count(Row.class, SubSelect.of(CUSTOMER_ID),
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/LiftedColumnTest.java	269	count(query)).isEqualTo(12);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/LiftedColumnTest.java	293	count(Row.class, sourceRows,
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/LiftedColumnTest.java	299	count(Row.class, CUSTOMERS_100,
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/QueryParamPositionsTest.java	94	count(Pos.class, SubSelect.of(INNER_ID),
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/QueryParamPositionsTest.java	109	count(BUCKET_ID);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/QueryParamPositionsTest.java	124	count(RF_ID);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/QueryParamPositionsTest.java	179	count(q)).isEqualTo(groups);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/QueryParamStatementsTest.java	113	count(Same.class, SubSelect.of(INNER_ID),
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/QueryParamStatementsTest.java	330	count(query)).isEqualTo(LAST - min + 1);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/SharedAttributeTest.java	65	count(ROOT);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/SharedAttributeTest.java	105	count(STAMPS.build())).isEqualTo(TckFixture.ORDERS);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/SharedAttributeTest.java	119	count(DAYS.build())).isEqualTo(days.size());
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/ToOneIdTest.java	211	count(ORDERS);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/ToOneIdTest.java	269	count(REFERRED.build());
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/ToOneIdTest.java	270	count(REFERRED.where(f -> f.isNull(REFERRER)).build());
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatCellsTest.java	193	count(raw(tree.groupedByNumber())));
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatCellsTest.java	224	count(raw(orCount))).isEqualTo(2);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatCellsTest.java	228	"count(raw(tree.ids(f -> f.eq(code, ""C2"")))));"
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatCellsTest.java	388	count(query));
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatCellsTest.java	399	count(query)).as(as).isEqualTo(each.rows.size());
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatCellsTest.java	971	"count(raw(query))).as(name + "" "" + rows).isEqualTo(expected.size());"
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatCellsTest.java	982	count(raw(combined))).as(name).isEqualTo(1);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatCellsTest.java	1002	"count(raw(query))).as(name + "" "" + rows).isEqualTo(expected.size());"
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatCellsTest.java	1007	count(raw(reached))).as(name).isEqualTo(2);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatCellsTest.java	1065	count(String.class,
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatCellsTest.java	1071	count(String.class,
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatCellsTest.java	1101	count(query)).as(name).isEqualTo(3);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatExecutionTest.java	90	count(query));
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatExecutionTest.java	176	count(fetchQuery(false)));
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatExecutionTest.java	237	count(alone));
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatMappingVariantsTest.java	69	"count(mapping.numbers(f -> f.eq(mapping.number, ""1111""))),"
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatMappingVariantsTest.java	99	count(mapping.numbers())).as(mapping.name).isEqualTo(3);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatMappingVariantsTest.java	100	"count(mapping.numbers(f -> f.eq(mapping.number, ""3333"")))).isZero();"
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatMappingVariantsTest.java	101	count(mapping.numbers(f -> f.isNull(mapping.number)))).as(mapping.name)
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatMappingVariantsTest.java	149	count(mapping.numbers())).as(mapping.name).isEqualTo(4);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatMappingVariantsTest.java	152	"count(mapping.numbers(f -> f.eq(mapping.number, ""1111"")))).as(mapping.name)"
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatMappingVariantsTest.java	154	"count(mapping.numbers(f -> f.or(a -> a.eq(mapping.number, ""1111""),"
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatMappingVariantsTest.java	157	count(nulls)).as(mapping.name).isEqualTo(3);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatMappingVariantsTest.java	163	count(nulls))
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatStatementsTest.java	124	count(keyless)).isEqualTo(5);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatStatementsTest.java	129	"count(filtered.get(i))).as(s.name + "" filter "" + i)"
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatStatementsTest.java	204	count(innerExpression)).isEqualTo(2);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatStatementsTest.java	207	count(toManyExpression)).isEqualTo(4);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatStatementsTest.java	210	count(orReusesInner)).isEqualTo(3);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatStatementsTest.java	243	"count(distinct), ""distinct"");"
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatStatementsTest.java	272	count(query)).isEqualTo(1);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatStatementsTest.java	316	"count(filtered), ""COUNT"");"
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatStatementsTest.java	403	count(s.statuses().build());
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatStatementsTest.java	493	count(String.class, treatedIds, (x, outer) -> x.compare(subId, Op.EQ, outer.column(s.id)))))
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatStatementsTest.java	677	"count(root.get(""id"")) : cb.count(root))"
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatStatementsTest.java	677	count(root))
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatStatementsTest.java	707	count(nulls)).as(s.name).isEqualTo(3);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatStatementsTest.java	760	count(byId), COUNT),
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatStatementsTest.java	845	count(grouped)).isEqualTo(4))));
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatStatementsTest.java	850	count(grouped)).isEqualTo(4);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TreatStatementsTest.java	861	"count(grouped), ""GROUPED ["");"
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/TypeReadsTest.java	196	count(query);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/ViewRootTest.java	45	count(VIEW_ORDERS);
+model-query-tck/src/test/java/com/rey/modelquery/tck/col/ViewRootTest.java	53	count(SUB_CUSTOMERS);
+model-query-tck/src/test/java/com/rey/modelquery/tck/customfactory/PlainFactoryBeanTest.java	146	count(CUSTOMER_IDS);
+model-query-tck/src/test/java/com/rey/modelquery/tck/exe/ElementFilterTest.java	69	count(red));
+model-query-tck/src/test/java/com/rey/modelquery/tck/exe/ElementFilterTest.java	115	count(tags));
+model-query-tck/src/test/java/com/rey/modelquery/tck/exe/ExecutionTest.java	213	count(PER_CUSTOMER.build()));
+model-query-tck/src/test/java/com/rey/modelquery/tck/exe/ExecutionTest.java	214	"count(PER_CUSTOMER.having(h -> h.gt(GROUP_TOTAL, new BigDecimal(""2500""))).build()));"
+model-query-tck/src/test/java/com/rey/modelquery/tck/exe/ExecutionTest.java	233	count(perCustomer.build()));
+model-query-tck/src/test/java/com/rey/modelquery/tck/exe/ExecutionTest.java	234	count(
+model-query-tck/src/test/java/com/rey/modelquery/tck/exe/ExecutionTest.java	264	count(withItem))));
+model-query-tck/src/test/java/com/rey/modelquery/tck/exe/ExecutionTest.java	294	count(itemRows));
+model-query-tck/src/test/java/com/rey/modelquery/tck/exe/ExecutionTest.java	295	count(filtered));
+model-query-tck/src/test/java/com/rey/modelquery/tck/exe/KeyGroupByKeysTest.java	218	count(grouped));
+model-query-tck/src/test/java/com/rey/modelquery/tck/exe/SemiJoinTest.java	122	count(p001));
+model-query-tck/src/test/java/com/rey/modelquery/tck/exe/SemiJoinTest.java	184	count(withChildren));
+model-query-tck/src/test/java/com/rey/modelquery/tck/exe/SemiJoinTest.java	354	count(byStatus))));
+model-query-tck/src/test/java/com/rey/modelquery/tck/fch/ChildLoadTest.java	112	count(q)).isEqualTo(LAST_CUSTOMER);
+model-query-tck/src/test/java/com/rey/modelquery/tck/fch/FetchPlanColumnsTest.java	83	count(q)).isPositive();
+model-query-tck/src/test/java/com/rey/modelquery/tck/fch/JoinPlanTest.java	104	count(QPatron.ROOT))));
+model-query-tck/src/test/java/com/rey/modelquery/tck/flt/FilterCompositionTest.java	481	count(root)).orderBy(List.of());
+model-query-tck/src/test/java/com/rey/modelquery/tck/flt/OperatorGateExecutionTest.java	90	count(query))
+model-query-tck/src/test/java/com/rey/modelquery/tck/flt/OperatorGateExecutionTest.java	104	count(query));
+model-query-tck/src/test/java/com/rey/modelquery/tck/flt/OperatorGateExecutionTest.java	156	count(query));
+model-query-tck/src/test/java/com/rey/modelquery/tck/flt/SubSelectTest.java	272	count(viaIn);
+model-query-tck/src/test/java/com/rey/modelquery/tck/flt/SubSelectTest.java	273	count(viaExists);
+model-query-tck/src/test/java/com/rey/modelquery/tck/flt/UserOperatorTest.java	89	count(ROWS);
+model-query-tck/src/test/java/com/rey/modelquery/tck/flt/UserOperatorTest.java	217	count(query));
+model-query-tck/src/test/java/com/rey/modelquery/tck/lock/RowLockExecutionTest.java	537	count(QOrderLines.query().select(QOrderLines.ALL).build());
+model-query-tck/src/test/java/com/rey/modelquery/tck/pag/GroupedExportTest.java	51	count(ITEMS);
+model-query-tck/src/test/java/com/rey/modelquery/tck/pag/InlineCountTest.java	241	count(q);
+model-query-tck/src/test/java/com/rey/modelquery/tck/pag/OffsetExportTest.java	493	count(first);
+model-query-tck/src/test/java/com/rey/modelquery/tck/pag/OffsetExportTest.java	588	count(selected);
+model-query-tck/src/test/java/com/rey/modelquery/tck/pag/TreatPagingTest.java	100	count(query)).as(payment.getName()).isEqualTo(rows.size());
+model-query-tck/src/test/java/com/rey/modelquery/tck/portability/ChildStatementPortabilityTest.java	285	count(q), false));
+model-query-tck/src/test/java/com/rey/modelquery/tck/portability/CountPagePortabilityTest.java	139	count(ORDERED_SUM.build());
+model-query-tck/src/test/java/com/rey/modelquery/tck/qry/ModelQueryTest.java	410	count(ROOT);
+model-query-tck/src/test/java/com/rey/modelquery/tck/qry/ModelQueryTest.java	553	count(ROOT);
+model-query-tck/src/test/java/com/rey/modelquery/tck/qry/ModelQueryTest.java	691	count(ROOT);
+model-query-tck/src/test/java/com/rey/modelquery/tck/spr/ExecutorDecoratorTest.java	89	count(CUSTOMER_IDS)).isPositive();
+model-query-tck/src/test/java/com/rey/modelquery/tck/spr/ExecutorDecoratorTest.java	154	count(CUSTOMER_IDS);
+model-query-tck/src/test/java/com/rey/modelquery/tck/spr/ExecutorDecoratorTest.java	176	count(CUSTOMER_IDS);
+model-query-tck/src/test/java/com/rey/modelquery/tck/spr/KeyGroupRepositoryTest.java	138	"count(grouped), ""count(query)"");"
+model-query-tck/src/test/java/com/rey/modelquery/tck/spr/ModelQueryRepositoryTest.java	178	count(NEW_ORDERS), repository -> repository.count(NEW_ORDERS));
+model-query-tck/src/test/java/com/rey/modelquery/tck/spr/ModelQueryRepositoryTest.java	178	count(NEW_ORDERS));
+model-query-tck/src/test/java/com/rey/modelquery/tck/spr/StarterTest.java	290	count(ORDER_IDS)).isPositive();
+model-query-tck/src/test/java/com/rey/modelquery/tck/spr/StarterTest.java	312	count(ORDER_IDS)).isPositive();
+model-query-tck/src/test/java/com/rey/modelquery/tck/spr/StarterTest.java	327	count(ORDER_IDS)).isPositive();
+model-query-tck/src/test/java/com/rey/modelquery/tck/spr/StarterTest.java	391	count(ORDER_IDS)).isPositive();
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/ChainedSourceExecutionTest.java	70	count(query);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/ChainedSourceExecutionTest.java	114	count(tierQuery);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/ChainedSourceExecutionTest.java	151	count(sizeQuery);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/ChainedSourceExecutionTest.java	175	count(unionQuery);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/ChainedSourceExecutionTest.java	250	count(plain)).isEqualTo(6L);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/ChainedSourceExecutionTest.java	346	count(query);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/ChainedSourceExecutionTest.java	460	count(emptyDeepGroups), MqCode.MQ2701))
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/ChainedSourceExecutionTest.java	462	count(emptyCyclicGroups), MqCode.MQ2702))
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/ChainedSourceExecutionTest.java	464	count(emptyOverlapGroups), MqCode.MQ2703))
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/ChainedSourceExecutionTest.java	469	count(keysetOverlap),
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/ChainedSourceExecutionTest.java	578	count(query));
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/ColumnEntityJoinExecutionTest.java	184	count(plain)).isEqualTo(14L);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/ColumnEntityJoinExecutionTest.java	239	count(query)).isEqualTo(14L);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/ColumnEntityJoinExecutionTest.java	465	count(query));
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/EntityJoinExecutionTest.java	155	count(plain)).isEqualTo(41L);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/EntityJoinExecutionTest.java	247	count(query)).isEqualTo(11L);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/EntityJoinExecutionTest.java	416	count(query)).isEqualTo(groups);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/GeneratedEntityJoinExecutionTest.java	221	count(query));
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/GeneratedNestedJoinExecutionTest.java	262	count(plain);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/JoinFilterExecutionTest.java	193	count(plain)).isEqualTo(41L);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/JoinFilterExecutionTest.java	197	count(skipped)).isEqualTo(41L);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/JoinFilterExecutionTest.java	249	count(query));
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/JoinFilterExecutionTest.java	264	count(plain);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/JoinFilterExecutionTest.java	269	count(filtered));
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/JoinFilterExecutionTest.java	296	count(query));
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/JoinFilterExecutionTest.java	313	count(unused));
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/JoinFilterExecutionTest.java	314	count(read));
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/JoinFilterExecutionTest.java	478	count(plain)).isEqualTo(size);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/JoinedTreeExecutionTest.java	145	count(leveled(NODES, tree(3, 1L)).build());
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/JoinedTreeExecutionTest.java	184	count(plain),
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/JoinedTreeExecutionTest.java	185	count(grouped),
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/JoinedTreeExecutionTest.java	236	count(empty), MqCode.MQ2701);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/JoinedTreeExecutionTest.java	273	count(nodes.root());
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/JoinedTreeExecutionTest.java	304	count(counted(walk(1, 1L))), MqCode.MQ2701);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/RecursiveSourceExecutionTest.java	106	count(rows(tree(TckFixture.FOLDER_TREE_ROOT, 3)))));
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/RecursiveSourceExecutionTest.java	132	count(rows(tree(TckFixture.FOLDER_CHAIN_ROOT, 3))))));
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/RecursiveSourceExecutionTest.java	164	count(rows(cycle(5))))));
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/RecursiveSourceExecutionTest.java	179	count(levels(tree(TckFixture.FOLDER_CHAIN_ROOT, 3))))))));
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/RecursiveSourceExecutionTest.java	196	count(levels(cycle(5))))))));
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/RecursiveSourceExecutionTest.java	212	count(levels(tree(TckFixture.FOLDER_TREE_ROOT, 5)));
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/RecursiveSourceExecutionTest.java	227	count(
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/RecursiveSourceExecutionTest.java	342	count(rows(checkedTree(3, 1L)))).isEqualTo(6);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/RecursiveSourceExecutionTest.java	343	count(levels(checkedTree(3, 1L)))).isEqualTo(3);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/RecursiveSourceExecutionTest.java	353	"count(rows(source)), ""FolderRow"", ""id=""))"
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/RecursiveSourceExecutionTest.java	355	"count(levels(source)), ""FolderLevelTotals"", ""id=""))"
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/RecursiveSourceExecutionTest.java	395	count(rows(checkedTree(3, 1L))), MqCode.MQ4014);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/RecursiveSourceExecutionTest.java	447	"count(query), ""CompositeNodeRow"", ""tenantId=1""))"
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/RecursiveSourceExecutionTest.java	802	count(noGroup)).isZero();
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/RecursiveSourceExecutionTest.java	803	"count(levels(source)), ""FolderLevelTotals"", ""id=2"");"
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/RecursiveSourceExecutionTest.java	862	count(plain),
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/RecursiveSourceExecutionTest.java	884	count(groups), MqCode.MQ1205))
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/RecursiveSourceExecutionTest.java	892	count(rows), MqCode.MQ1205))
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/SourceJoinExecutionTest.java	159	count(high.root());
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/SourceJoinExecutionTest.java	191	count(high.root());
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/SourceJoinExecutionTest.java	196	count(perOrder)).isEqualTo(LAST_ORDER);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/SourceJoinExecutionTest.java	223	count(bands().build())).isEqualTo(LAST_ORDER);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/SourceJoinExecutionTest.java	249	count(inner);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/SourceJoinExecutionTest.java	357	count(bands().build()))).isInstanceOf(refusal[0].getClass());
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/SourceOnEntityJoinExecutionTest.java	166	count(plain)).isEqualTo(41L);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/SourceOnEntityJoinExecutionTest.java	204	count(query)).isEqualTo(11L);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/SourceOnEntityJoinExecutionTest.java	232	count(query)).isEqualTo(41L);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/SourceOnEntityJoinExecutionTest.java	266	count(query)).isEqualTo(41L);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/SourceOnEntityJoinExecutionTest.java	300	count(query);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/SourceOnEntityJoinExecutionTest.java	340	count(query);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/SourceOnEntityJoinExecutionTest.java	371	count(query)).isEqualTo(41L);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/SourceOnEntityJoinExecutionTest.java	417	count(query))
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/SourceOnEntityJoinExecutionTest.java	466	count(query));
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/SourceOnEntityJoinExecutionTest.java	472	count(grouped));
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/SourceQueryExecutionTest.java	115	count(feed);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/SourceQueryExecutionTest.java	173	count(crossing)))
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/SourceQueryExecutionTest.java	204	count(feed);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/SourceReadExecutionTest.java	87	count(query)).isEqualTo(4L);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/SourceReadExecutionTest.java	127	count(query)).isEqualTo(6L);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/SourceReadExecutionTest.java	154	count(query)).isEqualTo(6L);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/SourceReadExecutionTest.java	181	count(query)).isEqualTo(3L);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/TreatSourceTest.java	113	count(query)).as(s.name).isEqualTo(5);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/TreatSourceTest.java	117	count(nulls)).as(s.name).isEqualTo(3);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/TreatSourceTest.java	123	count(typed)).as(s.name).isEqualTo(5);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/TreatSourceTest.java	173	"count(query), ""refused by the test"");"
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/TreatSourceTest.java	212	"count(combined), ""composite id"");"
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/TreatSourceTest.java	251	count(query)).as(s.name).isEqualTo(5);
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/TreatSourceTest.java	290	"count(query), ""GROUPED"");"
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/TreatSourceTest.java	401	"count(refused), ""grouped branch"");"
+model-query-tck/src/test/java/com/rey/modelquery/tck/src/TreatSourceTest.java	460	"count(refused), ""differ in type (Long, String)"");"
+model-query-tck/src/test/java/com/rey/modelquery/tck/vnd/BoundValueFunctionTest.java	53	count(CUSTOMERS);
+model-query-tck/src/test/java/com/rey/modelquery/tck/vnd/CatalogueOperatorsTest.java	168	count(ORDERS_QUERY.where(
+model-query-tck/src/test/java/com/rey/modelquery/tck/vnd/ExpressionNullOrderingTest.java	39	count(ID);
+model-query-tck/src/test/java/com/rey/modelquery/tck/vnd/FunctionArgumentTest.java	49	count(ORDERS);
+model-query-tck/src/test/java/com/rey/modelquery/tck/vnd/StreamingAndTimeoutTest.java	315	count(NEVER_FINISHES_GROUPED))).isInstanceOf(QueryTimeoutException.class);
+model-query-tck/src/test/java/com/rey/modelquery/tck/vnd/VendorLimitsTest.java	160	count(atLimit)).isEqualTo(1_500);
+model-query-tck/src/test/java/com/rey/modelquery/tck/vnd/VendorLimitsTest.java	167	count(aboveLimit.build()))

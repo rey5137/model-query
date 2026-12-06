@@ -1,6 +1,7 @@
 # RFC 0028 — Grouped counts in the database
 
-- **Status:** draft, architect review done (accept with edits, folded in); acceptance spike next
+- **Status:** not adopted as D-268 (2026-12-06, user decision): the acceptance spike failed its latency gates
+  (`rfc/0028-spike-results.md`)
 - **Affects:**
   - **`engine/20`:** R-EXE-03 (a grouped count that runs client-side today is counted with a window where a window
     renderer exists), R-EXE-05 (the checks are read off the windowed row; Part C's count joins), R-EXE-15 (the

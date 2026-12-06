@@ -1,0 +1,113 @@
+line	vendor	phase	groups	path	run	elapsed_ms	allocated_bytes	pg_temp_bytes	mysql_disk_tables	status	detail	sql
+7.4.11.Final	postgresql17	load	1000000	set-based	0	822.248	-1	-1	-1	INFO_ONLY	One loaded table shared by all sizes and paths within this lane	insert into spike_groups(id) select generate_series(1,1000000)
+7.4.11.Final	postgresql17	run	1000	window	1	3.737	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	1000	window	2	5.651	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	1000	window	3	3.245	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	1000	window	4	2.915	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	1000	window	5	2.993	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	1000	window	6	2.185	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	1000	window	7	2.493	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	1000	window	8	2.096	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	1000	window	9	1.906	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	1000	window	10	1.952	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	median	1000	window	10	2.704	-1	0	-1	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	postgresql17	run	1000	client	1	3.484	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	1000	client	2	2.702	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	1000	client	3	2.272	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	1000	client	4	3.445	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	1000	client	5	3.098	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	1000	client	6	3.963	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	1000	client	7	4.242	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	1000	client	8	3.568	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	1000	client	9	2.589	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	1000	client	10	2.146	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	median	1000	client	10	3.271	-1	0	-1	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	postgresql17	run	1000	createCountQuery	1	3.742	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	1000	createCountQuery	2	2.628	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	1000	createCountQuery	3	3.361	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	1000	createCountQuery	4	3.384	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	1000	createCountQuery	5	3.227	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	1000	createCountQuery	6	2.454	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	1000	createCountQuery	7	2.401	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	1000	createCountQuery	8	3.139	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	1000	createCountQuery	9	2.525	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	1000	createCountQuery	10	2.523	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	median	1000	createCountQuery	10	2.884	-1	0	-1	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	postgresql17	performance-A	1000	ratio	10	-1.000	-1	-1	-1	PASS	0.826591 <= 1.20; window/client; median of 10 warm runs	
+7.4.11.Final	postgresql17	createCountQuery-replacement	1000	ratio	10	-1.000	-1	-1	-1	PASS	0.937698 <= 1.10; window/createCountQuery; median of 10 warm runs	
+7.4.11.Final	postgresql17	run	100000	window	1	21.759	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	100000	window	2	20.388	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	100000	window	3	19.416	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	100000	window	4	24.946	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	100000	window	5	20.400	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	100000	window	6	17.989	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	100000	window	7	19.412	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	100000	window	8	20.380	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	100000	window	9	19.736	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	100000	window	10	19.028	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	median	100000	window	10	20.058	-1	3600000	-1	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	postgresql17	run	100000	client	1	30.757	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	100000	client	2	24.148	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	100000	client	3	24.287	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	100000	client	4	25.410	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	100000	client	5	26.377	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	100000	client	6	22.750	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	100000	client	7	24.346	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	100000	client	8	22.898	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	100000	client	9	23.988	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	100000	client	10	19.262	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	median	100000	client	10	24.217	-1	0	-1	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	postgresql17	run	100000	createCountQuery	1	21.400	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	100000	createCountQuery	2	10.639	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	100000	createCountQuery	3	10.096	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	100000	createCountQuery	4	10.217	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	100000	createCountQuery	5	9.795	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	100000	createCountQuery	6	9.887	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	100000	createCountQuery	7	9.756	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	100000	createCountQuery	8	9.912	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	100000	createCountQuery	9	10.549	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	100000	createCountQuery	10	9.874	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	median	100000	createCountQuery	10	10.004	-1	0	-1	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	postgresql17	performance-A	100000	ratio	10	-1.000	-1	-1	-1	FAIL	0.828248 <= 0.50; window/client; median of 10 warm runs	
+7.4.11.Final	postgresql17	createCountQuery-replacement	100000	ratio	10	-1.000	-1	-1	-1	FAIL	2.005031 <= 1.10; window/createCountQuery; median of 10 warm runs	
+7.4.11.Final	postgresql17	run	1000000	window	1	161.334	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	1000000	window	2	150.382	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	1000000	window	3	148.904	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	1000000	window	4	151.027	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	1000000	window	5	149.108	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	1000000	window	6	149.631	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	1000000	window	7	161.129	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	1000000	window	8	158.636	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	1000000	window	9	149.581	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	run	1000000	window	10	149.033	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	median	1000000	window	10	150.006	-1	162000000	-1	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	postgresql17	run	1000000	client	1	208.081	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	1000000	client	2	196.815	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	1000000	client	3	192.705	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	1000000	client	4	180.936	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	1000000	client	5	246.615	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	1000000	client	6	190.562	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	1000000	client	7	184.857	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	1000000	client	8	169.179	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	1000000	client	9	273.282	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	run	1000000	client	10	293.458	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	postgresql17	median	1000000	client	10	194.760	-1	0	-1	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	postgresql17	run	1000000	createCountQuery	1	104.204	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	1000000	createCountQuery	2	93.271	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	1000000	createCountQuery	3	89.630	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	1000000	createCountQuery	4	89.494	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	1000000	createCountQuery	5	91.357	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	1000000	createCountQuery	6	88.447	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	1000000	createCountQuery	7	87.965	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	1000000	createCountQuery	8	90.680	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	1000000	createCountQuery	9	91.732	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	run	1000000	createCountQuery	10	89.164	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	postgresql17	median	1000000	createCountQuery	10	90.155	-1	0	-1	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	postgresql17	performance-A	1000000	ratio	10	-1.000	-1	-1	-1	FAIL	0.770212 <= 0.50; window/client; median of 10 warm runs	
+7.4.11.Final	postgresql17	createCountQuery-replacement	1000000	ratio	10	-1.000	-1	-1	-1	FAIL	1.663874 <= 1.10; window/createCountQuery; median of 10 warm runs	
+7.4.11.Final	postgresql17	timeout	1000000	window	1	1028.860	-1	-1	-1	PASS	QueryTimeoutException	select bg1_0.id,count(1) over() from spike_groups bg1_0,spike_groups bg2_0,spike_groups bg3_0 where ((bg2_0.id+bg3_0.id)+?)<? group by 1 fetch first ? rows only
+7.4.11.Final	postgresql17	allocation	1000000	resultStream-transaction	0	684.517	159145992	-1	-1	INFO_ONLY	fetchSize=1000; warmup	
+7.4.11.Final	postgresql17	allocation	1000000	resultStream-transaction	1	570.445	159127328	-1	-1	FAIL	fetchSize=1000; limit=5000000 bytes	
+7.4.11.Final	postgresql17	allocation	1000000	resultStream-transaction	2	681.581	159127416	-1	-1	FAIL	fetchSize=1000; limit=5000000 bytes	
+7.4.11.Final	postgresql17	allocation	1000000	resultStream-transaction	3	519.680	159127576	-1	-1	FAIL	fetchSize=1000; limit=5000000 bytes	
+7.4.11.Final	postgresql17	outside-transaction	1000000	resultStream	1	-1.000	-1	-1	-1	PASS	No MQ2101	

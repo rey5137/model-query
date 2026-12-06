@@ -1,0 +1,112 @@
+line	vendor	phase	groups	path	run	elapsed_ms	allocated_bytes	pg_temp_bytes	mysql_disk_tables	status	detail	sql
+7.4.11.Final	h2	load	1000000	set-based	0	973.679	-1	-1	-1	INFO_ONLY	One loaded table shared by all sizes and paths within this lane	insert into spike_groups(id) select x from system_range(1,1000000)
+7.4.11.Final	h2	run	1000	window	1	1.628	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	1000	window	2	1.463	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	1000	window	3	1.417	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	1000	window	4	1.435	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	1000	window	5	1.401	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	1000	window	6	1.404	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	1000	window	7	1.336	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	1000	window	8	1.365	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	1000	window	9	1.280	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	1000	window	10	1.291	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	median	1000	window	10	1.403	-1	-1	-1	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	h2	run	1000	client	1	1.068	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	1000	client	2	1.097	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	1000	client	3	1.059	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	1000	client	4	0.968	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	1000	client	5	0.947	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	1000	client	6	0.998	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	1000	client	7	0.942	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	1000	client	8	0.914	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	1000	client	9	1.043	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	1000	client	10	0.959	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	median	1000	client	10	0.983	-1	-1	-1	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	h2	run	1000	createCountQuery	1	1.565	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	1000	createCountQuery	2	1.585	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	1000	createCountQuery	3	1.466	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	1000	createCountQuery	4	1.213	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	1000	createCountQuery	5	1.209	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	1000	createCountQuery	6	1.252	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	1000	createCountQuery	7	1.299	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	1000	createCountQuery	8	1.284	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	1000	createCountQuery	9	1.815	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	1000	createCountQuery	10	1.603	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	median	1000	createCountQuery	10	1.382	-1	-1	-1	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	h2	performance-A	1000	ratio	10	-1.000	-1	-1	-1	FAIL	1.426528 <= 1.20; window/client; median of 10 warm runs	
+7.4.11.Final	h2	createCountQuery-replacement	1000	ratio	10	-1.000	-1	-1	-1	PASS	1.014588 <= 1.10; window/createCountQuery; median of 10 warm runs	
+7.4.11.Final	h2	run	100000	window	1	34.775	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	100000	window	2	34.760	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	100000	window	3	34.280	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	100000	window	4	34.489	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	100000	window	5	34.697	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	100000	window	6	34.185	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	100000	window	7	34.199	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	100000	window	8	34.636	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	100000	window	9	34.184	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	100000	window	10	34.190	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	median	100000	window	10	34.385	-1	-1	-1	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	h2	run	100000	client	1	27.312	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	100000	client	2	27.327	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	100000	client	3	14.854	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	100000	client	4	14.804	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	100000	client	5	12.995	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	100000	client	6	14.901	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	100000	client	7	12.902	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	100000	client	8	13.765	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	100000	client	9	13.191	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	100000	client	10	12.992	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	median	100000	client	10	14.285	-1	-1	-1	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	h2	run	100000	createCountQuery	1	11.211	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	100000	createCountQuery	2	11.547	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	100000	createCountQuery	3	12.299	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	100000	createCountQuery	4	12.174	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	100000	createCountQuery	5	11.486	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	100000	createCountQuery	6	12.740	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	100000	createCountQuery	7	11.541	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	100000	createCountQuery	8	11.958	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	100000	createCountQuery	9	11.997	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	100000	createCountQuery	10	11.883	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	median	100000	createCountQuery	10	11.920	-1	-1	-1	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	h2	performance-A	100000	ratio	10	-1.000	-1	-1	-1	FAIL	2.407080 <= 0.50; window/client; median of 10 warm runs	
+7.4.11.Final	h2	createCountQuery-replacement	100000	ratio	10	-1.000	-1	-1	-1	FAIL	2.884596 <= 1.10; window/createCountQuery; median of 10 warm runs	
+7.4.11.Final	h2	run	1000000	window	1	439.143	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	1000000	window	2	431.472	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	1000000	window	3	369.474	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	1000000	window	4	416.518	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	1000000	window	5	361.195	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	1000000	window	6	364.065	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	1000000	window	7	446.448	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	1000000	window	8	380.975	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	1000000	window	9	392.609	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	run	1000000	window	10	363.981	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0,count(1) over() c1 from spike_groups bg1_0 where bg1_0.id<=? group by c0 fetch first ? rows only
+7.4.11.Final	h2	median	1000000	window	10	386.792	-1	-1	-1	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	h2	run	1000000	client	1	180.146	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	1000000	client	2	154.592	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	1000000	client	3	121.015	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	1000000	client	4	207.104	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	1000000	client	5	104.414	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	1000000	client	6	255.442	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	1000000	client	7	114.330	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	1000000	client	8	169.527	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	1000000	client	9	97.867	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	run	1000000	client	10	169.530	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0
+7.4.11.Final	h2	median	1000000	client	10	162.059	-1	-1	-1	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	h2	run	1000000	createCountQuery	1	88.116	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	1000000	createCountQuery	2	95.555	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	1000000	createCountQuery	3	104.728	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	1000000	createCountQuery	4	89.124	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	1000000	createCountQuery	5	119.155	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	1000000	createCountQuery	6	93.614	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	1000000	createCountQuery	7	88.107	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	1000000	createCountQuery	8	118.327	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	1000000	createCountQuery	9	87.686	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	run	1000000	createCountQuery	10	87.950	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id c0 from spike_groups bg1_0 where bg1_0.id<=? group by c0) derived1_0(c0)
+7.4.11.Final	h2	median	1000000	createCountQuery	10	91.369	-1	-1	-1	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	h2	performance-A	1000000	ratio	10	-1.000	-1	-1	-1	FAIL	2.386733 <= 0.50; window/client; median of 10 warm runs	
+7.4.11.Final	h2	createCountQuery-replacement	1000000	ratio	10	-1.000	-1	-1	-1	FAIL	4.233312 <= 1.10; window/createCountQuery; median of 10 warm runs	
+7.4.11.Final	h2	allocation	1000000	resultStream-transaction	0	164.657	180815128	-1	-1	INFO_ONLY	fetchSize=1000; warmup	
+7.4.11.Final	h2	allocation	1000000	resultStream-transaction	1	129.539	180614720	-1	-1	FAIL	fetchSize=1000; limit=5000000 bytes	
+7.4.11.Final	h2	allocation	1000000	resultStream-transaction	2	101.351	180616928	-1	-1	FAIL	fetchSize=1000; limit=5000000 bytes	
+7.4.11.Final	h2	allocation	1000000	resultStream-transaction	3	95.497	180615040	-1	-1	FAIL	fetchSize=1000; limit=5000000 bytes	
+7.4.11.Final	h2	outside-transaction	1000000	resultStream	1	-1.000	-1	-1	-1	PASS	No MQ2101	
