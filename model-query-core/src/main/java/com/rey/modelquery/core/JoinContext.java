@@ -265,7 +265,7 @@ public final class JoinContext {
      * joining the association, when it can (D-266). Per-build state, never part of a definition (INV-9).
      */
     void keyByAssociation(ColumnField<?, ?, ?> key) {
-        this.associationKey = key;
+        this.associationKey = renderOptions.childKeyWithoutJoin ? key : null;
     }
 
     /** Whether {@code column} is the key {@link #keyByAssociation} armed. */

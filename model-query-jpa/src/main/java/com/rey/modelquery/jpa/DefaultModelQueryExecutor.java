@@ -236,6 +236,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     private final Class<E> rootEntity;
     /** What a child load's executor is created with (R-FCH-06). */
     private final ModelQueryConfig config;
+    private final EngineSwitches switches;
     /** The profile and provider support of {@code em}'s factory, resolved once per factory (R-VND-02). */
     private final ResolvedVendor vendor;
     /** The profile's facts as every query build of this executor renders by (D-34). */
@@ -284,9 +285,15 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             Collections.newSetFromMap(Collections.synchronizedMap(new WeakHashMap<>()));
 
     DefaultModelQueryExecutor(EntityManager em, Class<E> rootEntity, ModelQueryConfig config) {
+        this(em, rootEntity, config, EngineSwitches.defaults());
+    }
+
+    private DefaultModelQueryExecutor(EntityManager em, Class<E> rootEntity, ModelQueryConfig config,
+            EngineSwitches switches) {
         this.em = Objects.requireNonNull(em, "em");
         this.rootEntity = Objects.requireNonNull(rootEntity, "rootEntity");
         this.config = Objects.requireNonNull(config, "config");
+        this.switches = Objects.requireNonNull(switches, "switches");
         EntityManagerFactory emf = em.getEntityManagerFactory();
         this.vendor = VendorResolver.withSupplied(emf, VendorResolver.resolve(emf, config.vendor(),
                 config.mysqlStreamingMode()), config.vendorProfiles());
@@ -355,6 +362,18 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 .orElse(false);
     }
 
+    DefaultModelQueryExecutor<E> withSwitches(EngineSwitches switches) {
+        return new DefaultModelQueryExecutor<>(em, rootEntity, config, switches);
+    }
+
+    boolean directMapping() {
+        return switches.directMapping() && !observing();
+    }
+
+    boolean flatMapping(ModelQuery<?, ?, ?> q) {
+        return switches.directMapping() && isFlatEligible(q);
+    }
+
     /** The vendor's answer for every {@link AggregateFeature}, asked once so no render asks a profile (R-VND-29). */
     private AggregateGate aggregateGate() {
         Set<AggregateFeature> features = EnumSet.noneOf(AggregateFeature.class);
@@ -409,7 +428,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     throw new ModelQueryConfigurationException(MqCode.MQ4018, rootEntity.getSimpleName()
                             + ": " + vendor.detectedVendor() + " version " + databaseVersion.orElse("unknown")
                             + " cannot read a recursive source through another source "
-                            + "(SourceFeature.RECURSIVE_DERIVED_READ); set jakarta.persistence.database-product-version "
+                            + "(SourceFeature.RECURSIVE_DERIVED_READ); set "
+                            + "jakarta.persistence.database-product-version "
                             + "or keep Hibernate JDBC metadata access enabled");
                 }
             }
@@ -551,10 +571,10 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         }
         TypedQuery<Tuple> query = limited(q, built, limit);
         applyLock(lock, q, query);
-        if (isFlatEligible(q)) {
+        if (flatMapping(q)) {
             return mapFlat(q, built, query);
         }
-        return observing() ? models(q, mapAll(q, built, query)) : mapFetch(q, built, query);
+        return directMapping() ? mapFetch(q, built, query) : models(q, mapAll(q, built, query));
     }
 
     // ---- single-row reads
@@ -648,12 +668,15 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         KeyGroups<K, ?> groups = q.keyGroups().orElse(null);
         Map<QueryParam<?>, Object> values = groups == null ? Map.of()
                 : groups.values(groups.groupOf(key, q), q + ", the group of key " + key);
+        if (groups != null && !switches.keyGroups()) {
+            values = groups.catchAll().orElseThrow();
+        }
         BuiltQuery<M> built = byKey(q, primaryKey, cb, key, values);
         if (preflights(q)) {
             preflight(q, "one(query, key)", StatementShape.CONTENT, built);
         }
         Optional<M> found = atMostOne(q, built, "one(query, key)", primaryKey);
-        if (found.isEmpty() && groups != null && groups.verifiesMissing()) {
+        if (found.isEmpty() && groups != null && groups.verifiesMissing() && switches.keyGroups()) {
             // The key found no row in its group: read again with the catch-all's values (R-EXE-18, D-206).
             LOG.log(DEBUG, () -> "one " + q + ": the key found no row in its group, re-read");
             found = atMostOne(q, byKey(q, primaryKey, cb, key, groups.catchAll().orElseThrow()), "one(query, key)",
@@ -832,15 +855,17 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         List<KeyRun> lockOrdered = sorted.isPresent() ? lockOrderRuns(byGroup, distinct) : byGroup;
         // The first round sizes the rest, and under groupWhen with two groups or more the catch-all run sizes it, as
         // for a child load; the group's binds count against the limits (R-EXE-13, R-EXE-18, R-PAG-07, D-32).
-        KeyRun ungrouped = groups == null || groups.rule().isEmpty() ? null
-                : new KeyRun(distinct, groups.catchAll().orElseThrow()); // groupWhen gives a catch-all
+        KeyRun ungrouped = groups == null || (groups.rule().isEmpty() && switches.keyGroups()) ? null
+                : new KeyRun(distinct, groups.catchAll().orElseThrow()); // groupWhen and the reference require one
         var rounds = new KeyedRounds<>(q, primaryKey, cb, lock, preflighted, requested);
-        int size = rounds.size(ungrouped != null && byGroup.size() > 1 ? ungrouped : lockOrdered.get(0));
-        boolean grouped = groups != null && grouped(groups, byGroup, distinct.size(), size);
+        int size = rounds.size(ungrouped != null && (byGroup.size() > 1 || !switches.keyGroups())
+                ? ungrouped : lockOrdered.get(0));
+        boolean grouped = groups != null && grouped(groups, byGroup, distinct.size(), size) && switches.keyGroups();
         List<KeyRun> runs = groups == null || grouped ? lockOrdered : List.of(ungrouped);
         if (groups != null) {
             LOG.log(DEBUG, () -> "byKeys " + q + ": " + distinct.size() + " distinct key(s) in " + byGroup.size()
-                    + " group(s), " + (grouped ? "grouped," : "ungrouped by groupWhen,") + " in "
+                    + " group(s), " + (grouped ? "grouped," : switches.keyGroups()
+                            ? "ungrouped by groupWhen," : "ungrouped by reference,") + " in "
                     + runs.stream().mapToInt(run -> chunks(run.keys().size(), size)).sum() + " round(s)");
         }
         for (KeyRun run : runs) {
@@ -1265,7 +1290,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         // source's checks from the first row before that row is handed on (R-SRC-08, AC-SRC-25). Each model is
         // handed off as it is mapped, before body sees it (R-INS-18).
         BuiltQuery<M> mapping = built;
-        Function<Tuple, M> map = !observing() ? built::map : tuple -> {
+        Function<Tuple, M> map = directMapping() ? built::map : tuple -> {
             try (HandOffObserver.Scope entered = scope.enter()) {
                 Row row = mapping.selection().row(tuple);
                 M model = mapping.map(row);
@@ -1635,12 +1660,15 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         Counting<M> counting = mode != CountMode.NO_COUNT ? preflightedCounting(q, clientSide) : null;
         BuiltQuery<M> first = null;
         if (mode != CountMode.ONLY_COUNT && (preflights(q) || mode == CountMode.INLINE_COUNT && inlineCounts)) {
-            first = primaryKeyFirst(q, offset) ? keyQuery(q) : offsetPage(q, everyColumn);
+            first = twoStep(q, offset) ? keyQuery(q) : offsetPage(q, everyColumn);
         }
         // Fallbacks 1-4 are decided on the statements as built, after the customizer; the window is selected before
         // the preflight, so the statement checked is the one run (R-EXE-15).
         Optional<String> inlineFallback = mode == CountMode.INLINE_COUNT
-                ? inlineCountFallback(counting, first, primaryKeyFirst(q, offset)) : Optional.empty();
+                ? inlineCountFallback(counting, first, twoStep(q, offset)) : Optional.empty();
+        if (mode == CountMode.INLINE_COUNT && !switches.inlineCount()) {
+            inlineFallback = Optional.of("the reference switch selects COUNT's statements");
+        }
         if (mode == CountMode.INLINE_COUNT) {
             InlineCountFallback.decided(inlineFallback.isPresent());
         }
@@ -1648,7 +1676,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             selectInlineTotal(first);
         }
         if (first != null && preflights(q)) {
-            preflight(q, primaryKeyFirst(q, offset) ? "primary-key-first page's keys" : "page",
+            preflight(q, twoStep(q, offset) ? "primary-key-first page's keys" : "page",
                     StatementShape.CONTENT, first);
         }
         switch (mode) {
@@ -1662,7 +1690,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     return inlineCounted(q, page, batch, first, counting);
                 }
                 // A fallback reads the total from COUNT's statements, exactly as COUNT does (R-EXE-15).
-                logInlineCountFallback(q, inlineFallback.get());
+                if (switches.inlineCount()) {
+                    logInlineCountFallback(q, inlineFallback.get());
+                }
                 // fall through
             case COUNT: {
                 long total = countRows(q, counting);
@@ -1708,7 +1738,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             total = countRows(q, counting);
         }
         List<Loaded<M>> rows;
-        if (primaryKeyFirst(q, offset)) {
+        if (twoStep(q, offset)) {
             PrimaryKey<M, ?> key = q.primaryKey().orElseThrow(); // primaryKeyFirst(...) needs one (MQ1201)
             boolean uniqueParents = q.fetch().filter(DefaultModelQueryExecutor::hasFetchWork).isPresent();
             rows = readByKeys(q, key, keysOf(q, key, first, tuples), batch, uniqueParents);
@@ -3240,7 +3270,31 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             }
             checkFetchBuilds(q);
         }
+        if (!switches.keyGroups()) {
+            checkReferenceKeyGroups(q, q.keyGroups().orElse(null));
+            if (fetchesModels) {
+                q.fetch().ifPresent(this::checkReferenceKeyGroups);
+            }
+        }
         return clientSide;
+    }
+
+    private void checkReferenceKeyGroups(Object definition, KeyGroups<?, ?> groups) {
+        if (groups != null && groups.catchAll().isEmpty()) {
+            throw new IllegalStateException(definition + ": the always-ungrouped reference needs catch-all bindings "
+                    + "from verifyMissing(all) or groupWhen(..., all); assumeInRange() alone is not applicable");
+        }
+    }
+
+    private void checkReferenceKeyGroups(FetchPlan<?> plan) {
+        for (ChildLoad<?, ?> load : plan.childLoads()) {
+            checkReferenceKeyGroups(load, load.keyGroups().orElse(null));
+            checkReferenceKeyGroups(load.query(), load.query().keyGroups().orElse(null));
+            load.query().fetch().ifPresent(this::checkReferenceKeyGroups);
+        }
+        for (JoinPlan<?, ?> join : plan.joinPlans()) {
+            checkReferenceKeyGroups(join.plan());
+        }
     }
 
     /**
@@ -3456,7 +3510,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      */
     private <M> List<Loaded<M>> fetch(ModelQuery<E, ?, M> q, int offset, int maxRows, int batch,
             boolean everyColumn, BuiltQuery<M> first) {
-        if (primaryKeyFirst(q, offset)) {
+        if (twoStep(q, offset)) {
             PrimaryKey<M, ?> key = q.primaryKey().orElseThrow(); // primaryKeyFirst(...) needs one (MQ1201)
             // Read the page's keys in the stable order, then their rows: the same rows as the one-step page, a key
             // read twice through a customizer's to-many join, or one R-EXE-16 leaves in the statement, included.
@@ -3612,6 +3666,10 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     /** Whether a read at {@code offset} goes primary keys first (R-PAG-07); never without {@code primaryKeyFirst}. */
     private static boolean primaryKeyFirst(ModelQuery<?, ?, ?> q, long offset) {
         return q.primaryKeyFirst().map(pkFirst -> offset > pkFirst.offsetThreshold()).orElse(false);
+    }
+
+    private boolean twoStep(ModelQuery<?, ?, ?> q, long offset) {
+        return switches.primaryKeyFirst() && primaryKeyFirst(q, offset);
     }
 
     /** The {@code PRIMARY_KEY} statement, in the stable order the one-step read uses (R-PAG-01). */
@@ -3907,7 +3965,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             Set<Object> keys = new HashSet<>();
             List<Loaded<M>> fresh;
             int read;
-            if (keyQuery != null && primaryKeyFirst(q, offset)) {
+            if (keyQuery != null && twoStep(q, offset)) {
                 // Only an ungrouped query with a primary key gets here (MQ1201, MQ1402); keyQuery is unset only when
                 // the limit cannot reach the threshold, where a duplicate-thinned page may still cross it.
                 List<Object> pageKeys = readKeys(q, key, keyQuery, offset, pageSize);
@@ -4605,17 +4663,19 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         // compiled once, to be read, not only to be counted (R-PAG-07, D-32); a group's binds are among them. Under
         // groupWhen with two groups or more, the rule needs that size before the call knows its first run: the
         // catch-all run, which an ungrouped call reads, sizes it, and a call left grouped drops that one statement.
-        KeyRun ungrouped = groups == null || groups.rule().isEmpty() ? null
-                : new KeyRun(keys, groups.catchAll().orElseThrow()); // groupWhen gives a catch-all
+        KeyRun ungrouped = groups == null || (groups.rule().isEmpty() && switches.keyGroups()) ? null
+                : new KeyRun(keys, groups.catchAll().orElseThrow()); // groupWhen and the reference require one
         var rounds = new ChildRounds<>(load, q, em.getCriteriaBuilder());
-        int size = rounds.size(ungrouped != null && byGroup.size() > 1 ? ungrouped : byGroup.get(0));
-        boolean grouped = groups != null && grouped(groups, byGroup, keys.size(), size);
+        int size = rounds.size(ungrouped != null && (byGroup.size() > 1 || !switches.keyGroups())
+                ? ungrouped : byGroup.get(0));
+        boolean grouped = groups != null && grouped(groups, byGroup, keys.size(), size) && switches.keyGroups();
         List<KeyRun> runs = groups == null || grouped ? byGroup : List.of(ungrouped);
         int statements = runs.stream().mapToInt(run -> chunks(run.keys().size(), size)).sum();
         // Logged before the statement is checked, so a refusal still follows its line.
         LOG.log(DEBUG, () -> "child " + load + ": " + keys.size() + (keys.size() == 1 ? " key" : " keys")
                 + (groups == null ? "" : " in " + byGroup.size() + " group(s), "
-                        + (grouped ? "grouped," : "ungrouped by groupWhen,"))
+                        + (grouped ? "grouped," : switches.keyGroups()
+                                ? "ungrouped by groupWhen," : "ungrouped by reference,"))
                 + " in " + statements + " round(s)");
         for (KeyRun run : runs) {
             rounds.read(run);
@@ -4757,7 +4817,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             this.q = q;
             this.cb = cb;
             this.childKey = q.primaryKey().orElse(null);
-            boolean retainRows = observing();
+            boolean retainRows = !directMapping();
             this.byParent = q.fetch().filter(DefaultModelQueryExecutor::hasFetchWork).isEmpty() && !retainRows
                     ? new HashMap<>() : null;
             this.directRows = byParent == null && !retainRows
@@ -4998,7 +5058,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 LOG.log(System.Logger.Level.WARNING, "count over the grouped query on {0} runs it and counts its "
                         + "rows in memory, because the treat renderer refuses the count of its groups: {1} (R-EXE-03)",
                         rootEntity.getSimpleName(), counting.refusal().get());
-            } else if (built.recursionChecks().isEmpty() && !q.joinsSource()) {
+            } else if (!counting.referenceGroups() && built.recursionChecks().isEmpty() && !q.joinsSource()) {
                 // A query that joins a source, like one whose source carries checks, is counted here on every
                 // provider (D-192), so adding one would not help.
                 LOG.log(System.Logger.Level.WARNING, "count over the grouped query on {0} runs it and counts its "
@@ -5018,10 +5078,10 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      * renderer's {@code refusal} when it refused the count of the groups (D-159). {@code notWindowed} says why a
      * window on the content statement would not count what this counts, and is empty where it would: the content
      * statement with its selection replaced by {@code count(root)} or {@code count(1)}, or the database's count of its
-     * groups (R-EXE-15).
+     * groups (R-EXE-15). {@code referenceGroups} marks a provider count bypassed by the reference switch.
      */
     private record Counting<M>(BuiltQuery<M> built, CriteriaQuery<Long> groups, boolean inMemory,
-            Optional<String> refusal, Optional<String> notWindowed) {
+            Optional<String> refusal, Optional<String> notWindowed, boolean referenceGroups) {
 
         /** The statement the count runs. */
         CriteriaQuery<?> statement() {
@@ -5040,7 +5100,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             // rows a select-only or order-only treat narrows away, and count(root) those a null-accepting predicate
             // keeps (R-COL-35, R-EXE-05). A grouped query keeps its count of groups below.
             return new Counting<>(q.buildRootIdCount(cb, renderOptions), null, false, Optional.empty(),
-                    Optional.of("COUNT counts a treated, ungrouped root on a freshly built statement"));
+                    Optional.of("COUNT counts a treated, ungrouped root on a freshly built statement"), false);
         }
         BuiltQuery<M> built = q.buildQuery(cb, Phase.MODEL, renderOptions);
         CriteriaQuery<Tuple> query = built.query();
@@ -5072,7 +5132,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 : !built.recursionChecks().isEmpty()
                         ? Optional.of("COUNT selects the recursive source's checks beside its count")
                         : Optional.empty();
-        return new Counting<>(built, null, false, Optional.empty(), notWindowed);
+        return new Counting<>(built, null, false, Optional.empty(), notWindowed, false);
     }
 
     /**
@@ -5107,12 +5167,17 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         Optional<CriteriaQuery<Long>> count = checks.isEmpty() && clientSide.isEmpty() && !q.joinsSource()
                 ? vendor.providerSupport().flatMap(p -> p.countQuery(query))
                 : Optional.empty();
+        boolean referenceGroups = !switches.groupedCount() && count.isPresent();
+        if (referenceGroups) {
+            return new Counting<>(built, null, true, clientSide,
+                    Optional.of("the reference switch counts the group rows client-side"), true);
+        }
         Optional<String> notWindowed = count.isPresent() ? Optional.empty()
                 : Optional.of("COUNT counts the groups client-side: " + (clientSide.isPresent()
                         ? "the treat renderer refuses their count" : !checks.isEmpty()
                         ? "the source carries checks" : q.joinsSource()
                         ? "the query joins a source" : "no ProviderSupport counts groups"));
-        return new Counting<>(built, count.orElse(null), count.isEmpty(), clientSide, notWindowed);
+        return new Counting<>(built, count.orElse(null), count.isEmpty(), clientSide, notWindowed, false);
     }
 
     private static boolean hasToManyJoin(From<?, ?> from) {
