@@ -30,8 +30,8 @@ shapes, because a query selects column sets of it rather than declaring a new vi
 | | Plain SQL (JDBC) | Plain JPA | Querydsl | Blaze-Persistence | Model Query |
 |---|---|---|---|---|---|
 | Built on | — | — | JPQL (JPA module) | JPQL plus its own extensions | JPA Criteria |
-| Result type | Whatever your row mapper builds | Managed entities, or DTOs via constructor expressions | Entities, or DTOs via `Projections` / `@QueryProjection` | Entity View interfaces or abstract classes | Plain records or classes (`@QueryModel`) |
-| Where the result's shape is declared | In each statement and its row mapper | In each query | In each query | One view per shape | Once per model; a query picks column sets |
+| Result type | Whatever your row mapper builds | Managed entities, or DTOs via constructor expressions | Entities, or DTOs via `Projections` / `@QueryProjection` | Entity View interfaces or abstract classes; `ObjectBuilder` results in its core API | Plain records or classes (`@QueryModel`) |
+| Where the result's shape is declared | In each statement and its row mapper | In each query | In each query | One view per shape; a query can skip some of a view's attributes (`EntityViewSetting.fetch`) | Once per model; a query picks column sets |
 | Typed columns | None: column names are strings | JPA static metamodel | Q classes per entity | Metamodel, plus `@Mapping` strings in views | Q classes per model |
 | Joins | Written per statement | Written per query, or mapped relationships | Written per query | `@Mapping` paths in the view | `@Join` on the model field; added when selected |
 | Children (to-many) | A second query and your own grouping | Lazy loading, `join fetch` or entity graphs | Written per query | Subviews with a fetch strategy | Fetch plans, loaded once per page in batches |
@@ -39,9 +39,9 @@ shapes, because a query selects column sets of it rather than declaring a new vi
 | Paging | Whatever you write | Offset (Hibernate 6.5+ adds keyed pages) | Offset | Offset and keyset | Offset, keyset and primary-key-first, plus `export` |
 | Writes | Any statement | Entities, or bulk JPQL | Bulk update and delete | Updatable entity views, CTE DML | Filter-driven bulk writes, inserts with conflict clauses, writes that return their rows (`@Incubating`) |
 | Row locks | `for update`, in each vendor's syntax | `LockModeType`; skip-locked through a provider hint | `setLockMode` | `setLockMode` | `RowLock` with `WAIT`, `NO_WAIT` or `SKIP_LOCKED` (`@Incubating`) |
-| Several databases | One statement per vendor, or the common subset | The provider's dialect | The provider's dialect | The provider's dialect | The provider's dialect; declare target databases (`targetVendors`), a feature a target lacks is refused before any statement, and offline unit tests check all targets ([Portability](portability.md), `@Incubating`) |
-| Reading many keys | Manual `WHERE id IN (...)` and chunking | Manual loop or `IN` query | Manual `id.in(...)` | — | `byKeys`/`findAllByKeys` chunked automatically to bind limits, in key order ([Reading many keys](reading-keys.md), `@Incubating`) |
-| Count mode / totals | `COUNT(*)` or `COUNT(*) OVER ()` | Separate count query | Separate count query | Separate count query or paginated count | `COUNT`, `NO_COUNT`, `ONLY_COUNT` and windowed `INLINE_COUNT` where the shape allows ([Paging and export](paging-export.md), `@Incubating`) |
+| Several databases | One statement per vendor, or the common subset | The provider's dialect | The provider's dialect | Its own `DbmsDialect` per database, on top of the provider's | The provider's dialect; declare target databases (`targetVendors`), a feature a target lacks is refused before any statement, and offline unit tests check all targets ([Portability](portability.md), `@Incubating`) |
+| Reading many keys | Manual `WHERE id IN (...)` and chunking | Manual loop or `IN` query | Manual `id.in(...)` | `findAll(ids)` on its Spring Data repositories: one `IN` list, no chunking, database order | `byKeys`/`findAllByKeys` chunked automatically to bind limits, in key order ([Reading many keys](reading-keys.md), `@Incubating`) |
+| Count mode / totals | `COUNT(*)` or `COUNT(*) OVER ()` | Separate count query | Separate count query | Separate, inline or bounded count query on paginated queries | `COUNT`, `NO_COUNT`, `ONLY_COUNT` and windowed `INLINE_COUNT` where the shape allows ([Paging and export](paging-export.md), `@Incubating`) |
 | Filter-only to-many joins | Native `EXISTS` or manual subquery | Duplicates parent rows unless `DISTINCT` or manual subquery | Duplicates parent rows unless `DISTINCT` or manual subquery | Subviews or criteria subquery | Where the shape allows, renders automatically as correlated `EXISTS` semi-join: no duplicated roots, no `DISTINCT` needed ([Filters](filters.md#what-the-rules-mean-for-you)) |
 | Custom operators | Native SQL functions / operators | Native queries or provider extensions | Template expressions | Custom JPQL functions | Typed `FilterOperator` with feature gates; unsupported vendors refused before execution ([Custom operators](custom-operators.md), `@Incubating`) |
 | Correlated columns | Correlated scalar subquery in SELECT | Criteria / JPQL subquery | Expressions with subquery | Correlated expressions / subviews | `Correlated` scalar sub-queries as `ExpressionField`s you select, filter and order by ([Sub-queries and expressions](subqueries-expressions.md#correlated-columns), `@Incubating`) |
@@ -155,14 +155,17 @@ CTE manipulation or two-way updatable views, it is the better choice.
 Model Query trades that reach for a smaller surface:
 
 - **Records instead of view interfaces.** A model is a plain record or class with a few annotations. Your service
-  and API layers use it directly, with no generated implementation behind an interface.
+  and API layers use it directly, and the generated code builds it straight from each row, with no implementation
+  class behind an interface, whether generated at build time or at startup.
 - **One model for several shapes.** A list screen, a detail screen and an export can share one model and select
-  different column sets. With [selected fields](models.md#selected-fields), a row also tells an unselected column from
-  a selected `NULL`.
+  different column sets, named and typed in its QModel. Blaze-Persistence can also skip a view's attributes per query
+  by path; Model Query's column sets are checked at compile time. With [selected fields](models.md#selected-fields), a
+  row also tells an unselected column from a selected `NULL`.
 - **Models outside the entity module.** With [`@BindQueryModel`](models.md#models-in-an-api-module), a model lives
   in an API module that depends only on `model-query-annotations`, and its QModel is generated beside the entities.
-- **Plain JPA underneath.** Queries are standard Criteria on your provider. There is no criteria builder to learn,
-  and anything Criteria can't express goes through `QueryCustomizer`.
+- **Plain JPA underneath.** Queries are standard Criteria on your provider, with no view manager or criteria builder
+  to set up. Source models and window fields go beyond Criteria through optional provider support
+  (`model-query-hibernate`), and anything else goes through `QueryCustomizer`.
 
 ## When to choose something else
 
