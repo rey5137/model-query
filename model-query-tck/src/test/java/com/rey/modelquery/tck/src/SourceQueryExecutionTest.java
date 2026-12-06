@@ -353,43 +353,57 @@ class SourceQueryExecutionTest {
      * {@code db}'s profile refusing {@code refused} alone, as one written when only the other constants existed: the
      * registration of the CTE succeeds and the feature the profile does not know fails safe (R-VND-21, R-SRC-11).
      */
-    private static VendorProfile withoutSourceFeature(TckDatabase db, SourceFeature refused) {
-        return sources(db, feature -> feature != refused);
-    }
-
-    private static VendorProfile sources(TckDatabase db, Predicate<SourceFeature> answer) {
-        VendorProfile delegate = FetchTestSupport.profile(db);
-        return new VendorProfile() {
+    static VendorProfile withoutSourceFeature(TckDatabase db, SourceFeature refused) {
+        return new TestSources(db, feature -> feature != refused) {
             @Override
-            public DatabaseVendor vendor() {
-                return delegate.vendor();
-            }
-
-            @Override
-            public int maxInListSize() {
-                return delegate.maxInListSize();
-            }
-
-            @Override
-            public int maxBindParameters() {
-                return delegate.maxBindParameters();
-            }
-
-            @Override
-            public void applyTimeout(Query query, Duration timeout) {
-                delegate.applyTimeout(query, timeout);
-            }
-
-            @Override
-            public NullOrdering defaultAscendingNullOrdering() {
-                return delegate.defaultAscendingNullOrdering();
-            }
-
-            @Override
-            public boolean sources(SourceFeature feature) {
-                return answer.test(feature);
+            public boolean sources(SourceFeature feature, java.util.Optional<String> version) {
+                return feature == refused ? false : super.sources(feature, version);
             }
         };
+    }
+
+    static VendorProfile sources(TckDatabase db, Predicate<SourceFeature> answer) {
+        return new TestSources(db, answer);
+    }
+
+    private static class TestSources implements VendorProfile {
+        private final VendorProfile delegate;
+        private final Predicate<SourceFeature> answer;
+
+        TestSources(TckDatabase db, Predicate<SourceFeature> answer) {
+            this.delegate = FetchTestSupport.profile(db);
+            this.answer = answer;
+        }
+
+        @Override
+        public DatabaseVendor vendor() {
+            return delegate.vendor();
+        }
+
+        @Override
+        public int maxInListSize() {
+            return delegate.maxInListSize();
+        }
+
+        @Override
+        public int maxBindParameters() {
+            return delegate.maxBindParameters();
+        }
+
+        @Override
+        public void applyTimeout(Query query, Duration timeout) {
+            delegate.applyTimeout(query, timeout);
+        }
+
+        @Override
+        public NullOrdering defaultAscendingNullOrdering() {
+            return delegate.defaultAscendingNullOrdering();
+        }
+
+        @Override
+        public boolean sources(SourceFeature feature) {
+            return answer.test(feature);
+        }
     }
 
     private static <E> void withExecutor(TckDatabase db, Class<E> root, Consumer<ModelQueryExecutor<E>> work) {

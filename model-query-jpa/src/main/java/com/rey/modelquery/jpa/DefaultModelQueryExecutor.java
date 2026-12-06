@@ -400,7 +400,20 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             return options;
         }
         SourceRenderer renderer = support.get();
+        Optional<String> databaseVersion = vendor.providerSupport()
+                .flatMap(provider -> provider.dialectVersion(em.getEntityManagerFactory()));
         return options.withSourceRenderer(new SourceRenderer() {
+            @Override
+            public void checkRecursiveSourceRead() {
+                if (!vendor.profile().sources(SourceFeature.RECURSIVE_DERIVED_READ, databaseVersion)) {
+                    throw new ModelQueryConfigurationException(MqCode.MQ4018, rootEntity.getSimpleName()
+                            + ": " + vendor.detectedVendor() + " version " + databaseVersion.orElse("unknown")
+                            + " cannot read a recursive source through another source "
+                            + "(SourceFeature.RECURSIVE_DERIVED_READ); set jakarta.persistence.database-product-version "
+                            + "or keep Hibernate JDBC metadata access enabled");
+                }
+            }
+
             @Override
             public Root<Tuple> cte(CriteriaQuery<?> outer, CriteriaQuery<Tuple> body) {
                 requireCte();

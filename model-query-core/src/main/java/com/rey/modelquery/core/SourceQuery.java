@@ -981,6 +981,9 @@ public final class SourceQuery<S> {
         if (inner != null) {
             SourceRenderer.CteHandle handle = inner.register(
                     Objects.requireNonNull(top, "top"), cb, options, renderer, outerModel, checks, bodies);
+            if (inner.recursiveSource() != null) {
+                renderer.checkRecursiveSourceRead();
+            }
             CriteriaQuery<Tuple> query = cb.createTupleQuery();
             Root<Tuple> from = renderer.from(query, handle);
             JoinContext joins = JoinContext.sourceOf(from, root.rootEntity(), inner.keyColumns(), cb, query, own);

@@ -669,7 +669,11 @@ public enum MqCode {
 
     /** A treated statement cannot preserve R-COL-35 for its shape, anchoring or uses (R-VND-26). */
     @Incubating
-    MQ4016("The provider refuses a treated statement's shape, anchoring or uses");
+    MQ4016("The provider refuses a treated statement's shape, anchoring or uses"),
+
+    /** A recursive source cannot be read through another source on this database version (D-269). */
+    @Incubating
+    MQ4018("The database version cannot read a recursive source through another source");
 
     private final String defaultMessage;
 

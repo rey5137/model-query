@@ -66,6 +66,14 @@ enum BuiltInProfile implements VendorProfile {
             return tier1Source(feature);
         }
 
+        @Override
+        public boolean sources(SourceFeature feature, Optional<String> databaseVersion) {
+            if (feature == SourceFeature.RECURSIVE_DERIVED_READ) {
+                return databaseVersion.map(BuiltInProfile::h2RecursiveDerivedRead).orElse(false);
+            }
+            return sources(feature);
+        }
+
         /** H2 has {@code ILIKE} natively, and none of PostgreSQL's pattern operators (R-VND-23). */
         @Override
         public boolean operators(OperatorFeature feature) {
@@ -231,12 +239,25 @@ enum BuiltInProfile implements VendorProfile {
     }
 
     /**
-     * Whether {@code feature} is one of the six source features above or {@code RECURSIVE_COMPOSITE_KEY}, which
-     * PostgreSQL and MySQL can render and H2's emulation cannot: H2's profile answers {@code tier1Source}, so it
-     * refuses a recursive source over a multi-column node key with {@code MQ4015} (R-VND-21, RFC 0014 §7).
+     * PostgreSQL and MySQL also support recursive composite keys and recursive reads through another source (D-269).
      */
     private static boolean recursiveSource(SourceFeature feature) {
-        return feature == SourceFeature.RECURSIVE_COMPOSITE_KEY || tier1Source(feature);
+        return feature == SourceFeature.RECURSIVE_COMPOSITE_KEY
+                || feature == SourceFeature.RECURSIVE_DERIVED_READ || tier1Source(feature);
+    }
+
+    private static boolean h2RecursiveDerivedRead(String version) {
+        String[] parts = version.split("\\.");
+        if (parts.length < 2) {
+            return false;
+        }
+        try {
+            int major = Integer.parseInt(parts[0]);
+            int minor = Integer.parseInt(parts[1]);
+            return major > 2 || (major == 2 && minor >= 3);
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 
     private final DatabaseVendor vendor;

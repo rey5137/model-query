@@ -11,7 +11,7 @@ and the keyset predicate shape they all share.
 
 | Tier | Database | Versions | CI |
 |---|---|---|---|
-| 1 | H2 | 2.2+, native mode | every PR |
+| 1 | H2 | 2.2+, native mode; 2.3.232 recommended (D-269) | every PR |
 | 1 | PostgreSQL | 14, 15, 16, 17 | every PR (Testcontainers) |
 | 1 | MySQL | 8.0.31, 8.4 | every PR (Testcontainers) |
 | 2 (after 1.0, D-81) | MariaDB | 10.11, 11.x | nightly, after Tier 1 is stable |
@@ -43,7 +43,7 @@ as community-supported. It never gates a release.
 | Conflict target names a constraint (`conflictOnConstraint()`) | **no** | yes | **no** (`api/14` R-WRT-52) |
 | Conflict target takes an arbiter `WHERE` (`conflictArbiterPredicate()`) | **no** | yes | **no** (`api/14` R-WRT-52) |
 | Sequences (`sequences()`) | yes | yes | **no**: `Expr.nextval` is `MQ1509` (`api/10` R-COL-28) |
-| Source features (`sources(SourceFeature)`) | the six shared ones; **no** composite node key (`RECURSIVE_COMPOSITE_KEY` false) | all seven | all seven (`api/17` R-SRC-11, R-VND-21) |
+| Source features (`sources(SourceFeature)`) | six shared ones; no composite node key; recursive source through another source only on 2.3+ | all | all (`api/17` R-SRC-11, R-VND-21, D-269) |
 | Recursion ceiling (`maxRecursionDepth()`) | none known | none known | **1 000**: `cte_max_recursion_depth`'s default, so `maxDepth + 2 > 1000` is `MQ4015` (`api/17` R-SRC-08, R-VND-22) |
 | Native null-safe equality (`nativeNullSafeEquality()`) | **yes**: `is not distinct from` | no: the portable form | **yes**: `<=>` (`api/12` R-FLT-29, `vendor/40` R-VND-29) |
 | Aggregate features (`aggregates(AggregateFeature)`) | `FIRST_BY` **yes** | `FIRST_BY` **yes** | `FIRST_BY` **no** (`api/13` R-AGG-16, `vendor/40` R-VND-29) |
