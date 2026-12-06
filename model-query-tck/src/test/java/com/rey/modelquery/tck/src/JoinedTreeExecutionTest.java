@@ -29,6 +29,7 @@ import com.rey.modelquery.core.SourceQuery;
 import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
+import com.rey.modelquery.jpa.spi.SourceFeature;
 import com.rey.modelquery.tck.col.CompositeNodeEntity;
 import com.rey.modelquery.tck.col.FolderNodeEntity;
 import com.rey.modelquery.tck.col.JoinTestSupport;
@@ -42,6 +43,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.criteria.JoinType;
 import java.math.BigDecimal;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -286,7 +288,19 @@ class JoinedTreeExecutionTest {
 
     @TckTest
     void ac_src_50_a_grouped_source_over_a_plain_walk_aggregates_levels_0_to_max_depth_and_carries_its_checks(
-            TckDatabase db) {
+            TckDatabase db) throws SQLException {
+        if (VendorSources.refusesRecursiveDerivedRead(db)) {
+            assertThat(SqlSnapshots.capture(db, ds -> withExecutor(ds, executor -> {
+                refusal(() -> executor.list(counted(walk(3, 1L)), Limit.unlimited()), MqCode.MQ4018);
+                refusal(() -> executor.stream(counted(walk(3, 1L)), Limit.unlimited(), stream -> stream.toList()),
+                        MqCode.MQ4018);
+                refusal(() -> executor.count(counted(walk(1, 1L))), MqCode.MQ4018);
+                refusal(() -> executor.page(counted(walk(3, 1L)), PageSpec.ofOffset(0, 2), CountMode.COUNT),
+                        MqCode.MQ4018);
+                refusal(() -> executor.list(counted(walk(5, 100L)), Limit.unlimited()), MqCode.MQ4018);
+            }))).isEmpty();
+            return;
+        }
         List<Counts> rows = new ArrayList<>();
         List<String> sql = SqlSnapshots.assertMatches(db, "src-50-grouped-walk", ds -> withExecutor(ds,
                 executor -> rows.addAll(executor.list(counted(walk(3, 1L)), Limit.unlimited()))));
@@ -305,6 +319,26 @@ class JoinedTreeExecutionTest {
             assertThat(refusal(() -> executor.list(counted(walk(5, 100L)), Limit.unlimited()), MqCode.MQ2702))
                     .hasMessageContaining("join 'kids' of Kids");
         }));
+    }
+
+    @TckTest
+    void ac_src_70_joined_grouped_walk_is_refused_before_any_statement(TckDatabase db) {
+        var profile = SourceQueryExecutionTest.withoutSourceFeature(db, SourceFeature.RECURSIVE_DERIVED_READ);
+        var config = ModelQueryConfig.defaults().vendorProfiles(List.of(profile));
+        assertThat(SqlSnapshots.capture(db, ds -> {
+            try (SessionFactory sf = JoinTestSupport.sessionFactory(ds)) {
+                sf.inSession(em -> {
+                    var executor = ModelQueryExecutor.create(em, FolderNodeEntity.class, config);
+                    refusal(() -> executor.list(counted(walk(3, 1L)), Limit.unlimited()), MqCode.MQ4018);
+                    refusal(() -> executor.stream(counted(walk(3, 1L)), Limit.unlimited(), stream -> stream.toList()),
+                            MqCode.MQ4018);
+                    refusal(() -> executor.count(counted(walk(1, 1L))), MqCode.MQ4018);
+                    refusal(() -> executor.page(counted(walk(3, 1L)), PageSpec.ofOffset(0, 2), CountMode.COUNT),
+                            MqCode.MQ4018);
+                    refusal(() -> executor.list(counted(walk(5, 100L)), Limit.unlimited()), MqCode.MQ4018);
+                });
+            }
+        })).isEmpty();
     }
 
     @TckTest

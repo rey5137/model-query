@@ -444,12 +444,15 @@ SourceQuery<CategoryNode> tree = QCategoryNode.source()
 - **The vendor's features.** `VendorProfile#sources(SourceFeature)` answers for each feature the source uses, `false`
   by default so a profile written before a constant was added fails safe. A `false` is `MQ4015`, before any statement,
   naming the feature and the vendor. `RECURSIVE_COMPOSITE_KEY` is one of them, answered `false` by H2 alone, so a
-  recursive source over a composite node key is the one source feature refused on a Tier-1 vendor (M26.1, D-149;
+  recursive source over a composite node key is refused on H2 (M26.1, D-149;
   AC-SRC-21). The refusals are database facts (R-VND-11, INV-6); `PortabilityCheck` reports `MQ4014` and `MQ4015` per
   declared target, with no database (AC-SRC-16), an H2 target's composite-key refusal included. A joined source
   (R-SRC-21) needs the same features as a source root: `CTE`, `false` on `OTHER` and so `MQ4015` there, and for a
   joined walk `RECURSIVE`, `RECURSIVE_COMPOSITE_KEY` and the `maxRecursionDepth()` ceiling of R-SRC-08, checked as its
   chain registers; `PortabilityCheck` reports each per target (AC-SRC-47, AC-SRC-50).
+- **A recursive source read through another source.** `SourceFeature.RECURSIVE_DERIVED_READ` is checked against the
+  provider-reported database version; false is `MQ4018` before any statement, including for a joined grouped source
+  over a walk. H2 reporting a version before 2.3 refuses it; direct joined walks remain allowed (D-269).
 - **A row lock.** `withLock(...)` over a source, or on a query that joins one (R-SRC-21), is `MQ1903` before any
   statement: the source's rows come from a common table expression, which a locking clause cannot follow (kept for 1.0,
   D-221).
@@ -845,3 +848,4 @@ joined source, or all read the root, earlier entity joins and their to-one paths
 | AC-SRC-67 | `MQ1910` at build, before any statement and never the run-time `MQ1003`: a source anchored on an entity join the query does not bind, on a source-anchored entity join, on another joined source's columns (in either binding order), and an `INNER` source on a `LEFT` entity join, directly or through a to-one path below it (R-SRC-21, D-218); an outer column through a to-many path from the root, on list, count, page, stream, export, keyset and a grouped query, and the same shape below an entity join as `MQ1911` (D-219). Tested by `SourceOnEntityJoinExecutionTest#ac_src_67_a_to_many_outer_column_is_refused_before_any_statement`. |
 | AC-SRC-68 | An `INNER` joined source whose outer column reads through a `joinFilter` join is `MQ1912` before any statement, root-anchored and entity-anchored, on `list` and `count` (R-SRC-21, D-195, D-218). |
 | AC-SRC-69 | A `through` child statement whose child query joins a source anchored on a column-anchored entity join attaches the source to the statement's root and renders it after the path's joins and the entity join, reading the native SQL's rows (R-SRC-24, D-218). |
+| AC-SRC-70 | A source over a `tree(...)` or `recursive(...)`, including a joined grouped source, is `MQ4018` before any statement when H2 reports a version below 2.3; supported versions read the expected rows and retain depth and cycle checks. A direct joined tree remains allowed; portability reports the refusal (R-SRC-11, D-269). |

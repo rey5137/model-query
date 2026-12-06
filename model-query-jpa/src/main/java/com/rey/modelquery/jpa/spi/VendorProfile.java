@@ -139,6 +139,15 @@ public interface VendorProfile {
     }
 
     /**
+     * Whether a source feature is available at the provider-reported database version (D-269).
+     * For recursive derived reads, defaults to the existing recursive-source capability for older profiles.
+     */
+    @Incubating
+    default boolean sources(SourceFeature feature, Optional<String> databaseVersion) {
+        return feature == SourceFeature.RECURSIVE_DERIVED_READ ? sources(SourceFeature.RECURSIVE) : sources(feature);
+    }
+
+    /**
      * Whether the database has {@code feature}, so a filter operator that requires it runs (api/12 R-FLT-20,
      * R-VND-23, D-167). {@code false}, the default, fails safe: the filter is then refused with {@code MQ4015} before
      * any statement, checked before the provider's {@code ProviderSupport#operators}. A database fact, no SQL

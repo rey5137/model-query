@@ -31,6 +31,10 @@ public enum SourceFeature {
     @Incubating
     RECURSIVE_COMPOSITE_KEY,
 
+    /** Reading a recursive source through another source, including a joined grouped source (D-269). */
+    @Incubating
+    RECURSIVE_DERIVED_READ,
+
     /** A window function: an aggregate or ranking function with an {@code OVER (...)} clause. */
     WINDOW,
 

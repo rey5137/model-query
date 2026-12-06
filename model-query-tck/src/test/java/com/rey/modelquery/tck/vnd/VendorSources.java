@@ -2,6 +2,8 @@ package com.rey.modelquery.tck.vnd;
 
 import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckVendor;
+import java.sql.Connection;
+import java.sql.SQLException;
 
 /**
  * The vendor fact a recursive source over a composite node key needs (spec vendor/41 §2, vendor/40 R-VND-21,
@@ -18,5 +20,22 @@ public final class VendorSources {
     /** Whether this database refuses a composite node key: H2 alone among the Tier-1 vendors (RFC 0014 §7). */
     public static boolean refusesCompositeNodeKey(TckDatabase db) {
         return db.vendor() == TckVendor.H2;
+    }
+
+    /** Whether this database is H2. */
+    public static boolean isH2(TckDatabase db) {
+        return db.vendor() == TckVendor.H2;
+    }
+
+    /** Whether H2 has the recursive derived-read defect (D-269). */
+    public static boolean refusesRecursiveDerivedRead(TckDatabase db) throws SQLException {
+        if (db.vendor() != TckVendor.H2) {
+            return false;
+        }
+        try (Connection connection = db.getConnection()) {
+            var metadata = connection.getMetaData();
+            int major = metadata.getDatabaseMajorVersion();
+            return major < 2 || (major == 2 && metadata.getDatabaseMinorVersion() < 3);
+        }
     }
 }

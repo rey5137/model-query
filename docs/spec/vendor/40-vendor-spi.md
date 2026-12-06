@@ -321,7 +321,7 @@ cannot tell, in which case an unversioned target reports checked at the provider
 boolean sources(SourceFeature feature)`, `false` by default: a query whose source uses a feature the target's vendor
 answers `false` for is `MQ4015` before any statement (`api/17` R-SRC-11). A profile written before a `SourceFeature`
 constant was added answers `false` for it — that is the point of the default — and a constant added later names a
-database fact of its own. The Tier-1 profiles answer `true` for every constant in the shipped release but one: the
+database fact of its own. The Tier-1 profiles answer `true` for the following constants:
 plain CTE, recursion, window functions and the three set operations (`vendor/41` §2), plus
 `RECURSIVE_COMPOSITE_KEY` — a recursive source over a node key of more than one column, whose multi-column `cycle`
 clause Hibernate emulates with `array[row(a, b)]`, a form H2 rejects — on PostgreSQL and MySQL. H2 answers `false` for
@@ -333,6 +333,12 @@ provider renderer, rather than a vendor fact; `cte` and `recursive` default over
 `from`, so a provider needs only those; D-146, D-150, D-151). A joined source (`api/17` R-SRC-21) asks the same
 features as a source root, `CTE` for the join and `RECURSIVE`, `RECURSIVE_COMPOSITE_KEY` and R-VND-22's ceiling for a
 joined walk; no `SourceFeature` is added for it (D-185).
+
+`RECURSIVE_DERIVED_READ` is the ability to read a recursive source through another source (D-269).
+`sources(feature, Optional<String> databaseVersion)` defaults to `sources(RECURSIVE)` for this feature and
+`sources(feature)` otherwise, preserving older third-party profiles. H2 answers true for this feature only at
+version 2.3 or later; PostgreSQL and MySQL answer true.
+The executor supplies the existing `ProviderSupport#dialectVersion` result. False is `MQ4018` before any statement.
 
 **R-VND-22** A database's own recursion ceiling is a profile fact (D-143). `VendorProfile` gains `@Incubating
 int maxRecursionDepth()`, `Integer.MAX_VALUE` by default, meaning the database sets no ceiling this library knows of.

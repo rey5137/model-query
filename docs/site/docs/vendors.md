@@ -9,7 +9,7 @@ gives correct-looking results with the wrong limits.
 
 | Tier | Database | Versions | Tested |
 |---|---|---|---|
-| 1 | H2 | 2.2+, native mode | every pull request |
+| 1 | H2 | 2.2+, native mode; 2.3.232 recommended | every pull request |
 | 1 | PostgreSQL | 14, 15, 16, 17 | every pull request (Testcontainers) |
 | 1 | MySQL | 8.0, 8.4 | every pull request (Testcontainers) |
 | 3 (community) | Oracle, SQL Server, others | | profile contributions welcome |
@@ -85,6 +85,11 @@ list is declared.
 - The list is a fact about your application, not about the database, so it is not part of a `VendorProfile`.
 
 ## H2
+
+H2 before 2.3 cannot reliably read a recursive source through another source. Those queries, including a joined
+grouped source over a recursive walk, fail before execution with `MQ4018`. Upgrade to H2 2.3.232 or later.
+If Hibernate JDBC metadata access is disabled, set `jakarta.persistence.database-product-version` or keep metadata
+access enabled: otherwise Hibernate reports its H2 dialect minimum and may refuse a newer database.
 
 - **Custom operators.** `HibernateOperators.ilike(LikeMode)` is served; the other catalogue operators are refused
   with `MQ4015` (R-VND-23). See [Custom operators](custom-operators.md).

@@ -8,6 +8,7 @@ import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.NullOrdering;
 import com.rey.modelquery.core.Op;
+import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.SourceJoin;
 import com.rey.modelquery.core.SourceQuery;
@@ -64,6 +65,8 @@ class SourcePortabilityTest {
 
     record JoinedNode(Long id, Integer level) {}
 
+    record ChainedNode(Long id) {}
+
     static final class FirstRows {}
 
     private static final Target H2 = Target.of(DatabaseVendor.H2, "2.3.232");
@@ -74,6 +77,29 @@ class SourcePortabilityTest {
 
     private static final ModelQuery<OrderSource, ?, OrderFeed> FEED = QOrderFeed
             .query(QOrderSource.source().build()).select(QOrderFeed.ALL).orderBy(QOrderFeed.ID.asc()).build();
+
+    @Test
+    void ac_src_70_recursive_source_read_reports_old_h2_and_reaches_supported_targets() {
+        var walk = QFolderNode.source().where(f -> f.eq(QFolderNode.ID, 1L))
+                .tree(step -> step.childKey(QFolderNode.PARENT_ID).parentKey(QFolderNode.ID), 3).build();
+        var inner = TableField.source(FolderNode.class);
+        var id = ColumnField.over(ChainedNode.class, inner, QFolderNode.ID).named("id");
+        var source = SourceQuery.builder(ChainedNode.class, inner, SelectSet.of(id), PrimaryKey.of(id), walk).build();
+        var root = TableField.source(ChainedNode.class);
+        var outerId = ColumnField.over(ChainedNode.class, root, id);
+        var query = ModelQuery.builder(root, row -> new ChainedNode(row.get(outerId)), source)
+                .select(SelectSet.of(outerId)).build();
+        var oldH2 = Target.of(DatabaseVendor.H2, "2.2.224");
+        List<String> lines = report(check(ModelQueryConfig.defaults()).targets(oldH2, H2, POSTGRESQL, MYSQL, MARIADB)
+                .call("CHAINED", ChainedNode.class, x -> x.list(query, Limit.of(10))));
+        assertThat(lines).anySatisfy(line -> assertThat(line)
+                .startsWith("CHAINED on " + oldH2 + ": REFUSED MQ4018").contains("RECURSIVE_DERIVED_READ"));
+        assertThat(lines).anySatisfy(line -> assertThat(line)
+                .startsWith("CHAINED on " + MARIADB + ": REFUSED MQ4015"));
+        for (Target target : List.of(H2, POSTGRESQL, MYSQL)) {
+            assertThat(lines).anySatisfy(line -> assertThat(line).startsWith("CHAINED on " + target + ": REACHED"));
+        }
+    }
 
     @Test
     void ac_src_16_a_provider_without_source_support_reports_mq4014_on_every_declared_target() {

@@ -3,6 +3,8 @@ package com.rey.modelquery.tck.src;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
+import com.rey.modelquery.core.Agg;
+import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.CountMode;
 import com.rey.modelquery.core.ExportOptions;
 import com.rey.modelquery.core.KeysetSlice;
@@ -13,17 +15,22 @@ import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.ModelQueryException;
 import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.PageSpec;
+import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.PrimaryKeyFirst;
 import com.rey.modelquery.core.Slice;
+import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.SourceQuery;
+import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
+import com.rey.modelquery.jpa.spi.SourceFeature;
 import com.rey.modelquery.tck.col.JoinTestSupport;
 import com.rey.modelquery.tck.harness.InlineValueHandling;
 import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckFixture;
 import com.rey.modelquery.tck.harness.TckTest;
 import com.rey.modelquery.tck.sql.SqlSnapshots;
+import com.rey.modelquery.tck.vnd.VendorSources;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -31,6 +38,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import javax.sql.DataSource;
 import org.hibernate.SessionFactory;
@@ -318,6 +326,140 @@ class ChainedSourceExecutionTest {
             executor.export(keysetQuery, ExportOptions.of(2), p -> p, exported::add);
             assertThat(exported).hasSize(6);
         }));
+    }
+
+    private record PlainFolder(Long id, Integer level) {}
+
+    private record OuterFolder(Long id, Integer level) {}
+
+    private record FolderLevel(Integer level, Long count) {}
+
+    @TckTest
+    void ac_src_30_grouped_outer_query_over_plain_source_over_checked_tree(TckDatabase db) throws SQLException {
+        var treeRoot = TableField.source(FolderNode.class);
+        var id = ColumnField.over(PlainFolder.class, treeRoot, QFolderNode.ID).named("id");
+        var level = ColumnField.over(PlainFolder.class, treeRoot, QFolderNode.LEVEL).named("level");
+        var plain = SourceQuery.builder(PlainFolder.class, treeRoot, SelectSet.of(id, level), PrimaryKey.of(id),
+                checkedTree(8, TckFixture.FOLDER_TREE_ROOT)).build();
+        var root = TableField.source(PlainFolder.class);
+        var key = ColumnField.over(FolderLevel.class, root, level);
+        var count = Agg.<FolderLevel>count(ColumnField.over(FolderLevel.class, root, id));
+        var query = ModelQuery.builder(root, row -> new FolderLevel(row.get(key), row.get(count)), plain)
+                .select(SelectSet.of(key, count)).groupBy(key).build();
+        if (VendorSources.refusesRecursiveDerivedRead(db)) {
+            return;
+        }
+        SqlSnapshots.capture(db, ds -> withExecutor(ds, PlainFolder.class, executor -> {
+            assertThat(executor.list(query, Limit.unlimited())).containsExactlyInAnyOrder(
+                    new FolderLevel(0, 1L), new FolderLevel(1, 2L), new FolderLevel(2, 3L));
+            assertThat(executor.count(query)).isEqualTo(3);
+        }));
+    }
+
+    @TckTest
+    void ac_src_70_legacy_profile_accepts_recursive_derived_read(TckDatabase db) throws SQLException {
+        if (VendorSources.refusesRecursiveDerivedRead(db)) {
+            return;
+        }
+        var profile = SourceQueryExecutionTest.sources(db,
+                feature -> feature == SourceFeature.CTE || feature == SourceFeature.RECURSIVE);
+        var config = ModelQueryConfig.defaults().vendorProfiles(List.of(profile));
+        var treeRoot = TableField.source(FolderNode.class);
+        var id = ColumnField.over(PlainFolder.class, treeRoot, QFolderNode.ID).named("id");
+        var level = ColumnField.over(PlainFolder.class, treeRoot, QFolderNode.LEVEL).named("level");
+        var source = SourceQuery.builder(PlainFolder.class, treeRoot, SelectSet.of(id, level), PrimaryKey.of(id),
+                checkedTree(3, TckFixture.FOLDER_TREE_ROOT)).build();
+        var root = TableField.source(PlainFolder.class);
+        var outerId = ColumnField.over(PlainFolder.class, root, id);
+        var outerLevel = ColumnField.over(PlainFolder.class, root, level);
+        var query = ModelQuery.builder(root, row -> new PlainFolder(row.get(outerId), row.get(outerLevel)), source)
+                .select(SelectSet.of(outerId, outerLevel)).build();
+        try (SessionFactory sf = JoinTestSupport.sessionFactory(JoinTestSupport.dataSource(db))) {
+            sf.inSession(em -> assertThat(ModelQueryExecutor.create(em, PlainFolder.class, config)
+                    .list(query, Limit.unlimited())).hasSize(6));
+        }
+    }
+
+    @TckTest
+    void ac_src_70_h2_reported_old_version_refuses_all_reads_before_sql(TckDatabase db) {
+        if (!VendorSources.isH2(db)) {
+            return;
+        }
+        var walk = checkedTree(3, TckFixture.FOLDER_TREE_ROOT);
+        var treeRoot = TableField.source(FolderNode.class);
+        var id = ColumnField.over(PlainFolder.class, treeRoot, QFolderNode.ID).named("id");
+        var level = ColumnField.over(PlainFolder.class, treeRoot, QFolderNode.LEVEL).named("level");
+        var plain = SourceQuery.builder(PlainFolder.class, treeRoot, SelectSet.of(id, level), PrimaryKey.of(id),
+                walk).build();
+        var root = TableField.source(PlainFolder.class);
+        var outerId = ColumnField.over(PlainFolder.class, root, id).named("id");
+        var outerLevel = ColumnField.over(PlainFolder.class, root, level).named("level");
+        var third = SourceQuery.builder(PlainFolder.class, root, SelectSet.of(outerId, outerLevel),
+                PrimaryKey.of(outerId), plain).build();
+        var query = QRankedFolderRow.query(QRankedFolderNode.source(walk).build())
+                .select(QRankedFolderRow.ALL).orderBy(QRankedFolderRow.ID.asc()).keyset().build();
+        var thirdRoot = TableField.source(PlainFolder.class);
+        var thirdId = ColumnField.over(OuterFolder.class, thirdRoot, outerId);
+        var thirdLevel = ColumnField.over(OuterFolder.class, thirdRoot, outerLevel);
+        var thirdQuery = ModelQuery.builder(thirdRoot, row -> new OuterFolder(row.get(thirdId), row.get(thirdLevel)),
+                third).select(SelectSet.of(thirdId, thirdLevel)).build();
+        List<String> sql = SqlSnapshots.capture(db, ds -> {
+            Map<String, Object> settings = Map.of("hibernate.boot.allow_jdbc_metadata_access", false,
+                    "hibernate.dialect", "org.hibernate.dialect.H2Dialect",
+                    "jakarta.persistence.database-product-version", "2.2.224");
+            try (SessionFactory sf = JoinTestSupport.sessionFactory(ds, settings)) {
+                sf.inSession(em -> {
+                    var executor = ModelQueryExecutor.create(em, RankedFolderNode.class, ModelQueryConfig.defaults());
+                    assertThat(assertCode(() -> executor.list(query, Limit.unlimited()), MqCode.MQ4018))
+                            .hasMessageContaining("jakarta.persistence.database-product-version")
+                            .hasMessageContaining("metadata access");
+                    assertCode(() -> executor.count(query), MqCode.MQ4018);
+                    assertCode(() -> executor.page(query, KeysetSpec.first(2)), MqCode.MQ4018);
+                    assertCode(() -> executor.page(query, PageSpec.ofOffset(0, 2), CountMode.INLINE_COUNT),
+                            MqCode.MQ4018);
+                    var outer = ModelQueryExecutor.create(em, PlainFolder.class, ModelQueryConfig.defaults());
+                    assertCode(() -> outer.list(thirdQuery, Limit.unlimited()), MqCode.MQ4018);
+                });
+            }
+        });
+        assertThat(sql).isEmpty();
+    }
+
+    @TckTest
+    void ac_src_70_recursive_chains_are_refused_before_all_reads(TckDatabase db) throws SQLException {
+        var config = ModelQueryConfig.defaults().vendorProfiles(List.of(
+                SourceQueryExecutionTest.withoutSourceFeature(db, SourceFeature.RECURSIVE_DERIVED_READ)));
+        List<ModelQueryConfig> configs = VendorSources.refusesRecursiveDerivedRead(db)
+                ? List.of(config, ModelQueryConfig.defaults()) : List.of(config);
+        for (var selected : configs) {
+            List<String> sql = SqlSnapshots.capture(db, ds -> {
+                try (SessionFactory sf = JoinTestSupport.sessionFactory(ds)) {
+                    sf.inSession(em -> {
+                        var executor = ModelQueryExecutor.create(em, RankedFolderNode.class, selected);
+                        for (SourceQuery<FolderNode> walk : List.of(checkedTree(3, 1L), walk(1L, 3),
+                                checkedTree(2, TckFixture.FOLDER_CHAIN_ROOT),
+                                checkedTree(5, TckFixture.FOLDER_CYCLE_ROOT),
+                                walk(TckFixture.FOLDER_CHAIN_ROOT, 2), walk(TckFixture.FOLDER_CYCLE_ROOT, 5))) {
+                            var query = QRankedFolderRow.query(QRankedFolderNode.source(walk).build())
+                                    .select(QRankedFolderRow.ALL).orderBy(QRankedFolderRow.ID.asc()).build();
+                            assertCode(() -> executor.list(query, Limit.unlimited()), MqCode.MQ4018);
+                            assertCode(() -> executor.stream(query, Limit.unlimited(), stream -> stream.toList()),
+                                    MqCode.MQ4018);
+                            assertCode(() -> executor.count(query), MqCode.MQ4018);
+                            assertCode(() -> executor.page(query, PageSpec.ofOffset(0, 2), CountMode.COUNT),
+                                    MqCode.MQ4018);
+                            if (walk.unique()) {
+                                assertCode(() -> executor.one(query, 1L), MqCode.MQ4018);
+                                assertCode(() -> executor.byKeys(query, List.of(1L)), MqCode.MQ4018);
+                                assertCode(() -> executor.export(query, ExportOptions.of(2), page -> page, row -> {}),
+                                        MqCode.MQ4018);
+                            }
+                        }
+                    });
+                }
+            });
+            assertThat(sql).isEmpty();
+        }
     }
 
     // ---- AC-SRC-31: three source levels

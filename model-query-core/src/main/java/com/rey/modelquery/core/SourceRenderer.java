@@ -33,6 +33,9 @@ import java.util.function.Function;
 @Incubating
 public interface SourceRenderer {
 
+    /** Checks whether another source may read a recursive source, before rendering it (D-269). */
+    default void checkRecursiveSourceRead() {}
+
     /**
      * An opaque handle to a CTE registered on one top statement, for the next CTE body in the chain or the top
      * statement to read through {@link #from} (R-SRC-18, D-150). A handle is valid only on the {@code top} statement it

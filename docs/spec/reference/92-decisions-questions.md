@@ -3673,6 +3673,31 @@ fetch-plan benchmark route spends 23% fewer CPU samples per call (17.2 → 13.3)
 falls from 1.39 to 1.28. No public API, no new `MQnnnn` code, no SQL snapshot change.
 → `api/15` AC-FCH-50.
 
+**D-269 — Refuse recursive sources read through another source on H2 before 2.3 (fix, 2026-12-06, user
+decision).** H2 2.2.224 returns no rows for the following query when the parameter is 1, although the direct
+`select * from t` returns 1, 2 and 3:
+
+```sql
+with recursive t(n) as (
+  select n from (values (1)) v(n) where n = ?
+  union all select n + 1 from t where n < 3
+)
+select n from (select * from t) d
+```
+
+Another CTE instead of the derived table also fails; grouping and cycle emulation are unnecessary to reproduce it.
+A plain source over `tree(...)` or `recursive(...)`, including a joined grouped source over a walk, is refused with
+`MQ4018` before any statement when H2 reports a version below 2.3. The profile uses the provider's existing
+database-version report; PostgreSQL and MySQL allow the feature. Older third-party profiles inherit their answer
+for `RECURSIVE`. With Hibernate metadata access disabled, set `jakarta.persistence.database-product-version` or
+keep metadata access enabled; otherwise Hibernate reports the dialect minimum and may refuse a newer database.
+Direct joined-tree reads remain allowed. A grouped count over a recursive source cannot reach Hibernate's
+`createCountQuery()`: its recursive checks require the client-side count path. H2 2.3.232 is recommended.
+Separately, H2 2.2.224's direct-tree repeatable-read export test
+`ac_src_19_export_rechecks_each_page_at_read_committed_and_keeps_a_repeatable_snapshot` raises `MQ2703` after a
+concurrent move; its SQL reads the recursive CTE directly, and the same test passes on H2 2.5.252.
+→ `api/17` R-SRC-11, AC-SRC-70, `vendor/40` R-VND-21, `vendor/41` §1.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.
