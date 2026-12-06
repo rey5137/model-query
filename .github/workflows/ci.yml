@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, spike/rfc-0029]  # spike only: measures the RFC 0029 PR seeds' cost on the runners
 
 permissions:
   contents: read
@@ -37,7 +37,7 @@ jobs:
           fi
 
   build:
-    name: Build (JDK ${{ matrix.java }})
+    name: Build (JDK ${{ matrix.java }}, differential ${{ matrix.differential }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -45,6 +45,7 @@ jobs:
       fail-fast: false
       matrix:
         java: [17, 21]
+        differential: [false, true]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -54,13 +55,17 @@ jobs:
           cache: maven
       # One verify is the whole R-QA-08 gate: build, unit tests, ArchUnit layering (INV-7), SQL-snapshot diff, and the
       # TCK on H2, PostgreSQL 17 and MySQL 8.4 through Testcontainers (Docker is available on ubuntu-latest)
-      - run: ./mvnw -B -ntp verify
+      - run: ./mvnw -B -ntp verify -Dtck.differential=${{ matrix.differential }}
 
   hibernate-7:
-    name: Build (JDK 21 / Hibernate 7.x)
+    name: Build (JDK 21 / Hibernate 7.x, differential ${{ matrix.differential }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        differential: [false, true]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -73,6 +78,7 @@ jobs:
           ./mvnw -B -ntp verify
           -Dhibernate.version=7.4.14.Final
           -Djakarta-persistence.version=3.2.0
+          -Dtck.differential=${{ matrix.differential }}
 
   ac-audit:
     name: AC audit (R-QA-11)
