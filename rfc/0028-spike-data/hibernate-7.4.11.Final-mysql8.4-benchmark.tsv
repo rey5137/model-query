@@ -1,0 +1,113 @@
+line	vendor	phase	groups	path	run	elapsed_ms	allocated_bytes	pg_temp_bytes	mysql_disk_tables	status	detail	sql
+7.4.11.Final	mysql8.4	load	1000000	set-based	0	1562.658	-1	-1	-1	INFO_ONLY	One loaded table shared by all sizes and paths within this lane	insert into spike_groups(id) select 1+a.n+10*b.n+100*c.n+1000*d.n+10000*e.n+100000*f.n from (select 0 n union all select 1 union all select 2 union all select 3 union all select 4 union all select 5 union all select 6 union all select 7 union all select 8 union all select 9) a cross join (select 0 n union all select 1 union all select 2 union all select 3 union all select 4 union all select 5 union all select 6 union all select 7 union all select 8 union all select 9) b cross join (select 0 n union all select 1 union all select 2 union all select 3 union all select 4 union all select 5 union all select 6 union all select 7 union all select 8 union all select 9) c cross join (select 0 n union all select 1 union all select 2 union all select 3 union all select 4 union all select 5 union all select 6 union all select 7 union all select 8 union all select 9) d cross join (select 0 n union all select 1 union all select 2 union all select 3 union all select 4 union all select 5 union all select 6 union all select 7 union all select 8 union all select 9) e cross join (select 0 n union all select 1 union all select 2 union all select 3 union all select 4 union all select 5 union all select 6 union all select 7 union all select 8 union all select 9) f
+7.4.11.Final	mysql8.4	run	1000	window	1	2.504	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	1000	window	2	2.916	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	1000	window	3	2.527	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	1000	window	4	2.413	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	1000	window	5	2.564	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	1000	window	6	3.409	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	1000	window	7	2.679	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	1000	window	8	2.634	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	1000	window	9	2.608	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	1000	window	10	2.248	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	median	1000	window	10	2.586	-1	-1	0	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	mysql8.4	run	1000	client	1	3.021	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	1000	client	2	2.986	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	1000	client	3	2.505	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	1000	client	4	2.443	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	1000	client	5	2.531	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	1000	client	6	2.531	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	1000	client	7	2.381	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	1000	client	8	2.505	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	1000	client	9	2.522	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	1000	client	10	2.641	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	median	1000	client	10	2.526	-1	-1	0	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	mysql8.4	run	1000	createCountQuery	1	1.924	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	1000	createCountQuery	2	1.985	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	1000	createCountQuery	3	1.717	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	1000	createCountQuery	4	1.525	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	1000	createCountQuery	5	1.478	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	1000	createCountQuery	6	1.945	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	1000	createCountQuery	7	1.487	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	1000	createCountQuery	8	1.575	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	1000	createCountQuery	9	2.669	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	1000	createCountQuery	10	1.669	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	median	1000	createCountQuery	10	1.693	-1	-1	0	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	mysql8.4	performance-A	1000	ratio	10	-1.000	-1	-1	-1	PASS	1.023743 <= 1.20; window/client; median of 10 warm runs	
+7.4.11.Final	mysql8.4	createCountQuery-replacement	1000	ratio	10	-1.000	-1	-1	-1	FAIL	1.527809 <= 1.10; window/createCountQuery; median of 10 warm runs	
+7.4.11.Final	mysql8.4	run	100000	window	1	15.212	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	100000	window	2	14.901	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	100000	window	3	15.052	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	100000	window	4	15.359	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	100000	window	5	15.387	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	100000	window	6	15.037	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	100000	window	7	15.520	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	100000	window	8	16.059	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	100000	window	9	15.337	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	100000	window	10	15.424	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	median	100000	window	10	15.348	-1	-1	0	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	mysql8.4	run	100000	client	1	191.995	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	100000	client	2	48.106	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	100000	client	3	40.407	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	100000	client	4	44.766	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	100000	client	5	32.208	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	100000	client	6	24.766	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	100000	client	7	30.883	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	100000	client	8	41.232	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	100000	client	9	28.583	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	100000	client	10	25.261	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	median	100000	client	10	36.307	-1	-1	0	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	mysql8.4	run	100000	createCountQuery	1	10.808	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	100000	createCountQuery	2	11.283	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	100000	createCountQuery	3	11.085	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	100000	createCountQuery	4	11.328	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	100000	createCountQuery	5	11.021	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	100000	createCountQuery	6	10.596	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	100000	createCountQuery	7	10.555	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	100000	createCountQuery	8	10.276	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	100000	createCountQuery	9	10.825	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	100000	createCountQuery	10	10.934	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	median	100000	createCountQuery	10	10.879	-1	-1	0	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	mysql8.4	performance-A	100000	ratio	10	-1.000	-1	-1	-1	PASS	0.422727 <= 0.50; window/client; median of 10 warm runs	
+7.4.11.Final	mysql8.4	createCountQuery-replacement	100000	ratio	10	-1.000	-1	-1	-1	FAIL	1.410758 <= 1.10; window/createCountQuery; median of 10 warm runs	
+7.4.11.Final	mysql8.4	run	1000000	window	1	607.166	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	1000000	window	2	590.001	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	1000000	window	3	584.479	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	1000000	window	4	584.464	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	1000000	window	5	583.091	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	1000000	window	6	586.773	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	1000000	window	7	580.885	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	1000000	window	8	605.875	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	1000000	window	9	586.304	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	run	1000000	window	10	586.029	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id,count(1) over() from spike_groups bg1_0 where bg1_0.id<=? group by 1 limit ?
+7.4.11.Final	mysql8.4	median	1000000	window	10	586.166	-1	-1	10	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	mysql8.4	run	1000000	client	1	275.858	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	1000000	client	2	250.379	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	1000000	client	3	261.908	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	1000000	client	4	334.195	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	1000000	client	5	249.333	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	1000000	client	6	246.059	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	1000000	client	7	235.038	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	1000000	client	8	268.931	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	1000000	client	9	241.526	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	run	1000000	client	10	244.115	-1	-1	-1	INFO_ONLY	warm sample	select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1
+7.4.11.Final	mysql8.4	median	1000000	client	10	249.856	-1	-1	0	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	mysql8.4	run	1000000	createCountQuery	1	213.574	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	1000000	createCountQuery	2	209.951	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	1000000	createCountQuery	3	218.758	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	1000000	createCountQuery	4	248.483	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	1000000	createCountQuery	5	221.407	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	1000000	createCountQuery	6	222.327	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	1000000	createCountQuery	7	243.129	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	1000000	createCountQuery	8	239.390	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	1000000	createCountQuery	9	222.507	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	run	1000000	createCountQuery	10	216.510	-1	-1	-1	INFO_ONLY	warm sample	select count(*) from (select bg1_0.id from spike_groups bg1_0 where bg1_0.id<=? group by 1) derived1_0(c0)
+7.4.11.Final	mysql8.4	median	1000000	createCountQuery	10	221.867	-1	-1	10	INFO_ONLY	Spill delta over 10 measured runs	
+7.4.11.Final	mysql8.4	performance-A	1000000	ratio	10	-1.000	-1	-1	-1	FAIL	2.346019 <= 0.50; window/client; median of 10 warm runs	
+7.4.11.Final	mysql8.4	createCountQuery-replacement	1000000	ratio	10	-1.000	-1	-1	-1	FAIL	2.641975 <= 1.10; window/createCountQuery; median of 10 warm runs	
+7.4.11.Final	mysql8.4	timeout	1000000	window	1	1083.326	-1	-1	-1	PASS	QueryTimeoutException	select bg1_0.id,count(1) over() from spike_groups bg1_0,spike_groups bg2_0,spike_groups bg3_0 where ((bg2_0.id+bg3_0.id)+?)<? group by 1 limit ?
+7.4.11.Final	mysql8.4	allocation	1000000	resultStream-transaction	0	570.154	243519184	-1	-1	INFO_ONLY	fetchSize=-2147483648; warmup	
+7.4.11.Final	mysql8.4	allocation	1000000	resultStream-transaction	1	499.086	241076808	-1	-1	FAIL	fetchSize=-2147483648; limit=5000000 bytes	
+7.4.11.Final	mysql8.4	allocation	1000000	resultStream-transaction	2	450.087	241076968	-1	-1	FAIL	fetchSize=-2147483648; limit=5000000 bytes	
+7.4.11.Final	mysql8.4	allocation	1000000	resultStream-transaction	3	438.420	241077128	-1	-1	FAIL	fetchSize=-2147483648; limit=5000000 bytes	
+7.4.11.Final	mysql8.4	outside-transaction	1000000	resultStream	1	-1.000	-1	-1	-1	PASS	No MQ2101	

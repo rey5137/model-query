@@ -1,0 +1,11 @@
+line	vendor	status	passed	failed	blocked	executed	data	reason
+6.6.58.Final	h2	PASS	48	0	0	48	hibernate-6.6.58.Final-h2.tsv	H2 shape (i): baseline defect, exact count parity
+6.6.58.Final	postgresql14	PASS	48	0	0	48	hibernate-6.6.58.Final-postgresql14.tsv	
+6.6.58.Final	postgresql17	PASS	48	0	0	48	hibernate-6.6.58.Final-postgresql17.tsv	
+6.6.58.Final	mysql8.0.31	PASS	48	0	0	48	hibernate-6.6.58.Final-mysql8.0.31.tsv	
+6.6.58.Final	mysql8.4	PASS	48	0	0	48	hibernate-6.6.58.Final-mysql8.4.tsv	
+7.4.11.Final	h2	PASS	48	0	0	48	hibernate-7.4.11.Final-h2.tsv	H2 shape (i): baseline defect, exact count parity
+7.4.11.Final	postgresql14	PASS	48	0	0	48	hibernate-7.4.11.Final-postgresql14.tsv	
+7.4.11.Final	postgresql17	PASS	48	0	0	48	hibernate-7.4.11.Final-postgresql17.tsv	
+7.4.11.Final	mysql8.0.31	PASS	48	0	0	48	hibernate-7.4.11.Final-mysql8.0.31.tsv	
+7.4.11.Final	mysql8.4	PASS	48	0	0	48	hibernate-7.4.11.Final-mysql8.4.tsv	

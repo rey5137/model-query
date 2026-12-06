@@ -3673,6 +3673,15 @@ fetch-plan benchmark route spends 23% fewer CPU samples per call (17.2 → 13.3)
 falls from 1.39 to 1.28. No public API, no new `MQnnnn` code, no SQL snapshot change.
 → `api/15` AC-FCH-50.
 
+**D-268 — Grouped counts in the database are not adopted (RFC 0028, 2026-12-06, user decision).** The acceptance
+spike (`rfc/0028-spike-results.md`) found the windowed count correct (480/480 parity cases on H2, PostgreSQL 14/17 and
+MySQL 8.0/8.4, Hibernate 6.6 and 7.4) but slower than today's client-side count: none of the ten 1M-group comparisons
+met the 2× gate (median ms, window vs client-side: H2 418 vs 136, MySQL 8.0 912 vs 305; PostgreSQL 17 146 vs 228,
+with the provider count at 88). Replacing `createCountQuery()` failed its 1.10× gate (4/30), and Part B allocated
+159–241 MB at 1M groups against a 5 MB limit. Part C found no remaining LEFT join it could prune. Grouped counts stay
+as R-EXE-03 states them; D-159 and D-192 are unchanged. The spike also found the H2 defect recorded in D-269.
+→ `rfc/0028`, `docs/plan/candidates.md` #1.
+
 **D-269 — Refuse recursive sources read through another source on H2 before 2.3 (fix, 2026-12-06, user
 decision).** H2 2.2.224 returns no rows for the following query when the parameter is 1, although the direct
 `select * from t` returns 1, 2 and 3:
