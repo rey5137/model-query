@@ -558,17 +558,18 @@ public final class ModelQuery<E, K, M> {
         Objects.requireNonNull(phase, "phase");
         Objects.requireNonNull(options, "options");
         Objects.requireNonNull(perRound, "perRound");
-        return buildQuery(cb, phase, options, perRound, null);
+        return buildQuery(cb, phase, options, perRound, null, null);
     }
 
     /**
      * As {@link #buildQuery(CriteriaBuilder, Phase, RenderOptions, Map)}, for a child load whose foreign key
      * {@code associationKey}, when it is the id of a plain to-one join, reads by the association's id and so makes no
-     * join of its own (D-266).
+     * join of its own (D-266), provided {@code parentKey}, the parent's key column its keys come from, is the root id
+     * of that association's entity (D-271).
      */
     BuiltQuery<M> buildQuery(CriteriaBuilder cb, Phase phase, RenderOptions options,
-            Map<QueryParam<?>, Object> perRound, ColumnField<?, ?, ?> associationKey) {
-        BuiltQuery<M> built = assemble(cb, phase, options, perRound, associationKey);
+            Map<QueryParam<?>, Object> perRound, ColumnField<?, ?, ?> associationKey, ColumnField<?, ?, ?> parentKey) {
+        BuiltQuery<M> built = assemble(cb, phase, options, perRound, associationKey, parentKey);
         if (customizer != null) {
             customize(built, cb, phase);
         }
@@ -728,11 +729,11 @@ public final class ModelQuery<E, K, M> {
 
     /** Selection, predicate, grouping and ordering of {@code phase}, before any customizer runs. */
     private BuiltQuery<M> assemble(CriteriaBuilder cb, Phase phase, RenderOptions given) {
-        return assemble(cb, phase, given, Map.of(), null);
+        return assemble(cb, phase, given, Map.of(), null, null);
     }
 
     private BuiltQuery<M> assemble(CriteriaBuilder cb, Phase phase, RenderOptions given,
-            Map<QueryParam<?>, Object> perRound, ColumnField<?, ?, ?> associationKey) {
+            Map<QueryParam<?>, Object> perRound, ColumnField<?, ?, ?> associationKey, ColumnField<?, ?, ?> parentKey) {
         RenderOptions options = bound(given, perRound);
         if (phase == Phase.PRIMARY_KEY && primaryKey == null) {
             throw new ModelQueryExecutionException(MqCode.MQ2203, modelName() + ": phase PRIMARY_KEY needs a primary "
@@ -746,7 +747,7 @@ public final class ModelQuery<E, K, M> {
         }
         Root<E> from = query.from(root.rootEntity());
         JoinContext joins = JoinContext.readOf(from, cb, query, options);
-        joins.keyByAssociation(associationKey);
+        joins.keyByAssociation(associationKey, parentKey);
         return assemble(query, joins, phase, null, List.of(), joinSources(query, joins, from, from));
     }
 

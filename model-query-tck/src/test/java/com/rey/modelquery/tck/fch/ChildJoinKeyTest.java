@@ -29,7 +29,9 @@ import java.util.function.Supplier;
 /**
  * A child whose foreign key is the id of a plain to-one join matches the child's own foreign-key column and makes no
  * join, unless another clause of the child statement uses the join; a join with an {@code on(...)} condition keeps
- * its join (spec api/15 R-FCH-04, D-266; AC-FCH-04).
+ * its join (spec api/15 R-FCH-04, D-266; AC-FCH-04). The join is skipped only when the parent's key column is the
+ * root id of the joined entity, so every key is a row of it the parent read saw; a key carried by another column keeps
+ * the join (D-271).
  */
 class ChildJoinKeyTest {
 
@@ -257,5 +259,76 @@ class ChildJoinKeyTest {
         assertThat(loaded(rows)).isNotEmpty().isEqualTo(grouped(db,
                 "SELECT o.customer_id, i.id FROM order_items i JOIN orders o ON o.id = i.order_id AND o.id > 100 "
                         + "WHERE o.customer_id <= 5 ORDER BY i.id"));
+    }
+
+    record Referral(Long id, Long referrer, List<Placed> referred) {}
+
+    private static final ColumnField<Referral, OrderEntity, Long> REFERRAL_ID =
+            ColumnField.of(Referral.class, ORDERS, "id", Long.class);
+    private static final ColumnField<Referral, OrderEntity, Long> REFERRAL_CARRIER =
+            ColumnField.of(Referral.class, ORDERS, "referrerId", Long.class);
+
+    @TckTest
+    void ac_fch_04_a_key_carried_by_another_column_keeps_the_join(TckDatabase db) {
+        TableField<OrderEntity, CustomerEntity> join = TableField.join(ORDERS, "referrer", JoinType.LEFT);
+        ColumnField<Placed, CustomerEntity, Long> key = ColumnField.of(Placed.class, join, "id", Long.class);
+        var referred = new ChildField<Referral, Placed>() {
+            @Override
+            public String name() {
+                return "referred";
+            }
+
+            @Override
+            public ColumnField<Referral, ?, ?> key() {
+                return REFERRAL_CARRIER;
+            }
+
+            @Override
+            public Optional<ColumnField<Placed, ?, ?>> foreignKey() {
+                return Optional.of(key);
+            }
+
+            @Override
+            public Optional<TableField<?, ?>> through() {
+                return Optional.empty();
+            }
+
+            @Override
+            public boolean isToMany() {
+                return true;
+            }
+
+            @Override
+            public ModelQuery.Builder<?, ?, Placed> query() {
+                return ModelQuery.builder(ORDERS, row -> new Placed(row.get(ORDER_ID), null, null))
+                        .primaryKey(PrimaryKey.of(ORDER_ID));
+            }
+
+            @Override
+            public Referral with(Referral parent, List<Placed> children) {
+                return new Referral(parent.id(), parent.referrer(), children);
+            }
+        };
+        var query = ModelQuery.builder(ORDERS,
+                        row -> new Referral(row.get(REFERRAL_ID), row.get(REFERRAL_CARRIER), List.of()))
+                .primaryKey(PrimaryKey.of(REFERRAL_ID)).where(f -> f.lte(REFERRAL_ID, 20L))
+                .orderBy(REFERRAL_ID.asc())
+                .fetch(FetchPlan.of(SelectSet.of(REFERRAL_ID, REFERRAL_CARRIER))
+                        .child(referred, FetchPlan.of(SelectSet.of(ORDER_ID))))
+                .build();
+        var rows = new java.util.ArrayList<Referral>();
+
+        List<String> sql = SqlSnapshots.capture(db, ds -> withExecutor(ds, OrderEntity.class,
+                executor -> rows.addAll(executor.list(query, Limit.unlimited()))));
+
+        assertThat(sql).hasSize(2);
+        assertThat(sql.get(1).toLowerCase()).contains(" join customers ");
+        var keys = rows.stream().map(Referral::referrer).filter(java.util.Objects::nonNull).distinct().toList();
+        assertThat(keys).isNotEmpty();
+        var expected = grouped(db, "SELECT referrer_id, id FROM orders WHERE referrer_id IS NOT NULL ORDER BY id");
+        for (Referral row : rows) {
+            assertThat(row.referred().stream().map(Placed::id).toList()).as("order %s", row.id())
+                    .isEqualTo(row.referrer() == null ? List.of() : expected.getOrDefault(row.referrer(), List.of()));
+        }
     }
 }

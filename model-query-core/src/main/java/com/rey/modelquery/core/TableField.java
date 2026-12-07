@@ -442,6 +442,11 @@ public final class TableField<P, T> {
         return parent.resolve(ctx, owner, false);
     }
 
+    /** Whether this is a plain query root over exactly {@code entity}: no join, source, treat or named entity join. */
+    boolean isPlainRootOf(Class<?> entity) {
+        return parent == null && !source && subtype == null && joinName == null && entity.equals(rootEntity);
+    }
+
     /** Whether {@link #on} gave this join a condition. */
     boolean hasCondition() {
         return condition != null;

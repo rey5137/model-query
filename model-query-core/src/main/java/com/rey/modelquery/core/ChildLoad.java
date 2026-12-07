@@ -35,6 +35,11 @@ public final class ChildLoad<M, C> {
     private final int maxPerParent;
     /** How the load groups its keys, or {@code null} for no grouping (R-FCH-18). */
     private final KeyGroups<?, ?> keyGroups;
+    /**
+     * Whether the parent statement reads the parent's key at its root, as declared; not when the parent models are
+     * nested under a join plan or are a {@code through} child's rows, whose key is read through a join (D-271).
+     */
+    private final boolean keyReadAtRoot;
 
     /**
      * @throws IllegalArgumentException when {@code field} has both or neither of a foreign key and a {@code through}
@@ -52,7 +57,9 @@ public final class ChildLoad<M, C> {
                     + "through(), found " + (through == null ? "neither" : "both"));
         }
         this.keyGroups = load.groups();
-        var builder = field.query().forChildren(through == null ? plan.selecting(foreignKey) : plan, load.filters(),
+        this.keyReadAtRoot = true;
+        var builder = field.query().forChildren(through == null ? plan.selecting(foreignKey) : plan.underJoin(),
+                load.filters(),
                 load.order());
         if (keyGroups != null) {
             checkKeyGroups();
@@ -80,6 +87,22 @@ public final class ChildLoad<M, C> {
                     this + ": an element child cannot have a query customizer");
         }
         this.maxPerParent = load.bound();
+    }
+
+    /** {@code from}, for parents whose key the parent statement reads through a join (D-271). */
+    private ChildLoad(ChildLoad<M, C> from) {
+        this.field = from.field;
+        this.foreignKey = from.foreignKey;
+        this.through = from.through;
+        this.query = from.query;
+        this.maxPerParent = from.maxPerParent;
+        this.keyGroups = from.keyGroups;
+        this.keyReadAtRoot = false;
+    }
+
+    /** This load for parents whose key the parent statement reads through a join, not at its root (D-271). */
+    ChildLoad<M, C> underJoin() {
+        return keyReadAtRoot ? new ChildLoad<>(this) : this;
     }
 
     /**
@@ -150,7 +173,7 @@ public final class ChildLoad<M, C> {
         Objects.requireNonNull(options, "options");
         Objects.requireNonNull(values, "values");
         return through == null
-                ? query.buildQuery(cb, Phase.MODEL, options, values, foreignKey)
+                ? query.buildQuery(cb, Phase.MODEL, options, values, foreignKey, keyReadAtRoot ? field.key() : null)
                 : query.buildThroughQuery(cb, options, through, field.key(), values, field.isElement(),
                         field.isOrderedElement(), toString());
     }

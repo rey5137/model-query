@@ -4,6 +4,16 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html); the public API may change in any `0.x`
 release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
+## [Unreleased]
+
+### Fixed
+
+- A fetch-plan child keyed on a to-one join's id skipped the join (0.17.0, D-266) even when the parent's key came
+  from another column carrying that id; on Hibernate 6.6 such a key whose row an entity `@SQLRestriction` hides, or a
+  dangling key, returned children the joined read excludes. The join is now skipped only when the parent's key
+  column is the integral or `UUID` root id of the joined entity, read at the parent statement's root; children of join-plan
+  models and of `through` children keep the join (D-271).
+
 ## [0.17.0] - 2026-12-05
 
 0.17.0 is a performance release for fetch plans (D-266, D-267, AC-FCH-50). There is no API change, and every
