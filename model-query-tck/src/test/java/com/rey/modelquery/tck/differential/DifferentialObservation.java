@@ -42,7 +42,8 @@ final class DifferentialObservation implements AutoCloseable {
             "(?is)'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|`(?:``|[^`])*`|--[^\\r\\n]*|/\\*.*?\\*/|\\(\\s*select\\b|[()]");
     private static final Pattern WHERE = Pattern.compile("(?i)\\bwhere\\b");
     private static final Pattern CUSTOMER_KEY_JOIN = Pattern.compile(
-            "(?i)\\bfrom\\s+diff_order\\s+([a-zA-Z0-9_]+)\\s+join\\s+diff_customer\\s+([a-zA-Z0-9_]+)\\s+on\\s+"
+            "(?i)\\bfrom\\s+diff_order\\s+([a-zA-Z0-9_]+)\\s+(?:(?:left|inner)\\s+(?:outer\\s+)?)?join\\s+"
+                    + "diff_customer\\s+([a-zA-Z0-9_]+)\\s+on\\s+"
                     + "(?:\\2\\.id\\s*=\\s*\\1\\.customer_id|\\1\\.customer_id\\s*=\\s*\\2\\.id)"
                     + "(?=\\s+(?:and|where)\\b)");
     record Value(String type, Object value) {}

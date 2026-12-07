@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.rey.modelquery.tck.harness.TckTarget;
 import java.util.List;
-import org.hibernate.Version;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -19,8 +18,13 @@ class ChildKeyDifferentialTest {
     private static final long PROVENANCE_SEED = 29L;
     private static final GeneratedFixture.Scale PROVENANCE_SCALE = GeneratedFixture.Scale.S;
 
+    /**
+     * Keys bound outside the parent read, under another session-filter value, are outside the engine's contract: a
+     * child load's keys always come from its parent read in the same session (D-271). The join-free candidate still
+     * returns the children the stricter reference excludes; pinned to keep that boundary visible.
+     */
     @Test
-    void ac_fch_04_different_session_filter_exposes_provenance_bug() throws Exception {
+    void ac_fch_04_keys_bound_under_another_session_filter_are_outside_the_contract() throws Exception {
         try (var fixture = GeneratedFixture.of(PROVENANCE_SEED, PROVENANCE_SCALE);
                 var catalogue = new ChildKeyCatalogue(fixture)) {
             var binding = new ChildKeyCatalogue.Binding(ChildKeyCatalogue.Shape.ORDERS, List.of(27L), false);
@@ -33,17 +37,14 @@ class ChildKeyDifferentialTest {
     }
 
     @Test
-    void ac_fch_04_hidden_carrier_key_is_compared_with_parent_join() throws Exception {
+    void ac_fch_04_a_hidden_carried_key_keeps_the_parent_join() throws Exception {
         try (var fixture = GeneratedFixture.of(PROVENANCE_SEED, PROVENANCE_SCALE);
                 var catalogue = new ChildKeyCatalogue(fixture)) {
             var binding = new ChildKeyCatalogue.Binding(ChildKeyCatalogue.Shape.ORDERS, List.of(2L), false);
             var report = new DifferentialRunner().run(fixture.context(),
                     List.of(catalogue.provenanceCase(binding)), PROVENANCE_SEED);
-            if (Version.getVersionString().startsWith("6.6.")) {
-                assertProvenanceMismatch(report, List.of(new ChildKeyCatalogue.Child(3L, 2L)));
-            } else {
-                assertThat(report.mismatches()).isEmpty();
-            }
+            // D-271: a carried key isn't proven, so the candidate joins the parent on both lines.
+            assertThat(report.mismatches()).isEmpty();
         }
     }
 
