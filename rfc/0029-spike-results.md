@@ -11,7 +11,7 @@ aggregates of the completed cell logs, PIT comparisons, local PR-seed runs and b
 | Sensitivity | All seven planted faults caught within the PR seeds. PIT added 11 differential-only assertion kills. |
 | Path coverage | Each of the six optimisations exceeded 60% in each cell. |
 | Cost | Local PR seeds took 366 s on 6.6 and 387 s on 7.4. Peak M load was 1.830 s. CI measurement is open. |
-| Benchmarks | Pending the exclusive Hibernate 7.4.11.Final run. Release samples and published points recorded. |
+| Benchmarks | Inconclusive. One Hibernate 7.4.11.Final release run (2026-12-07) moved the JDBC-only routes 1.4–1.9× as much as the model-query routes: the machine was loaded. A rerun on an idle machine is owed. |
 
 Matrix and case results
 -----------------------
@@ -167,22 +167,29 @@ python3 -B -m unittest discover -s "$benchmark_src" -p test_summarize.py
 If the release comparison misses, repeat the release run once with `-Dbenchmarks.out.suffix=-run-2` and
 compare that JSON with the same release baseline.
 
-Current measurements, ratios and bounds are pending the exclusive run. The release means and published points are in the
-[benchmark comparison CSV](0029-spike-data/benchmark.csv), with allocation stored in bytes per operation.
+Run 1 (2026-12-07, Hibernate 7.4.11.Final, release routes only; the informational run was skipped) is
+inconclusive. The machine was idle when it started, but other work resumed during it: the two JDBC-only routes,
+which no model-query change touches, read 1.42× (`full_a`) and 1.85× (`full_f`) the release time, as much as the
+model-query routes moved. The page routes all ran faster than the release sample. No route's shift is attributable
+to model-query, and the run cannot accept or reject the reproduction. The figures are in the
+[benchmark comparison CSV](0029-spike-data/benchmark.csv), allocation in bytes per operation.
 
-| Route | Release ms/op | Release MB/op | Comparison |
-|---|---:|---:|---|
-| `full_a_jdbcParentAndLines` | 376.957 | 467.283 | Pending |
-| `full_b_parentOnlyNoPlan` | 148.808 | 163.587 | Pending |
-| `full_c_parentPlanNoChild` | 145.850 | 166.004 | Pending |
-| `full_d_planWithLines` | 881.803 | 790.056 | Pending |
-| `full_e_handComposedFlat` | 794.978 | 730.019 | Pending |
-| `full_f_jdbcLibraryShape` | 554.251 | 471.886 | Pending |
-| `page_a_jdbcParentAndLines` | 2.73461 | 0.529894 | Pending |
-| `page_b_parentOnlyNoPlan` | 3.06447 | 0.311843 | Pending |
-| `page_d_planWithLines` | 10.6775 | 1.09235 | Pending |
-| `page_e_handComposedFlat` | 9.37433 | 1.04187 | Pending |
-| `page_f_jdbcLibraryShape` | 4.86101 | 0.535812 | Pending |
+The allocation rows also show that a two-sided Welch bound on near-deterministic allocation rejects 1% shifts
+(`full_b` −0.8%, `page_a` −0.01%). The gate needs a stated tolerance for allocation before the rerun.
+
+| Route | Release ms/op | Run 1 ms/op | Ratio | Release MB/op | Run 1 MB/op |
+|---|---:|---:|---:|---:|---:|
+| `full_a_jdbcParentAndLines` | 377 | 534.6 | 1.42× | 467.3 | 467.3 |
+| `full_b_parentOnlyNoPlan` | 148.8 | 143.3 | 0.96× | 163.6 | 162.2 |
+| `full_c_parentPlanNoChild` | 145.8 | 267.3 | 1.83× | 166 | 162.2 |
+| `full_d_planWithLines` | 881.8 | 945.4 | 1.07× | 790.1 | 642.9 |
+| `full_e_handComposedFlat` | 795 | 1424 | 1.79× | 730 | 725.5 |
+| `full_f_jdbcLibraryShape` | 554.3 | 1027 | 1.85× | 471.9 | 471.9 |
+| `page_a_jdbcParentAndLines` | 2.735 | 2.04 | 0.75× | 0.5299 | 0.5298 |
+| `page_b_parentOnlyNoPlan` | 3.064 | 1.221 | 0.40× | 0.3118 | 0.3502 |
+| `page_d_planWithLines` | 10.68 | 2.324 | 0.22× | 1.092 | 1.051 |
+| `page_e_handComposedFlat` | 9.374 | 5.372 | 0.57× | 1.042 | 1.147 |
+| `page_f_jdbcLibraryShape` | 4.861 | 5.187 | 1.07× | 0.5358 | 0.5358 |
 
 | Informational route | Published ms/op | Published MB/op |
 |---|---:|---:|
@@ -197,3 +204,4 @@ Open points for the owner
 - Decide whether 11 differential-only PIT kills qualify as near zero.
 - The 7.4 join-free child key provider `fk()` seam is deferred to RFC 0031.
 - Measure PR-seed cost on CI runners against the seven-minute job limit.
+- Rerun the benchmark on an idle machine, after stating an allocation tolerance for the gate.
