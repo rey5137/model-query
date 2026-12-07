@@ -9,6 +9,9 @@ from pathlib import Path
 
 CONFIDENCE = 0.999
 METRICS = (("time", "ms/op"), ("allocation", "B/op"))
+# Allocation per operation is near-deterministic, so a Welch bound on it rejects shifts of a fraction of a percent;
+# it passes within this relative tolerance instead. Time keeps the Welch bound.
+ALLOCATION_TOLERANCE = 0.02
 SETTINGS = (
     "mode", "threads", "forks", "warmupIterations", "warmupTime", "warmupBatchSize",
     "measurementIterations", "measurementTime", "measurementBatchSize",
@@ -131,7 +134,10 @@ def read_report(path, *, baseline=False):
         raise ValueError(f"{path}: missing release routes: {', '.join(sorted(missing))}")
     runs = {}
     for route, row in rows.items():
-        require_hibernate(row, legacy_release=baseline and path.name == RELEASE_BASELINE)
+        # A baseline named for its Hibernate version (the archived release run, or the old spike harness run beside
+        # the new one) may lack the version argument.
+        require_hibernate(row, legacy_release=baseline and (path.name == RELEASE_BASELINE
+                                                            or HIBERNATE_VERSION in path.name))
         settings = tuple(row[key] for key in SETTINGS)
         time = samples(row, row["primaryMetric"], "ms/op")
         alloc = samples(row, row["secondaryMetrics"]["gc.alloc.rate.norm"], "B/op")
@@ -152,7 +158,7 @@ def samples(row, metric, unit):
 
 def compare(baseline, current):
     lines = [
-        "| Route | Metric | Baseline | Now | Ratio | Welch bound on now − baseline | Pass |",
+        "| Route | Metric | Baseline | Now | Ratio | Welch bound on now − baseline | Pass (time: bound holds 0; allocation: within 2%) |",
         "|---|---|---:|---:|---:|---:|---|",
     ]
     passed = True
@@ -165,8 +171,9 @@ def compare(baseline, current):
             prior = statistics.fmean(before[1][index])
             now = statistics.fmean(after[1][index])
             _, lower, upper = welch(after[1][index], before[1][index])
-            ok = lower <= 0 <= upper
             ratio = now / prior
+            ok = (abs(ratio - 1) <= ALLOCATION_TOLERANCE if metric == "allocation"
+                  else lower <= 0 <= upper)
             status = "yes" if ok else "no"
             passed &= ok
             lines.append(

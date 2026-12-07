@@ -107,8 +107,13 @@ build jobs took longer than the same jobs without the seeds:
 | JDK 21, Hibernate 7.4 | 13.4 min | 18.4 min | 5.0 min |
 
 Two of the three jobs exceed the 7-minute gate. These are single wall-time measurements on shared runners, so each
-carries a few minutes of runner variance; the PR seed count or the vendor set per job has to shrink, or the gate
-has to change, before acceptance. Per-vendor testcase times in the
+carries a few minutes of runner variance.
+
+Owner decision (2026-12-07): keep the 7-minute gate and cut what the PR seeds run. They now run once per Hibernate
+line on JDK 21 (the JDK doesn't change query semantics, so the JDK 17 job runs without them) and on H2 and
+PostgreSQL 17 only (`-Dtck.differential.vendors`); MySQL runs in the full matrix. Locally MySQL was 206 s of the
+366 s. Every planted fault runs on H2, so sensitivity is unchanged. The CI figure after the cut is measured on the
+next CI run of this branch. Per-vendor testcase times in the
 summary exclude unattributed controls and suite setup. [Cost summary](0029-spike-data/cost.csv)
 
 Engine bugs and contract notes
@@ -188,7 +193,13 @@ to model-query, and the run cannot accept or reject the reproduction. The figure
 [benchmark comparison CSV](0029-spike-data/benchmark.csv), allocation in bytes per operation.
 
 The allocation rows also show that a two-sided Welch bound on near-deterministic allocation rejects 1% shifts
-(`full_b` −0.8%, `page_a` −0.01%). The gate needs a stated tolerance for allocation before the rerun.
+(`full_b` −0.8%, `page_a` −0.01%). The release sample may also not be the run behind the published figures: its
+`full_d` allocation (790 MB) differs from the published 675 MB.
+
+Owner decision (2026-12-07): the move is proven by running the old spike harness and the new TCK harness back to
+back in one idle session on Hibernate 7.4.11.Final, comparing new against old, not against an archived file. Time
+passes when the Welch bound holds zero; allocation passes within ±2% (`ALLOCATION_TOLERANCE`). The run waits for
+an idle machine.
 
 | Route | Release ms/op | Run 1 ms/op | Ratio | Release MB/op | Run 1 MB/op |
 |---|---:|---:|---:|---:|---:|
@@ -211,10 +222,17 @@ The allocation rows also show that a two-sided Welch bound on near-deterministic
 | `page_g_jpaEntitiesJoinFetch` | 18.7 | — |
 | `page_h_jpaProjectionTwoQueries` | 2.5 | — |
 
+Owner decisions (2026-12-07)
+----------------------------
+
+- 11 differential-only PIT kills are not near zero: Part B stays. PIT counts mutants the TCK misses, while the suite
+  checks paths against each other; it found the D-266 provenance bugs the TCK passed. The child-key and
+  primary-key-first catalogues kill no mutant on their own: they add path coverage, not mutant kills.
+- A candidate whose spike fails its gate is dropped from 0.18.0; the release doesn't wait.
+
 Open points for the owner
 -------------------------
 
-- Decide whether 11 differential-only PIT kills qualify as near zero.
 - The 7.4 join-free child key provider `fk()` seam is deferred to RFC 0031.
-- The CI cost exceeds the seven-minute gate on two of three jobs: cut the PR seeds or vendors per job, or move the gate.
-- Rerun the benchmark on an idle machine, after stating an allocation tolerance for the gate.
+- Confirm the CI cost after the cut (PR seeds on JDK 21 only, H2 and PostgreSQL 17).
+- The back-to-back benchmark run's verdict.

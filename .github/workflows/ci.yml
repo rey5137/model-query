@@ -46,6 +46,10 @@ jobs:
       matrix:
         java: [17, 21]
         differential: [false, true]
+        # The PR seeds run once per Hibernate line on JDK 21: the JDK doesn't change query semantics (spike cost)
+        exclude:
+          - java: 17
+            differential: true
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -55,7 +59,7 @@ jobs:
           cache: maven
       # One verify is the whole R-QA-08 gate: build, unit tests, ArchUnit layering (INV-7), SQL-snapshot diff, and the
       # TCK on H2, PostgreSQL 17 and MySQL 8.4 through Testcontainers (Docker is available on ubuntu-latest)
-      - run: ./mvnw -B -ntp verify -Dtck.differential=${{ matrix.differential }}
+      - run: ./mvnw -B -ntp verify -Dtck.differential=${{ matrix.differential }} '-Dtck.differential.vendors=H2,PostgreSQL 17'
 
   hibernate-7:
     name: Build (JDK 21 / Hibernate 7.x, differential ${{ matrix.differential }})
@@ -79,6 +83,7 @@ jobs:
           -Dhibernate.version=7.4.14.Final
           -Djakarta-persistence.version=3.2.0
           -Dtck.differential=${{ matrix.differential }}
+          '-Dtck.differential.vendors=H2,PostgreSQL 17'
 
   ac-audit:
     name: AC audit (R-QA-11)

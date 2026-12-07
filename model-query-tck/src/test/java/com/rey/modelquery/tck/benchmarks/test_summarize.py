@@ -61,6 +61,19 @@ class SummarizeTest(unittest.TestCase):
         self.assertIn("| full_read | time (ms/op) | 11 | 11 | 1.000000× | [-5.85688, 5.85688] | yes |", table)
         self.assertIn("| full_read | allocation (B/op) | 101 | 101 |", table)
 
+    def test_allocation_passes_within_two_percent_even_when_its_bound_excludes_zero(self):
+        baseline = {"page_read": ((), ([10, 11, 12], [100, 100]))}
+        current = {"page_read": ((), ([10, 11, 12], [101.5, 101.5]))}
+        table, passed = summarize.compare(baseline, current)
+        self.assertTrue(passed)
+        self.assertIn("| page_read | allocation (B/op) | 100 | 101.5 | 1.015000× | [1.5, 1.5] | yes |", table)
+
+    def test_allocation_fails_beyond_two_percent(self):
+        baseline = {"page_read": ((), ([10, 11, 12], [100, 100]))}
+        current = {"page_read": ((), ([10, 11, 12], [103, 103]))}
+        _, passed = summarize.compare(baseline, current)
+        self.assertFalse(passed)
+
     def test_fails_if_either_bound_excludes_zero(self):
         baseline = {"page_read": ((), ([10, 10], [100, 100]))}
         current = {"page_read": ((), ([20, 20], [90, 90]))}

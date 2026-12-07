@@ -39,8 +39,8 @@ class InlineCountDifferentialTest {
     }
 
     static Stream<Arguments> matrix() {
-        var targets = targets(Boolean.getBoolean("tck.differential.h2Only"), TckTarget.selected(),
-                System.getProperty("tck.differential.target"));
+        var targets = vendors(targets(Boolean.getBoolean("tck.differential.h2Only"), TckTarget.selected(),
+                System.getProperty("tck.differential.target")), System.getProperty("tck.differential.vendors"));
         return targets.stream().flatMap(target -> seeds().stream().flatMap(seed -> {
             var rows = new ArrayList<Arguments>();
             rows.add(Arguments.of(target, Version.getVersionString(), seed, GeneratedFixture.Scale.S));
@@ -49,6 +49,20 @@ class InlineCountDifferentialTest {
             }
             return rows.stream();
         }));
+    }
+
+    /**
+     * {@code targets} narrowed to the comma-separated display names in {@code vendors} (the CI PR seeds run H2 and
+     * PostgreSQL 17 only; MySQL runs in the full matrix); all of them when {@code vendors} is unset.
+     */
+    static List<TckTarget> vendors(List<TckTarget> targets, String vendors) {
+        if (vendors == null || vendors.isBlank()) return targets;
+        var names = java.util.Arrays.stream(vendors.split(",")).map(String::trim).toList();
+        var kept = targets.stream().filter(item -> names.contains(item.displayName())).toList();
+        if (kept.size() != names.size()) {
+            throw new IllegalArgumentException("unknown differential vendors " + names + " among " + targets);
+        }
+        return kept;
     }
 
     static List<TckTarget> targets(boolean h2Only, List<TckTarget> selected, String target) {
