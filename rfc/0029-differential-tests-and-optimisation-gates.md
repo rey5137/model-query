@@ -3,8 +3,8 @@
 - **Status:** draft
 - **Affects:**
   - **`delivery/60`:** §2 (a new "Differential" TCK group over a generated fixture, and its table of optimisations),
-    §3 (what the R-QA-08 and R-QA-09 jobs run: pinned seeds per PR and on a release tag, rotating seeds nightly; the
-    benchmark profile is not a CI gate); new R-QA-12 to R-QA-17 and AC-QA-06 to AC-QA-10.
+    §3 (what the R-QA-08 and R-QA-09 jobs run: pinned seeds per PR on JDK 21 with H2 and PostgreSQL 17, the full set on a
+    release tag, rotating seeds nightly; the benchmark profile runs in a manual CI job and is not a gate); new R-QA-12 to R-QA-17 and AC-QA-06 to AC-QA-10.
   - **`delivery/61`:** R-REL-16 (the `D-n` that adopts an optimisation names its reference switch, its catalogue and
     its benchmark); R-REL-14 (an RFC that adds an optimisation states the same).
   - **`reference/92`:** new D-270.
@@ -120,6 +120,24 @@ inline count, or primary-key-first's two steps and the one-step page, legitimate
 Timeouts are out of scope (timing-dependent). Each optimisation declares the refusals it owns, each raised before any
 statement, and those are compared like any failure.
 
+**Contract details settled by the spike:**
+
+- A diagnostic owned by one path (MQ2608 and the like) is asserted per leg against the fixture's expected outcome,
+  not compared across legs. A provider failure's SQLState class is compared exactly within one target; targets
+  differ (scalar cardinality is class 90 on H2, class 21 on PostgreSQL and MySQL).
+- The rows read per statement and per page are checked against the reference's declared bound, never against the
+  count the reference happened to read.
+- Path evidence comes from the SQL or the dispatch taken on each call; missing evidence fails the case. The declared
+  fallbacks are the general mapper for mapping page calls and, on Hibernate 7.4, a child-key read that rejoins a
+  restricted parent. Every other eligible binding must show the optimised path.
+- The key-group "always ungrouped" reference needs a catch-all `all` group; a definition with only
+  `assumeInRange()` fails fast when switched.
+- A PostgreSQL relation stream outside a transaction keeps MQ2101 and issues no SQL at the refused call; comparisons
+  across calls that succeed supply a transaction.
+- Child keys come from the parent read of the same call, so a filter value changed between calls is a case of its
+  own, pinned beside the hidden carried key (D-271).
+- Keyset runs as a single-path baseline until RFC 0030 adds its forms; its cases don't count toward the 60% share.
+
 **N paths, not two.** A case compares any number of paths against the reference (RFC 0028 would have added a third
 grouped count; #2 adds `SUBSELECT` and `MULTISET` beside the keyed read).
 
@@ -188,8 +206,13 @@ TCK is never published, so there is no new module (R-REL-01) and no new dependen
 classes the benchmark placed in `core` and `jpa` packages move to TCK test packages or are dropped.
 
 It is not a CI gate: shared runners vary more than a 1.2× threshold, and the 6.6 line is already noisy on some routes.
-It runs in an optimisation's acceptance spike and before a milestone gate that touches one, on the owner's machine,
-compared on Hibernate 7.4 and only against figures from the same machine.
+It runs in an optimisation's acceptance spike and before a milestone gate that touches one, as a manual
+(`workflow_dispatch`) CI job, `benchmarks.yml` on `main`, on Hibernate 7.4. Each run measures both sides back to back
+in the one job, on the same runner: the optimisation with its reference switch on, then off. Figures are compared
+only within one job, never across runs, runners or machines. Time passes when the one-sided 99.9% Welch bound on the
+claimed gain holds; allocation passes within ±2% (allocation is near-deterministic, and a Welch bound on it rejects
+1% shifts). An inconclusive time bound on a noisy runner means a rerun, never a retuned threshold. The run's JSON and
+summary are committed as Part C item 3 says.
 
 ### New rules (numbers placeholders)
 
@@ -202,8 +225,10 @@ compared on Hibernate 7.4 and only against figures from the same machine.
   TCK's same-package hooks, defaulting to the optimised path. It only chooses which statements run, after the
   refusals and preflights both paths share.
 - **R-QA-15** Faults are planted from test code only; `src/main` holds no fault switch.
-- **R-QA-16** Per PR, the suite runs three pinned seeds at scale `S` on the R-QA-08 targets. A release tag runs the
-  same pinned seeds and the pinned regression seeds on the R-QA-09 matrix. Nightly adds ten rotating seeds at `S` and
+- **R-QA-16** Per PR, the suite runs three pinned seeds at scale `S`, once per Hibernate line on JDK 21, on H2 and
+  PostgreSQL 17 (`-Dtck.differential.vendors`); the JDK doesn't change query semantics, and every planted fault runs
+  on H2. The PR seeds add at most 7 minutes to any CI build job. A release tag runs the same pinned seeds on all the
+  R-QA-08 targets, and the pinned seeds and the pinned regression seeds on the R-QA-09 matrix. Nightly adds ten rotating seeds at `S` and
   one at `M`, printed in the run's summary; a nightly mismatch's seed joins the pinned regression list with its fix.
 - **R-QA-17** An optimisation, with or without an RFC, is admitted only under Part C.
 - **R-REL-16 addition:** the `D-n` that adopts an optimisation names its reference switch, its catalogue and its
@@ -212,7 +237,7 @@ compared on Hibernate 7.4 and only against figures from the same machine.
 ### New acceptance criteria (numbers placeholders)
 
 - **AC-QA-06:** on the R-QA-08 targets (H2, PostgreSQL 17 and MySQL 8.4, with Hibernate 7.x on JDK 21) over the
-  pinned seeds, the differential suite passes for each optimisation in the Differential table, and at least 60% of
+  pinned seeds, in the release-tag run, the differential suite passes for each optimisation in the Differential table, and at least 60% of
   each one's cases take its optimised path.
 - **AC-QA-07:** each listed planted fault makes the suite fail, naming the seed, the definition and the binding.
 - **AC-QA-08:** two loads with the same seed and scale produce identical rows, and the fixture contains every Part A
@@ -231,7 +256,7 @@ that only chooses which statements run, after the refusals both paths share. The
 against the reference over seeded generated data for results, values, failures, callbacks and the rows read per
 page, with a per-case assertion that the optimised path ran. Faults are planted from test code only. A new
 optimisation also needs a benchmark showing its claimed gain. This applies whether or not the optimisation needs an
-RFC (R-QA-17, R-REL-16). Benchmarks are not a CI gate.
+RFC (R-QA-17, R-REL-16). Benchmarks run back to back in one manual CI job and are not a gate.
 
 RFC 0028's windowed count, if it ever returns, registers as a third grouped-count path in this harness.
 
@@ -253,10 +278,12 @@ listed in Part B.
   six optimisations' methods killed by the differential suite and not by the existing TCK; if that number is near
   zero, Part B is reconsidered before acceptance.
 - **Path coverage:** at least 60% of each optimisation's cases take its optimised path.
-- **Cost:** the PR seeds add no more than 3 minutes to any CI build job, measured on the CI runners; the `M` load is
-  under 10 seconds per vendor.
-- **Benchmarks:** the moved fetch-plan benchmark reproduces the 0.17.0 figures within their confidence bounds on
-  Hibernate 7.4, on the machine those figures came from.
+- **Cost:** the PR seeds add no more than 7 minutes to any CI build job, measured on the CI runners; the `M` load is
+  under 10 seconds per vendor. (Amended by the owner from 3 minutes; the PR seed scope was cut to fit, R-QA-16.)
+- **Benchmarks:** the moved fetch-plan benchmark matches the old spike harness, both run back to back in one CI job on
+  Hibernate 7.4: every route's time bound holds zero and allocation is within ±2%. (Amended by the owner: the
+  archived 0.17.0 sample came from a different machine state, and its `full_d` allocation differs from the published
+  figure, so it cannot serve as the baseline.)
 
 The spike reports, per optimisation, the cases run, the share on the optimised path, the mismatches found and the
 time spent.
@@ -286,5 +313,7 @@ optimised paths. Third-party `ProviderSupport` and `VendorProfile` implementatio
 
 ## Unresolved questions
 
-Answered by the spike: whether three PR seeds fit the 3-minute budget (else fewer per PR and more nightly), the
-generated fixture's scales, and whether Part B kills enough mutants the existing TCK misses to justify itself.
+None. The spike answered whether three PR seeds fit the budget (they do at 7 minutes, with the PR scope cut to H2
+and PostgreSQL 17 on JDK 21), the generated fixture's scales, and whether Part B kills enough mutants the existing
+TCK misses (11 differential-only PIT kills: Part B stays). Results:
+[`0029-spike-results.md`](0029-spike-results.md).
