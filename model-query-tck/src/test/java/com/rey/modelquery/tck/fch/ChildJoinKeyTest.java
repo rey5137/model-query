@@ -1,18 +1,24 @@
 package com.rey.modelquery.tck.fch;
 
+import static com.rey.modelquery.jpa.DifferentialHooks.Reference.CHILD_KEY_WITHOUT_JOIN;
 import static com.rey.modelquery.tck.fch.FetchTestSupport.grouped;
 import static com.rey.modelquery.tck.fch.FetchTestSupport.withExecutor;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.rey.modelquery.core.ChildField;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.Limit;
+import com.rey.modelquery.core.ModelQueryDefinitionException;
+import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.SelectField;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.TableField;
+import com.rey.modelquery.jpa.DifferentialHooks;
+import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.tck.col.CustomerEntity;
 import com.rey.modelquery.tck.col.OrderEntity;
 import com.rey.modelquery.tck.col.OrderItemEntity;
@@ -133,6 +139,50 @@ class ChildJoinKeyTest {
             List<Buyer> into) {
         return SqlSnapshots.capture(db, ds -> withExecutor(ds, CustomerEntity.class,
                 executor -> into.addAll(executor.list(query, Limit.unlimited()))));
+    }
+
+    @TckTest
+    void ac_qa_09_child_key_joins_parent_only_in_the_reference_executor(TckDatabase db) {
+        TableField<OrderEntity, CustomerEntity> join = TableField.join(ORDERS, "customer", JoinType.LEFT);
+        var q = buyers(orders(join), ORDER_ID, ORDER_STATUS);
+        List<String> sql = SqlSnapshots.capture(db, ds -> withExecutor(ds, CustomerEntity.class, executor -> {
+            var reference = DifferentialHooks.reference(executor, CHILD_KEY_WITHOUT_JOIN);
+            var buyers = executor.list(q, Limit.unlimited());
+            assertThat(loaded(buyers)).isNotEmpty().isEqualTo(expected(db));
+            assertThat(reference.list(q, Limit.unlimited())).isEqualTo(buyers);
+            assertThat(executor.list(q, Limit.unlimited())).isEqualTo(buyers);
+        }));
+        assertThat(sql).hasSize(6);
+        assertThat(sql.get(1)).doesNotContain(" join ").contains("customer_id in");
+        assertThat(sql.get(3)).contains(" join customers ");
+        assertThat(sql.get(5)).isEqualTo(sql.get(1));
+    }
+
+    @TckTest
+    void ac_qa_09_child_build_preflights_the_reference_after_default_cache_warmup(TckDatabase db) {
+        TableField<OrderEntity, CustomerEntity> join = TableField.join(ORDERS, "customer", JoinType.LEFT);
+        var key = ColumnField.of(Placed.class, join, "id", Long.class);
+        Supplier<ModelQuery.Builder<?, ?, Placed>> childQuery = () -> ModelQuery
+                .builder(ORDERS, row -> new Placed(row.get(ORDER_ID), row.get(ORDER_STATUS), null))
+                .primaryKey(PrimaryKey.of(ORDER_ID)).customize((spec, joins, query, cb, phase) -> {
+                    if (query.getRoots().stream().anyMatch(root -> !root.getJoins().isEmpty())) {
+                        query.where(cb.equal(cb.parameter(Long.class, "joinBind"), 1L));
+                    }
+                });
+        var config = ModelQueryConfig.defaults().vendorProfiles(List.of(FetchTestSupport.limited(db, 100, 1)));
+        var cold = buyers(child(key, childQuery), ORDER_ID, ORDER_STATUS);
+        var warm = buyers(child(key, childQuery), ORDER_ID, ORDER_STATUS);
+        List<String> sql = SqlSnapshots.capture(db, ds -> withExecutor(ds, CustomerEntity.class, config, executor -> {
+            var reference = DifferentialHooks.reference(executor, CHILD_KEY_WITHOUT_JOIN);
+            assertThatThrownBy(() -> reference.list(cold, Limit.of(0)))
+                    .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                            failure -> assertThat(failure.code()).isEqualTo(MqCode.MQ1307));
+            assertThat(executor.list(warm, Limit.of(0))).isEmpty();
+            assertThatThrownBy(() -> reference.list(warm, Limit.of(0)))
+                    .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                            failure -> assertThat(failure.code()).isEqualTo(MqCode.MQ1307));
+        }));
+        assertThat(sql).isEmpty();
     }
 
     @TckTest

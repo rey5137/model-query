@@ -76,6 +76,14 @@ dependency and CVE scanning, and from 1.0 `japicmp` binary-compatibility checks 
 CI failure (the AC audit). A criterion tagged `Future` — in its row, or by its file's status line — is exempt until
 the milestone that owns it starts (`delivery/62` R-RDM-02).
 
+**R-QA-14** Reference switches are immutable, package-private values on one executor or one `RenderOptions`, set
+through the TCK's same-package hooks. Public API construction defaults to the optimised paths. A switch chooses
+the execution path after the refusals and preflights the paths share. `EngineSwitches` has no public members, and
+only classes in the exact `com.rey.modelquery.jpa` package may reference it.
+
+**R-QA-15** Plant faults in test code. ArchUnit rejects a production class, field or method whose name starts with
+`fault`, contains `Fault`, or contains `FAULT` at the start or after an underscore.
+
 ## 4. Acceptance criteria
 
 | ID | Criterion |
@@ -85,3 +93,5 @@ the milestone that owns it starts (`delivery/62` R-RDM-02).
 | AC-QA-03 | Removing a keyset tie-breaker makes an export test fail, not merely a unit test (R-QA-07). |
 | AC-QA-04 | Mutating a comparison operator in the keyset predicate builder is caught by PIT (R-QA-10). |
 | AC-QA-05 | ArchUnit fails on a `core → org.hibernate` or `jpa → org.hibernate` edge (R-QA-08). |
+| AC-QA-09 | With no hook set, each catalogue case takes its declared path (R-QA-14). |
+| AC-QA-10 | ArchUnit rejects a public switch member, an external dependency on it, or a fault name (R-QA-14/15). |

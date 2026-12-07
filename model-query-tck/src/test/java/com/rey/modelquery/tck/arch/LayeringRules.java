@@ -17,6 +17,7 @@ import com.tngtech.archunit.lang.SimpleConditionEvent;
 import com.tngtech.archunit.lang.CompositeArchRule;
 import java.util.Arrays;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * The INV-7 dependency rules (delivery/61 R-REL-03). Every rule is parameterised by the root package, so the same
@@ -42,6 +43,7 @@ final class LayeringRules {
     private static final String MAP_LOAD = "com.rey.modelquery.core.MapLoad";
     /** The {@code @EngineFacing} loads {@code test} may hold: a child's, a value child's and a map child's. */
     private static final Set<String> LOADS = Set.of(CHILD_LOAD, VALUE_LOAD, MAP_LOAD);
+    private static final Pattern FAULT_NAME = Pattern.compile("(^fault|Fault|(?:^|_)FAULT)");
     /**
      * The {@code @EngineFacing} members {@code test} may call: to assert a child query (D-104), a value or map load
      * (D-257), and to build the lifted column {@code outer(col)} matches (D-112, R-INS-08).
@@ -93,6 +95,47 @@ final class LayeringRules {
                 .resideInAPackage("org.hibernate..")
                 .as("jpa does not import org.hibernate")
                 .allowEmptyShould(allowEmptyShould);
+    }
+
+    ArchRule engineSwitchesAreInternal() {
+        return classes()
+                .that().haveFullyQualifiedName(root + ".jpa.EngineSwitches")
+                .should().notBePublic()
+                .andShould(new ArchCondition<>("have no public members") {
+                    @Override
+                    public void check(JavaClass type, ConditionEvents events) {
+                        for (var member : type.getMembers()) {
+                            if (member.getModifiers().contains(JavaModifier.PUBLIC)) {
+                                events.add(SimpleConditionEvent.violated(member, member.getFullName() + " is public"));
+                            }
+                        }
+                    }
+                })
+                .allowEmptyShould(allowEmptyShould);
+    }
+
+    ArchRule engineSwitchesOnlyInJpa() {
+        return noClasses()
+                .that().resideOutsideOfPackage(root + ".jpa")
+                .should().dependOnClassesThat().haveFullyQualifiedName(root + ".jpa.EngineSwitches")
+                .as("only the exact jpa package may depend on EngineSwitches")
+                .allowEmptyShould(allowEmptyShould);
+    }
+
+    ArchRule noProductionFaultSwitches() {
+        return classes().should(new ArchCondition<>("have no fault-named classes or members") {
+            @Override
+            public void check(JavaClass type, ConditionEvents events) {
+                if (FAULT_NAME.matcher(type.getSimpleName()).find()) {
+                    events.add(SimpleConditionEvent.violated(type, type.getName() + " has a fault name"));
+                }
+                for (var member : type.getMembers()) {
+                    if (FAULT_NAME.matcher(member.getName()).find()) {
+                        events.add(SimpleConditionEvent.violated(member, member.getFullName() + " has a fault name"));
+                    }
+                }
+            }
+        }).allowEmptyShould(allowEmptyShould);
     }
 
     /** Only the {@code spring-*} modules import {@code org.springframework.*}. */
