@@ -25,6 +25,12 @@ public final class JoinPlan<M, N> {
         this.plan = plan;
     }
 
+    /** This join plan with its nested plan {@link FetchPlan#underJoin() under a join} (D-271). */
+    JoinPlan<M, N> underJoin() {
+        FetchPlan<N> moved = plan.underJoin();
+        return moved == plan ? this : new JoinPlan<>(field, moved);
+    }
+
     /** The join field the nested models are read from and set back through. */
     public JoinField<M, N> field() {
         return field;

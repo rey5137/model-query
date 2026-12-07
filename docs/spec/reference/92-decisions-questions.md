@@ -3645,20 +3645,20 @@ module `net.bytebuddy` on a module path. Rejected: `warn` as the default (a run 
 report, the failure D-230 prevents); failing only under a recognised build tool (a guess from the environment).
 → `api/16` R-INS-22, AC-INS-24, AC-INS-26, AC-INS-27.
 
-**D-266 — A child keyed on a to-one join's id reads the foreign key without the join (0.17.0, 2026-12-03).** A
-fetch-plan child whose `foreignKey` is the `@Id` attribute of a plain to-one `TableField` (`ColumnField.of(Line.class,
-LINE_SALE, "id", Long.class)` with `LINE_SALE = TableField.join(LINE_ROOT, "sale", ...)`) rendered `from sale_line l
-left join sale s on s.id = l.sale_id where s.id in (?, ...)`, which on PostgreSQL scans the child table and hash-joins
-where the index on `sale_line.sale_id` serves the key list. In the child statement only, the key match and the key
-column the load selects now read the association id path of the join's parent, `parent.get("sale").get("id")`
-(`l.sale_id`), and the join is made only if another clause (a selected column, a child filter, the order, the
-tie-breaker) resolves that `TableField`; the key then still reads the association path. Applies to a single, basic id
-on a join with no `on(...)`, no treat, no bound `joinFilter(...)`, below the query's own entity root or plain joins; a
-`through` child, a joined entity or source, or any other key renders as before. Row-equivalent: the `IN` match drops
-null keys, and every bound key is a key of a parent row that exists, so a child row matches the same keys with the join
-left or inner, or absent. An ordinary query keeps its rendering, where dropping an `INNER` join, or reading the foreign
-key for the joined id, changes the rows. Per-build state of the child's `JoinContext`, armed by the load's build
-(INV-9); `ColumnField.path` consults it. No public API, no new code.
+**D-266 — A child keyed on a to-one join's id reads the foreign key without the join (0.17.0, 2026-12-03; narrowed by
+D-271).** A fetch-plan child whose `foreignKey` is the `@Id` attribute of a plain to-one `TableField`
+(`ColumnField.of(Line.class, LINE_SALE, "id", Long.class)` with `LINE_SALE = TableField.join(LINE_ROOT, "sale", ...)`)
+rendered `from sale_line l left join sale s on s.id = l.sale_id where s.id in (?, ...)`, which on PostgreSQL scans the
+child table and hash-joins where the index on `sale_line.sale_id` serves the key list. In the child statement only,
+the key match and the key column the load selects now read the association id path of the join's parent,
+`parent.get("sale").get("id")` (`l.sale_id`), and the join is made only if another clause (a selected column, a child
+filter, the order, the tie-breaker) resolves that `TableField`; the key then still reads the association path. Applies
+to a single, basic id on a join with no `on(...)`, no treat, no bound `joinFilter(...)`, below the query's own entity
+root or plain joins; a `through` child, a joined entity or source, or any other key renders as before. Row-equivalent:
+the `IN` match drops null keys, and every bound key is a key of a parent row that exists, so a child row matches the
+same keys with the join left or inner, or absent. An ordinary query keeps its rendering, where dropping an `INNER`
+join, or reading the foreign key for the joined id, changes the rows. Per-build state of the child's `JoinContext`,
+armed by the load's build (INV-9); `ColumnField.path` consults it. No public API, no new code.
 → `api/15` R-FCH-04, AC-FCH-04.
 
 **D-267 — Fetch-plan reads map each tuple straight to its model (0.17.0, 2026-12-04).** D-184's P-B.2 extends to
@@ -3706,6 +3706,22 @@ Separately, H2 2.2.224's direct-tree repeatable-read export test
 `ac_src_19_export_rechecks_each_page_at_read_committed_and_keeps_a_repeatable_snapshot` raises `MQ2703` after a
 concurrent move; its SQL reads the recursive CTE directly, and the same test passes on H2 2.5.252.
 → `api/17` R-SRC-11, AC-SRC-70, `vendor/40` R-VND-21, `vendor/41` §1.
+
+**D-271 — A child key skips its join only when the parent's key is that entity's root id (fix, 2026-12-07).**
+D-266's row equivalence assumed every bound key is the id of a row of the joined entity that the join would keep.
+That holds only when the key's values come from that entity's own read. A parent whose key column is another
+column carrying the id (a basic foreign-key copy, or the id read through a join of the parent statement) can bind a
+key whose row the join drops: on Hibernate 6.6 an entity `@SQLRestriction` (or a dangling key) hides the row on the
+join, while the association id path reads the child's foreign key and returns the children. The child statement
+now reads the foreign key without the join only when the parent's key column is the `@Id` attribute of a plain query
+root (no join, source, treat or named entity join) over exactly the association's target entity, and the parent
+statement reads it at that root; the parent read then applied that entity's restrictions and session filters in the
+same session, so the join can drop no bound key. Children of a join plan's nested models, and of a `through` child's
+models, take keys the parent statement reads through a join, so they keep the join. Only an integral or `UUID` id
+skips it: a text, character or decimal foreign key can match the id with a different value (a case-insensitive or
+padding collation, another scale), which the load would read as the child's key and refuse with `MQ2604`. Otherwise the join is made as before D-266. A key bound from outside the engine (a different session-filter value)
+is not a case: child keys always come from the parent read of the same call. No public API, no new code.
+→ `api/15` R-FCH-04, AC-FCH-04.
 
 ## 2. Open questions
 

@@ -13,12 +13,15 @@ import jakarta.persistence.metamodel.ManagedType;
 import jakarta.persistence.metamodel.PluralAttribute;
 import jakarta.persistence.metamodel.SingularAttribute;
 import jakarta.persistence.metamodel.Type;
+import java.math.BigInteger;
 import java.sql.Time;
 import java.sql.Timestamp;
 import java.util.Date;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
 
 /**
  * One column of a model: an entity attribute on a {@link TableField}, with the Java type it is read as. Immutable, so a
@@ -58,6 +61,10 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
             long.class, Long.class,
             float.class, Float.class,
             double.class, Double.class);
+
+    /** Id types whose SQL equality is Java equality, so a child key may read the foreign key for the id (D-271). */
+    private static final Set<Class<?>> EXACT_KEY_TYPES = Set.of(Long.class, Integer.class, Short.class, Byte.class,
+            BigInteger.class, UUID.class);
 
     private final Class<M> model;
     private final TableField<?, T> table;
@@ -409,6 +416,11 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
         return path;
     }
 
+    /** Whether this column reads {@code idName}, the id, of a plain query root over exactly {@code entity}. */
+    private boolean readsRootId(Class<?> entity, String idName) {
+        return liftedFrom == null && attribute.equals(idName) && table.isPlainRootOf(entity);
+    }
+
     /**
      * A child load's foreign key that is the id of a plain to-one join: the parent's association id path, so the
      * join isn't made unless another clause resolves it (D-266). {@code null} when the column isn't that, and reads
@@ -434,6 +446,15 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
         }
         SingularAttribute<?, ?> id = basicId(toOne.getType());
         if (id == null || !id.getName().equals(attribute) || !reads(attributeType, id.getJavaType())) {
+            return null;
+        }
+        // The join drops a key whose row the association's entity hides (a restriction, a filter, a dangling key):
+        // skipping it is row-equivalent only when every key is that entity's id as the parent's own root read saw it
+        // (D-271). Only an integral or UUID id: a text or decimal foreign key can match the id under a collation or
+        // another scale while holding a different value, which the joined id would not return.
+        ColumnField<?, ?, ?> parentKey = ctx.associationParentKey();
+        if (parentKey == null || !EXACT_KEY_TYPES.contains(boxed(id.getJavaType()))
+                || !parentKey.readsRootId(toOne.getType().getJavaType(), id.getName())) {
             return null;
         }
         return (Path<C>) above.get(toOne.getName()).get(id.getName());

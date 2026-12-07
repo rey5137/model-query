@@ -157,7 +157,21 @@ public final class FetchPlan<M> {
                 throw twice(field.model(), field.name(), "join");
             }
         }
-        return new FetchPlan<>(select, children, values, maps, append(joins, new JoinPlan<>(field, plan)), enrichers);
+        return new FetchPlan<>(select, children, values, maps, append(joins, new JoinPlan<>(field, plan.underJoin())),
+                enrichers);
+    }
+
+    /**
+     * This plan for models the parent statement reads through a join: its children, and those of its join plans,
+     * don't take their parent's key as the root read the key column declares (D-271).
+     */
+    FetchPlan<M> underJoin() {
+        if (children.isEmpty() && joins.isEmpty()) {
+            return this;
+        }
+        List<ChildLoad<M, ?>> moved = children.stream().<ChildLoad<M, ?>>map(ChildLoad::underJoin).toList();
+        List<JoinPlan<M, ?>> nested = joins.stream().<JoinPlan<M, ?>>map(JoinPlan::underJoin).toList();
+        return new FetchPlan<>(select, moved, values, maps, nested, enrichers);
     }
 
     /** A copy that runs {@code enricher} after the plan's children, join plans and earlier enrichers (R-FCH-08). */
