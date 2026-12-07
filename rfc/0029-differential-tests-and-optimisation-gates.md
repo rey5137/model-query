@@ -1,13 +1,15 @@
 # RFC 0029 — Differential tests and optimisation gates
 
-- **Status:** draft
+- **Status:** accepted as D-270 (2026-12-07), after its architect review and its acceptance spike
+  ([Spike results](0029-spike-results.md))
 - **Affects:**
   - **`delivery/60`:** §2 (a new "Differential" TCK group over a generated fixture, and its table of optimisations),
     §3 (what the R-QA-08 and R-QA-09 jobs run: pinned seeds per PR on JDK 21 with H2 and PostgreSQL 17, the full set on a
     release tag, rotating seeds nightly; the benchmark profile runs in a manual CI job and is not a gate); new R-QA-12 to R-QA-17 and AC-QA-06 to AC-QA-10.
   - **`delivery/61`:** R-REL-16 (the `D-n` that adopts an optimisation names its reference switch, its catalogue and
     its benchmark); R-REL-14 (an RFC that adds an optimisation states the same).
-  - **`reference/92`:** new D-270.
+  - **`reference/92`:** D-270; D-272 places the milestone.
+  - **`docs/plan/mvp-plan.md`:** this is M40 in 0.18.0, slices M40.1 to M40.4; the freeze moves to M41 (D-272).
   - **`model-query-core`:** a package-private field on `RenderOptions` (`@EngineFacing @Incubating`) for the D-266
     reference; the select audit reads `RenderOptions` (D-241) and must not see it.
   - **`model-query-jpa`:** a package-private `EngineSwitches`, held per executor, choosing a reference path per
