@@ -18,6 +18,7 @@ import com.rey.modelquery.jpa.DifferentialHooks;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
 import com.rey.modelquery.tck.col.JoinTestSupport;
+import com.rey.modelquery.tck.harness.DifferentialDatabases;
 import com.rey.modelquery.tck.harness.TckTarget;
 import java.util.ArrayList;
 import java.util.List;
@@ -88,7 +89,7 @@ class LaterRfcDifferentialTest {
                                 observation.failed(failure);
                             }
                             var snapshot = observation.snapshot();
-                            scalarResult(key, snapshot.values().get("rows"), snapshot.failure());
+                            scalarResult(target, key, snapshot.values().get("rows"), snapshot.failure());
                             assertThat(snapshot.violations()).isEmpty();
                             snapshots.add(snapshot);
                         } finally {
@@ -128,6 +129,8 @@ class LaterRfcDifferentialTest {
                     boolean joined = (variant & 2) != 0;
                     var observation = new DifferentialObservation();
                     try (observation) {
+                        // The streaming leg requires a transaction on PostgreSQL (MQ2101).
+                        session.beginTransaction();
                         active.set(observation);
                         var executor = ModelQueryExecutor.create(session, GeneratedEntities.Order.class,
                                 ModelQueryConfig.defaults().primaryKeyFirstBatchSize(2));
@@ -172,6 +175,7 @@ class LaterRfcDifferentialTest {
                         assertThat(observation.snapshot().violations()).isEmpty();
                     } finally {
                         active.set(null);
+                        if (session.getTransaction().isActive()) session.getTransaction().rollback();
                     }
                 }
                 System.out.printf("RELATIONS %s Hibernate=%s cases=4 mismatches=0 timeMs=%d%n",
@@ -198,9 +202,11 @@ class LaterRfcDifferentialTest {
                         List.of("id in (?,?,?)", "id in (?)"), 4, 2)),
                 control("missing boundary IN", () -> LimitInvarianceCatalogue.checkBoundaryStatements(
                         List.of("select 1"), 2, 2)),
-                control("no-row scalar is not NULL", () -> scalarResult(1,
+                control("no-row scalar is not NULL", () -> scalarResult(TckTarget.h2(), 1,
                         DifferentialObservation.exact(new ArrayList<>(List.of(new Entry(1L, 7)))), null)),
-                control("missing scalar cardinality failure", () -> scalarResult(3, null, null)),
+                control("missing scalar cardinality failure", () -> scalarResult(TckTarget.h2(), 3, null, null)),
+                control("wrong MySQL scalar SQLState class", () -> scalarResult(TckTarget.mysql("8.4"), 3, null,
+                        new DifferentialObservation.Failure("failure", "", "90", true))),
                 control("missing traversal row", () -> sameTraversal(2, rows, rows.subList(0, 1))),
                 control("duplicated traversal row", () -> sameTraversal(2, rows, List.of(rows.get(0), rows.get(0)))),
                 control("hasNext modes disagree", () -> sameNavigation(
@@ -216,14 +222,14 @@ class LaterRfcDifferentialTest {
         return Arguments.of(name, check);
     }
 
-    private static void scalarResult(long key, DifferentialObservation.Value rows,
+    private static void scalarResult(TckTarget target, long key, DifferentialObservation.Value rows,
             DifferentialObservation.Failure failure) {
         if (key == 1) {
             assertThat(failure).isNull();
             assertThat(rows).isEqualTo(DifferentialObservation.exact(new ArrayList<>(List.of(new Entry(1L, null)))));
         } else {
             assertThat(failure).isNotNull();
-            assertThat(failure.sqlStateClass()).isEqualTo("90");
+            assertThat(failure.sqlStateClass()).isEqualTo(DifferentialDatabases.scalarCardinalitySqlStateClass(target));
             assertThat(failure.afterStatement()).isTrue();
         }
     }

@@ -22,6 +22,9 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import org.hibernate.annotations.SQLRestriction;
+import org.hibernate.annotations.Filter;
+import org.hibernate.annotations.FilterDef;
+import org.hibernate.annotations.ParamDef;
 
 /** Mappings owned solely by the differential fixture. */
 public final class GeneratedEntities {
@@ -30,6 +33,8 @@ public final class GeneratedEntities {
     @Entity(name = "DifferentialCustomer")
     @Table(name = "diff_customer")
     @SQLRestriction("visible = true")
+    @FilterDef(name = "customerSegment", parameters = @ParamDef(name = "segment", type = Integer.class))
+    @Filter(name = "customerSegment", condition = "segment = :segment")
     public static class Customer {
         @Id public Long id;
         public String code;

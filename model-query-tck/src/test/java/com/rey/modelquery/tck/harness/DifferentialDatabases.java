@@ -22,19 +22,37 @@ public final class DifferentialDatabases implements AutoCloseable {
         this.anchor = anchor;
     }
 
+    public static boolean streamingRequiresTransaction(TckTarget target) {
+        return target.vendor() == TckVendor.POSTGRESQL;
+    }
+
+    public static String scalarCardinalitySqlStateClass(TckTarget target) {
+        return target.vendor() == TckVendor.H2 ? "90" : "21";
+    }
+
     public static DifferentialDatabases open(TckTarget target) throws SQLException {
         if (target.vendor() == TckVendor.H2) {
             var db = new TckDatabase(target, "jdbc:h2:mem:diff_" + UUID.randomUUID(), "sa", "");
             return new DifferentialDatabases(db, null, null, db.getConnection());
         }
+        return openContainer(target, DifferentialDatabases::openContainerDatabase);
+    }
+
+    @FunctionalInterface
+    interface ContainerOpener {
+        DifferentialDatabases open(TckTarget target) throws SQLException;
+    }
+
+    static DifferentialDatabases openContainer(TckTarget target, ContainerOpener opener) throws SQLException {
         if (!ACTIVE.add(target)) {
             throw new IllegalStateException("differential database already in use: " + target);
         }
+        DifferentialDatabases opened = null;
         try {
-            return openContainerDatabase(target);
-        } catch (SQLException | RuntimeException failure) {
-            ACTIVE.remove(target);
-            throw failure;
+            opened = opener.open(target);
+            return opened;
+        } finally {
+            if (opened == null) ACTIVE.remove(target);
         }
     }
 
@@ -42,6 +60,10 @@ public final class DifferentialDatabases implements AutoCloseable {
         boolean postgres = target.vendor() == TckVendor.POSTGRESQL;
         var admin = TckDatabases.get(target).withJdbcUrlProperty("connectTimeout", postgres ? "10" : "10000")
                 .withJdbcUrlProperty("socketTimeout", postgres ? "10" : "10000");
+        if (!postgres) {
+            // Testcontainers grants its ordinary MySQL user privileges only on the fixed TCK database.
+            admin = new TckDatabase(target, admin.jdbcUrl(), "root", admin.password());
+        }
         // A fixed scratch name is reclaimed on the next run even after an interrupted JVM.
         String name = "mq_differential";
         try (var connection = admin.getConnection(); var statement = connection.createStatement()) {

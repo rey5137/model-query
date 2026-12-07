@@ -3,6 +3,8 @@ package com.rey.modelquery.tck.differential;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.rey.modelquery.core.ModelQueryExecutionException;
+import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.tck.col.JoinTestSupport;
 import java.math.BigDecimal;
 import java.sql.SQLException;
@@ -18,6 +20,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @Tag("Differential")
 @EnabledIfSystemProperty(named = "tck.differential", matches = "true")
@@ -303,6 +307,67 @@ class DifferentialContractTest {
     }
 
     @Test
+    void ac_fch_04_child_key_uses_joined_parent_id_when_provider_renders_it() throws Exception {
+        try (var fixture = GeneratedFixture.of(29, GeneratedFixture.Scale.S);
+                var observation = new DifferentialObservation()) {
+            observation.childBound("from diff_order", fixture.childCounts("diff_order"), 1);
+            var source = observation.dataSource(JoinTestSupport.dataSource(fixture.database()));
+            try (var connection = source.getConnection(); var statement = connection.prepareStatement(
+                    "select o.id from diff_order o join diff_customer c on c.id = o.customer_id "
+                            + "where o.id in (?) and c.id in (?, ?)")) {
+                statement.setLong(1, 1L);
+                statement.setLong(2, 2L);
+                statement.setLong(3, 3L);
+                try (var rows = statement.executeQuery()) {
+                    while (rows.next()) rows.getLong(1);
+                }
+            }
+            assertThat(observation.snapshot().violations()).anySatisfy(violation -> {
+                assertThat(violation.field()).isEqualTo("child key binds");
+                assertThat(violation.actual()).isEqualTo(2);
+                assertThat(violation.bound()).contains("[2]", "[3]").doesNotContain("[1]");
+            });
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        " where exists (select 1 from diff_customer c where c.id in (?))",
+        " + 1 where c.id in (?)"
+    })
+    void ac_fch_04_child_key_rejects_nested_parent_predicate_and_partial_join_equality(String suffix) throws Exception {
+        try (var fixture = GeneratedFixture.of(29, GeneratedFixture.Scale.S);
+                var observation = new DifferentialObservation()) {
+            observation.childBound("from diff_order", fixture.childCounts("diff_order"), 1);
+            String join = "select o.id from diff_order o join diff_customer c on c.id = o.customer_id";
+            assertThatThrownBy(() -> readChildSql(observation, fixture, join + suffix))
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("no parameterised key list");
+        }
+    }
+
+    @Test
+    void ac_exe_08_stream_refusal_rejects_sql_even_after_earlier_page_sql() throws Exception {
+        try (var fixture = GeneratedFixture.of(29, GeneratedFixture.Scale.S);
+                var observation = new DifferentialObservation()) {
+            readSql(observation, fixture, "select id from diff_order where id = 1");
+            var refusal = new ModelQueryExecutionException(MqCode.MQ2101, "planted refusal");
+            observation.expectStreamingRefusal(() -> { throw refusal; });
+            assertThat(observation.snapshot().failure().code()).isEqualTo("MQ2101");
+            var source = observation.dataSource(JoinTestSupport.dataSource(fixture.database()));
+            try (var connection = source.getConnection(); var statement = connection.prepareStatement("select 1")) {
+                assertThatThrownBy(() -> observation.expectStreamingRefusal(() -> {
+                    try (var rows = statement.executeQuery()) {
+                        assertThat(rows.next()).isTrue();
+                    } catch (java.sql.SQLException thrown) {
+                        throw new AssertionError(thrown);
+                    }
+                    throw refusal;
+                })).isInstanceOf(AssertionError.class).hasMessage("stream executed SQL before refusing with MQ2101");
+            }
+        }
+    }
+
+    @Test
     void ac_exe_18_composite_child_keys_decode_each_full_tuple() throws Exception {
         try (var fixture = GeneratedFixture.of(29, GeneratedFixture.Scale.S);
                 var observation = new DifferentialObservation()) {
@@ -419,6 +484,29 @@ class DifferentialContractTest {
         assertThat(mismatched.mismatches().get(0).context()).contains("seed=29 scale=S");
         assertThat(mismatched.mismatches().get(0).differences()).containsExactly(new DifferentialRunner.Difference(
                 "candidate", "value total", DifferentialObservation.exact(1), DifferentialObservation.exact(2)));
+    }
+
+    @Test
+    void ac_exe_18_observed_path_counts_joined_candidates_as_fallback() throws Exception {
+        var snapshot = value("rows", List.of(1));
+        var reference = new DifferentialRunner.Path("reference", DifferentialRunner.Expected.FALLBACK,
+                () -> result(snapshot, true));
+        var joined = new DifferentialRunner.Path("joined", DifferentialRunner.Expected.OBSERVED,
+                () -> result(snapshot, true));
+        var direct = new DifferentialRunner.Path("direct", DifferentialRunner.Expected.OBSERVED,
+                () -> result(snapshot, false));
+        var report = new DifferentialRunner().run("observed", List.of(
+                new DifferentialRunner.Case("both", reference, List.of(joined, direct))), 29);
+        assertThat(report.mismatches()).isEmpty();
+        assertThat(report.optimised()).isEqualTo(1);
+        assertThat(report.fallback()).isEqualTo(1);
+        assertThat(report.optimisedShare()).isEqualTo(0.5);
+        var missing = new DifferentialRunner.Path("missing", DifferentialRunner.Expected.OBSERVED,
+                () -> new DifferentialRunner.Result(snapshot, List.of()));
+        var missingReport = new DifferentialRunner().run("observed",
+                List.of(new DifferentialRunner.Case("missing", reference, List.of(missing))), 29);
+        assertThat(missingReport.mismatches()).singleElement().satisfies(mismatch ->
+                assertThat(mismatch.differences()).anyMatch(difference -> difference.field().equals("execution path")));
     }
 
     @Test

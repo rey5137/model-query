@@ -7,7 +7,7 @@ import java.util.Objects;
 
 /** N independently constructed paths, all compared to a cold reference; no statement-count comparison. */
 final class DifferentialRunner {
-    enum Expected { OPTIMISED, FALLBACK, REFUSAL }
+    enum Expected { OPTIMISED, FALLBACK, OBSERVED, REFUSAL }
     record Result(DifferentialObservation.Snapshot snapshot, List<Boolean> fallbacks) {}
     @FunctionalInterface interface Run {
         Result run() throws Exception;
@@ -25,6 +25,7 @@ final class DifferentialRunner {
         }
     }
     record Difference(String path, String field, Object referenceValue, Object candidateValue) {}
+    private record Comparison(List<Difference> differences, boolean fallback) {}
     record Mismatch(String context, String path, List<Difference> differences, int reproduced) {}
     record Report(int cases, int optimised, int fallback, List<Mismatch> mismatches, Duration elapsed) {
         double optimisedShare() {
@@ -46,15 +47,18 @@ final class DifferentialRunner {
             for (Path path : test.paths()) {
                 boolean referenceFirst = ((seed + index) & 1) == 0;
                 String caseContext = context + " case=" + test.name();
-                List<Difference> differences = compare(test.reference(), path, referenceFirst, caseContext);
+                var comparison = compare(test.reference(), path, referenceFirst, caseContext);
+                List<Difference> differences = comparison.differences();
                 count++;
-                optimised += path.expected() == Expected.OPTIMISED ? 1 : 0;
-                fallback += path.expected() == Expected.FALLBACK ? 1 : 0;
+                optimised += path.expected() == Expected.OPTIMISED
+                        || path.expected() == Expected.OBSERVED && !comparison.fallback() ? 1 : 0;
+                fallback += path.expected() == Expected.FALLBACK
+                        || path.expected() == Expected.OBSERVED && comparison.fallback() ? 1 : 0;
                 if (!differences.isEmpty()) {
                     int reproduced = 0;
                     for (int rerun = 0; rerun < 3; rerun++) {
                         var repeated = compare(test.reference(), path, (rerun & 1) == 0, caseContext);
-                        if (!repeated.equals(differences)) {
+                        if (!repeated.equals(comparison)) {
                             throw new AssertionError(caseContext + ": mismatch not reproduced: "
                                     + differences + " versus " + repeated);
                         }
@@ -71,7 +75,7 @@ final class DifferentialRunner {
                 Duration.ofNanos(System.nanoTime() - start));
     }
 
-    private List<Difference> compare(Path reference, Path path, boolean referenceFirst, String context)
+    private Comparison compare(Path reference, Path path, boolean referenceFirst, String context)
             throws Exception {
         Result baseline;
         Result candidate;
@@ -102,7 +106,7 @@ final class DifferentialRunner {
         if (!left.warnings().equals(right.warnings())) {
             differences.add(new Difference(path.name(), "warn-once diagnostics", left.warnings(), right.warnings()));
         }
-        return List.copyOf(differences);
+        return new Comparison(List.copyOf(differences), candidate.fallbacks().stream().anyMatch(Boolean::booleanValue));
     }
 
     private void checkPath(Path path, Result result, List<Difference> differences, String context) {
@@ -124,8 +128,9 @@ final class DifferentialRunner {
                 differences.add(new Difference(path.name(), "refusal phase", "before SQL",
                         result.snapshot().failure()));
             }
-        } else if (result.fallbacks().isEmpty() || result.fallbacks().stream()
-                .anyMatch(fallback -> fallback != (path.expected() == Expected.FALLBACK))) {
+        } else if (result.fallbacks().isEmpty() || path.expected() != Expected.OBSERVED
+                && result.fallbacks().stream()
+                        .anyMatch(fallback -> fallback != (path.expected() == Expected.FALLBACK))) {
             differences.add(new Difference(path.name(), "execution path", path.expected(), result.fallbacks()));
         }
     }

@@ -1,5 +1,6 @@
 package com.rey.modelquery.tck.differential;
 
+import com.rey.modelquery.core.ModelQueryExecutionException;
 import java.lang.reflect.Array;
 import java.lang.reflect.Modifier;
 import java.math.BigDecimal;
@@ -37,6 +38,13 @@ import net.ttddyy.dsproxy.support.ProxyDataSourceBuilder;
 /** One cold leg's observable contract, including partial progress when a call throws. */
 final class DifferentialObservation implements AutoCloseable {
     private static final Pattern MQ = Pattern.compile("MQ\\d{4}");
+    private static final Pattern CHILD_SQL_TOKENS = Pattern.compile(
+            "(?is)'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|`(?:``|[^`])*`|--[^\\r\\n]*|/\\*.*?\\*/|\\(\\s*select\\b|[()]");
+    private static final Pattern WHERE = Pattern.compile("(?i)\\bwhere\\b");
+    private static final Pattern CUSTOMER_KEY_JOIN = Pattern.compile(
+            "(?i)\\bfrom\\s+diff_order\\s+([a-zA-Z0-9_]+)\\s+join\\s+diff_customer\\s+([a-zA-Z0-9_]+)\\s+on\\s+"
+                    + "(?:\\2\\.id\\s*=\\s*\\1\\.customer_id|\\1\\.customer_id\\s*=\\s*\\2\\.id)"
+                    + "(?=\\s+(?:and|where)\\b)");
     record Value(String type, Object value) {}
     record Failure(String type, String code, String sqlStateClass, boolean afterStatement) {}
     record Snapshot(Map<String, Value> values, Failure failure, Set<String> warnings,
@@ -83,7 +91,7 @@ final class DifferentialObservation implements AutoCloseable {
         @Override public void flush() {}
         @Override public void close() {}
     };
-    private boolean statement;
+    private int statementCount;
     private int pageReads;
     private int maxPageReads;
     private boolean pageOpen;
@@ -121,7 +129,7 @@ final class DifferentialObservation implements AutoCloseable {
                 var observation = current.get();
                 if (observation != null && context.getTarget() instanceof Statement
                         && context.getMethod().getName().startsWith("execute")) {
-                    observation.statement = true;
+                    observation.statementCount++;
                 }
             }
 
@@ -154,7 +162,7 @@ final class DifferentialObservation implements AutoCloseable {
         reads.clear();
         statements.clear();
         pageViolations.clear();
-        statement = false;
+        statementCount = 0;
         pageReads = 0;
         maxPageReads = 0;
         pageOpen = false;
@@ -211,10 +219,13 @@ final class DifferentialObservation implements AutoCloseable {
         int keyLimit = 0;
         if (child.isPresent()) {
             var config = child.get().getValue();
+            String outer = childSqlOutsideSubqueries(sql);
+            var where = WHERE.matcher(outer);
+            if (!where.find()) throw new IllegalStateException("child statement has no parameterised key list: " + sql);
             List<String> keyColumns = config.columns();
             if (config.parentTable() != null) {
                 var parent = Pattern.compile("(?i)\\b(?:from|join)\\s+" + Pattern.quote(config.parentTable())
-                        + "\\s+([a-zA-Z0-9_]+)").matcher(sql);
+                        + "\\s+([a-zA-Z0-9_]+)").matcher(outer).region(0, where.start());
                 if (!parent.find()) throw new IllegalStateException("missing joined parent: " + sql);
                 keyColumns = List.of(parent.group(1) + ".id");
             }
@@ -225,11 +236,21 @@ final class DifferentialObservation implements AutoCloseable {
             String tuple = config.columns().size() == 1 ? "\\?" : "\\(\\s*"
                     + java.util.Collections.nCopies(config.columns().size(), "\\?").stream()
                             .collect(java.util.stream.Collectors.joining("\\s*,\\s*")) + "\\s*\\)";
-            var match = Pattern.compile("(?i)(?<![a-zA-Z0-9_])" + left
-                    + "\\s+(?:not\\s+)?in\\s*\\(\\s*(" + tuple + "(?:\\s*,\\s*" + tuple + ")*)\\s*\\)")
-                    .matcher(sql);
+            String inList = "\\s+(?:not\\s+)?in\\s*\\(\\s*(" + tuple + "(?:\\s*,\\s*" + tuple + ")*)\\s*\\)";
+            var match = Pattern.compile("(?i)(?<![a-zA-Z0-9_])" + left + inList)
+                    .matcher(outer).region(where.end(), outer.length());
             if (!match.find()) {
-                throw new IllegalStateException("child statement has no parameterised key list: " + sql);
+                // Hibernate can use the joined customer's id for the child foreign-key predicate.
+                var join = CUSTOMER_KEY_JOIN.matcher(outer);
+                if (config.parentTable() != null || !config.columns().equals(List.of("customer_id"))
+                        || !join.find() || join.end() > where.start()) {
+                    throw new IllegalStateException("child statement has no parameterised key list: " + sql);
+                }
+                match = Pattern.compile("(?i)(?<![a-zA-Z0-9_])" + Pattern.quote(join.group(2) + ".id") + inList)
+                        .matcher(outer).region(where.end(), outer.length());
+                if (!match.find()) {
+                    throw new IllegalStateException("child statement has no parameterised key list: " + sql);
+                }
             }
             int first = (int) sql.substring(0, match.start(1)).chars().filter(c -> c == '?').count() + 1;
             int count = (int) match.group(1).chars().filter(c -> c == '?').count();
@@ -277,6 +298,31 @@ final class DifferentialObservation implements AutoCloseable {
         }
         statements.put(statement, read);
         reads.add(read);
+    }
+
+    private static String childSqlOutsideSubqueries(String sql) {
+        // Preserve offsets into the original SQL for JDBC parameter positions.
+        char[] outer = sql.toCharArray();
+        var tokens = CHILD_SQL_TOKENS.matcher(sql);
+        int depth = 0;
+        int start = 0;
+        while (tokens.find()) {
+            String token = tokens.group();
+            switch (token.charAt(0)) {
+                case '(' -> {
+                    if (depth > 0) depth++;
+                    else if (token.length() > 1) {
+                        start = tokens.start();
+                        depth = 1;
+                    }
+                }
+                case ')' -> {
+                    if (depth > 0 && --depth == 0) java.util.Arrays.fill(outer, start, tokens.end(), ' ');
+                }
+                default -> java.util.Arrays.fill(outer, tokens.start(), tokens.end(), ' ');
+            }
+        }
+        return new String(outer);
     }
 
     private static boolean topLevelGroupBy(String sql) {
@@ -372,7 +418,24 @@ final class DifferentialObservation implements AutoCloseable {
             }
             current = current.getCause();
         }
-        failure = new Failure(thrown.getClass().getName(), code, state, statement);
+        failure = new Failure(thrown.getClass().getName(), code, state, statementCount != 0);
+    }
+
+    void expectStreamingRefusal(Runnable stream) {
+        int beforeStream = statementCount;
+        try {
+            stream.run();
+        } catch (ModelQueryExecutionException thrown) {
+            failed(thrown);
+            if (!"MQ2101".equals(failure.code())) {
+                throw new AssertionError("expected PostgreSQL streaming refusal MQ2101", thrown);
+            }
+            if (statementCount != beforeStream) {
+                throw new AssertionError("stream executed SQL before refusing with MQ2101", thrown);
+            }
+            return;
+        }
+        throw new AssertionError("stream did not refuse with MQ2101");
     }
 
     Snapshot snapshot() {

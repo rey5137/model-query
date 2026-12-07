@@ -19,7 +19,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 @Tag("Differential")
 @EnabledIfSystemProperty(named = "tck.differential", matches = "true")
-@Timeout(120)
+@Timeout(600)
 class InlineCountDifferentialTest {
     static List<Long> seeds() {
         String single = System.getProperty("tck.differential.seed");
@@ -39,8 +39,8 @@ class InlineCountDifferentialTest {
     }
 
     static Stream<Arguments> matrix() {
-        var targets = Boolean.getBoolean("tck.differential.allVendors")
-                ? TckTarget.defaultTargets() : List.of(TckTarget.h2());
+        var targets = targets(Boolean.getBoolean("tck.differential.h2Only"), TckTarget.selected(),
+                System.getProperty("tck.differential.target"));
         return targets.stream().flatMap(target -> seeds().stream().flatMap(seed -> {
             var rows = new ArrayList<Arguments>();
             rows.add(Arguments.of(target, Version.getVersionString(), seed, GeneratedFixture.Scale.S));
@@ -49,6 +49,39 @@ class InlineCountDifferentialTest {
             }
             return rows.stream();
         }));
+    }
+
+    static List<TckTarget> targets(boolean h2Only, List<TckTarget> selected, String target) {
+        var available = h2Only ? List.of(TckTarget.h2()) : selected;
+        if (target == null) return available;
+        var matches = available.stream().filter(item -> item.displayName().equals(target)).toList();
+        if (matches.isEmpty()) throw new IllegalArgumentException("no selected differential target: " + target);
+        return matches;
+    }
+
+    @Test
+    void ac_exe_18_postgresql_relation_stream_without_transaction_is_a_declared_failure() {
+        var outside = new InlineCountCatalogue.Binding(InlineCountCatalogue.Shape.PLAIN, 7, 0, false,
+                InlineCountCatalogue.Operation.RELATIONS, 0);
+        var inside = new InlineCountCatalogue.Binding(InlineCountCatalogue.Shape.PLAIN, 7, 0, true,
+                InlineCountCatalogue.Operation.RELATIONS, 0);
+        var page = new InlineCountCatalogue.Binding(InlineCountCatalogue.Shape.PLAIN, 7, 0, false,
+                InlineCountCatalogue.Operation.PAGE, 0);
+        assertThat(InlineCountCatalogue.expectsStreamingFailure(TckTarget.postgresql("17"), outside)).isTrue();
+        assertThat(InlineCountCatalogue.expectsStreamingFailure(TckTarget.postgresql("17"), inside)).isFalse();
+        assertThat(InlineCountCatalogue.expectsStreamingFailure(TckTarget.postgresql("17"), page)).isFalse();
+        assertThat(InlineCountCatalogue.expectsStreamingFailure(TckTarget.h2(), outside)).isFalse();
+        assertThat(InlineCountCatalogue.expectsStreamingFailure(TckTarget.mysql("8.4"), outside)).isFalse();
+    }
+
+    @Test
+    void ac_exe_18_matrix_uses_all_selected_targets_unless_h2_only_is_requested() {
+        var selected = TckTarget.fullMatrixTargets();
+        assertThat(targets(false, selected, null)).containsExactlyElementsOf(selected);
+        assertThat(targets(true, selected, null)).containsExactly(TckTarget.h2());
+        assertThat(targets(false, selected, "MySQL 8.0.31")).containsExactly(TckTarget.mysql("8.0.31"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> targets(false, selected, "missing"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("no selected differential target");
     }
 
     @ParameterizedTest(name = "{0} Hibernate={1} seed={2} scale={3}")

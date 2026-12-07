@@ -22,12 +22,14 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import org.hibernate.SessionFactory;
+import org.hibernate.Version;
 import org.hibernate.cfg.AvailableSettings;
 import org.hibernate.resource.jdbc.spi.StatementInspector;
 
 /** Child association keys, rendered both with and without the parent join. */
 final class ChildKeyCatalogue implements AutoCloseable {
     enum Shape { ITEMS, ORDERS }
+    private enum Fault { NONE, INVERTED_KEY, UNEXPECTED_JOIN }
     record Child(Long id, Long parent) {}
     record Binding(Shape shape, List<Long> keys, boolean transaction) {}
     record Parent(Long id, List<Child> children) {}
@@ -50,11 +52,13 @@ final class ChildKeyCatalogue implements AutoCloseable {
             ColumnField.of(Child.class, ORDERS, "id", Long.class);
     private static final ColumnField<Child, GeneratedEntities.Customer, Long> ORDER_PARENT =
             ColumnField.of(Child.class, ORDER_CUSTOMER, "id", Long.class);
+    private static final ColumnField<Child, GeneratedEntities.Customer, Integer> CUSTOMER_SEGMENT =
+            ColumnField.of(Child.class, ORDER_CUSTOMER, "segment", Integer.class);
     private final SessionFactory factory;
     private final GeneratedFixture fixture;
     private final int childKeyLimit;
     private DifferentialObservation active;
-    private boolean fault;
+    private Fault fault = Fault.NONE;
     private final List<String> sql = new ArrayList<>();
 
     ChildKeyCatalogue(GeneratedFixture fixture) {
@@ -65,8 +69,13 @@ final class ChildKeyCatalogue implements AutoCloseable {
             String lower = statement.toLowerCase(Locale.ROOT);
             if (lower.startsWith("select ") && (lower.contains(" from diff_item ")
                     || lower.contains(" from diff_order "))) {
-                sql.add(lower);
-                if (fault) return statement.replaceFirst("(?i)\\bin\\s*\\(", "not in (");
+                statement = switch (fault) {
+                    case NONE -> statement;
+                    case INVERTED_KEY -> statement.replaceFirst("(?i)\\bin\\s*\\(", "not in (");
+                    case UNEXPECTED_JOIN -> statement.replaceFirst("(?i) from diff_item ([a-zA-Z0-9_]+)",
+                            " from diff_item $1 join diff_order planted_parent on planted_parent.id=$1.order_id");
+                };
+                sql.add(statement.toLowerCase(Locale.ROOT));
             }
             return statement;
         };
@@ -87,7 +96,7 @@ final class ChildKeyCatalogue implements AutoCloseable {
                 bindings.add(new Binding(Shape.ORDERS, keys, transaction));
             }
         }
-        var cases = new ArrayList<>(bindings.stream().map(binding -> test(binding, false)).toList());
+        var cases = new ArrayList<>(bindings.stream().map(binding -> test(binding, Fault.NONE, false, null)).toList());
         for (int size : new int[] {1, 7, 64, 4096}) {
             for (boolean transaction : new boolean[] {false, true}) {
                 cases.add(fetchCase(new FetchBinding(size, 0, transaction)));
@@ -100,24 +109,62 @@ final class ChildKeyCatalogue implements AutoCloseable {
     }
 
     List<DifferentialRunner.Case> plantedFault() {
-        return List.of(test(new Binding(Shape.ITEMS, List.of(2L), false), true));
+        return List.of(test(new Binding(Shape.ITEMS, List.of(2L), false), Fault.INVERTED_KEY, false, null));
     }
 
-    private DifferentialRunner.Case test(Binding binding, boolean planted) {
+    List<DifferentialRunner.Case> plantedUnexpectedJoin() {
+        return List.of(test(new Binding(Shape.ITEMS, List.of(2L), false), Fault.UNEXPECTED_JOIN, false, null));
+    }
+
+    DifferentialRunner.Case provenanceCase(Binding binding) throws Exception {
+        try (var connection = fixture.database().getConnection();
+                var statement = connection.prepareStatement("select customer_id from diff_order where id = 3");
+                var rows = statement.executeQuery()) {
+            if (!rows.next()) throw new AssertionError("missing unrestricted carrier order");
+            long key = rows.getLong(1);
+            if (!binding.keys().equals(List.of(key)) || rows.next()) {
+                throw new AssertionError("unexpected carrier key: " + key);
+            }
+            return test(binding, Fault.NONE, true, null);
+        }
+    }
+
+    DifferentialRunner.Case filterCase(Binding binding, int parentSegment, int childSegment) {
+        try (var session = factory.openSession()) {
+            var filter = session.enableFilter("customerSegment");
+            var parents = session.createQuery("select c.id from DifferentialCustomer c where c.id in :keys",
+                    Long.class).setParameterList("keys", binding.keys());
+            filter.setParameter("segment", parentSegment);
+            var included = parents.getResultList();
+            if (!included.equals(binding.keys())) throw new AssertionError("parent filter read: " + included);
+            filter.setParameter("segment", childSegment);
+            var excluded = parents.getResultList();
+            if (!excluded.isEmpty()) throw new AssertionError("parent filter did not exclude key: " + excluded);
+        }
+        return test(binding, Fault.NONE, false, childSegment);
+    }
+
+    private DifferentialRunner.Case test(Binding binding, Fault planted, boolean hiddenCarrier, Integer segment) {
         var reference = new DifferentialRunner.Path("parent join", DifferentialRunner.Expected.FALLBACK,
-                () -> run(binding, true, false));
-        var candidate = new DifferentialRunner.Path("child foreign key", DifferentialRunner.Expected.OPTIMISED,
-                () -> run(binding, false, planted));
-        return new DifferentialRunner.Case(binding + " child rows bounded by bound keys",
+                () -> run(binding, true, Fault.NONE, hiddenCarrier, segment));
+        var expected = binding.shape() == Shape.ORDERS && Version.getVersionString().startsWith("7.4.")
+                ? DifferentialRunner.Expected.OBSERVED : DifferentialRunner.Expected.OPTIMISED;
+        var candidate = new DifferentialRunner.Path("child foreign key", expected,
+                () -> run(binding, false, planted, hiddenCarrier, segment));
+        return new DifferentialRunner.Case((segment != null ? "different session filter segment=" + segment + " "
+                : hiddenCarrier ? "hidden carrier key " : "")
+                + binding + " child rows bounded by bound keys",
                 reference, List.of(candidate));
     }
 
-    private DifferentialRunner.Result run(Binding binding, boolean reference, boolean planted) {
+    private DifferentialRunner.Result run(Binding binding, boolean reference, Fault planted, boolean hiddenCarrier,
+            Integer segment) {
         try (var observation = new DifferentialObservation(); var session = factory.openSession()) {
             active = observation;
             fault = planted;
             sql.clear();
             try {
+                if (segment != null) session.enableFilter("customerSegment").setParameter("segment", segment);
                 if (binding.transaction()) session.beginTransaction();
                 var options = RenderOptions.portable().withMetamodel(session.getMetamodel()).withInlinesValues(false);
                 if (reference) options = DifferentialRenderHooks.joinParent(options);
@@ -135,25 +182,32 @@ final class ChildKeyCatalogue implements AutoCloseable {
                 } else {
                     var query = ModelQuery.builder(ORDERS, row -> new Child(row.get(ORDER_ID), row.get(ORDER_PARENT)))
                             .select(SelectSet.of(ORDER_ID, ORDER_PARENT))
-                            .where(f -> f.in(ORDER_PARENT, binding.keys())).orderBy(ORDER_ID.asc()).build();
+                            .where(f -> {
+                                var keys = f.in(ORDER_PARENT, binding.keys());
+                                // The provider's session filter need not reach the to-one join.
+                                return reference && segment != null ? keys.eq(CUSTOMER_SEGMENT, segment) : keys;
+                            }).orderBy(ORDER_ID.asc()).build();
                     var built = DifferentialRenderHooks.childQuery(query, session.getCriteriaBuilder(), options,
                             ORDER_PARENT);
                     var children = session.createQuery(built.query()).getResultList().stream()
                             .map(built::map).toList();
-                    if (children.stream().anyMatch(child -> child.id() <= 3)) {
+                    if (!hiddenCarrier && children.stream().anyMatch(child -> child.id() <= 3)) {
                         throw new AssertionError("null, dangling or hidden customer matched a visible parent");
+                    }
+                    if (reference && (hiddenCarrier || segment != null) && !children.isEmpty()) {
+                        throw new AssertionError("joined reference returned excluded children: " + children);
                     }
                     observation.rows("children", children, null);
                 }
                 String join = binding.shape() == Shape.ITEMS ? " join diff_order " : " join diff_customer ";
-                if (sql.size() != 1 || sql.get(0).contains(join) != reference) {
+                if (sql.size() != 1 || (reference && !sql.get(0).contains(join))) {
                     throw new AssertionError("child key path: reference=" + reference + " sql=" + sql);
                 }
-                return new DifferentialRunner.Result(observation.snapshot(), List.of(reference));
+                return new DifferentialRunner.Result(observation.snapshot(), List.of(sql.get(0).contains(join)));
             } finally {
                 if (session.getTransaction().isActive()) session.getTransaction().rollback();
                 active = null;
-                fault = false;
+                fault = Fault.NONE;
             }
         }
     }

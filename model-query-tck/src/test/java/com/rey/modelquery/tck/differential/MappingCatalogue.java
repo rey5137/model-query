@@ -11,6 +11,7 @@ import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.MapChildField;
 import com.rey.modelquery.core.ModelQuery;
+import com.rey.modelquery.core.ModelQueryExecutionException;
 import com.rey.modelquery.core.PageSpec;
 import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.SelectSet;
@@ -19,6 +20,8 @@ import com.rey.modelquery.core.ValueChildField;
 import com.rey.modelquery.jpa.DifferentialHooks;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
+import com.rey.modelquery.tck.harness.DifferentialDatabases;
+import com.rey.modelquery.tck.harness.TckTarget;
 import jakarta.persistence.criteria.JoinType;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -135,12 +138,19 @@ final class MappingCatalogue implements AutoCloseable {
     }
 
     private DifferentialRunner.Case test(Binding binding, boolean planted) {
+        var failure = expectedFailure(fixture.database().target(), binding);
         var reference = new DifferentialRunner.Path("mapAll", DifferentialRunner.Expected.FALLBACK,
-                () -> run(binding, true, false));
+                failure, () -> run(binding, true, false));
         var candidate = new DifferentialRunner.Path("page mapAll",
-                DifferentialRunner.Expected.FALLBACK, () -> run(binding, false, planted));
+                DifferentialRunner.Expected.FALLBACK, failure, () -> run(binding, false, planted));
         return new DifferentialRunner.Case(binding + " sourceRows=" + sourceRows + " exportPage=2",
                 reference, List.of(candidate));
+    }
+
+    static Class<? extends Throwable> expectedFailure(TckTarget target, Binding binding) {
+        return DifferentialDatabases.streamingRequiresTransaction(target)
+                && binding.relations() && !binding.transaction()
+                ? ModelQueryExecutionException.class : null;
     }
 
     private DifferentialRunner.Result run(Binding binding, boolean reference, boolean planted) {
@@ -181,6 +191,12 @@ final class MappingCatalogue implements AutoCloseable {
                 if (binding.relations()) {
                     observation.bounds(sourceRows, sourceRows);
                     trace.clear();
+                    if (expectedFailure(fixture.database().target(), binding) != null) {
+                        var selected = executor;
+                        observation.expectStreamingRefusal(
+                                () -> selected.stream(query, Limit.unlimited(), java.util.stream.Stream::toList));
+                        return new DifferentialRunner.Result(observation.snapshot(), List.copyOf(paths));
+                    }
                     var streamed = executor.stream(query, Limit.unlimited(), java.util.stream.Stream::toList);
                     trace.streamPath(reference);
                     observation.rows("stream", streamed, null);
@@ -206,8 +222,11 @@ final class MappingCatalogue implements AutoCloseable {
                 return new DifferentialRunner.Result(observation.snapshot(), paths);
             } catch (RuntimeException failure) {
                 if (planted) throw failure;
+                if (expectedFailure(fixture.database().target(), binding) != null) {
+                    throw new AssertionError("unexpected PostgreSQL streaming failure", failure);
+                }
                 observation.failed(failure);
-                return new DifferentialRunner.Result(observation.snapshot(), List.of(reference));
+                return new DifferentialRunner.Result(observation.snapshot(), List.copyOf(paths));
             } finally {
                 if (session.getTransaction().isActive()) session.getTransaction().rollback();
                 active = null;

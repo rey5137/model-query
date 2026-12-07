@@ -22,6 +22,8 @@ import com.rey.modelquery.jpa.DifferentialHooks;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
 import com.rey.modelquery.jpa.vendor.InlineCountFallback;
+import com.rey.modelquery.tck.harness.DifferentialDatabases;
+import com.rey.modelquery.tck.harness.TckTarget;
 import jakarta.persistence.criteria.JoinType;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -62,6 +64,7 @@ final class InlineCountCatalogue implements AutoCloseable {
             Pattern.CASE_INSENSITIVE);
     private final SessionFactory factory;
     private final String context;
+    private final TckTarget target;
     private final int sourceRows;
     private DifferentialObservation active;
     private Fault fault = Fault.NONE;
@@ -69,6 +72,7 @@ final class InlineCountCatalogue implements AutoCloseable {
 
     InlineCountCatalogue(GeneratedFixture fixture) {
         context = fixture.context();
+        target = fixture.database().target();
         sourceRows = fixture.scale().orders;
         var source = DifferentialObservation.dataSource(
                 com.rey.modelquery.tck.col.JoinTestSupport.dataSource(fixture.database()), () -> active);
@@ -118,6 +122,7 @@ final class InlineCountCatalogue implements AutoCloseable {
                 : binding.shape() == Shape.DISTINCT ? DifferentialRunner.Expected.FALLBACK
                 : DifferentialRunner.Expected.OPTIMISED;
         Class<? extends Throwable> failure = binding.operation() == Operation.REFUSAL
+                || expectsStreamingFailure(target, binding)
                 ? ModelQueryExecutionException.class : binding.operation() == Operation.EXPORT_FAILURE
                 ? SinkFailure.class : null;
         var reference = new DifferentialRunner.Path("COUNT reference",
@@ -128,6 +133,12 @@ final class InlineCountCatalogue implements AutoCloseable {
                 () -> run(binding, false, planted));
         return new DifferentialRunner.Case(binding + " sourceRows=" + sourceRows + " keyBatch=7",
                 reference, List.of(optimised));
+    }
+
+    static boolean expectsStreamingFailure(TckTarget target, Binding binding) {
+        return DifferentialDatabases.streamingRequiresTransaction(target)
+                && binding.operation() == Operation.RELATIONS
+                && !binding.transaction();
     }
 
     private DifferentialRunner.Result run(Binding binding, boolean reference, Fault planted) {
@@ -160,6 +171,9 @@ final class InlineCountCatalogue implements AutoCloseable {
                 if (failure instanceof SinkFailure && (visited.size() != 4 || handedOn.size() != 3)) {
                     throw new AssertionError(context + " " + binding + ": export failure lost partial progress",
                             failure);
+                }
+                if (expectsStreamingFailure(target, binding)) {
+                    throw new AssertionError("unexpected PostgreSQL streaming failure", failure);
                 }
                 observation.failed(failure);
             } catch (AssertionError failure) {
@@ -261,6 +275,11 @@ final class InlineCountCatalogue implements AutoCloseable {
         if (binding.operation() == Operation.RELATIONS) {
             long count = executor.count(query);
             observation.bounds(sourceRows, sourceRows);
+            if (expectsStreamingFailure(target, binding)) {
+                observation.expectStreamingRefusal(
+                        () -> executor.stream(query, Limit.unlimited(), java.util.stream.Stream::toList));
+                return;
+            }
             var streamed = executor.stream(query, Limit.unlimited(), java.util.stream.Stream::toList);
             observation.value("count", count);
             observation.rows("stream", streamed, ties);

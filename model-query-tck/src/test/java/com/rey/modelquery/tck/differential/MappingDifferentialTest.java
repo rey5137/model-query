@@ -2,6 +2,7 @@ package com.rey.modelquery.tck.differential;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.rey.modelquery.core.ModelQueryExecutionException;
 import com.rey.modelquery.tck.harness.TckTarget;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -14,6 +15,19 @@ import org.junit.jupiter.params.provider.MethodSource;
 @EnabledIfSystemProperty(named = "tck.differential", matches = "true")
 @Timeout(120)
 class MappingDifferentialTest {
+    @Test
+    void ac_col_53_ac_fch_50_postgresql_streaming_requires_a_transaction() {
+        var outside = new MappingCatalogue.Binding(MappingCatalogue.Shape.ALL, 7, 0, false, false, true);
+        var inside = new MappingCatalogue.Binding(MappingCatalogue.Shape.ALL, 7, 0, true, false, true);
+        var noRelations = new MappingCatalogue.Binding(MappingCatalogue.Shape.ALL, 7, 0, false, false, false);
+        assertThat(MappingCatalogue.expectedFailure(TckTarget.postgresql("17"), outside))
+                .isEqualTo(ModelQueryExecutionException.class);
+        assertThat(MappingCatalogue.expectedFailure(TckTarget.postgresql("17"), inside)).isNull();
+        assertThat(MappingCatalogue.expectedFailure(TckTarget.postgresql("17"), noRelations)).isNull();
+        assertThat(MappingCatalogue.expectedFailure(TckTarget.h2(), outside)).isNull();
+        assertThat(MappingCatalogue.expectedFailure(TckTarget.mysql("8.4"), outside)).isNull();
+    }
+
     @Test
     void shifted_direct_tuple_slot_is_detected_and_reproduced() throws Exception {
         try (var fixture = GeneratedFixture.of(29, GeneratedFixture.Scale.S);
