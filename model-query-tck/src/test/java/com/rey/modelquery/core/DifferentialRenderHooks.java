@@ -13,7 +13,7 @@ public final class DifferentialRenderHooks {
     }
 
     public static <M> BuiltQuery<M> childQuery(ModelQuery<?, ?, M> query, CriteriaBuilder cb, RenderOptions options,
-            ColumnField<?, ?, ?> associationKey) {
-        return query.buildQuery(cb, Phase.MODEL, options, Map.of(), associationKey);
+            ColumnField<?, ?, ?> associationKey, ColumnField<?, ?, ?> parentKey) {
+        return query.buildQuery(cb, Phase.MODEL, options, Map.of(), associationKey, parentKey);
     }
 }

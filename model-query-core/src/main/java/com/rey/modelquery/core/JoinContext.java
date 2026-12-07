@@ -139,6 +139,8 @@ public final class JoinContext {
     private boolean readsToOneLeft;
     /** The child load's foreign key that reads by its association's id, or {@code null} (D-266). */
     private ColumnField<?, ?, ?> associationKey;
+    /** The parent's key column whose values that foreign key is matched against, or {@code null} (D-266, D-271). */
+    private ColumnField<?, ?, ?> associationParentKey;
     private Map<JoinKey, List<Filter>> joinFilters = Map.of();
     /** The filtered keys whose ON this statement (or a semi-join sub-query of it) built (R-COL-39, D-194). */
     private final Set<JoinKey> appliedFilters = new HashSet<>();
@@ -261,11 +263,19 @@ public final class JoinContext {
     }
 
     /**
-     * Arms this statement's {@code key}, a child load's foreign key, to read through its association's id without
-     * joining the association, when it can (D-266). Per-build state, never part of a definition (INV-9).
+     * Arms this statement's {@code key}, a child load's foreign key matched against the values of the parent's
+     * {@code parentKey}, to read through its association's id without joining the association, when it can (D-266):
+     * only when {@code parentKey} proves the keys are ids of the association's entity as the parent read saw them
+     * (D-271). Per-build state, never part of a definition (INV-9).
      */
-    void keyByAssociation(ColumnField<?, ?, ?> key) {
+    void keyByAssociation(ColumnField<?, ?, ?> key, ColumnField<?, ?, ?> parentKey) {
         this.associationKey = renderOptions.childKeyWithoutJoin ? key : null;
+        this.associationParentKey = parentKey;
+    }
+
+    /** The parent's key column {@link #keyByAssociation} armed with its foreign key, or {@code null}. */
+    ColumnField<?, ?, ?> associationParentKey() {
+        return associationParentKey;
     }
 
     /** Whether {@code column} is the key {@link #keyByAssociation} armed. */

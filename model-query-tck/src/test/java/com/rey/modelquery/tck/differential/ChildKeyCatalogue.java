@@ -54,6 +54,12 @@ final class ChildKeyCatalogue implements AutoCloseable {
             ColumnField.of(Child.class, ORDER_CUSTOMER, "id", Long.class);
     private static final ColumnField<Child, GeneratedEntities.Customer, Integer> CUSTOMER_SEGMENT =
             ColumnField.of(Child.class, ORDER_CUSTOMER, "segment", Integer.class);
+    /** The proven parent key of an order child: the customer root's id (D-271). */
+    private static final ColumnField<Parent, GeneratedEntities.Customer, Long> CUSTOMER_KEY =
+            ColumnField.of(Parent.class, TableField.root(GeneratedEntities.Customer.class), "id", Long.class);
+    /** An unproven parent key: the customer id an order carries, read through the order's join (D-271). */
+    private static final ColumnField<Parent, GeneratedEntities.Customer, Long> CARRIED_CUSTOMER_KEY =
+            ColumnField.of(Parent.class, TableField.join(ORDERS, "customer", JoinType.LEFT), "id", Long.class);
     private final SessionFactory factory;
     private final GeneratedFixture fixture;
     private final int childKeyLimit;
@@ -147,8 +153,10 @@ final class ChildKeyCatalogue implements AutoCloseable {
     private DifferentialRunner.Case test(Binding binding, Fault planted, boolean hiddenCarrier, Integer segment) {
         var reference = new DifferentialRunner.Path("parent join", DifferentialRunner.Expected.FALLBACK,
                 () -> run(binding, true, Fault.NONE, hiddenCarrier, segment));
-        var expected = binding.shape() == Shape.ORDERS && Version.getVersionString().startsWith("7.4.")
-                ? DifferentialRunner.Expected.OBSERVED : DifferentialRunner.Expected.OPTIMISED;
+        // A carried key isn't proven, so the candidate keeps the parent join (D-271).
+        var expected = hiddenCarrier ? DifferentialRunner.Expected.FALLBACK
+                : binding.shape() == Shape.ORDERS && Version.getVersionString().startsWith("7.4.")
+                        ? DifferentialRunner.Expected.OBSERVED : DifferentialRunner.Expected.OPTIMISED;
         var candidate = new DifferentialRunner.Path("child foreign key", expected,
                 () -> run(binding, false, planted, hiddenCarrier, segment));
         return new DifferentialRunner.Case((segment != null ? "different session filter segment=" + segment + " "
@@ -176,7 +184,7 @@ final class ChildKeyCatalogue implements AutoCloseable {
                             .select(SelectSet.of(ITEM_ID, ITEM_PARENT))
                             .where(f -> f.in(ITEM_PARENT, binding.keys())).orderBy(ITEM_ID.asc()).build();
                     var built = DifferentialRenderHooks.childQuery(query, session.getCriteriaBuilder(), options,
-                            ITEM_PARENT);
+                            ITEM_PARENT, PARENT_ID);
                     observation.rows("children", session.createQuery(built.query()).getResultList().stream()
                             .map(built::map).toList(), null);
                 } else {
@@ -188,7 +196,7 @@ final class ChildKeyCatalogue implements AutoCloseable {
                                 return reference && segment != null ? keys.eq(CUSTOMER_SEGMENT, segment) : keys;
                             }).orderBy(ORDER_ID.asc()).build();
                     var built = DifferentialRenderHooks.childQuery(query, session.getCriteriaBuilder(), options,
-                            ORDER_PARENT);
+                            ORDER_PARENT, hiddenCarrier ? CARRIED_CUSTOMER_KEY : CUSTOMER_KEY);
                     var children = session.createQuery(built.query()).getResultList().stream()
                             .map(built::map).toList();
                     if (!hiddenCarrier && children.stream().anyMatch(child -> child.id() <= 3)) {

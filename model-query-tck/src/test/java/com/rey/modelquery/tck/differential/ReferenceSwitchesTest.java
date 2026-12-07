@@ -353,7 +353,8 @@ class ReferenceSwitchesTest {
                             .withMetamodel(em.getMetamodel()).withInlinesValues(false);
                     for (var options : List.of(defaults, reference, defaults)) {
                         var built = DifferentialRenderHooks.childQuery(q, em.getCriteriaBuilder(), options,
-                                CUSTOMER_ID);
+                                CUSTOMER_ID, ColumnField.of(OrderRow.class, TableField.root(CustomerEntity.class),
+                                        "id", Long.class));
                         counts.add(em.createQuery(built.query()).getResultList().size());
                     }
                 });
