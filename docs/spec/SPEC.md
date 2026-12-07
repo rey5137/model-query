@@ -6,7 +6,8 @@ no entity loading, no persistence context, no N+1 — and runs the query as a pa
 millions of rows with bounded memory, on H2, PostgreSQL and MySQL alike.
 
 > **Model Query is a read path built on JPA Criteria, not a replacement for JPA and not a general SQL builder.** Its
-> only writes are filter-driven bulk updates and deletes (M6), which load no entity.
+> only writes are explicit and filter-driven: bulk updates, deletes and inserts, which load no entity, `persist(model)`,
+> and an update or delete `throughEntities()` (INV-1, P-5, `api/14`).
 
 - **Implementation:** Java 17, Maven multi-module, `jakarta.persistence` 3.1+, Hibernate 6.6+ optional extras.
 - **Surface (0.1):** `TableField`, `ColumnField`, `ExpressionField`, `AggregateField`, `SubSelect`, `SelectSet`, `ModelQuery`, `Filters`, `Row`,
@@ -30,7 +31,7 @@ Each child file states what it is for in its first five lines, so you can route 
 | `ModelQuery` builder, primary keys, `afterMap`, `QueryCustomizer`, the executor's API surface | `api/11` |
 | The `Filters` DSL: operators, `Optional` skipping, `or`/`not`/`exists`, escaping | `api/12` |
 | `Agg`, `AggregateField`, `groupBy`, `having`, grouped-query rules | `api/13` |
-| Bulk `update`/`delete`, `ModelUpdate`, `ModelDelete`, change sets | `api/14` |
+| Bulk `update`/`delete`/`insert`, `ModelUpdate`, `ModelDelete`, `ModelInsert`, `persist`, change sets | `api/14` |
 | `FetchPlan`, `@Child` children, plans through `@Join`, per-page enrichers | `api/15` |
 | Reading a query's conditions back, `model-query-test` assertions | `api/16` |
 | `@SourceModel`, `SourceQuery`, `TableField.source`, reading a source from an outer model | `api/17` |
@@ -111,13 +112,16 @@ These hold for the life of the library. A change that breaks one is an architect
 | Columns | `TableField`, `ColumnField`, `SelectField`, `SelectSet`, converters, filter-only columns | — | computed/SQL-function columns beyond `Agg.of` |
 | Models | classes with setters, records, nested `@Join` models as `Optional<T>` | — | interface projections, Kotlin data classes as a first-class case |
 | Filters | full DSL: comparison, sets, strings, nulls, column/column, `or`/`not`/`when`/`apply`, `exists` | — | full-text search, JSON path predicates |
-| Aggregates | `count`, `countDistinct`, `sum`, `avg`, `min`, `max`, `Agg.of`, `groupBy`, `having` | `window(...)` name | window functions, `ROLLUP`/`CUBE`, sub-query selections |
+| Aggregates | `count`, `countDistinct`, `sum`, `avg`, `min`, `max`, `Agg.of`, `groupBy`, `having` | `window(...)` name | `ROLLUP`/`CUBE` |
 | Execution | `list`, `page`, `count`, `stream`, `export`; fetch plans with children and per-page enrichers (`api/15`) | — | reactive / `Publisher` results |
 | Paging | offset, keyset, keyset page (cursor format not API), primary-key-first, grouped offset | — | keyset over grouped queries, row-value keyset per vendor |
 | Vendors | H2, PostgreSQL, MySQL (Tier 1) | `DatabaseVendor` entries for MariaDB, Oracle, SQL Server | Tier-2 MariaDB profile, community profiles |
 | Processor | `@QueryModel`, `@PrimaryKey`, `@Column`, `@Join`, `@FilterColumn`, `@Aggregate`, `@GroupBy`, `@ExcludeFromDefaults`, `@Transient`, `@Child` | — | generating from an existing JPA metamodel, IDE plugin |
 | Integration | Spring Data repository, Boot starter, `modelquery.*` properties | remote-store properties | Quarkus / Micronaut extensions |
-| Writes | — | — | bulk `update`/`delete`, change sets, `@UpdateModel` (M6, `api/14`) |
+| Writes | bulk `update`/`delete`, change sets, `@UpdateModel` (M6, `api/14`) | — | — |
+
+Shipped after 0.1 and so in neither column: sub-query selections (M9, M27), inserts and `persist` (M10, M11),
+`throughEntities()`, and window functions (M25). `delivery/62` names each milestone's release.
 
 Full milestone list and exclusions: `delivery/62`.
 
@@ -136,7 +140,7 @@ Full milestone list and exclusions: `delivery/62`.
 | Version alignment | `model-query-bom` | `delivery/61` | 0.1 |
 | Portability dry run: offline factory per target, stub `DataSource` | `model-query-portability` | `api/16`, `vendor/40` | 0.9.0 |
 | Select audit agent and observer: call-site capture, tagging, unselected reads | `model-query-select-audit` | `api/16` | 0.15.0 |
-| Bulk writes: `ModelUpdate`, `ModelDelete`, `Changes`, `ChunkTransactions`; `@ValidChanges` | `model-query-core`; `model-query-jpa` | `api/14` | Future (M6) |
+| Bulk writes: `ModelUpdate`, `ModelDelete`, `Changes`, `ChunkTransactions`; `@ValidChanges` | `model-query-core`; `model-query-jpa` | `api/14` | 0.1 (M6) |
 | Samples | `samples/plain-jpa`, `samples/spring-boot` | `delivery/62` | 0.1 |
 
 ## 6. Architecture decisions (summary)
@@ -157,7 +161,7 @@ Full milestone list and exclusions: `delivery/62`.
 | Null precedence | explicit `nullsFirst`/`nullsLast` mean the same on every vendor; portable `CASE WHEN` fallback | D-9, `api/10` |
 | Code generation | annotation processor + JavaPoet, incremental, isolating by default (aggregating opt-in); one file per model | `processor/31` |
 | Error codes | `MQ` + 4 digits, grouped by phase | D-10, `reference/90` |
-| Writes | filter-driven bulk `CriteriaUpdate`/`CriteriaDelete` with generated change sets; never entity writes | D-14, `api/14` |
+| Writes | filter-driven bulk `CriteriaUpdate`/`CriteriaDelete` with generated change sets; inserts and `persist(model)`; entity writes only through `throughEntities()` and `persist`, which hide the entity | D-14, D-116, D-118, `api/14` |
 | Write parity | a bulk write affects exactly the rows the equivalent read returns | D-17, `api/14` |
 | License | Apache-2.0 for code and docs | `delivery/61` |
 
@@ -183,7 +187,7 @@ docs/spec/
     11-query-definition.md        ModelQuery builder, primary keys, afterMap, QueryCustomizer, executor surface
     12-filters.md                 Filters DSL, skip semantics, or/not/exists, escaping, IN splitting
     13-aggregates-grouping.md     Agg, AggregateField, groupBy, having, grouped-query rules
-    14-bulk-writes.md             ModelUpdate, ModelDelete, change sets, bulk-write correctness (Future, M6)
+    14-bulk-writes.md             ModelUpdate, ModelDelete, change sets, writes, bulk-write correctness (M6, M10, M11)
   engine/
     20-execution.md               list, page, count, stream: counting rules, limits, connection lifetime
     21-paging-export.md           offset, keyset, primary-key-first, the export loop, grouped export
