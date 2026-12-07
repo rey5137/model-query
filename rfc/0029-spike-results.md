@@ -11,7 +11,7 @@ aggregates of the completed cell logs, PIT comparisons, local PR-seed runs and b
 | Sensitivity | All seven planted faults caught within the PR seeds. PIT added 11 differential-only assertion kills. |
 | Path coverage | Each of the six optimisations exceeded 60% in each cell. |
 | Cost | Passes after the cut (owner, 2026-12-07): PR seeds on JDK 21 with H2 and PostgreSQL 17 add 5.0 min (6.6) and 6.5 min (7.4) against the 7-minute gate; before it, 8.1–10.2 min. Peak M load 1.830 s. |
-| Benchmarks | Inconclusive. One Hibernate 7.4.11.Final release run (2026-12-07) moved the JDBC-only routes 1.4–1.9× as much as the model-query routes: the machine was loaded. A rerun on an idle machine is owed. |
+| Benchmarks | Pass. The old spike harness and the new TCK harness, back to back in one CI job on Hibernate 7.4.11.Final (2026-12-07): all 11 routes pass on time (Welch bound holds zero) and allocation (within ±2%). |
 
 Matrix and case results
 -----------------------
@@ -209,6 +209,9 @@ back in one idle session on Hibernate 7.4.11.Final, comparing new against old, n
 passes when the Welch bound holds zero; allocation passes within ±2% (`ALLOCATION_TOLERANCE`). The run waits for
 an idle machine.
 
+Owner decision (2026-12-07, later): the back-to-back run moves to a CI runner. Both harnesses run in one job, so
+they share the runner, and figures are compared only within that job. It is still not a gate.
+
 | Route | Release ms/op | Run 1 ms/op | Ratio | Release MB/op | Run 1 MB/op |
 |---|---:|---:|---:|---:|---:|
 | `full_a_jdbcParentAndLines` | 377 | 534.6 | 1.42× | 467.3 | 467.3 |
@@ -222,6 +225,26 @@ an idle machine.
 | `page_d_planWithLines` | 10.68 | 2.324 | 0.22× | 1.092 | 1.051 |
 | `page_e_handComposedFlat` | 9.374 | 5.372 | 0.57× | 1.042 | 1.147 |
 | `page_f_jdbcLibraryShape` | 4.861 | 5.187 | 1.07× | 0.5358 | 0.5358 |
+
+Run 2 (2026-12-07, CI A/B, workflow `spike-0029-bench-ab`) passes. One `ubuntu-latest` runner (4 vCPU, AMD EPYC,
+16 GB) ran the old `spike-rfc0019` harness and then the new TCK harness, both two forks, on Hibernate 7.4.11.Final,
+in 45 minutes. Every route's time bound holds zero; the largest time ratio is 1.009× and the largest allocation
+shift is −0.16%. The JDBC-only routes moved as little as the model-query routes, so the runner stayed steady. The
+figures are in the [A/B comparison CSV](0029-spike-data/benchmark-ab.csv).
+
+| Route | Old ms/op | New ms/op | Time ratio | Old MB/op | New MB/op | Allocation ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| `full_a_jdbcParentAndLines` | 523.9 | 513.5 | 0.980× | 467.3 | 467.3 | 1.0000× |
+| `full_b_parentOnlyNoPlan` | 155.8 | 156.1 | 1.002× | 162.2 | 162.2 | 1.0000× |
+| `full_c_parentPlanNoChild` | 161.5 | 162.9 | 1.009× | 162.2 | 162.2 | 1.0000× |
+| `full_d_planWithLines` | 664.1 | 667.4 | 1.005× | 644.3 | 643.2 | 0.9984× |
+| `full_e_handComposedFlat` | 904.7 | 894.4 | 0.989× | 726.9 | 725.9 | 0.9986× |
+| `full_f_jdbcLibraryShape` | 701.8 | 699.6 | 0.997× | 471.9 | 471.9 | 1.0000× |
+| `page_a_jdbcParentAndLines` | 1.216 | 1.217 | 1.001× | 0.5298 | 0.5298 | 1.0000× |
+| `page_b_parentOnlyNoPlan` | 0.9124 | 0.917 | 1.005× | 0.3723 | 0.3722 | 0.9997× |
+| `page_d_planWithLines` | 1.657 | 1.645 | 0.993× | 1.104 | 1.104 | 1.0002× |
+| `page_e_handComposedFlat` | 1.673 | 1.68 | 1.004× | 1.229 | 1.228 | 0.9994× |
+| `page_f_jdbcLibraryShape` | 1.338 | 1.35 | 1.009× | 0.5357 | 0.5357 | 1.0000× |
 
 | Informational route | Published ms/op | Published MB/op |
 |---|---:|---:|
@@ -243,4 +266,3 @@ Open points for the owner
 
 - The 7.4 join-free child key provider `fk()` seam is deferred to RFC 0031.
 - The 7.4 job's cost margin is thin (6.5 of 7 minutes in one run).
-- The back-to-back benchmark run's verdict.
