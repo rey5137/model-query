@@ -31,8 +31,5 @@ beat. Ranked by leverage. Cost: **S** local, **M** several components, **L** a s
 
 ### Spec upkeep found by the same review
 
-- `SPEC.md`'s opening and architecture summaries lag the child specs: writes are described as bulk update and delete
-  only, though INV-1 and P-5 admit inserts, `persist` and `throughEntities`, and several "Future" labels name shipped
-  work (D-116, D-118). Reconcile the summaries without changing the write contract.
 - Grouped keyset paging is not wholly missing: a direct grouped query refuses it (R-AGG-10, R-PAG-12), but a grouped
   source with a proven unique group key already pages by key (AC-SRC-03). An RFC on it must name the remaining gap.
