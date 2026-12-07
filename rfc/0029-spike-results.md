@@ -44,8 +44,10 @@ under-10-second fixture load gate. [Matrix summary](0029-spike-data/matrix.json)
 | Primary-key-first | 39,220 | 64.9% | 0 | 7,233.968 |
 
 Shares are ratios of case counts and case times are sums of the reported catalogue times across the ten cells.
-The child-key shares of 97.1% on 6.6 and 73.5% on 7.4 were measured before D-271. Keyset ran as a single-path
-baseline pending RFC 0030, with its cases excluded from the 60% gate.
+The child-key shares of 97.1% on 6.6 and 73.5% on 7.4 were first measured before D-271. A rerun after D-271 on the
+CI runners (all ten cells, 50 S + 3 M seeds, 1,802 cases per cell) gave the same shares and no mismatch: the
+catalogue's ordinary cases bind keys whose provenance D-271 proves. Keyset ran as a single-path baseline pending
+RFC 0030, with its cases excluded from the 60% gate.
 [Per-cell figures](0029-spike-data/optimisations.csv)
 
 Sensitivity
