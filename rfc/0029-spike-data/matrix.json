@@ -1,0 +1,122 @@
+[
+  {
+    "hibernate": "6.6.58.Final",
+    "vendor": "H2",
+    "seedsS": 50,
+    "seedsM": 3,
+    "catalogues": 10,
+    "normalMismatches": 0,
+    "maxRecordedMLoadMs": 231,
+    "wallSeconds": null,
+    "initialExit": 0,
+    "recoveryExit": null
+  },
+  {
+    "hibernate": "6.6.58.Final",
+    "vendor": "PostgreSQL 14",
+    "seedsS": 50,
+    "seedsM": 3,
+    "catalogues": 10,
+    "normalMismatches": 0,
+    "maxRecordedMLoadMs": 474,
+    "wallSeconds": 1313.854,
+    "initialExit": 0,
+    "recoveryExit": null
+  },
+  {
+    "hibernate": "6.6.58.Final",
+    "vendor": "PostgreSQL 17",
+    "seedsS": 50,
+    "seedsM": 3,
+    "catalogues": 10,
+    "normalMismatches": 0,
+    "maxRecordedMLoadMs": 219,
+    "wallSeconds": 2633.413,
+    "initialExit": 0,
+    "recoveryExit": null
+  },
+  {
+    "hibernate": "6.6.58.Final",
+    "vendor": "MySQL 8.0.31",
+    "seedsS": 50,
+    "seedsM": 3,
+    "catalogues": 10,
+    "normalMismatches": 0,
+    "maxRecordedMLoadMs": 751,
+    "wallSeconds": 3742,
+    "initialExit": 1,
+    "recoveryExit": 0
+  },
+  {
+    "hibernate": "6.6.58.Final",
+    "vendor": "MySQL 8.4",
+    "seedsS": 50,
+    "seedsM": 3,
+    "catalogues": 10,
+    "normalMismatches": 0,
+    "maxRecordedMLoadMs": 1830,
+    "wallSeconds": 4620,
+    "initialExit": 0,
+    "recoveryExit": null
+  },
+  {
+    "hibernate": "7.4.14.Final",
+    "vendor": "H2",
+    "seedsS": 50,
+    "seedsM": 3,
+    "catalogues": 10,
+    "normalMismatches": 0,
+    "maxRecordedMLoadMs": 105,
+    "wallSeconds": null,
+    "initialExit": 0,
+    "recoveryExit": null
+  },
+  {
+    "hibernate": "7.4.14.Final",
+    "vendor": "PostgreSQL 14",
+    "seedsS": 50,
+    "seedsM": 3,
+    "catalogues": 10,
+    "normalMismatches": 0,
+    "maxRecordedMLoadMs": 865,
+    "wallSeconds": 3941,
+    "initialExit": 0,
+    "recoveryExit": null
+  },
+  {
+    "hibernate": "7.4.14.Final",
+    "vendor": "PostgreSQL 17",
+    "seedsS": 50,
+    "seedsM": 3,
+    "catalogues": 10,
+    "normalMismatches": 0,
+    "maxRecordedMLoadMs": 464,
+    "wallSeconds": 3404,
+    "initialExit": 0,
+    "recoveryExit": null
+  },
+  {
+    "hibernate": "7.4.14.Final",
+    "vendor": "MySQL 8.0.31",
+    "seedsS": 50,
+    "seedsM": 3,
+    "catalogues": 10,
+    "normalMismatches": 0,
+    "maxRecordedMLoadMs": 1036,
+    "wallSeconds": 3367,
+    "initialExit": 0,
+    "recoveryExit": null
+  },
+  {
+    "hibernate": "7.4.14.Final",
+    "vendor": "MySQL 8.4",
+    "seedsS": 50,
+    "seedsM": 3,
+    "catalogues": 10,
+    "normalMismatches": 0,
+    "maxRecordedMLoadMs": 1159,
+    "wallSeconds": 4211,
+    "initialExit": 0,
+    "recoveryExit": null
+  }
+]

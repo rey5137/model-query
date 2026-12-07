@@ -1,0 +1,199 @@
+# RFC 0029 spike results
+
+This spike exercised Parts A, B and D of [RFC 0029](0029-differential-tests-and-optimisation-gates.md) over the six
+optimisations. The differential matrix completed on both Hibernate lines. The data accompanying this report are
+aggregates of the completed cell logs, PIT comparisons, local PR-seed runs and benchmark measurements.
+
+| Acceptance line | Result |
+|---|---|
+| Harness correctness | 10/10 cells, 50 S + 3 M seeds in each of ten catalogues, zero ordinary mismatches. |
+| Engine bugs | D-271 fixed hidden carried keys. The changed filter value case has an explicit contract pin. |
+| Sensitivity | All seven planted faults caught within the PR seeds. PIT added 11 differential-only assertion kills. |
+| Path coverage | Each of the six optimisations exceeded 60% in each cell. |
+| Cost | Local PR seeds took 366 s on 6.6 and 387 s on 7.4. Peak M load was 1.830 s. CI measurement is open. |
+| Benchmarks | Pending the exclusive Hibernate 7.4.11.Final run. Release samples and published points recorded. |
+
+Matrix and case results
+-----------------------
+
+The matrix paired Hibernate 6.6.58.Final and 7.4.14.Final with H2 2.2.224, PostgreSQL 14 and 17 and MySQL
+8.0.31 and 8.4. The PR seed set was 29, 177 and 266. The expanded runs covered six optimisation catalogues and
+four other catalogues for keyset, limit invariance, correlation and relations.
+
+| Database | Hibernate 6.6.58.Final | Hibernate 7.4.14.Final | Peak M load 6.6 / 7.4 (ms) |
+|---|---|---|---:|
+| H2 2.2.224 | Pass | Pass | 231 / 105 |
+| PostgreSQL 14 | Pass | Pass | 474 / 865 |
+| PostgreSQL 17 | Pass | Pass | 219 / 464 |
+| MySQL 8.0.31 | Pass after child-key retry | Pass | 751 / 1,036 |
+| MySQL 8.4 | Pass | Pass | 1,830 / 1,159 |
+
+The MySQL 8.0.31/6.6 run completed 667 of 669 tests. Two child-key tests hit a Docker port connect timeout.
+The isolated child-key retry passed 160 of 160 tests. The matrix uses the retry for that catalogue and
+counts each seed and scale once per cell. The earlier load summary was within 1.3 s. In the completed matrix
+nine cells met 1.3 s, with a 1.830 s load for mapping seed 177 on MySQL 8.4/6.6. Every cell met the RFC's
+under-10-second fixture load gate. [Matrix summary](0029-spike-data/matrix.json)
+
+| Optimisation | Cases | Optimised share | Ordinary mismatches | Case time (s) |
+|---|---:|---:|---:|---:|
+| Inline count | 63,070 | 89.1% | 0 | 11,188.801 |
+| Grouped count | 31,270 | 100.0% | 0 | 1,892.381 |
+| Flat and direct mapping | 157,410 | 64.6% | 0 | 2,301.548 |
+| Child key without the join | 18,020 | 85.3% | 0 | 508.568 |
+| Key groups | 93,280 | 67.0% | 0 | 2,303.593 |
+| Primary-key-first | 39,220 | 64.9% | 0 | 7,233.968 |
+
+Shares are ratios of case counts and case times are sums of the reported catalogue times across the ten cells.
+The child-key shares of 97.1% on 6.6 and 73.5% on 7.4 were measured before D-271. Keyset ran as a single-path
+baseline pending RFC 0030, with its cases excluded from the 60% gate.
+[Per-cell figures](0029-spike-data/optimisations.csv)
+
+Sensitivity
+-----------
+
+| Optimisation | Planted faults detected | Replayed seeds |
+|---|---|---|
+| Inline count | Total plus one and `hasNext` from the wrong page at both adjacent-page probes | 29 |
+| Grouped count | Count query reports rows instead of groups (2,400 instead of 41) | 29 |
+| Flat and direct mapping | Shifted tuple slot in mapping | 29 |
+| Child key without the join | Inverted key predicate | 29 |
+| Key groups | Omitted id 8 at a grouped round edge | 29, 177, 266 |
+| Primary-key-first | Truncated model batch omits id 12 at the vendor clamp | 29, 177, 266 |
+
+The faults were planted in test code. Each detection reproduced its structured difference on three reruns.
+The unmodified catalogues passed the PR seed set. The harness negative controls also caught false path evidence,
+including pooled statements across repeated calls, wrong bound keys, an unfiltered reference and unexpected SQL
+after a streaming refusal.
+
+PIT compared the existing TCK with the existing TCK plus differential tests on Hibernate 6.6.58.Final and
+H2 2.5.252, with the three PR seeds and one mutation thread. Both runs used the same mutant identities and
+the same baseline-sensitive exclusions for the Spring starter, source execution and vendor resolution classes.
+Of 292 emitted mutants, 241 target the six optimisations. Keyset (47) and constructors (4) are outside that total.
+
+| Optimisation | Mutants | Existing assertion kills | Combined assertion kills | Differential-only kills |
+|---|---:|---:|---:|---:|
+| Inline count | 56 | 46 | 46 | 1 |
+| Grouped count | 17 | 14 | 16 | 2 |
+| Flat and direct mapping | 22 | 17 | 20 | 3 |
+| Child key without the join | 11 | 10 | 10 | 0 |
+| Key groups | 120 | 72 | 77 | 5 |
+| Primary-key-first | 15 | 12 | 12 | 0 |
+| Total | 241 | 171 | 181 | 11 |
+
+An inline mutant killed by the existing tests timed out in the combined run, so the net gain was ten assertion
+kills. PIT's headline count includes timeouts. The comparison tracks timeouts and uncovered mutants separately.
+[PIT comparison](0029-spike-data/pit.csv)
+
+Cost
+----
+
+The owner raised the cost limit from three to seven minutes per CI job on 2026-12-07. The local run used H2,
+PostgreSQL 17 and MySQL 8.4, three S seeds and eight differential test classes, with 141 tests passing per line.
+
+| Hibernate | Surefire class total (s) | End-to-end wall (s, info) |
+|---|---:|---:|
+| 6.6.58.Final | 366.423 | 398.232 |
+| 7.4.14.Final | 386.678 | 424.395 |
+
+Both class totals were within 420 s locally. The CI job cost remains unmeasured. Per-vendor testcase times in the
+summary exclude unattributed controls and suite setup. [Cost summary](0029-spike-data/cost.csv)
+
+Engine bugs and contract notes
+------------------------------
+
+The two D-266 provenance probes reproduced on H2, seed 29, scale S. Order 3 carried hidden customer key 2
+(`visible=false`). The joined reference returned no orders and the 6.6 candidate returned order 3. The 7.4
+candidate already rejoined and matched. D-271 (PR #112 to `main`) keeps the parent join for the hidden carried
+key, which now matches the reference on both lines.
+
+The second probe read customer 27 under segment 0, then bound that key after switching to segment 1. Both
+old candidates returned extra orders for the customer excluded by segment 1. Child keys come from the parent
+read of the same call. `ChildKeyDifferentialTest` pins the changed filter value case and the hidden carried key.
+
+- The always-ungrouped key-group reference requires a catch-all `all`. An `assumeInRange()`-only definition
+  fails fast when switched.
+- A diagnostic owned by one path, such as MQ2608, is asserted per leg against the fixture's expected outcome.
+  Scalar cardinality SQLState equivalence is exact within a target. H2 emits class 90 and PostgreSQL and MySQL
+  emit class 21.
+- Rows read per statement and per page are checked against the reference's declared bound. The reference's
+  observed count has no bearing on the bound.
+- Evidence comes from the SQL or dispatch taken on each call. Mapping page calls use the general mapper as a
+  declared fallback. On 7.4, a candidate rejoining a restricted parent is a declared child-key fallback.
+  Other eligible single-key bindings require optimised-path evidence. Missing evidence fails the comparison.
+- PostgreSQL relation streams without a transaction preserve MQ2101 and issue no SQL at the refused stream
+  call. Successful cross-call comparisons supply a transaction.
+- Keyset runs as a single-path baseline until RFC 0030. Its cases do not count toward the 60% share.
+
+Benchmarks
+----------
+
+The fetch-plan harness runs in the TCK's `benchmarks` profile. The PostgreSQL fixture commits before
+`ANALYZE` and uses an isolated persistence unit. JMH 1.37 runs one thread, two forks, three five-second
+warmups and five five-second measurements per route, with batch size one for each phase. It records average time
+and allocated bytes per operation. The profile pins the Spring JDBC dependency versions used by the release harness.
+
+The release sample from 0.17.0 has 11 routes on Hibernate 7.4.11.Final. The reducer requires all 11 routes in
+both reports, a recorded Hibernate version in the current samples and matching JMH settings, including both batch
+sizes. It reads the version of the archived release run from its filename. For each required route and metric,
+the two one-sided 99.9% Welch bounds bracket zero on a pass. The measured difference is current minus release.
+The four extra JPQL projection and JPQL `JOIN FETCH` routes will be reported alongside the
+[published single-point figures](../docs/site/docs/performance.md). They have informational status and no
+Welch bounds, and are excluded from the Benchmarks acceptance line.
+
+Run the release and informational methods separately from the repository root, on the release machine while no
+other build or test is running. The informational JMH run continues through route failures and records details
+in its own log. The reducer displays missing routes and unavailable metrics without changing the release verdict.
+
+```sh
+MAVEN_ARGS=-o ./mvnw test -pl model-query-tck -am -Pbenchmarks \
+  '-Dtest=FetchPlanBenchmarkRunner#runReleaseTimings' -Dsurefire.failIfNoSpecifiedTests=false \
+  -Dhibernate.version=7.4.11.Final -Djakarta-persistence.version=3.2.0 \
+  -Dbenchmarks.out.dir=../.claude-out/rfc0029-job-d -Dbenchmarks.out.suffix=-run-1
+
+MAVEN_ARGS=-o ./mvnw test -pl model-query-tck -am -Pbenchmarks \
+  '-Dtest=FetchPlanBenchmarkRunner#runInformationalTimings' -Dsurefire.failIfNoSpecifiedTests=false \
+  -Dhibernate.version=7.4.11.Final -Djakarta-persistence.version=3.2.0 \
+  -Dbenchmarks.out.dir=../.claude-out/rfc0029-job-d -Dbenchmarks.out.suffix=-run-1
+
+benchmark_src=model-query-tck/src/test/java/com/rey/modelquery/tck/benchmarks
+python3 -B "$benchmark_src/summarize.py" \
+  .claude-out/fetchplan-bench/performance-7.4.11.Final-final-fix-7.4.json \
+  .claude-out/rfc0029-job-d/performance-7.4.11.Final-run-1.json \
+  --informational .claude-out/rfc0029-job-d/performance-7.4.11.Final-informational-run-1.json
+
+python3 -B -m unittest discover -s "$benchmark_src" -p test_summarize.py
+```
+
+If the release comparison misses, repeat the release run once with `-Dbenchmarks.out.suffix=-run-2` and
+compare that JSON with the same release baseline.
+
+Current measurements, ratios and bounds are pending the exclusive run. The release means and published points are in the
+[benchmark comparison CSV](0029-spike-data/benchmark.csv), with allocation stored in bytes per operation.
+
+| Route | Release ms/op | Release MB/op | Comparison |
+|---|---:|---:|---|
+| `full_a_jdbcParentAndLines` | 376.957 | 467.283 | Pending |
+| `full_b_parentOnlyNoPlan` | 148.808 | 163.587 | Pending |
+| `full_c_parentPlanNoChild` | 145.850 | 166.004 | Pending |
+| `full_d_planWithLines` | 881.803 | 790.056 | Pending |
+| `full_e_handComposedFlat` | 794.978 | 730.019 | Pending |
+| `full_f_jdbcLibraryShape` | 554.251 | 471.886 | Pending |
+| `page_a_jdbcParentAndLines` | 2.73461 | 0.529894 | Pending |
+| `page_b_parentOnlyNoPlan` | 3.06447 | 0.311843 | Pending |
+| `page_d_planWithLines` | 10.6775 | 1.09235 | Pending |
+| `page_e_handComposedFlat` | 9.37433 | 1.04187 | Pending |
+| `page_f_jdbcLibraryShape` | 4.86101 | 0.535812 | Pending |
+
+| Informational route | Published ms/op | Published MB/op |
+|---|---:|---:|
+| `full_g_jpaEntitiesJoinFetch` | 1,692 | 880 |
+| `full_h_jpaProjectionTwoQueries` | 435 | 636 |
+| `page_g_jpaEntitiesJoinFetch` | 18.7 | — |
+| `page_h_jpaProjectionTwoQueries` | 2.5 | — |
+
+Open points for the owner
+-------------------------
+
+- Decide whether 11 differential-only PIT kills qualify as near zero.
+- The 7.4 join-free child key provider `fk()` seam is deferred to RFC 0031.
+- Measure PR-seed cost on CI runners against the seven-minute job limit.
