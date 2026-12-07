@@ -2,3 +2,5 @@ job,without_seeds_min,with_seeds_min,added_min
 JDK 21 Hibernate 6.6,17.1,25.2,8.1
 JDK 17 Hibernate 6.6,14.3,24.5,10.2
 JDK 21 Hibernate 7.4,13.4,18.4,5.0
+JDK 21 Hibernate 6.6 (after cut),17.6,22.6,5.0
+JDK 21 Hibernate 7.4 (after cut),12.1,18.6,6.5

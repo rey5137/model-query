@@ -10,7 +10,7 @@ aggregates of the completed cell logs, PIT comparisons, local PR-seed runs and b
 | Engine bugs | D-271 fixed hidden carried keys. The changed filter value case has an explicit contract pin. |
 | Sensitivity | All seven planted faults caught within the PR seeds. PIT added 11 differential-only assertion kills. |
 | Path coverage | Each of the six optimisations exceeded 60% in each cell. |
-| Cost | Fails on CI. The PR seeds add 8.1 min (JDK 21) and 10.2 min (JDK 17) on 6.6 and 5.0 min on 7.4 to a build job, against the 7-minute gate. Locally 366 s and 387 s. Peak M load 1.830 s. |
+| Cost | Passes after the cut (owner, 2026-12-07): PR seeds on JDK 21 with H2 and PostgreSQL 17 add 5.0 min (6.6) and 6.5 min (7.4) against the 7-minute gate; before it, 8.1–10.2 min. Peak M load 1.830 s. |
 | Benchmarks | Inconclusive. One Hibernate 7.4.11.Final release run (2026-12-07) moved the JDBC-only routes 1.4–1.9× as much as the model-query routes: the machine was loaded. A rerun on an idle machine is owed. |
 
 Matrix and case results
@@ -112,8 +112,16 @@ carries a few minutes of runner variance.
 Owner decision (2026-12-07): keep the 7-minute gate and cut what the PR seeds run. They now run once per Hibernate
 line on JDK 21 (the JDK doesn't change query semantics, so the JDK 17 job runs without them) and on H2 and
 PostgreSQL 17 only (`-Dtck.differential.vendors`); MySQL runs in the full matrix. Locally MySQL was 206 s of the
-366 s. Every planted fault runs on H2, so sensitivity is unchanged. The CI figure after the cut is measured on the
-next CI run of this branch. Per-vendor testcase times in the
+366 s. Every planted fault runs on H2, so sensitivity is unchanged. After the cut (one run of each job,
+2026-12-07):
+
+| Build job | Without seeds | With seeds | Added |
+|---|---:|---:|---:|
+| JDK 21, Hibernate 6.6 | 17.6 min | 22.6 min | 5.0 min |
+| JDK 21, Hibernate 7.4 | 12.1 min | 18.6 min | 6.5 min |
+
+Both are under the 7-minute gate. The 7.4 margin is thin: its run before the cut, with MySQL, added 5.0 min, so
+one run on these runners varies by about 1.5 minutes. Per-vendor testcase times in the
 summary exclude unattributed controls and suite setup. [Cost summary](0029-spike-data/cost.csv)
 
 Engine bugs and contract notes
@@ -234,5 +242,5 @@ Open points for the owner
 -------------------------
 
 - The 7.4 join-free child key provider `fk()` seam is deferred to RFC 0031.
-- Confirm the CI cost after the cut (PR seeds on JDK 21 only, H2 and PostgreSQL 17).
+- The 7.4 job's cost margin is thin (6.5 of 7 minutes in one run).
 - The back-to-back benchmark run's verdict.
