@@ -1,0 +1,51 @@
+name: Spike 0029 benchmark A/B
+
+# Spike only (never on main): RFC 0029 Part D acceptance. Runs the old spike harness and then the new TCK harness back
+# to back on one runner (Hibernate 7.4.11) and compares new against old with the TCK summariser. Figures are compared
+# only within this job, never across runs. Not a gate. Rerun with `gh run rerun <id>`.
+on:
+  push:
+    branches: [spike/rfc-0029]
+    paths: ['.github/workflows/spike-0029-bench-ab.yml']
+
+jobs:
+  bench-ab:
+    name: Old vs new harness (Hibernate 7.4.11)
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env:
+      OUT: ${{ github.workspace }}/bench-ab
+      H: -Dhibernate.version=7.4.11.Final -Djakarta-persistence.version=3.2.0
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - name: Runner
+        run: |
+          mkdir -p "$OUT"
+          { nproc; free -g; lscpu | grep -i 'model name'; } | tee "$OUT/runner.txt"
+      - name: Old spike harness
+        run: |
+          ./mvnw -B -ntp test -Pspike-rfc0019 -pl spike-rfc0019 -am -Dtest=Rfc0019TimingsTest \
+            -Dsurefire.failIfNoSpecifiedTests=false -Dspike.include=FetchPlanBenchmark -Dspike.forks=2 \
+            -Dspike.out.dir="$OUT" -Dspike.out.suffix=-ab-old $H > "$OUT/old.log" 2>&1
+      - name: New TCK harness
+        run: |
+          ./mvnw -B -ntp test -pl model-query-tck -am -Pbenchmarks \
+            '-Dtest=FetchPlanBenchmarkRunner#runReleaseTimings' -Dsurefire.failIfNoSpecifiedTests=false \
+            -Dbenchmarks.out.dir="$OUT" -Dbenchmarks.out.suffix=-ab-new $H > "$OUT/new.log" 2>&1
+      - name: Compare
+        run: |
+          b=model-query-tck/src/test/java/com/rey/modelquery/tck/benchmarks
+          old=$(ls "$OUT"/performance-7.4.11.Final*ab-old*.json | head -1)
+          new=$(ls "$OUT"/performance-7.4.11.Final*ab-new*.json | head -1)
+          python3 -B "$b/summarize.py" "$old" "$new" | tee "$OUT/summary.md"
+          cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-ab
+          path: bench-ab/

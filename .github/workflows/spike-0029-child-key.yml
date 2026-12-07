@@ -5,6 +5,7 @@ name: Spike 0029 child-key matrix
 on:
   push:
     branches: [spike/rfc-0029]
+    paths-ignore: ['.github/workflows/spike-0029-bench-ab.yml']
 
 jobs:
   child-key:
