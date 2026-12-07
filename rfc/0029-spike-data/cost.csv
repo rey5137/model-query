@@ -1,0 +1,3 @@
+hibernate,h2_test_seconds,pg17_test_seconds,mysql84_test_seconds,surefire_seconds,wall_seconds,tests,failures,errors
+6.6.58.Final,10.179,149.774,206.222,366.423,398.232,141,0,0
+7.4.14.Final,11.216,155.613,219.626,386.678,424.395,141,0,0

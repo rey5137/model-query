@@ -1,0 +1,7 @@
+optimisation,mutants,existing_killed,combined_killed,differential_only_kills,survived,no_coverage,timed_out
+Inline count,56,46,46,1,9,0,1
+Grouped count,17,14,16,2,1,0,0
+Flat and direct mapping,22,17,20,3,2,0,0
+Child key without the join,11,10,10,0,1,0,0
+Key groups,120,72,77,5,24,19,0
+Primary-key-first,15,12,12,0,1,0,2
