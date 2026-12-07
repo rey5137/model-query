@@ -1,13 +1,21 @@
 package com.rey.modelquery.tck.arch;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.junit.jupiter.api.Assertions.assertAll;
 
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
 import java.util.function.Function;
+import org.example.FaultFixture;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -25,6 +33,8 @@ class LayeringTest {
             .importPackages(REAL_ROOT);
 
     private static final JavaClasses BAD = new ClassFileImporter().importPackages(FIXTURE_ROOT);
+    private static final JavaClasses AUDIT = importAuditClasses();
+    private static final JavaClasses PRODUCTION = importProductionClasses();
 
     // The real code fails on an empty match; the fixture may leave some sub-rules empty, so its tests assert the
     // intended violation by message instead.
@@ -152,15 +162,61 @@ class LayeringTest {
                 F + "audit.GoodAudit");
     }
 
-    @Test
-    void ac_rel_03_audit_obeys_its_inv_7_clause() {
+    private static JavaClasses importAuditClasses() {
         // Import the reactor output without putting the audit's session listener on the TCK runtime classpath.
         java.nio.file.Path classes = java.nio.file.Path.of("../model-query-select-audit/target/classes");
         org.assertj.core.api.Assertions.assertThat(classes).as("audit reactor classes directory").isDirectory();
         JavaClasses audit = new ClassFileImporter().importPath(classes);
         org.assertj.core.api.Assertions.assertThat(audit.contain("com.rey.modelquery.audit.AuditObserver"))
                 .as("audit reactor classes must include AuditObserver; missing or empty input fails").isTrue();
-        assertThatCode(() -> REAL_RULES.auditDependsOnlyOnJpa().check(audit)).doesNotThrowAnyException();
+        return audit;
+    }
+
+    private static JavaClasses importProductionClasses() {
+        // Scan compiled library modules from the reactor, including classes outside the usual package prefix.
+        try (var siblings = Files.list(Path.of(".."))) {
+            var outputs = siblings.filter(module -> module.getFileName().toString().startsWith("model-query-"))
+                    .filter(module -> Files.isDirectory(module.resolve("src/main/java")))
+                    .map(module -> module.resolve("target/classes")).sorted().toList();
+            assertThat(outputs).contains(Path.of("../model-query-jpa/target/classes"),
+                    Path.of("../model-query-select-audit/target/classes"),
+                    Path.of("../model-query-portability/target/classes"));
+            outputs.forEach(output -> assertThat(output).as("reactor output for " + output).isDirectory());
+            JavaClasses production = new ClassFileImporter().importPaths(outputs);
+            for (String type : List.of(REAL_ROOT + ".jpa.EngineSwitches", REAL_ROOT + ".audit.AuditObserver",
+                    REAL_ROOT + ".portability.PortabilityCheck")) {
+                assertThat(production.contain(type)).as("reactor output includes " + type).isTrue();
+            }
+            return production;
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
+    }
+
+    @Test
+    void ac_qa_10_engine_switches_have_no_public_surface() {
+        REAL_RULES.engineSwitchesAreInternal().check(REAL);
+    }
+
+    @Test
+    void ac_qa_10_only_the_exact_jpa_package_references_engine_switches() {
+        var tests = new ClassFileImporter().importPath(Path.of("target/test-classes"));
+        var rule = REAL_RULES.engineSwitchesOnlyInJpa();
+        assertAll(() -> rule.check(PRODUCTION), () -> rule.check(tests));
+    }
+
+    @Test
+    void ac_qa_10_production_has_no_fault_switches() {
+        var rule = REAL_RULES.noProductionFaultSwitches();
+        rule.check(PRODUCTION);
+        var fixture = new ClassFileImporter().importClasses(FaultFixture.class);
+        assertThatCode(() -> rule.check(fixture)).isInstanceOf(AssertionError.class)
+                .hasMessageContaining("org.example.FaultFixture has a fault name");
+    }
+
+    @Test
+    void ac_rel_03_audit_obeys_its_inv_7_clause() {
+        assertThatCode(() -> REAL_RULES.auditDependsOnlyOnJpa().check(AUDIT)).doesNotThrowAnyException();
         assertThatCode(() -> BAD_RULES.auditDependsOnlyOnJpa().check(BAD))
                 .isInstanceOf(AssertionError.class)
                 .hasMessageContainingAll(

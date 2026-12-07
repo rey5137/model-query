@@ -269,7 +269,7 @@ public final class JoinContext {
      * (D-271). Per-build state, never part of a definition (INV-9).
      */
     void keyByAssociation(ColumnField<?, ?, ?> key, ColumnField<?, ?, ?> parentKey) {
-        this.associationKey = key;
+        this.associationKey = renderOptions.childKeyWithoutJoin ? key : null;
         this.associationParentKey = parentKey;
     }
 
