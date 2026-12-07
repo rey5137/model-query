@@ -10,7 +10,7 @@ aggregates of the completed cell logs, PIT comparisons, local PR-seed runs and b
 | Engine bugs | D-271 fixed hidden carried keys. The changed filter value case has an explicit contract pin. |
 | Sensitivity | All seven planted faults caught within the PR seeds. PIT added 11 differential-only assertion kills. |
 | Path coverage | Each of the six optimisations exceeded 60% in each cell. |
-| Cost | Local PR seeds took 366 s on 6.6 and 387 s on 7.4. Peak M load was 1.830 s. CI measurement is open. |
+| Cost | Fails on CI. The PR seeds add 8.1 min (JDK 21) and 10.2 min (JDK 17) on 6.6 and 5.0 min on 7.4 to a build job, against the 7-minute gate. Locally 366 s and 387 s. Peak M load 1.830 s. |
 | Benchmarks | Inconclusive. One Hibernate 7.4.11.Final release run (2026-12-07) moved the JDBC-only routes 1.4–1.9× as much as the model-query routes: the machine was loaded. A rerun on an idle machine is owed. |
 
 Matrix and case results
@@ -97,7 +97,18 @@ PostgreSQL 17 and MySQL 8.4, three S seeds and eight differential test classes, 
 | 6.6.58.Final | 366.423 | 398.232 |
 | 7.4.14.Final | 386.678 | 424.395 |
 
-Both class totals were within 420 s locally. The CI job cost remains unmeasured. Per-vendor testcase times in the
+Both class totals were within 420 s locally. On the CI runners (2026-12-07, one run of each job), the differential
+build jobs took longer than the same jobs without the seeds:
+
+| Build job | Without seeds | With seeds | Added |
+|---|---:|---:|---:|
+| JDK 21, Hibernate 6.6 | 17.1 min | 25.2 min | 8.1 min |
+| JDK 17, Hibernate 6.6 | 14.3 min | 24.5 min | 10.2 min |
+| JDK 21, Hibernate 7.4 | 13.4 min | 18.4 min | 5.0 min |
+
+Two of the three jobs exceed the 7-minute gate. These are single wall-time measurements on shared runners, so each
+carries a few minutes of runner variance; the PR seed count or the vendor set per job has to shrink, or the gate
+has to change, before acceptance. Per-vendor testcase times in the
 summary exclude unattributed controls and suite setup. [Cost summary](0029-spike-data/cost.csv)
 
 Engine bugs and contract notes
@@ -205,5 +216,5 @@ Open points for the owner
 
 - Decide whether 11 differential-only PIT kills qualify as near zero.
 - The 7.4 join-free child key provider `fk()` seam is deferred to RFC 0031.
-- Measure PR-seed cost on CI runners against the seven-minute job limit.
+- The CI cost exceeds the seven-minute gate on two of three jobs: cut the PR seeds or vendors per job, or move the gate.
 - Rerun the benchmark on an idle machine, after stating an allocation tolerance for the gate.
