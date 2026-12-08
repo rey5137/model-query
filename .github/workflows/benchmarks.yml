@@ -3,10 +3,6 @@ name: Reference benchmarks
 # This manual workflow is not a CI gate. Compare figures only within one job on the same runner.
 # The optimised path may allocate at most 2% more per operation than the reference.
 'on':
-  # TEMPORARY (M40 gate): one run on the branch before the file reaches main; removed before merge
-  push:
-    branches: [m40-differential]
-    paths: ['.github/workflows/benchmarks.yml']
   workflow_dispatch:
     inputs:
       reference:
@@ -38,8 +34,8 @@ jobs:
         shell: bash
     env:
       OUT: model-query-tck/target/benchmarks
-      HIBERNATE_VERSION: ${{ inputs.hibernate || '7.4.11.Final' }}
-      TIME_ROUTE: ${{ inputs.time_route || 'full_d_planWithLines' }}
+      HIBERNATE_VERSION: ${{ inputs.hibernate }}
+      TIME_ROUTE: ${{ inputs.time_route }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -60,7 +56,7 @@ jobs:
           printf 'JAKARTA_PERSISTENCE_VERSION=%s\n' "$persistence" >> "$GITHUB_ENV"
       - name: Reference timings
         env:
-          REFERENCE: ${{ inputs.reference || 'CHILD_KEY_WITHOUT_JOIN' }}
+          REFERENCE: ${{ inputs.reference }}
         run: |
           mkdir -p "$OUT"
           if [[ -z "${REFERENCE//[[:space:]]/}" ]]; then
@@ -80,7 +76,7 @@ jobs:
             -Dbenchmarks.reference= "-Dbenchmarks.time.route=$TIME_ROUTE" -Dbenchmarks.out.suffix=-optimised
       - name: Compare timings and allocation
         env:
-          MINIMUM_SPEEDUP: ${{ inputs.minimum_speedup || '1.0' }}
+          MINIMUM_SPEEDUP: ${{ inputs.minimum_speedup }}
         run: |
           status=0
           python3 -B model-query-tck/src/test/java/com/rey/modelquery/tck/benchmarks/summarize.py \
