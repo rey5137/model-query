@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.Locale;
 import java.util.Properties;
+import java.util.StringJoiner;
 
 /**
  * The agent settings read when the JUnit session opens (R-INS-22, D-265): a system property wins over the same key in
@@ -56,9 +57,9 @@ final class AuditSettings {
         try {
             return Enum.valueOf(type, value.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
-            StringBuilder allowed = new StringBuilder();
+            StringJoiner allowed = new StringJoiner("|");
             for (E constant : type.getEnumConstants()) {
-                allowed.append(allowed.isEmpty() ? "" : "|").append(constant.name().toLowerCase(Locale.ROOT));
+                allowed.add(constant.name().toLowerCase(Locale.ROOT));
             }
             throw new IllegalStateException(key + "=" + value + " is not one of " + allowed);
         }

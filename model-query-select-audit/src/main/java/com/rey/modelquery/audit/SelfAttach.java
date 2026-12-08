@@ -75,8 +75,9 @@ final class SelfAttach {
         Set<String> seams = ReadTransformer.seamTypeNames();
         Set<String> loaded = new TreeSet<>();
         for (Class<?> type : inst.getAllLoadedClasses()) {
-            if (seams.contains(type.getName()) && !ReadTransformer.seamTypesSeen().contains(type.getName())) {
-                loaded.add(type.getName().substring(type.getName().lastIndexOf('.') + 1));
+            String name = type.getName();
+            if (seams.contains(name) && !ReadTransformer.seamTypesSeen().contains(name)) {
+                loaded.add(name.substring(name.lastIndexOf('.') + 1));
             }
         }
         return loaded.isEmpty() ? null : String.join(", ", loaded);

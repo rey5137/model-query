@@ -25,10 +25,8 @@ final class ChildKeys extends AbstractSet<Object> {
         if (large != null) {
             return large.add(key);
         }
-        for (int i = 0; i < size; i++) {
-            if (Objects.equals(small[i], key)) {
-                return false;
-            }
+        if (containsSmall(key)) {
+            return false;
         }
         if (size < LINEAR_LIMIT) {
             small[size++] = key;
@@ -41,9 +39,10 @@ final class ChildKeys extends AbstractSet<Object> {
 
     @Override
     public boolean contains(Object key) {
-        if (large != null) {
-            return large.contains(key);
-        }
+        return large == null ? containsSmall(key) : large.contains(key);
+    }
+
+    private boolean containsSmall(Object key) {
         for (int i = 0; i < size; i++) {
             if (Objects.equals(small[i], key)) {
                 return true;

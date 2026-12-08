@@ -433,13 +433,14 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
         }
         From<?, ?> above = table.plainJoinParent(ctx, this);
         ManagedType<?> owner = above == null ? null : managedType(above);
-        Attribute<?, ?> association = null;
-        if (owner != null) {
-            try {
-                association = owner.getAttribute(table.key().attribute());
-            } catch (IllegalArgumentException e) {
-                return null; // MQ1002 from the join itself
-            }
+        if (owner == null) {
+            return null;
+        }
+        Attribute<?, ?> association;
+        try {
+            association = owner.getAttribute(table.key().attribute());
+        } catch (IllegalArgumentException e) {
+            return null; // MQ1002 from the join itself
         }
         if (!(association instanceof SingularAttribute<?, ?> toOne) || !toOne.isAssociation()) {
             return null;
