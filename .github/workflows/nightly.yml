@@ -6,6 +6,10 @@ on:
   workflow_dispatch:
   # Release runs this matrix before publishing (R-QA-09)
   workflow_call:
+    inputs:
+      rotating-seeds:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -35,6 +39,24 @@ jobs:
           -Dhibernate.version=${{ matrix.hibernate.version }}
           -Djakarta-persistence.version=${{ matrix.hibernate.jpa }}
           -Dtck.full-matrix=true
+          -Dtck.differential=true
+
+      - name: Differential rotating seeds
+        if: github.event_name != 'push' || inputs.rotating-seeds
+        run: |
+          seeds="$(python3 -c 'from random import Random; import os
+          rng = Random(":".join(os.environ[key] for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")))
+          print(",".join(str(seed) for seed in rng.sample(range(1, 2**62), 10)))')"
+          {
+            echo "Differential scale S seeds: $seeds"
+            echo "Differential scale M seed: ${seeds%%,*}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          ./mvnw -B -ntp verify -pl model-query-tck -am \
+            -Dtest='*Differential*Test' -Dsurefire.failIfNoSpecifiedTests=false \
+            -Dhibernate.version=${{ matrix.hibernate.version }} \
+            -Djakarta-persistence.version=${{ matrix.hibernate.jpa }} \
+            -Dtck.full-matrix=true -Dtck.differential=true \
+            -Dtck.differential.seeds="$seeds" -Dtck.differential.medium=true
 
   # Canary builds (RFC 0010 §Hibernate internals 5, R-WRT-50): the gate against Hibernate's newest 7.x release and its
   # newest 7.x snapshot, both resolved at run time, so a moved internal API the mutation adapters call shows in the
