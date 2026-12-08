@@ -18,6 +18,7 @@ SETTINGS = (
 HIBERNATE_VERSION = "7.4.11.Final"
 HIBERNATE_ARG = "-Dbenchmarks.hibernate.version="
 REFERENCE_ARG = "-Dbenchmarks.reference="
+PREFLIGHT_ROUTE_ARG = "-Dbenchmarks.preflight.route="
 DEFAULT_TIME_ROUTE = "full_d_planWithLines"
 RELEASE_ROUTES = frozenset((
     "full_a_jdbcParentAndLines", "full_b_parentOnlyNoPlan", "full_c_parentPlanNoChild",
@@ -127,7 +128,7 @@ def require_hibernate(row, hibernate):
         raise ValueError(f"{row['benchmark']}: expected Hibernate {hibernate}, found {found}")
 
 
-def read_report(path, hibernate, *, reference):
+def read_report(path, hibernate, *, reference, time_route):
     rows = read_rows(path, RELEASE_ROUTES, INFORMATIONAL_ROUTES)
     missing = RELEASE_ROUTES - rows.keys()
     if missing:
@@ -140,6 +141,11 @@ def read_report(path, hibernate, *, reference):
         if len(arguments) != 1 or bool(arguments[0].strip()) != reference:
             side = "reference" if reference else "optimised"
             raise ValueError(f"{row['benchmark']}: expected recorded {side} switches")
+        if reference:
+            preflight_routes = run_arguments(row, PREFLIGHT_ROUTE_ARG)
+            if preflight_routes != [time_route]:
+                found = ", ".join(preflight_routes) or "no recorded route"
+                raise ValueError(f"{row['benchmark']}: expected preflight route {time_route}, found {found}")
         switches.add(arguments[0])
         settings = tuple(row[key] for key in SETTINGS)
         time = samples(row, row["primaryMetric"], "ms/op")
@@ -241,8 +247,8 @@ def main():
     if not math.isfinite(args.minimum_speedup) or args.minimum_speedup < 1.0:
         parser.error("--minimum-speedup must be a finite number at least 1")
     try:
-        reference = read_report(args.reference, args.hibernate, reference=True)
-        optimised = read_report(args.optimised, args.hibernate, reference=False)
+        reference = read_report(args.reference, args.hibernate, reference=True, time_route=args.time_route)
+        optimised = read_report(args.optimised, args.hibernate, reference=False, time_route=args.time_route)
         table, passed = compare(reference, optimised, args.time_route, args.minimum_speedup)
     except (OSError, ValueError, TypeError, KeyError) as exc:
         parser.exit(1, f"{exc}\n")

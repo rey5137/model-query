@@ -66,13 +66,14 @@ jobs:
           ./mvnw -B -ntp test -pl model-query-tck -am -Pbenchmarks \
             '-Dtest=FetchPlanBenchmarkRunner#runReleaseTimings' -Dsurefire.failIfNoSpecifiedTests=false \
             "-Dhibernate.version=$HIBERNATE_VERSION" "-Djakarta-persistence.version=$JAKARTA_PERSISTENCE_VERSION" \
-            "-Dbenchmarks.reference=$REFERENCE" "-Dbenchmarks.time.route=$TIME_ROUTE" -Dbenchmarks.out.suffix=-reference
+            "-Dbenchmarks.reference=$REFERENCE" "-Dbenchmarks.time.route=$TIME_ROUTE" \
+            -Dbenchmarks.out.suffix=-reference
       - name: Optimised timings
         run: |
           ./mvnw -B -ntp test -pl model-query-tck -am -Pbenchmarks \
             '-Dtest=FetchPlanBenchmarkRunner#runReleaseTimings' -Dsurefire.failIfNoSpecifiedTests=false \
             "-Dhibernate.version=$HIBERNATE_VERSION" "-Djakarta-persistence.version=$JAKARTA_PERSISTENCE_VERSION" \
-            -Dbenchmarks.reference= -Dbenchmarks.out.suffix=-optimised
+            -Dbenchmarks.reference= "-Dbenchmarks.time.route=$TIME_ROUTE" -Dbenchmarks.out.suffix=-optimised
       - name: Compare timings and allocation
         env:
           MINIMUM_SPEEDUP: ${{ inputs.minimum_speedup }}

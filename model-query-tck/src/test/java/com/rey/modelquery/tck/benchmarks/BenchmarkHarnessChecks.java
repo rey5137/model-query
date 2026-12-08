@@ -83,6 +83,37 @@ class BenchmarkHarnessChecks {
     }
 
     @Test
+    void ac_qa_09_child_key_preflight_rejects_sql_changes_that_keep_the_parent_join() {
+        String joinedChildSql = "select s.id from sale_line l join sale s on s.id = l.sale_id where l.sale_id in ";
+        var reference = new Observation(Mapping.DIRECT_FETCH, List.of(joinedChildSql + "(?, ?)"));
+        var enabled = new Observation(Mapping.DIRECT_FETCH, List.of(joinedChildSql + "(?)"));
+
+        assertThatIllegalStateException()
+                .isThrownBy(() -> BenchmarkReferenceCheck.verify(FULL_WITH_LINES,
+                        new Reference[]{CHILD_KEY_WITHOUT_JOIN},
+                        switches -> switches.length == 0 ? enabled : reference))
+                .withMessageContaining(CHILD_KEY_WITHOUT_JOIN.name());
+    }
+
+    @Test
+    void ac_qa_09_preflight_rejects_switches_that_restore_both_signals_together() {
+        String joined = "select s.id from sale_line l join sale s on s.id = l.sale_id";
+        String unjoined = "select l.sale_id from sale_line l";
+        var restored = new Observation(Mapping.GENERAL_LIST, List.of(joined));
+        var references = new Reference[]{FLAT_AND_DIRECT_MAPPING, CHILD_KEY_WITHOUT_JOIN};
+
+        assertThatIllegalStateException()
+                .isThrownBy(() -> BenchmarkReferenceCheck.verify(FULL_WITH_LINES, references, switches ->
+                        switches.length != 1 ? restored : switch (switches[0]) {
+                            case FLAT_AND_DIRECT_MAPPING -> new Observation(Mapping.GENERAL_LIST, List.of(unjoined));
+                            case CHILD_KEY_WITHOUT_JOIN -> new Observation(Mapping.DIRECT_FETCH, List.of(joined));
+                            default -> throw new AssertionError(switches[0]);
+                        }))
+                .withMessageContaining("all requested switches")
+                .withMessageContaining(FULL_WITH_LINES);
+    }
+
+    @Test
     void ac_qa_09_preflight_runs_every_supported_pair_and_both_switches_together() throws Exception {
         var source = new JdbcDataSource();
         source.setURL("jdbc:h2:mem:fetch-plan-reference-check");
@@ -92,12 +123,16 @@ class BenchmarkHarnessChecks {
             try (var factory = BenchmarkDatabase.createSessionFactory(source, capture)) {
                 for (var entry : SUPPORTED_PAIRS.entrySet()) {
                     for (Reference reference : entry.getValue()) {
-                        BenchmarkReferenceCheck.verify(entry.getKey(), new Reference[]{reference}, factory, capture);
+                        assertThat(FetchPlanBenchmarkRunner.verifiedRouteArgument(entry.getKey(),
+                                new Reference[]{reference}, factory, capture))
+                                .isEqualTo(FetchPlanBenchmarkRunner.PREFLIGHT_ROUTE_ARG + entry.getKey());
                     }
                     if (entry.getValue().size() > 1) {
                         var both = entry.getValue().toArray(Reference[]::new);
                         BenchmarkReferenceCheck.requireSupported(entry.getKey(), both);
-                        BenchmarkReferenceCheck.verify(entry.getKey(), both, factory, capture);
+                        assertThat(FetchPlanBenchmarkRunner.verifiedRouteArgument(
+                                entry.getKey(), both, factory, capture))
+                                .isEqualTo(FetchPlanBenchmarkRunner.PREFLIGHT_ROUTE_ARG + entry.getKey());
                     }
                 }
             }

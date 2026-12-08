@@ -334,7 +334,8 @@ changes (INV-10).
 open. Rules are never renumbered; a retired rule is marked `Retired` and keeps its id.
 The `D-n` that adopts an optimisation names its reference switch, its differential catalogue and its benchmark result.
 For a manual fetch-plan comparison, R-QA-17 defines the supported route and switch pairs and the SQL or dispatch
-evidence required before timing.
+evidence required before timing. The reference timing report records the validated route, and the comparison
+requires the time claim to use that route.
 
 ## 8. Acceptance criteria
 

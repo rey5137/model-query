@@ -1,9 +1,13 @@
 package com.rey.modelquery.tck.benchmarks;
 
+import com.rey.modelquery.jpa.DifferentialHooks.Reference;
 import com.rey.modelquery.tck.benchmarks.BenchmarkDatabase.StatementCapture;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Pattern;
+import org.hibernate.SessionFactory;
 import org.hibernate.Version;
 import org.junit.jupiter.api.Test;
 import org.openjdk.jmh.profile.GCProfiler;
@@ -16,6 +20,7 @@ public class FetchPlanBenchmarkRunner {
 
     static final String RELEASE_ROUTES = benchmarkPattern("(?:full_[a-f]|page_[abdef])");
     static final String INFORMATIONAL_ROUTES = benchmarkPattern("(?:full|page)_[gh]");
+    static final String PREFLIGHT_ROUTE_ARG = "-Dbenchmarks.preflight.route=";
 
     @Test
     void runReleaseTimings() throws Exception {
@@ -43,18 +48,19 @@ public class FetchPlanBenchmarkRunner {
         try (var database = BenchmarkDatabase.postgres()) {
             database.start();
             BenchmarkDatabase.seed(database);
+            var jvmArgs = new ArrayList<>(List.of("-D" + BenchmarkDatabase.JDBC_URL + "=" + database.getJdbcUrl(),
+                    "-Duser.timezone=UTC", "-Dbenchmarks.hibernate.version=" + version,
+                    "-D" + referenceProperty + "=" + references));
             if (switches.length > 0) {
                 var capture = new StatementCapture();
                 try (var source = BenchmarkDatabase.createDataSource(database.getJdbcUrl(), 1);
                      var factory = BenchmarkDatabase.createSessionFactory(source, capture)) {
-                    BenchmarkReferenceCheck.verify(timeRoute, switches, factory, capture);
+                    jvmArgs.add(verifiedRouteArgument(timeRoute, switches, factory, capture));
                 }
             }
             var options = new OptionsBuilder()
                     .include(routes)
-                    .jvmArgs("-D" + BenchmarkDatabase.JDBC_URL + "=" + database.getJdbcUrl(),
-                            "-Duser.timezone=UTC", "-Dbenchmarks.hibernate.version=" + version,
-                            "-D" + referenceProperty + "=" + references)
+                    .jvmArgs(jvmArgs.toArray(String[]::new))
                     .addProfiler(GCProfiler.class)
                     .shouldFailOnError(failOnError)
                     .resultFormat(ResultFormatType.JSON)
@@ -63,6 +69,12 @@ public class FetchPlanBenchmarkRunner {
                     .build();
             new Runner(options).run();
         }
+    }
+
+    static String verifiedRouteArgument(String timeRoute, Reference[] switches, SessionFactory factory,
+                                        StatementCapture capture) {
+        BenchmarkReferenceCheck.verify(timeRoute, switches, factory, capture);
+        return PREFLIGHT_ROUTE_ARG + timeRoute;
     }
 
     private static String benchmarkPattern(String routePrefix) {

@@ -118,7 +118,10 @@ optimisation without an RFC. Subsequent catalogue failures block release.
 
 The manual fetch-plan comparison validates the selected time route against every requested reference switch before
 timing. It runs that route against the benchmark fixture and requires SQL or mapping dispatch to change as expected
-when each requested switch is toggled. The reference and optimised timings run back-to-back in the same job.
+when each requested switch is toggled. With multiple switches, each expected change must also hold between the
+fully optimised and all-requested-reference configurations. For the child-key switch, child SQL joins the parent
+in the reference configuration and omits the join in the optimised configuration. The reference and optimised
+timings run back-to-back in the same job.
 
 | Time route | Supported reference switches |
 |---|---|
