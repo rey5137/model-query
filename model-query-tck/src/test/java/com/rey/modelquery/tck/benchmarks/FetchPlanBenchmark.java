@@ -1,21 +1,24 @@
-package com.rey.modelquery.spike.rfc0019.benchmarks;
+package com.rey.modelquery.tck.benchmarks;
 
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelQuery;
+import com.rey.modelquery.jpa.DifferentialHooks;
+import com.rey.modelquery.jpa.DifferentialHooks.Reference;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
-import com.rey.modelquery.spike.rfc0019.FetchPlanQueries;
-import com.rey.modelquery.spike.rfc0019.FetchPlanQueries.KeyedLine;
-import com.rey.modelquery.spike.rfc0019.FetchPlanQueries.LineModel;
-import com.rey.modelquery.spike.rfc0019.FetchPlanQueries.SaleWithLines;
-import com.rey.modelquery.spike.rfc0019.PosEntities.Sale;
-import com.rey.modelquery.spike.rfc0019.PosEntities.SaleLine;
-import com.rey.modelquery.spike.rfc0019.PosEntities.SaleStatus;
-import com.rey.modelquery.spike.rfc0019.benchmarks.BenchmarkDatabase.StatementCapture;
+import com.rey.modelquery.tck.benchmarks.BenchmarkDatabase.StatementCapture;
+import com.rey.modelquery.tck.benchmarks.FetchPlanQueries.KeyedLine;
+import com.rey.modelquery.tck.benchmarks.FetchPlanQueries.LineModel;
+import com.rey.modelquery.tck.benchmarks.FetchPlanQueries.SaleWithLines;
+import com.rey.modelquery.tck.benchmarks.PosEntities.Sale;
+import com.rey.modelquery.tck.benchmarks.PosEntities.SaleLine;
+import com.rey.modelquery.tck.benchmarks.PosEntities.SaleStatus;
 import com.zaxxer.hikari.HikariDataSource;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -48,6 +51,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Measurement(iterations = 5, time = 5, timeUnit = TimeUnit.SECONDS)
 @Fork(2)
 public class FetchPlanBenchmark {
+    static final String REFERENCE_PROPERTY = "benchmarks.reference";
 
     static final String LINE_SQL = "select sale_id, id, line_number, product_sku, quantity, unit_price, line_total "
             + "from sale_line where sale_id = any(?)";
@@ -62,19 +66,32 @@ public class FetchPlanBenchmark {
         public String pageSql;
         public int childChunk;
         public final ModelQueryConfig config = ModelQueryConfig.defaults();
+        private final Reference[] references;
+
+        public FpState() {
+            this(referenceSwitches(System.getProperty(REFERENCE_PROPERTY, "")));
+        }
+
+        FpState(Reference... references) {
+            this.references = references;
+        }
 
         @Setup
         public void setup() throws Exception {
-            ds = BenchmarkDatabase.createDataSource(
-                    BenchmarkDatabase.pgJdbcUrl(), BenchmarkDatabase.pgUsername(), BenchmarkDatabase.pgPassword(), 10);
+            ds = BenchmarkDatabase.createDataSource(System.getProperty(BenchmarkDatabase.JDBC_URL), 10);
             BenchmarkDatabase.warmPool(ds, 10);
             StatementCapture capture = new StatementCapture();
-            sessions = BenchmarkDatabase.createSessionFactory(ds, Map.of(), capture);
+            sessions = BenchmarkDatabase.createSessionFactory(ds, capture);
             tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
             jdbc = JdbcClient.create(ds);
+            captureBaseline(capture);
+            verifyRoutes();
+        }
 
+        void captureBaseline(StatementCapture capture) {
             try (EntityManager em = sessions.createEntityManager()) {
                 em.getTransaction().begin();
+                // The fixed baseline routes share these inputs on both sides of the comparison.
                 var ex = ModelQueryExecutor.create(em, Sale.class, config);
                 capture.clear();
                 ex.list(FetchPlanQueries.PARENT_FLAT, Limit.unlimited());
@@ -92,32 +109,58 @@ public class FetchPlanBenchmark {
                         + " chunk=" + childChunk + " parents=" + viaPlan.size());
                 sql.forEach(s -> System.out.println("[fetchplan] sql: " + s.substring(0, Math.min(400, s.length()))));
                 em.getTransaction().commit();
-
-                // The routes must agree before timing them.
-                long planLines = lineCount(viaPlan);
-                long handLines = lineCount(handComposed(this, Limit.unlimited()));
-                long jdbcLines = lineCount(jdbcComposed(this, parentSql, Integer.MAX_VALUE));
-                if (lineCount(jdbcLibraryShape(this, parentSql, Integer.MAX_VALUE)) != jdbcLines) {
-                    throw new IllegalStateException("library-shape JDBC disagrees");
-                }
-                System.out.println("[fetchplan] lines plan=" + planLines + " hand=" + handLines + " jdbc=" + jdbcLines);
-                long entityLines = lineCount(jpaEntities(this, Integer.MAX_VALUE));
-                long projLines = lineCount(jpaProjection(this, Integer.MAX_VALUE));
-                System.out.println("[fetchplan] lines entities=" + entityLines + " projection=" + projLines);
-                if (entityLines != jdbcLines || projLines != jdbcLines) {
-                    throw new IllegalStateException("plain JPA routes disagree");
-                }
-                if (planLines != handLines || planLines != jdbcLines || planLines == 0) {
-                    throw new IllegalStateException("routes disagree");
-                }
             }
+        }
+
+        private void verifyRoutes() {
+            // Verify the selected engine path against the fixed baselines before timing it.
+            long planLines = lineCount(
+                inTx(this, ex -> ex.list(FetchPlanQueries.PARENT_WITH_LINES, Limit.unlimited())));
+            long handLines = lineCount(handComposed(this, Limit.unlimited()));
+            long jdbcLines = lineCount(jdbcComposed(this, parentSql, Integer.MAX_VALUE));
+            if (lineCount(jdbcLibraryShape(this, parentSql, Integer.MAX_VALUE)) != jdbcLines) {
+                throw new IllegalStateException("library-shape JDBC disagrees");
+            }
+            System.out.println("[fetchplan] lines plan=" + planLines + " hand=" + handLines + " jdbc=" + jdbcLines);
+            long entityLines = lineCount(jpaEntities(this, Integer.MAX_VALUE));
+            long projLines = lineCount(jpaProjection(this, Integer.MAX_VALUE));
+            System.out.println("[fetchplan] lines entities=" + entityLines + " projection=" + projLines);
+            if (entityLines != jdbcLines || projLines != jdbcLines) {
+                throw new IllegalStateException("plain JPA routes disagree");
+            }
+            if (planLines != handLines || planLines != jdbcLines || planLines == 0) {
+                throw new IllegalStateException("routes disagree");
+            }
+        }
+
+        private <E> ModelQueryExecutor<E> executor(EntityManager em, Class<E> entity) {
+            // Use the same construction path on both sides. An empty set enables every optimisation.
+            return DifferentialHooks.reference(ModelQueryExecutor.create(em, entity, config), references);
         }
 
         @TearDown
         public void tearDown() {
-            if (sessions != null) sessions.close();
-            if (ds != null) ds.close();
+            try {
+                if (sessions != null) sessions.close();
+            } finally {
+                if (ds != null) ds.close();
+            }
         }
+    }
+
+    static Reference[] referenceSwitches(String value) {
+        var switches = EnumSet.noneOf(Reference.class);
+        if (!value.isBlank()) {
+            for (String name : value.split(",", -1)) {
+                try {
+                    switches.add(Reference.valueOf(name.strip()));
+                } catch (IllegalArgumentException ex) {
+                    throw new IllegalArgumentException("Unknown " + REFERENCE_PROPERTY + " switch '" + name.strip()
+                            + "'. Valid names: " + Arrays.toString(Reference.values()), ex);
+                }
+            }
+        }
+        return switches.toArray(Reference[]::new);
     }
 
     static long lineCount(List<SaleWithLines> sales) {
@@ -128,7 +171,7 @@ public class FetchPlanBenchmark {
         try (EntityManager em = s.sessions.createEntityManager()) {
             em.getTransaction().begin();
             try {
-                T res = work.apply(ModelQueryExecutor.create(em, Sale.class, s.config));
+                T res = work.apply(s.executor(em, Sale.class));
                 em.getTransaction().commit();
                 return res;
             } catch (Throwable t) {
@@ -143,7 +186,8 @@ public class FetchPlanBenchmark {
         try (EntityManager em = s.sessions.createEntityManager()) {
             em.getTransaction().begin();
             try {
-                var sales = ModelQueryExecutor.create(em, Sale.class, s.config).list(FetchPlanQueries.PARENT_FLAT, limit);
+                var sales = ModelQueryExecutor.create(em, Sale.class, s.config)
+                        .list(FetchPlanQueries.PARENT_FLAT, limit);
                 var lineEx = ModelQueryExecutor.create(em, SaleLine.class, s.config);
                 Map<Long, List<LineModel>> bySale = new HashMap<>(sales.size() * 2);
                 for (int from = 0; from < sales.size(); from += s.childChunk) {
@@ -245,7 +289,8 @@ public class FetchPlanBenchmark {
         return inEm(s, em -> {
             List<Sale> sales;
             if (limit == Integer.MAX_VALUE) {
-                sales = em.createQuery("select distinct s from Sale s left join fetch s.lines order by s.id", Sale.class)
+                sales = em.createQuery(
+                        "select distinct s from Sale s left join fetch s.lines order by s.id", Sale.class)
                         .getResultList();
             } else {
                 List<Long> ids = em.createQuery("select s.id from Sale s order by s.id", Long.class)

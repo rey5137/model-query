@@ -325,12 +325,14 @@ each snippet, and CI skips the Java jobs on a PR that touches only docs, so a pa
 
 **R-REL-14** A change to a public signature, to a rule's meaning, or to an `INV-*` needs an accepted RFC first:
 Discussion → RFC PR (`rfc/NNNN-title.md`) → accepted → implementation, tests and spec update in one PR.
+An RFC that adds an optimisation states its reference switch, differential catalogue and benchmark before its spike.
 
 **R-REL-15** A new `MQnnnn` code is added to `reference/90` before the code that raises it. A code's meaning never
 changes (INV-10).
 
 **R-REL-16** A design choice made while implementing is recorded as a `D-n` in `reference/92`, or a `Q-n` while still
 open. Rules are never renumbered; a retired rule is marked `Retired` and keeps its id.
+The `D-n` that adopts an optimisation names its reference switch, its differential catalogue and its benchmark result.
 
 ## 8. Acceptance criteria
 

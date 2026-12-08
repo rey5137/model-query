@@ -55,6 +55,11 @@ jobs:
       # One verify is the whole R-QA-08 gate: build, unit tests, ArchUnit layering (INV-7), SQL-snapshot diff, and the
       # TCK on H2, PostgreSQL 17 and MySQL 8.4 through Testcontainers (Docker is available on ubuntu-latest)
       - run: ./mvnw -B -ntp verify
+      - name: Benchmark harness checks
+        if: matrix.java == 21
+        run: >-
+          ./mvnw -B -ntp test -Pbenchmarks -pl model-query-tck -am
+          -Dtest=BenchmarkHarnessChecks -Dsurefire.failIfNoSpecifiedTests=false
       - name: Differential pinned seeds
         if: github.event_name == 'pull_request' && matrix.java == 21
         timeout-minutes: 7
@@ -101,6 +106,7 @@ jobs:
       - uses: actions/checkout@v7
       # python3 is preinstalled on ubuntu-latest; the scripts use only the standard library
       - run: python3 .github/scripts/ac_audit_selftest.py
+      - run: python3 -B model-query-tck/src/test/java/com/rey/modelquery/tck/benchmarks/test_summarize.py
       - run: python3 .github/scripts/ac_audit.py
 
   release-check:

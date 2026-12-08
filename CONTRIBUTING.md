@@ -65,6 +65,30 @@ Requirements: JDK 17+, Docker (for the TCK).
 ./mvnw verify -pl model-query-core -am # one module and what it depends on
 ```
 
+Run the fetch-plan benchmark with JDK 21, Docker and Python 3. Choose the switches, timed route and minimum speedup
+before running both sides back to back on the same machine. For example, to compare the full fetch plan against
+the child-key join reference:
+
+```bash
+run_benchmark() {
+    ./mvnw -B -ntp test -pl model-query-tck -am -Pbenchmarks \
+        '-Dtest=FetchPlanBenchmarkRunner#runReleaseTimings' -Dsurefire.failIfNoSpecifiedTests=false \
+        -Dhibernate.version=7.4.11.Final -Djakarta-persistence.version=3.2.0 \
+        "-Dbenchmarks.reference=$1" "-Dbenchmarks.out.suffix=$2"
+}
+out=model-query-tck/target/benchmarks
+run_benchmark CHILD_KEY_WITHOUT_JOIN -reference &&
+    run_benchmark '' -optimised &&
+    python3 -B model-query-tck/src/test/java/com/rey/modelquery/tck/benchmarks/summarize.py \
+        "$out/performance-7.4.11.Final-reference.json" "$out/performance-7.4.11.Final-optimised.json" \
+        --time-route full_d_planWithLines --minimum-speedup 1.0
+```
+
+The manual [Reference benchmarks workflow](.github/workflows/benchmarks.yml) runs the same comparison in one job
+and publishes both JSON reports and the summary. Set `reference` to one or more comma-separated switch names and
+set `time_route` and `minimum_speedup` for the claim. An inconclusive time bound calls for a rerun. The optimised
+path may allocate at most 2% more per operation than the reference.
+
 ## Pull requests
 
 - Branch from `main` and keep PRs focused. `main` is protected.
@@ -97,6 +121,9 @@ Community profiles are welcome and never gate a release (`vendor/41` R-PRF-02).
 - **New design choices** are recorded as a `D-n` in `reference/92`, or a `Q-n` while still open.
 - **A public signature change, a rule's meaning, or an `INV-*`** needs an accepted RFC first (`rfc/README.md`,
   `delivery/61` R-REL-14): Discussion → RFC PR → accepted → implementation, tests and spec update together.
+- An optimisation needs a reference switch, differential catalogue and benchmark. State them before its RFC spike
+  and record all three, including the benchmark result, in the adoption decision.
+  [R-REL-14 and R-REL-16](docs/spec/delivery/61-repo-release-governance.md#7-api-evolution-rfcs).
 
 ## Using AI assistants
 

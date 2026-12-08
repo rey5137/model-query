@@ -1,0 +1,95 @@
+name: Reference benchmarks
+
+# This manual workflow is not a CI gate. Compare figures only within one job on the same runner.
+# The optimised path may allocate at most 2% more per operation than the reference.
+'on':
+  workflow_dispatch:
+    inputs:
+      reference:
+        description: Comma-separated DifferentialHooks.Reference switches
+        required: true
+        type: string
+      hibernate:
+        description: Hibernate version
+        default: '7.4.11.Final'
+        type: string
+      time_route:
+        description: Release benchmark method for the declared time claim
+        default: full_d_planWithLines
+        type: string
+      minimum_speedup:
+        description: Claimed reference time divided by optimised time
+        default: '1.0'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    defaults:
+      run:
+        shell: bash
+    env:
+      OUT: model-query-tck/target/benchmarks
+      HIBERNATE_VERSION: ${{ inputs.hibernate }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Select Jakarta Persistence version
+        run: |
+          case "$HIBERNATE_VERSION" in
+            7.*) persistence=3.2.0 ;;
+            6.*) persistence=3.1.0 ;;
+            *)
+              printf 'Unsupported Hibernate version %s. Use 6.x or 7.x.\n' "$HIBERNATE_VERSION" >&2
+              exit 1
+              ;;
+          esac
+          printf 'JAKARTA_PERSISTENCE_VERSION=%s\n' "$persistence" >> "$GITHUB_ENV"
+      - name: Reference timings
+        env:
+          REFERENCE: ${{ inputs.reference }}
+        run: |
+          mkdir -p "$OUT"
+          if [[ -z "${REFERENCE//[[:space:]]/}" ]]; then
+            echo 'Supply at least one reference switch.' >&2
+            exit 1
+          fi
+          ./mvnw -B -ntp test -pl model-query-tck -am -Pbenchmarks \
+            '-Dtest=FetchPlanBenchmarkRunner#runReleaseTimings' -Dsurefire.failIfNoSpecifiedTests=false \
+            "-Dhibernate.version=$HIBERNATE_VERSION" "-Djakarta-persistence.version=$JAKARTA_PERSISTENCE_VERSION" \
+            "-Dbenchmarks.reference=$REFERENCE" -Dbenchmarks.out.suffix=-reference
+      - name: Optimised timings
+        run: |
+          ./mvnw -B -ntp test -pl model-query-tck -am -Pbenchmarks \
+            '-Dtest=FetchPlanBenchmarkRunner#runReleaseTimings' -Dsurefire.failIfNoSpecifiedTests=false \
+            "-Dhibernate.version=$HIBERNATE_VERSION" "-Djakarta-persistence.version=$JAKARTA_PERSISTENCE_VERSION" \
+            -Dbenchmarks.reference= -Dbenchmarks.out.suffix=-optimised
+      - name: Compare timings and allocation
+        env:
+          TIME_ROUTE: ${{ inputs.time_route }}
+          MINIMUM_SPEEDUP: ${{ inputs.minimum_speedup }}
+        run: |
+          status=0
+          python3 -B model-query-tck/src/test/java/com/rey/modelquery/tck/benchmarks/summarize.py \
+            "$OUT/performance-$HIBERNATE_VERSION-reference.json" \
+            "$OUT/performance-$HIBERNATE_VERSION-optimised.json" \
+            "--hibernate=$HIBERNATE_VERSION" "--time-route=$TIME_ROUTE" "--minimum-speedup=$MINIMUM_SPEEDUP" \
+            2>&1 | tee "$OUT/summary.md" || status=$?
+          cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reference-benchmarks
+          path: |
+            model-query-tck/target/benchmarks/*.json
+            model-query-tck/target/benchmarks/summary.md
+            model-query-tck/target/benchmarks/*.log

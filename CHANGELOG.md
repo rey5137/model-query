@@ -6,6 +6,13 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ## [Unreleased]
 
+### Added
+
+- Internal reference switches for engine optimisations and a TCK differential suite over generated fixtures with
+  pinned CI seeds. The TCK's `benchmarks` profile and manual `benchmarks.yml` workflow measure the reference
+  and optimised paths on the same runner. The optimised path may allocate at most 2% more per operation than
+  the reference. The public API is unchanged.
+
 ### Fixed
 
 - A fetch-plan child keyed on a to-one join's id skipped the join (0.17.0, D-266) even when the parent's key came

@@ -1,4 +1,4 @@
-package com.rey.modelquery.spike.rfc0019;
+package com.rey.modelquery.tck.benchmarks;
 
 import com.rey.modelquery.core.ChildField;
 import com.rey.modelquery.core.ColumnField;
@@ -8,12 +8,12 @@ import com.rey.modelquery.core.OrderedColumnField;
 import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.TableField;
-import com.rey.modelquery.spike.rfc0019.PosEntities.Cashier;
-import com.rey.modelquery.spike.rfc0019.PosEntities.Sale;
-import com.rey.modelquery.spike.rfc0019.PosEntities.SaleLine;
-import com.rey.modelquery.spike.rfc0019.PosEntities.SaleStatus;
-import com.rey.modelquery.spike.rfc0019.PosEntities.Store;
-import com.rey.modelquery.spike.rfc0019.PosEntities.Terminal;
+import com.rey.modelquery.tck.benchmarks.PosEntities.Cashier;
+import com.rey.modelquery.tck.benchmarks.PosEntities.Sale;
+import com.rey.modelquery.tck.benchmarks.PosEntities.SaleLine;
+import com.rey.modelquery.tck.benchmarks.PosEntities.SaleStatus;
+import com.rey.modelquery.tck.benchmarks.PosEntities.Store;
+import com.rey.modelquery.tck.benchmarks.PosEntities.Terminal;
 import jakarta.persistence.criteria.JoinType;
 import java.math.BigDecimal;
 import java.time.Instant;
