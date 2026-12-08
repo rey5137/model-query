@@ -3534,6 +3534,12 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         TypedQuery<Tuple> query = create(q, built);
         query.setFirstResult(offset);
         query.setMaxResults(maxRows);
+        return mapAll(q, offset, built, query);
+    }
+
+    // Reads the window inside mapAll: the TCK's differential hooks tell the mapping paths apart by this frame.
+    private <M> List<Loaded<M>> mapAll(ModelQuery<E, ?, M> q, int offset, BuiltQuery<M> built,
+            TypedQuery<Tuple> query) {
         return mapOffsetWindow(q, offset, built, rows(q, built, query));
     }
 
