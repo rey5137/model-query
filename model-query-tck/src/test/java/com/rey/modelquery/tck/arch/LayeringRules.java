@@ -3,6 +3,7 @@ package com.rey.modelquery.tck.arch;
 import static com.tngtech.archunit.base.DescribedPredicate.describe;
 import static com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAnyPackage;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.members;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 import com.tngtech.archunit.core.domain.AccessTarget;
@@ -111,6 +112,14 @@ final class LayeringRules {
                         }
                     }
                 })
+                .allowEmptyShould(allowEmptyShould);
+    }
+
+    ArchRule renderOptionsSwitchIsInternal() {
+        return members()
+                .that().areDeclaredInClassesThat().haveFullyQualifiedName(root + ".core.RenderOptions")
+                .and().haveNameMatching("childKeyWithoutJoin|withChildKeyWithoutJoin")
+                .should().bePackagePrivate()
                 .allowEmptyShould(allowEmptyShould);
     }
 

@@ -123,8 +123,8 @@ optimisation without an RFC. Subsequent catalogue failures block release.
 | AC-QA-03 | Removing a keyset tie-breaker makes an export test fail, not merely a unit test (R-QA-07). |
 | AC-QA-04 | Mutating a comparison operator in the keyset predicate builder is caught by PIT (R-QA-10). |
 | AC-QA-05 | ArchUnit fails on a `core → org.hibernate` or `jpa → org.hibernate` edge (R-QA-08). |
-| AC-QA-06 | Release-tag pinned seeds pass on the R-QA-08 targets, including Hibernate 7.x on JDK 21, with at least 60% optimised cases per catalogue (R-QA-12/16). |
+| AC-QA-06 | Release-tag pinned seeds pass on the R-QA-08 targets, including Hibernate 7.x on JDK 21, with at least 60% optimised cases per catalogue (R-QA-12/16). On H2, both primary-key-first switch settings raise the same `MQ2201` before mapping for a NULL content key in a qualifying offset `NO_COUNT`, `COUNT`, native `INLINE_COUNT`, or `INLINE_COUNT` fallback page, and for a NULL probe key in a qualifying `NO_COUNT` page. |
 | AC-QA-07 | Every listed planted fault makes the comparison fail with its seed, definition and binding (R-QA-15). |
 | AC-QA-08 | Same seed and scale yield identical rows. SQL confirms every Part A shape at scale S (R-QA-13). |
-| AC-QA-09 | With no hook set, each catalogue case takes its declared path (R-QA-14). |
-| AC-QA-10 | ArchUnit rejects a public switch member, an external dependency on it, or a fault name (R-QA-14/15). |
+| AC-QA-09 | With no hook set, each catalogue case takes its declared path (R-QA-14). On H2, a plain offset `NO_COUNT` page at the primary-key-first threshold returns a row with a NULL declared key with either switch setting. Native `INLINE_COUNT` with either setting returns the content window when the same bounds would probe a NULL key in `NO_COUNT`. |
+| AC-QA-10 | ArchUnit rejects a public switch member, an external dependency on it, or a fault name (R-QA-14/15). The public-member check covers the `RenderOptions.childKeyWithoutJoin` field and `RenderOptions.withChildKeyWithoutJoin` copy method. |

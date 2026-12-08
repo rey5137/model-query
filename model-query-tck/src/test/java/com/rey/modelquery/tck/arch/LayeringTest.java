@@ -194,8 +194,16 @@ class LayeringTest {
     }
 
     @Test
-    void ac_qa_10_engine_switches_have_no_public_surface() {
-        REAL_RULES.engineSwitchesAreInternal().check(REAL);
+    void ac_qa_10_reference_switches_have_no_public_surface() {
+        assertAll(() -> REAL_RULES.engineSwitchesAreInternal().check(REAL),
+                () -> REAL_RULES.renderOptionsSwitchIsInternal().check(REAL));
+    }
+
+    @Test
+    void ac_qa_10_public_render_options_switch_members_are_rejected() {
+        proves(LayeringRules::renderOptionsSwitchIsInternal,
+                "Field <" + F + "core.RenderOptions.childKeyWithoutJoin>",
+                "Method <" + F + "core.RenderOptions.withChildKeyWithoutJoin(boolean)>");
     }
 
     @Test

@@ -7,6 +7,7 @@ import static com.rey.modelquery.jpa.DifferentialHooks.Reference.KEY_GROUPS;
 import static com.rey.modelquery.jpa.DifferentialHooks.Reference.PRIMARY_KEY_FIRST;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.rey.modelquery.core.ChildField;
 import com.rey.modelquery.core.ColumnField;
@@ -39,6 +40,7 @@ import com.rey.modelquery.jpa.vendor.ChildStatements;
 import com.rey.modelquery.jpa.vendor.InlineCountFallback;
 import com.rey.modelquery.tck.col.CustomerEntity;
 import com.rey.modelquery.tck.col.JoinTestSupport;
+import com.rey.modelquery.tck.col.NullableSortEntity;
 import com.rey.modelquery.tck.col.OrderEntity;
 import com.rey.modelquery.tck.fch.FetchTestSupport;
 import com.rey.modelquery.tck.fch.Line;
@@ -62,6 +64,8 @@ import java.util.stream.LongStream;
 import javax.sql.DataSource;
 import org.hibernate.SessionFactory;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /** Default and reference paths over the shared H2 fixture (AC-QA-09). */
 class ReferenceSwitchesTest {
@@ -69,6 +73,8 @@ class ReferenceSwitchesTest {
     record OrderRow(Long id, Long customerId) {}
 
     record StatusRow(String status) {}
+
+    record SortRow(Long id, Integer sortInt) {}
 
     record KeyRange(long from, long to) {}
 
@@ -115,6 +121,11 @@ class ReferenceSwitchesTest {
 
     private static void withExecutor(DataSource ds, Consumer<ModelQueryExecutor<OrderEntity>> work) {
         withExecutor(ds, ModelQueryConfig.defaults(), work);
+    }
+
+    private static void withSortExecutor(DataSource ds, Consumer<ModelQueryExecutor<NullableSortEntity>> work) {
+        JoinTestSupport.withExecutor(JoinTestSupport.sessionFactory(ds), true, NullableSortEntity.class,
+                ModelQueryConfig.defaults(), work);
     }
 
     @Test
@@ -470,6 +481,89 @@ class ReferenceSwitchesTest {
         assertThat(sql.get(1)).contains(" in (");
         assertThat(sql.get(2)).contains("offset").doesNotContain(" in (");
         assertThat(sql.get(4)).contains(" in (");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"NO_COUNT, false", "COUNT, false", "INLINE_COUNT, false", "INLINE_COUNT, true"})
+    void ac_qa_06_ac_qa_09_primary_key_first_paths_reject_a_null_content_key(CountMode mode, boolean fallback) {
+        var mapped = new ArrayList<SortRow>();
+        var q = nullableSortKey(0, mapped);
+        var page = PageSpec.ofOffset(3, 2); // Rows 4 and 5, with a null sortInt on row 5.
+        var fallbacks = new ArrayList<Boolean>();
+        List<String> sql = SqlSnapshots.capture(database(), ds -> withSortExecutor(ds, executor -> {
+            var optimised = fallback ? DifferentialHooks.reference(executor, INLINE_COUNT) : executor;
+            var reference = fallback ? DifferentialHooks.reference(executor, INLINE_COUNT, PRIMARY_KEY_FIRST)
+                    : DifferentialHooks.reference(executor, PRIMARY_KEY_FIRST);
+            InlineCountFallback.observe(fallbacks::add, () -> {
+                String message = nullKeyMessage(() -> optimised.page(q, page, mode));
+                assertThat(nullKeyMessage(() -> reference.page(q, page, mode))).isEqualTo(message);
+            });
+        }));
+        assertThat(mapped).isEmpty();
+        if (mode == CountMode.INLINE_COUNT) {
+            assertThat(fallbacks).containsExactly(fallback, fallback);
+            if (!fallback) {
+                assertThat(sql).hasSize(2).allSatisfy(statement -> assertThat(statement).contains("over("));
+            }
+        }
+    }
+
+    @Test
+    void ac_qa_06_ac_qa_09_primary_key_first_paths_reject_a_null_no_count_probe_key() {
+        var mapped = new ArrayList<SortRow>();
+        var q = nullableSortKey(0, mapped);
+        var page = PageSpec.ofOffset(2, 2); // Rows 3 and 4 are content. The null sortInt is on probe row 5.
+        var fallbacks = new ArrayList<Boolean>();
+        withSortExecutor(JoinTestSupport.dataSource(database()), executor -> {
+            var reference = DifferentialHooks.reference(executor, PRIMARY_KEY_FIRST);
+            String message = nullKeyMessage(() -> executor.page(q, page, CountMode.NO_COUNT));
+            assertThat(nullKeyMessage(() -> reference.page(q, page, CountMode.NO_COUNT))).isEqualTo(message);
+            assertThat(mapped).isEmpty();
+
+            InlineCountFallback.observe(fallbacks::add, () -> {
+                var inline = executor.page(q, page, CountMode.INLINE_COUNT);
+                var inlineReference = reference.page(q, page, CountMode.INLINE_COUNT);
+                assertThat(inline.content()).containsExactly(new SortRow(3L, 3), new SortRow(4L, 4));
+                assertThat(inline.hasNext()).isTrue();
+                assertThat(inlineReference).isEqualTo(inline);
+            });
+        });
+        assertThat(fallbacks).containsExactly(false, false);
+    }
+
+    @Test
+    void ac_qa_09_plain_offset_page_at_the_threshold_keeps_a_null_content_key() {
+        var q = nullableSortKey(3, new ArrayList<>());
+        var page = PageSpec.ofOffset(3, 2);
+        withSortExecutor(JoinTestSupport.dataSource(database()), executor -> {
+            var reference = DifferentialHooks.reference(executor, PRIMARY_KEY_FIRST);
+            var plain = executor.page(q, page, CountMode.NO_COUNT);
+            assertThat(plain.content()).containsExactly(new SortRow(4L, 4), new SortRow(5L, null));
+            assertThat(plain.hasNext()).isTrue();
+            assertThat(reference.page(q, page, CountMode.NO_COUNT)).isEqualTo(plain);
+        });
+    }
+
+    private static ModelQuery<NullableSortEntity, Integer, SortRow> nullableSortKey(int threshold,
+            List<SortRow> mapped) {
+        var sortRows = TableField.root(NullableSortEntity.class);
+        var id = ColumnField.of(SortRow.class, sortRows, "id", Long.class);
+        var sortInt = ColumnField.of(SortRow.class, sortRows, "sortInt", Integer.class);
+        return ModelQuery.builder(sortRows, row -> {
+            var model = new SortRow(row.get(id), row.get(sortInt));
+            mapped.add(model);
+            return model;
+        }).select(SelectSet.of(id)).primaryKey(PrimaryKey.of(sortInt)).where(f -> f.lte(id, 6L)).orderBy(id.asc())
+                .primaryKeyFirst(PrimaryKeyFirst.whenOffsetAbove(threshold)).build();
+    }
+
+    private static String nullKeyMessage(Runnable page) {
+        Throwable failure = catchThrowable(page::run);
+        assertThat(failure).isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                e -> assertThat(e.code()).isEqualTo(MqCode.MQ2201))
+                .hasMessageStartingWith(MqCode.MQ2201.code() + ": SortRow:")
+                .hasMessageContaining("primary-key column sortInt is null");
+        return failure.getMessage();
     }
 
     @Test

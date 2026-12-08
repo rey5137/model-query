@@ -1751,11 +1751,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             boolean uniqueParents = q.fetch().filter(DefaultModelQueryExecutor::hasFetchWork).isPresent();
             rows = readByKeys(q, key, keysOf(q, key, first, tuples), batch, uniqueParents);
         } else {
-            rows = new ArrayList<>(tuples.size());
-            boolean filterOnly = filterOnlyToManyJoin(first).isPresent();
-            for (Tuple tuple : tuples) {
-                rows.add(loaded(first, tuple, filterOnly));
-            }
+            rows = mapOffsetWindow(q, offset, first, tuples);
         }
         List<M> content = models(q, rows);
         warnOfContradictedTotal(q, offset, content.size(), total);
@@ -3538,7 +3534,19 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         TypedQuery<Tuple> query = create(q, built);
         query.setFirstResult(offset);
         query.setMaxResults(maxRows);
-        return mapAll(q, built, query);
+        return mapOffsetWindow(q, offset, built, rows(q, built, query));
+    }
+
+    private <M> List<Loaded<M>> mapOffsetWindow(ModelQuery<E, ?, M> q, int offset, BuiltQuery<M> built,
+            List<Tuple> tuples) {
+        if (!switches.primaryKeyFirst() && primaryKeyFirst(q, offset)) {
+            // Step 1 checks the whole window before mapping, including NO_COUNT's probe row (R-QA-14).
+            PrimaryKey<M, ?> key = q.primaryKey().orElseThrow(); // primaryKeyFirst(...) needs one (MQ1201)
+            for (Tuple tuple : tuples) {
+                Keys.keyOf(q, key, built.selection().row(tuple));
+            }
+        }
+        return mapAll(built, tuples);
     }
 
     /** An offset page's one-step statement, in the stable order (R-PAG-01, R-SRC-09). */
@@ -3813,7 +3821,10 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     }
 
     private <M> List<Loaded<M>> mapAll(Object label, BuiltQuery<M> built, TypedQuery<Tuple> query) {
-        List<Tuple> tuples = rows(label, built, query);
+        return mapAll(built, rows(label, built, query));
+    }
+
+    private static <M> List<Loaded<M>> mapAll(BuiltQuery<M> built, List<Tuple> tuples) {
         var models = new ArrayList<Loaded<M>>(tuples.size());
         boolean filterOnly = filterOnlyToManyJoin(built).isPresent();
         for (Tuple tuple : tuples) {
