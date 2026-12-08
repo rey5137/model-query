@@ -1,16 +1,28 @@
 package com.rey.modelquery.tck.benchmarks;
 
+import static com.rey.modelquery.jpa.DifferentialHooks.Reference.CHILD_KEY_WITHOUT_JOIN;
+import static com.rey.modelquery.jpa.DifferentialHooks.Reference.FLAT_AND_DIRECT_MAPPING;
+import static com.rey.modelquery.jpa.DifferentialHooks.Reference.PRIMARY_KEY_FIRST;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 import com.rey.modelquery.core.Limit;
+import com.rey.modelquery.jpa.DifferentialHooks.Mapping;
 import com.rey.modelquery.jpa.DifferentialHooks.Reference;
+import com.rey.modelquery.tck.benchmarks.BenchmarkReferenceCheck.Observation;
 import com.rey.modelquery.tck.benchmarks.BenchmarkDatabase.StatementCapture;
 import com.rey.modelquery.tck.benchmarks.FetchPlanBenchmark.FpState;
 import jakarta.persistence.metamodel.EntityType;
+import java.lang.reflect.Method;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.apache.commons.logging.LogFactory;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
@@ -22,6 +34,75 @@ import org.springframework.transaction.PlatformTransactionManager;
 
 /** Run explicitly with {@code -Pbenchmarks -Dtest=BenchmarkHarnessChecks}. */
 class BenchmarkHarnessChecks {
+    private static final String FULL_WITH_LINES = "full_d_planWithLines";
+    private static final Map<String, Set<Reference>> SUPPORTED_PAIRS = Map.of(
+            "full_b_parentOnlyNoPlan", Set.of(FLAT_AND_DIRECT_MAPPING),
+            "full_c_parentPlanNoChild", Set.of(FLAT_AND_DIRECT_MAPPING),
+            FULL_WITH_LINES, Set.of(FLAT_AND_DIRECT_MAPPING, CHILD_KEY_WITHOUT_JOIN),
+            "page_b_parentOnlyNoPlan", Set.of(FLAT_AND_DIRECT_MAPPING),
+            "page_d_planWithLines", Set.of(FLAT_AND_DIRECT_MAPPING, CHILD_KEY_WITHOUT_JOIN));
+
+    @Test
+    void ac_qa_09_validates_every_benchmark_route_and_switch_without_a_database() {
+        var routes = Arrays.stream(FetchPlanBenchmark.class.getDeclaredMethods())
+                .filter(method -> method.isAnnotationPresent(Benchmark.class)).map(Method::getName).toList();
+        assertThat(routes).containsAll(SUPPORTED_PAIRS.keySet());
+        Stream.concat(routes.stream(), Stream.of("unknown_route", "")).forEach(route -> {
+            for (Reference reference : Reference.values()) {
+                var switches = new Reference[]{reference};
+                if (SUPPORTED_PAIRS.getOrDefault(route, Set.of()).contains(reference)) {
+                    BenchmarkReferenceCheck.requireSupported(route, switches);
+                } else {
+                    assertThatIllegalArgumentException()
+                            .isThrownBy(() -> BenchmarkReferenceCheck.requireSupported(route, switches))
+                            .withMessage("Unsupported benchmark route/switch pair: " + route + " / " + reference);
+                }
+            }
+        });
+    }
+
+    @Test
+    void ac_qa_09_rejects_a_mixed_list_with_an_unsupported_switch() {
+        var mixed = FetchPlanBenchmark.referenceSwitches("CHILD_KEY_WITHOUT_JOIN, PRIMARY_KEY_FIRST");
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> BenchmarkReferenceCheck.requireSupported(FULL_WITH_LINES, mixed))
+                .withMessageContaining(FULL_WITH_LINES)
+                .withMessageContaining(PRIMARY_KEY_FIRST.name());
+    }
+
+    @Test
+    void ac_qa_09_preflight_rejects_identical_sql_and_mapping_dispatch() {
+        var samePath = new Observation(Mapping.DIRECT_FETCH, List.of("select id from sale_line where sale_id = ?"));
+        for (Reference reference : SUPPORTED_PAIRS.get(FULL_WITH_LINES)) {
+            assertThatIllegalStateException()
+                    .isThrownBy(() -> BenchmarkReferenceCheck.verify(FULL_WITH_LINES, new Reference[]{reference},
+                            switches -> samePath))
+                    .withMessageContaining(FULL_WITH_LINES)
+                    .withMessageContaining(reference.name());
+        }
+    }
+
+    @Test
+    void ac_qa_09_preflight_runs_every_supported_pair_and_both_switches_together() throws Exception {
+        var source = new JdbcDataSource();
+        source.setURL("jdbc:h2:mem:fetch-plan-reference-check");
+        var capture = new StatementCapture();
+        try (var connection = source.getConnection()) {
+            seedSaleWithLine(connection);
+            try (var factory = BenchmarkDatabase.createSessionFactory(source, capture)) {
+                for (var entry : SUPPORTED_PAIRS.entrySet()) {
+                    for (Reference reference : entry.getValue()) {
+                        BenchmarkReferenceCheck.verify(entry.getKey(), new Reference[]{reference}, factory, capture);
+                    }
+                    if (entry.getValue().size() > 1) {
+                        var both = entry.getValue().toArray(Reference[]::new);
+                        BenchmarkReferenceCheck.requireSupported(entry.getKey(), both);
+                        BenchmarkReferenceCheck.verify(entry.getKey(), both, factory, capture);
+                    }
+                }
+            }
+        }
+    }
 
     @Test
     void emptyReferenceSwitchesKeepOptimisationsAndNamesSelectReferences() {
@@ -44,15 +125,7 @@ class BenchmarkHarnessChecks {
         dataSource.setURL("jdbc:h2:mem:fetch-plan-benchmark-baselines");
         var capture = new StatementCapture();
         try (var connection = dataSource.getConnection()) {
-            BenchmarkDatabase.createTables(connection);
-            try (var insert = connection.createStatement()) {
-                insert.executeUpdate("insert into store values (1, 'S1', 'Store')");
-                insert.executeUpdate("insert into terminal values (1, 1, 'T1')");
-                insert.executeUpdate("insert into cashier values (1, 1, 'C1', 'Cashier')");
-                insert.executeUpdate("insert into sale values (1, 'R1', 1, 1, 1, "
-                        + "timestamp '2025-01-01 00:00:00', 'COMPLETED', 10, 0, 0, null, 1)");
-                insert.executeUpdate("insert into sale_line values (1, 1, 1, 'SKU', 1, 10, 10)");
-            }
+            seedSaleWithLine(connection);
             try (var factory = BenchmarkDatabase.createSessionFactory(dataSource, capture)) {
                 var optimised = new FpState(new Reference[0]);
                 optimised.sessions = factory;
@@ -61,7 +134,7 @@ class BenchmarkHarnessChecks {
                 assertThat(baselineSql).hasSize(2);
                 assertThat(optimised.childChunk).isEqualTo(1);
 
-                var reference = new FpState(Reference.CHILD_KEY_WITHOUT_JOIN);
+                var reference = new FpState(CHILD_KEY_WITHOUT_JOIN);
                 reference.sessions = factory;
                 reference.captureBaseline(capture);
                 assertThat(reference.parentSql).isEqualTo(optimised.parentSql);
@@ -77,6 +150,18 @@ class BenchmarkHarnessChecks {
                 assertThat(capture.captured()).hasSize(2);
                 assertThat(capture.last()).isNotEqualTo(baselineSql.get(1));
             }
+        }
+    }
+
+    private static void seedSaleWithLine(Connection connection) throws SQLException {
+        BenchmarkDatabase.createTables(connection);
+        try (var insert = connection.createStatement()) {
+            insert.executeUpdate("insert into store values (1, 'S1', 'Store')");
+            insert.executeUpdate("insert into terminal values (1, 1, 'T1')");
+            insert.executeUpdate("insert into cashier values (1, 1, 'C1', 'Cashier')");
+            insert.executeUpdate("insert into sale values (1, 'R1', 1, 1, 1, "
+                    + "timestamp '2025-01-01 00:00:00', 'COMPLETED', 10, 0, 0, null, 1)");
+            insert.executeUpdate("insert into sale_line values (1, 1, 1, 'SKU', 1, 10, 10)");
         }
     }
 

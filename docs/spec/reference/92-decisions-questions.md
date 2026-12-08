@@ -3741,9 +3741,9 @@ is not a case: child keys always come from the parent read of the same call. No 
 0.18.0, slices M40.0 to M40.4; the freeze, M41, stays last. The later 0.18.0 RFCs each add their milestone before it.
 → `docs/plan/mvp-plan` §40.
 
-**D-273 — Benchmark allocation is a one-sided bound (RFC 0029 Part D, 2026-12-08, user decision).** RFC 0029's
-“allocation passes within ±2%” means the optimised side allocates at most 2% more than the reference per
-operation (`gc.alloc.rate.norm`); a reduction passes. → `delivery/61` R-REL-16, `rfc/0029` Part D.
+**D-273 — Benchmark allocation is a one-sided bound (RFC 0029 Part D, 2026-12-08, user decision).** The optimised
+side passes when its allocation per operation (`gc.alloc.rate.norm`) is ≤ 1.02 × reference.
+→ `delivery/61` R-REL-16, `rfc/0029` Part D.
 
 ## 2. Open questions
 

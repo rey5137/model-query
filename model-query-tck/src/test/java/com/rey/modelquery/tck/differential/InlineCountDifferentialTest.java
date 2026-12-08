@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.rey.modelquery.tck.harness.TckTarget;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Stream;
 import org.hibernate.Version;
@@ -24,19 +23,10 @@ class InlineCountDifferentialTest {
     @RegisterExtension
     static final DifferentialTimeout TIMEOUT = new DifferentialTimeout(600);
 
-    private static final List<Long> REGRESSION_SEEDS = List.of();
-
-    static List<Long> seeds(String configured) {
-        if (configured == null) {
-            return Stream.concat(GeneratedFixture.PR_SEEDS.stream(), REGRESSION_SEEDS.stream()).toList();
-        }
-        return Arrays.stream(configured.split(",", -1)).map(String::trim).map(Long::parseLong).distinct().toList();
-    }
-
     static Stream<Arguments> matrix() {
         var targets = vendors(targets(Boolean.getBoolean("tck.differential.h2Only"), TckTarget.selected(),
                 System.getProperty("tck.differential.target")), System.getProperty("tck.differential.vendors"));
-        var seeds = seeds(System.getProperty("tck.differential.seeds"));
+        var seeds = DifferentialSeeds.parse(DifferentialSeeds.configured());
         return targets.stream().flatMap(target -> seeds.stream().flatMap(seed -> {
             var rows = new ArrayList<Arguments>();
             rows.add(Arguments.of(target, Version.getVersionString(), seed, GeneratedFixture.Scale.S));
@@ -71,9 +61,9 @@ class InlineCountDifferentialTest {
 
     @Test
     void ac_qa_06_pinned_and_explicit_seeds_are_reproducible() {
-        assertThat(seeds(null)).startsWith(29L, 177L, 266L);
-        assertThat(seeds("93, -4, 93")).containsExactly(93L, -4L);
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> seeds("93,"))
+        assertThat(DifferentialSeeds.parse(null)).startsWith(29L, 177L, 266L);
+        assertThat(DifferentialSeeds.parse("93, -4, 93")).containsExactly(93L, -4L);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> DifferentialSeeds.parse("93,"))
                 .isInstanceOf(NumberFormatException.class);
     }
 

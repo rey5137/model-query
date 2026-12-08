@@ -17,7 +17,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeoutException;
-import java.util.stream.LongStream;
 import java.util.stream.Stream;
 import org.hibernate.cfg.AvailableSettings;
 import org.hibernate.cfg.Configuration;
@@ -47,12 +46,9 @@ class GeneratedFixtureTest {
             "diff_product", List.of("label"));
 
     static Stream<Arguments> targetsAndSeeds() {
-        return TckTarget.selected().stream().flatMap(target -> seeds().mapToObj(seed -> Arguments.of(target, seed)));
-    }
-
-    private static LongStream seeds() {
-        String single = System.getProperty("tck.differential.seed");
-        return single == null ? LongStream.of(29, 177, 266) : LongStream.of(Long.parseLong(single));
+        var seeds = DifferentialSeeds.forFixture(DifferentialSeeds.configured(),
+                System.getProperty("tck.differential.seed"));
+        return TckTarget.selected().stream().flatMap(target -> seeds.stream().map(seed -> Arguments.of(target, seed)));
     }
 
     @ParameterizedTest(name = "{0} seed={1} scale=S")

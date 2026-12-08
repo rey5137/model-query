@@ -35,6 +35,7 @@ jobs:
     env:
       OUT: model-query-tck/target/benchmarks
       HIBERNATE_VERSION: ${{ inputs.hibernate }}
+      TIME_ROUTE: ${{ inputs.time_route }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -65,7 +66,7 @@ jobs:
           ./mvnw -B -ntp test -pl model-query-tck -am -Pbenchmarks \
             '-Dtest=FetchPlanBenchmarkRunner#runReleaseTimings' -Dsurefire.failIfNoSpecifiedTests=false \
             "-Dhibernate.version=$HIBERNATE_VERSION" "-Djakarta-persistence.version=$JAKARTA_PERSISTENCE_VERSION" \
-            "-Dbenchmarks.reference=$REFERENCE" -Dbenchmarks.out.suffix=-reference
+            "-Dbenchmarks.reference=$REFERENCE" "-Dbenchmarks.time.route=$TIME_ROUTE" -Dbenchmarks.out.suffix=-reference
       - name: Optimised timings
         run: |
           ./mvnw -B -ntp test -pl model-query-tck -am -Pbenchmarks \
@@ -74,7 +75,6 @@ jobs:
             -Dbenchmarks.reference= -Dbenchmarks.out.suffix=-optimised
       - name: Compare timings and allocation
         env:
-          TIME_ROUTE: ${{ inputs.time_route }}
           MINIMUM_SPEEDUP: ${{ inputs.minimum_speedup }}
         run: |
           status=0
