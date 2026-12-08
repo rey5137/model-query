@@ -67,13 +67,26 @@ public class FetchPlanBenchmark {
         public int childChunk;
         public final ModelQueryConfig config = ModelQueryConfig.defaults();
         private final Reference[] references;
+        private final ModelQuery<Sale, Long, SaleWithLines> parentFlat;
+        private final ModelQuery<Sale, Long, SaleWithLines> parentWithoutChildren;
+        private final ModelQuery<Sale, Long, SaleWithLines> parentWithLines;
 
         public FpState() {
             this(referenceSwitches(System.getProperty(REFERENCE_PROPERTY, "")));
         }
 
         FpState(Reference... references) {
+            this(null, references);
+        }
+
+        FpState(Runnable observeMapping, Reference... references) {
             this.references = references;
+            parentFlat = observeMapping == null ? FetchPlanQueries.PARENT_FLAT
+                    : FetchPlanQueries.parentBuilder(observeMapping).build();
+            parentWithoutChildren = observeMapping == null ? FetchPlanQueries.PARENT_PLAN_NO_CHILD
+                    : FetchPlanQueries.parentWithoutChildren(observeMapping);
+            parentWithLines = observeMapping == null ? FetchPlanQueries.PARENT_WITH_LINES
+                    : FetchPlanQueries.parentWithLines(observeMapping);
         }
 
         @Setup
@@ -350,17 +363,17 @@ public class FetchPlanBenchmark {
 
     @Benchmark
     public List<SaleWithLines> full_b_parentOnlyNoPlan(FpState s) {
-        return inTx(s, ex -> ex.list(FetchPlanQueries.PARENT_FLAT, Limit.unlimited()));
+        return inTx(s, ex -> ex.list(s.parentFlat, Limit.unlimited()));
     }
 
     @Benchmark
     public List<SaleWithLines> full_c_parentPlanNoChild(FpState s) {
-        return inTx(s, ex -> ex.list(FetchPlanQueries.PARENT_PLAN_NO_CHILD, Limit.unlimited()));
+        return inTx(s, ex -> ex.list(s.parentWithoutChildren, Limit.unlimited()));
     }
 
     @Benchmark
     public List<SaleWithLines> full_d_planWithLines(FpState s) {
-        return inTx(s, ex -> ex.list(FetchPlanQueries.PARENT_WITH_LINES, Limit.unlimited()));
+        return inTx(s, ex -> ex.list(s.parentWithLines, Limit.unlimited()));
     }
 
     @Benchmark
@@ -397,12 +410,12 @@ public class FetchPlanBenchmark {
 
     @Benchmark
     public List<SaleWithLines> page_b_parentOnlyNoPlan(FpState s) {
-        return inTx(s, ex -> ex.list(FetchPlanQueries.PARENT_FLAT, Limit.of(100)));
+        return inTx(s, ex -> ex.list(s.parentFlat, Limit.of(100)));
     }
 
     @Benchmark
     public List<SaleWithLines> page_d_planWithLines(FpState s) {
-        return inTx(s, ex -> ex.list(FetchPlanQueries.PARENT_WITH_LINES, Limit.of(100)));
+        return inTx(s, ex -> ex.list(s.parentWithLines, Limit.of(100)));
     }
 
     @Benchmark

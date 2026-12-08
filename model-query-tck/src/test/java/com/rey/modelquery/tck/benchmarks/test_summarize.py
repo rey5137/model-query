@@ -172,6 +172,18 @@ class SummarizeTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("inconclusive (rerun)", result.stdout)
 
+    def test_cli_applies_the_time_claim_to_the_selected_route(self):
+        route = "page_d_planWithLines"
+        for row in self.release:
+            if row["benchmark"].endswith("." + route):
+                row["primaryMetric"]["rawData"] = [[40, 41], [42, 43]]
+        self.current.write_text(json.dumps(self.release))
+        self.assertEqual(self.compare_reports().returncode, 0)
+        result = self.compare_reports("--time-route", route)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(f"Time claim for `{route}`", result.stdout)
+        self.assertIn("inconclusive (rerun)", result.stdout)
+
     def test_requires_raw_samples_for_every_fork_and_iteration(self):
         self.release[0]["primaryMetric"]["rawData"].pop()
         self.current.write_text(json.dumps(self.release))

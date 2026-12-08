@@ -93,7 +93,8 @@ switch, owned refusals and planted faults. Test it with the generated fixture un
 contract. Declare the expected path per case and require evidence from SQL or dispatch.
 
 **R-QA-13** The generated fixture is seeded and reproducible, and a failure names its seed and scale. Part A's
-shapes are part of the rule: removing one is a spec change (RFC 0029).
+shapes are part of the rule: removing one is a spec change (RFC 0029). SQL checks the shapes at scale S using
+the same plural seed selection as the differential comparisons.
 
 **R-QA-14** Reference switches are immutable, package-private values on one executor or one `RenderOptions`, set
 through the TCK's same-package hooks. Public API construction defaults to the optimised paths. A switch chooses
@@ -106,13 +107,23 @@ only classes in the exact `com.rey.modelquery.jpa` package may reference it.
 **R-QA-16** PRs run three pinned seeds at scale S on JDK 21 for each Hibernate line, on H2 and PostgreSQL 17.
 All planted faults run on H2. The seeds add at most seven minutes to each PR build job. Release tags run the pinned
 seeds on all R-QA-08 targets and both the pinned and regression seeds on the R-QA-09 matrix. Nightly adds ten
-rotating seeds at S and one at M and prints them in the run summary. Pin the seed of a nightly mismatch with its fix.
+rotating seeds at S and one at M and prints them in the run summary. Run the Part A shape assertions for all ten
+rotating scale-S seeds. Pin the seed of a nightly mismatch with its fix.
 
 **R-QA-17** Apply RFC 0029 Part C to every optimisation. Its adoption decision records the reference switch, the
 catalogue with path assertions and fault tests, the benchmark result, and the supported reference path (R-REL-16).
 The catalogue must pass on pinned seeds across the R-QA-08 targets. State thresholds before running the TCK
 benchmark and commit the data showing the claimed gain under `rfc/NNNN-spike-data/`, or `docs/plan/` for an
 optimisation without an RFC. Subsequent catalogue failures block release.
+
+The manual fetch-plan comparison validates the selected time route against every requested reference switch before
+timing. It runs that route against the benchmark fixture and requires SQL or mapping dispatch to change as expected
+when each requested switch is toggled. The reference and optimised timings run back-to-back in the same job.
+
+| Time route | Supported reference switches |
+|---|---|
+| `full_b_parentOnlyNoPlan`, `full_c_parentPlanNoChild`, `page_b_parentOnlyNoPlan` | `FLAT_AND_DIRECT_MAPPING` |
+| `full_d_planWithLines`, `page_d_planWithLines` | `FLAT_AND_DIRECT_MAPPING`, `CHILD_KEY_WITHOUT_JOIN`, or both |
 
 ## 4. Acceptance criteria
 

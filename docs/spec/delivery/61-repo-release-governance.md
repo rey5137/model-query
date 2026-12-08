@@ -333,6 +333,8 @@ changes (INV-10).
 **R-REL-16** A design choice made while implementing is recorded as a `D-n` in `reference/92`, or a `Q-n` while still
 open. Rules are never renumbered; a retired rule is marked `Retired` and keeps its id.
 The `D-n` that adopts an optimisation names its reference switch, its differential catalogue and its benchmark result.
+For a manual fetch-plan comparison, R-QA-17 defines the supported route and switch pairs and the SQL or dispatch
+evidence required before timing.
 
 ## 8. Acceptance criteria
 

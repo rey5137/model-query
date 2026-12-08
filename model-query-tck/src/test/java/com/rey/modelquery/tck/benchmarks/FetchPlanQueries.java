@@ -6,6 +6,7 @@ import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.OrderedColumnField;
 import com.rey.modelquery.core.PrimaryKey;
+import com.rey.modelquery.core.Row;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.tck.benchmarks.PosEntities.Cashier;
@@ -122,26 +123,41 @@ public final class FetchPlanQueries {
 
     // ---- queries
 
-    static ModelQuery.Builder<Sale, Long, SaleWithLines> parentBuilder() {
-        return ModelQuery.builder(ROOT, row -> new SaleWithLines(
-                        row.get(ID), row.get(RECEIPT), row.get(TIME), row.get(STATUS), row.get(TOTAL),
-                        row.get(TAX), row.get(DISCOUNT), row.get(NOTE), row.get(STORE_ID),
-                        row.get(TERMINAL_ID), row.get(CASHIER_ID), row.get(ITEM_COUNT), List.of()))
+    private static SaleWithLines parentRow(Row row) {
+        return new SaleWithLines(row.get(ID), row.get(RECEIPT), row.get(TIME), row.get(STATUS), row.get(TOTAL),
+                row.get(TAX), row.get(DISCOUNT), row.get(NOTE), row.get(STORE_ID), row.get(TERMINAL_ID),
+                row.get(CASHIER_ID), row.get(ITEM_COUNT), List.of());
+    }
+
+    static ModelQuery.Builder<Sale, Long, SaleWithLines> parentBuilder(Runnable observeMapping) {
+        return ModelQuery.builder(ROOT, observeMapping == null ? FetchPlanQueries::parentRow : row -> {
+                    observeMapping.run();
+                    return parentRow(row);
+                })
                 .select(PARENT_ALL)
                 .primaryKey(PrimaryKey.of(ID))
                 .orderBy(ID.asc());
     }
 
     /** Parent only, no plan: the flat (fast) path. */
-    public static final ModelQuery<Sale, Long, SaleWithLines> PARENT_FLAT = parentBuilder().build();
+    public static final ModelQuery<Sale, Long, SaleWithLines> PARENT_FLAT = parentBuilder(null).build();
 
     /** Parent with a plan that loads no child: the general path with zero child statements. */
     public static final ModelQuery<Sale, Long, SaleWithLines> PARENT_PLAN_NO_CHILD =
-            parentBuilder().fetch(FetchPlan.of(PARENT_ALL)).build();
+            parentWithoutChildren(null);
 
     /** Parent with one to-many child. */
     public static final ModelQuery<Sale, Long, SaleWithLines> PARENT_WITH_LINES =
-            parentBuilder().fetch(FetchPlan.of(PARENT_ALL).child(LINES, FetchPlan.of(LINE_ALL))).build();
+            parentWithLines(null);
+
+    static ModelQuery<Sale, Long, SaleWithLines> parentWithoutChildren(Runnable observeMapping) {
+        return parentBuilder(observeMapping).fetch(FetchPlan.of(PARENT_ALL)).build();
+    }
+
+    static ModelQuery<Sale, Long, SaleWithLines> parentWithLines(Runnable observeMapping) {
+        return parentBuilder(observeMapping)
+                .fetch(FetchPlan.of(PARENT_ALL).child(LINES, FetchPlan.of(LINE_ALL))).build();
+    }
 
     /** The hand-composed route's child read: lines of the given sales, each with its sale id (flat path). */
     public static ModelQuery<SaleLine, Long, KeyedLine> keyedLines(Collection<Long> saleIds) {

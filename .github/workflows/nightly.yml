@@ -52,7 +52,8 @@ jobs:
             echo "Differential scale M seed: ${seeds%%,*}"
           } >> "$GITHUB_STEP_SUMMARY"
           ./mvnw -B -ntp verify -pl model-query-tck -am \
-            -Dtest='*Differential*Test' -Dsurefire.failIfNoSpecifiedTests=false \
+            -Dtest='*Differential*Test,GeneratedFixtureTest#ac_qa_08_generated_shapes_are_present' \
+            -Dsurefire.failIfNoSpecifiedTests=false \
             -Dhibernate.version=${{ matrix.hibernate.version }} \
             -Djakarta-persistence.version=${{ matrix.hibernate.jpa }} \
             -Dtck.full-matrix=true -Dtck.differential=true \

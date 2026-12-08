@@ -1,5 +1,6 @@
 package com.rey.modelquery.tck.benchmarks;
 
+import com.rey.modelquery.tck.benchmarks.BenchmarkDatabase.StatementCapture;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.regex.Pattern;
@@ -29,7 +30,10 @@ public class FetchPlanBenchmarkRunner {
     private static void runTimings(String routes, String groupSuffix, boolean failOnError) throws Exception {
         String referenceProperty = FetchPlanBenchmark.REFERENCE_PROPERTY;
         String references = System.getProperty(referenceProperty, "");
-        FetchPlanBenchmark.referenceSwitches(references);
+        var switches = FetchPlanBenchmark.referenceSwitches(references);
+        String timeRoute = System.getProperty(BenchmarkReferenceCheck.TIME_ROUTE_PROPERTY,
+                BenchmarkReferenceCheck.DEFAULT_TIME_ROUTE);
+        BenchmarkReferenceCheck.requireSupported(timeRoute, switches);
         Path out = Path.of(System.getProperty("benchmarks.out.dir", "target/benchmarks"));
         Files.createDirectories(out);
         String version = Version.getVersionString();
@@ -39,6 +43,13 @@ public class FetchPlanBenchmarkRunner {
         try (var database = BenchmarkDatabase.postgres()) {
             database.start();
             BenchmarkDatabase.seed(database);
+            if (switches.length > 0) {
+                var capture = new StatementCapture();
+                try (var source = BenchmarkDatabase.createDataSource(database.getJdbcUrl(), 1);
+                     var factory = BenchmarkDatabase.createSessionFactory(source, capture)) {
+                    BenchmarkReferenceCheck.verify(timeRoute, switches, factory, capture);
+                }
+            }
             var options = new OptionsBuilder()
                     .include(routes)
                     .jvmArgs("-D" + BenchmarkDatabase.JDBC_URL + "=" + database.getJdbcUrl(),
