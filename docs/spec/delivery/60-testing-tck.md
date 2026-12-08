@@ -46,6 +46,7 @@ customer notes keyed on a case-insensitive column, and about 20 000 seeded rows.
 | Treated paths | on both Hibernate lines, every Tier-1 vendor and each of `SINGLE_TABLE`, `JOINED` and `TABLE_PER_CLASS`: every admitted treat cell a definition reaches, asserting its ids, values, row count and total, each `COUNT` cell as `count(root.id)` (AC-VND-19); the mapping gates and variants (AC-VND-18); the `SINGLE_TABLE` shared-column cells (AC-COL-51) |
 | Bulk writes | the `api/14` acceptance criteria AC-WRT-01..19 on every Tier-1 vendor, including the write/read parity check over every Filters fixture (AC-WRT-07) |
 | Portability conformance | with no container, on both Hibernate lines: the dry run (`api/16` R-INS-11) reproduces on H2, PostgreSQL and MySQL every vendor-dependent refusal the live TCK asserts for M18 to M22, and on each target that serves a call its first statement equals the live run's SQL snapshot for that vendor and line (AC-INS-11) |
+| Differential | compare the paths below over seeded fixtures on each vendor and Hibernate line (R-QA-12) |
 
 **R-QA-05** A test method name starts with the criterion id in snake case:
 `ac_pag_07_null_keyset_requires_explicit_precedence`. A test covering several criteria names the main one and lists the
@@ -56,6 +57,17 @@ was thrown.
 
 **R-QA-07** A correctness rule is never verified by a single-page assertion. Paging and export tests page through the
 whole fixture and assert the multiset of visited keys.
+
+### Differential
+
+| Optimisation | Spec ids | Reference switch | Owned refusals | Planted faults |
+|---|---|---|---|---|
+| Inline count | R-EXE-15, D-177 | `INLINE_COUNT` uses separate count and page statements | MQ2206 for a conflicting customizer. The cross-call stream checks MQ2101 on PostgreSQL. | total off by one, `hasNext` from the wrong page |
+| Grouped count | R-EXE-03 | `GROUPED_COUNT` counts group rows on the client | None | count rows instead of groups |
+| Flat and direct mapping | D-184, D-267, AC-COL-53, AC-FCH-50 | `FLAT_AND_DIRECT_MAPPING` uses the general mapper | MQ2101 for PostgreSQL streaming outside a transaction | shift a direct mapping tuple slot |
+| Key groups | D-204–D-208 | `KEY_GROUPS` uses ungrouped rounds with a catch-all; a third leg omits groups under `verifyMissing` | MQ1708 for a to-many foreign key with `verifyMissing` | drop a tie at a grouped round's edge |
+| Primary-key-first | R-PAG-07, R-PAG-08, R-PAG-15 | `PRIMARY_KEY_FIRST` uses one-step reads | MQ2206 for a conflicting customizer, MQ1307 for missing binds | truncate a key batch at the vendor clamp |
+| Child key without the join | R-FCH-04, D-266, D-271 | `CHILD_KEY_WITHOUT_JOIN` or the same-package render hook keeps the parent join | None | invert the child key predicate |
 
 ## 3. CI
 
@@ -76,6 +88,10 @@ dependency and CVE scanning, and from 1.0 `japicmp` binary-compatibility checks 
 CI failure (the AC audit). A criterion tagged `Future` — in its row, or by its file's status line — is exempt until
 the milestone that owns it starts (`delivery/62` R-RDM-02).
 
+**R-QA-12** List every optimisation with an equivalent reference path in the Differential table, with its spec ids,
+switch, owned refusals and planted faults. Test it with the generated fixture under RFC 0029 Part B's comparison
+contract. Declare the expected path per case and require evidence from SQL or dispatch.
+
 **R-QA-13** The generated fixture is seeded and reproducible, and a failure names its seed and scale. Part A's
 shapes are part of the rule: removing one is a spec change (RFC 0029).
 
@@ -87,6 +103,17 @@ only classes in the exact `com.rey.modelquery.jpa` package may reference it.
 **R-QA-15** Plant faults in test code. ArchUnit rejects a production class, field or method whose name starts with
 `fault`, contains `Fault`, or contains `FAULT` at the start or after an underscore.
 
+**R-QA-16** PRs run three pinned seeds at scale S on JDK 21 for each Hibernate line, on H2 and PostgreSQL 17.
+All planted faults run on H2. The seeds add at most seven minutes to each PR build job. Release tags run the pinned
+seeds on all R-QA-08 targets and both the pinned and regression seeds on the R-QA-09 matrix. Nightly adds ten
+rotating seeds at S and one at M and prints them in the run summary. Pin the seed of a nightly mismatch with its fix.
+
+**R-QA-17** Apply RFC 0029 Part C to every optimisation. Its adoption decision records the reference switch, the
+catalogue with path assertions and fault tests, the benchmark result, and the supported reference path (R-REL-16).
+The catalogue must pass on pinned seeds across the R-QA-08 targets. State thresholds before running the TCK
+benchmark and commit the data showing the claimed gain under `rfc/NNNN-spike-data/`, or `docs/plan/` for an
+optimisation without an RFC. Subsequent catalogue failures block release.
+
 ## 4. Acceptance criteria
 
 | ID | Criterion |
@@ -96,6 +123,8 @@ only classes in the exact `com.rey.modelquery.jpa` package may reference it.
 | AC-QA-03 | Removing a keyset tie-breaker makes an export test fail, not merely a unit test (R-QA-07). |
 | AC-QA-04 | Mutating a comparison operator in the keyset predicate builder is caught by PIT (R-QA-10). |
 | AC-QA-05 | ArchUnit fails on a `core → org.hibernate` or `jpa → org.hibernate` edge (R-QA-08). |
+| AC-QA-06 | Release-tag pinned seeds pass on the R-QA-08 targets, including Hibernate 7.x on JDK 21, with at least 60% optimised cases per catalogue (R-QA-12/16). |
+| AC-QA-07 | Every listed planted fault makes the comparison fail with its seed, definition and binding (R-QA-15). |
 | AC-QA-08 | Same seed and scale yield identical rows. SQL confirms every Part A shape at scale S (R-QA-13). |
 | AC-QA-09 | With no hook set, each catalogue case takes its declared path (R-QA-14). |
 | AC-QA-10 | ArchUnit rejects a public switch member, an external dependency on it, or a fault name (R-QA-14/15). |

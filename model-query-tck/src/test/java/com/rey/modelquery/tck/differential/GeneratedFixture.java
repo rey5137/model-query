@@ -1,5 +1,8 @@
 package com.rey.modelquery.tck.differential;
 
+import com.rey.modelquery.jpa.MysqlStreamingMode;
+import com.rey.modelquery.jpa.vendor.VendorResolver;
+import com.rey.modelquery.tck.col.JoinTestSupport;
 import com.rey.modelquery.tck.harness.DifferentialDatabases;
 import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckTarget;
@@ -10,20 +13,32 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.SplittableRandom;
+import java.util.stream.Collectors;
+import java.util.stream.LongStream;
+import javax.sql.DataSource;
+import org.hibernate.SessionFactory;
+import org.hibernate.cfg.AvailableSettings;
+import org.hibernate.cfg.Configuration;
 
 /** Seeded data in a database isolated from the fixed TCK fixture (R-QA-13). */
 public final class GeneratedFixture implements AutoCloseable {
+
+    static final List<Long> PR_SEEDS = List.of(29L, 177L, 266L);
 
     /** The small and medium generated fixture sizes (R-QA-13). */
     public enum Scale {
         S(2_400, 256, 64),
         M(50_000, 2_048, 256);
 
-        private final int items;
-        private final int orders;
-        private final int customers;
+        final int items;
+        final int orders;
+        final int customers;
 
         Scale(int items, int orders, int customers) {
             this.items = items;
@@ -33,11 +48,16 @@ public final class GeneratedFixture implements AutoCloseable {
     }
 
     private final String context;
+    private final Scale scale;
+    private final Map<String, Map<Long, Integer>> childCounts;
     private final DifferentialDatabases databases;
     private final Duration loadTime;
 
-    private GeneratedFixture(String context, DifferentialDatabases databases, Duration loadTime) {
+    private GeneratedFixture(String context, Scale scale, DifferentialDatabases databases, Duration loadTime,
+            Map<String, Map<Long, Integer>> childCounts) {
         this.context = context;
+        this.scale = scale;
+        this.childCounts = childCounts;
         this.databases = databases;
         this.loadTime = loadTime;
     }
@@ -54,13 +74,16 @@ public final class GeneratedFixture implements AutoCloseable {
         try {
             databases = DifferentialDatabases.open(target);
             long start = System.nanoTime();
+            Map<String, Map<Long, Integer>> childCounts;
             try (var connection = databases.database().getConnection()) {
                 create(connection);
                 connection.setAutoCommit(false);
                 populate(connection, seed, scale);
                 connection.commit();
+                childCounts = childCounts(connection);
             }
-            return new GeneratedFixture(context, databases, Duration.ofNanos(System.nanoTime() - start));
+            return new GeneratedFixture(context, scale, databases, Duration.ofNanos(System.nanoTime() - start),
+                    childCounts);
         } catch (Throwable failure) {
             if (databases != null) {
                 try {
@@ -86,6 +109,54 @@ public final class GeneratedFixture implements AutoCloseable {
     /** Identifies this fixture in failure messages (R-QA-13). */
     public String context() {
         return context;
+    }
+
+    Scale scale() {
+        return scale;
+    }
+
+    Map<Long, Integer> childCounts(String table) {
+        return childCounts.get(table);
+    }
+
+    Set<Long> parentPageKeys(int page, int size) {
+        long first = (long) page * size + 1;
+        return LongStream.range(first, Math.min(first + size, 20))
+                .boxed().collect(Collectors.toUnmodifiableSet());
+    }
+
+    private static Map<String, Map<Long, Integer>> childCounts(Connection connection) throws SQLException {
+        var result = new LinkedHashMap<String, Map<Long, Integer>>();
+        for (String table : List.of("diff_item", "diff_order_tags", "diff_order_labels", "diff_order")) {
+            var counts = new LinkedHashMap<Long, Integer>();
+            String key = table.equals("diff_order") ? "customer_id" : "order_id";
+            try (var statement = connection.createStatement(); var rows = statement.executeQuery(
+                    "select " + key + ", count(*) from " + table + " where " + key + " is not null group by " + key)) {
+                while (rows.next()) counts.put(rows.getLong(1), rows.getInt(2));
+            }
+            result.put(table, Map.copyOf(counts));
+        }
+        return Map.copyOf(result);
+    }
+
+    static int childKeyLimit(SessionFactory factory) {
+        var profile = VendorResolver.resolve(factory, Optional.empty(), MysqlStreamingMode.ROW_BY_ROW).profile();
+        return Integer.highestOneBit(Math.min(profile.maxInListSize(), profile.maxBindParameters()));
+    }
+
+    SessionFactory sessionFactory(DataSource source, Map<String, Object> settings) {
+        var configuration = new Configuration();
+        for (var entity : GeneratedEntities.mappings()) {
+            configuration.addAnnotatedClass(entity);
+        }
+        configuration.getProperties().put(AvailableSettings.JAKARTA_NON_JTA_DATASOURCE, source);
+        configuration.getProperties().put(AvailableSettings.HBM2DDL_AUTO, "none");
+        configuration.getProperties().putAll(settings);
+        return configuration.buildSessionFactory();
+    }
+
+    SessionFactory sessionFactory() {
+        return sessionFactory(JoinTestSupport.dataSource(database()), Map.of());
     }
 
     private static void create(Connection connection) throws SQLException {

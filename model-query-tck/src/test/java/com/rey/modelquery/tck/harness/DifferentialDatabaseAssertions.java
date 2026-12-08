@@ -8,9 +8,19 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Vendor-specific assertions for the generated database (AC-QA-08). */
+/** Vendor-specific expectations for differential tests (AC-QA-06 and AC-QA-08). */
 public final class DifferentialDatabaseAssertions {
     private DifferentialDatabaseAssertions() {}
+
+    /** Whether a relation stream requires a transaction (AC-QA-06). */
+    public static boolean relationStreamingRequiresTransaction(TckTarget target) {
+        return target.vendor() == TckVendor.POSTGRESQL;
+    }
+
+    /** The SQLState class for a scalar subquery returning multiple rows (AC-QA-06). */
+    public static String scalarCardinalitySqlStateClass(TckTarget target) {
+        return target.vendor() == TckVendor.H2 ? "90" : "21";
+    }
 
     /** Checks raw key variants and MySQL's SQL equality of their complete keys (AC-QA-08). */
     public static void assertCompleteKeyVariants(TckDatabase db, String context) throws SQLException {

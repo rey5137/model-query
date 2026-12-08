@@ -11,6 +11,8 @@ jobs:
   # The full nightly matrix on the tag commit: a release publishes only when every JDK/Hibernate/database leg passes
   matrix:
     uses: ./.github/workflows/nightly.yml
+    with:
+      rotating-seeds: false
 
   publish:
     needs: matrix
