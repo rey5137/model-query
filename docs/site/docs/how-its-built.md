@@ -65,6 +65,12 @@ Performance optimizations and planner trade-offs are evaluated with isolated ben
 measured execution times and query plan changes for windowed count queries versus separate count queries across varying
 table sizes and filter selectivities.
 
+The TCK checks engine optimizations against reference paths over generated fixtures with pinned CI seeds. A manual
+GitHub Actions job runs the benchmark with the reference switches enabled and then disabled on the same runner.
+The summary uses a one-sided 99.9% Welch bound for the declared speedup. The optimized path may allocate at most
+2% more per operation than the reference. Compare results within a single job and rerun if the timing result is
+inconclusive.
+
 ## Incremental slices and verified milestone tags
 
 Work is implemented in small, single-purpose slices. Each slice compiles, passes targeted tests, and is independently

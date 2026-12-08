@@ -3713,7 +3713,7 @@ per-executor internal switch that only chooses which statements run, after the r
 differential suite checks it against the reference over seeded generated data for results, values, failures,
 callbacks and the rows read per page, with a per-case assertion that the optimised path ran. Faults are planted from
 test code only. A new optimisation also needs a benchmark showing its claimed gain, run back to back against its
-reference in one manual CI job (time by a one-sided 99.9% Welch bound, allocation within ±2%); benchmarks are not a
+reference in one manual CI job (time by a one-sided 99.9% Welch bound, allocation as in D-273); benchmarks are not a
 gate. Per PR the suite runs three pinned seeds once per Hibernate line on JDK 21, on H2 and PostgreSQL 17, within 7
 minutes per build job; a release tag runs them on every R-QA-08 target. This applies whether or not the optimisation
 needs an RFC (R-QA-17, R-REL-16). Rejected: benchmarks as a CI gate (shared runners vary more than the thresholds),
@@ -3740,6 +3740,10 @@ is not a case: child keys always come from the parent read of the same call. No 
 **D-272 — Differential tests are M40; the freeze moves to M41 (RFC 0029, 2026-12-07, user decision).** M40 ships in
 0.18.0, slices M40.0 to M40.4; the freeze, M41, stays last. The later 0.18.0 RFCs each add their milestone before it.
 → `docs/plan/mvp-plan` §40.
+
+**D-273 — Benchmark allocation is a one-sided bound (RFC 0029 Part D, 2026-12-08, user decision).** RFC 0029's
+“allocation passes within ±2%” means the optimised side allocates at most 2% more than the reference per
+operation (`gc.alloc.rate.norm`); a reduction passes. → `delivery/61` R-REL-16, `rfc/0029` Part D.
 
 ## 2. Open questions
 
