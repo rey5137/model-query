@@ -16,11 +16,14 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import org.hibernate.SessionFactory;
 
 final class BenchmarkReferenceCheck {
     static final String DEFAULT_TIME_ROUTE = "full_d_planWithLines";
     static final String TIME_ROUTE_PROPERTY = "benchmarks.time.route";
+
+    private static final Pattern PARENT_JOIN = Pattern.compile("\\bjoin\\s+sale\\b", Pattern.CASE_INSENSITIVE);
 
     private record Route(BiFunction<FetchPlanBenchmark, FpState, List<SaleWithLines>> run,
                          Mapping optimisedMapping, Set<Reference> switches) {}
@@ -65,20 +68,35 @@ final class BenchmarkReferenceCheck {
             Reference[] otherSwitches = Arrays.stream(references).filter(value -> value != isolated)
                     .toArray(Reference[]::new);
             Observation enabled = observe.apply(otherSwitches);
-            boolean active = switch (isolated) {
-                case FLAT_AND_DIRECT_MAPPING ->
-                        enabled.mapping() == route.optimisedMapping() && reference.mapping() == Mapping.GENERAL_LIST;
-                case CHILD_KEY_WITHOUT_JOIN ->
-                        !enabled.childSql().isEmpty() && !reference.childSql().isEmpty()
-                                && !enabled.childSql().equals(reference.childSql());
-                default -> throw new IllegalArgumentException("No path check for " + isolated);
-            };
-            if (!active) {
+            if (!changesPath(route, isolated, enabled, reference)) {
                 throw new IllegalStateException("Benchmark route/switch pair did not change the expected path: "
                         + timeRoute + " / " + isolated);
             }
+        }
+        if (references.length > 1) {
+            Observation optimised = observe.apply(new Reference[0]);
+            for (Reference requested : references) {
+                if (!changesPath(route, requested, optimised, reference)) {
+                    throw new IllegalStateException("Benchmark route did not change the expected path with all "
+                            + "requested switches: " + timeRoute + " / " + requested);
+                }
+            }
+        }
+        for (Reference isolated : references) {
             System.out.printf("Verified benchmark path change for %s / %s%n", timeRoute, isolated);
         }
+    }
+
+    private static boolean changesPath(Route route, Reference switched, Observation enabled, Observation reference) {
+        return switch (switched) {
+            case FLAT_AND_DIRECT_MAPPING ->
+                    enabled.mapping() == route.optimisedMapping() && reference.mapping() == Mapping.GENERAL_LIST;
+            case CHILD_KEY_WITHOUT_JOIN ->
+                    !enabled.childSql().isEmpty() && !reference.childSql().isEmpty()
+                            && enabled.childSql().stream().noneMatch(PARENT_JOIN.asPredicate())
+                            && reference.childSql().stream().allMatch(PARENT_JOIN.asPredicate());
+            default -> throw new IllegalArgumentException("No path check for " + switched);
+        };
     }
 
     private static Observation observe(Route route, Reference[] references, SessionFactory factory,

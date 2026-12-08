@@ -70,18 +70,19 @@ before running both sides back to back on the same machine. For example, to comp
 the child-key join reference:
 
 ```bash
+time_route=full_d_planWithLines
 run_benchmark() {
     ./mvnw -B -ntp test -pl model-query-tck -am -Pbenchmarks \
         '-Dtest=FetchPlanBenchmarkRunner#runReleaseTimings' -Dsurefire.failIfNoSpecifiedTests=false \
         -Dhibernate.version=7.4.11.Final -Djakarta-persistence.version=3.2.0 \
-        "-Dbenchmarks.reference=$1" "-Dbenchmarks.out.suffix=$2"
+        "-Dbenchmarks.reference=$1" "-Dbenchmarks.time.route=$time_route" "-Dbenchmarks.out.suffix=$2"
 }
 out=model-query-tck/target/benchmarks
 run_benchmark CHILD_KEY_WITHOUT_JOIN -reference &&
     run_benchmark '' -optimised &&
     python3 -B model-query-tck/src/test/java/com/rey/modelquery/tck/benchmarks/summarize.py \
         "$out/performance-7.4.11.Final-reference.json" "$out/performance-7.4.11.Final-optimised.json" \
-        --time-route full_d_planWithLines --minimum-speedup 1.0
+        --time-route "$time_route" --minimum-speedup 1.0
 ```
 
 The manual [Reference benchmarks workflow](.github/workflows/benchmarks.yml) runs the same comparison in one job

@@ -45,9 +45,13 @@ class SummarizeTest(unittest.TestCase):
         self.write_release_baseline(self.release)
         self.current.write_text(json.dumps(self.release))
 
-    def write_release_baseline(self, rows, time_samples=((40, 41), (42, 43))):
+    def write_release_baseline(self, rows, time_samples=((40, 41), (42, 43)),
+                               preflight_route=summarize.DEFAULT_TIME_ROUTE):
+        arguments = [summarize.REFERENCE_ARG + "CHILD_KEY_WITHOUT_JOIN"]
+        if preflight_route is not None:
+            arguments.append(summarize.PREFLIGHT_ROUTE_ARG + preflight_route)
         self.baseline.write_text(json.dumps([
-            dict(row, jvmArgs=[row["jvmArgs"][0], summarize.REFERENCE_ARG + "KEY_GROUPS"],
+            dict(row, jvmArgs=[row["jvmArgs"][0], *arguments],
                  primaryMetric={"scoreUnit": "ms/op", "rawData": time_samples})
             for row in rows
         ]))
@@ -179,10 +183,31 @@ class SummarizeTest(unittest.TestCase):
                 row["primaryMetric"]["rawData"] = [[40, 41], [42, 43]]
         self.current.write_text(json.dumps(self.release))
         self.assertEqual(self.compare_reports().returncode, 0)
+        self.write_release_baseline(self.release, preflight_route=route)
         result = self.compare_reports("--time-route", route)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn(f"Time claim for `{route}`", result.stdout)
         self.assertIn("inconclusive (rerun)", result.stdout)
+
+    def test_ac_qa_09_rejects_a_time_route_different_from_the_preflight_route(self):
+        route = "page_b_parentOnlyNoPlan"
+        result = self.compare_reports("--time-route", route)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(f"expected preflight route {route}, found {summarize.DEFAULT_TIME_ROUTE}", result.stderr)
+
+    def test_ac_qa_09_rejects_a_reference_report_without_a_preflight_route(self):
+        self.write_release_baseline(self.release, preflight_route=None)
+        result = self.compare_reports()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("found no recorded route", result.stderr)
+
+    def test_ac_qa_09_rejects_conflicting_preflight_routes_in_the_reference_report(self):
+        rows = json.loads(self.baseline.read_text())
+        rows[-1]["jvmArgs"].append(summarize.PREFLIGHT_ROUTE_ARG + "page_d_planWithLines")
+        self.baseline.write_text(json.dumps(rows))
+        result = self.compare_reports()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(f"found {summarize.DEFAULT_TIME_ROUTE}, page_d_planWithLines", result.stderr)
 
     def test_requires_raw_samples_for_every_fork_and_iteration(self):
         self.release[0]["primaryMetric"]["rawData"].pop()
