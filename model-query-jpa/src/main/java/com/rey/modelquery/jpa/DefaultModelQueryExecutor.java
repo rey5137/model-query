@@ -3916,7 +3916,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         }
         Map<Object, C> found = fetch.apply(List.copyOf(distinct));
         for (int i = 0; i < keys.size(); i++) {
-            C child = keys.get(i) == null ? null : found.get(keys.get(i));
+            Object keyValue = keys.get(i);
+            C child = keyValue == null ? null : found.get(keyValue);
             if (child != null) {
                 models.set(i, with.apply(models.get(i), child));
             }
