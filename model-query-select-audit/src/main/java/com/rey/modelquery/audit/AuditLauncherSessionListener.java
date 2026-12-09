@@ -24,6 +24,11 @@ public final class AuditLauncherSessionListener implements LauncherSessionListen
     @Incubating
     public void launcherSessionOpened(LauncherSession session) {
         if (AuditAgent.disabled()) {
+            // a session refused under missingAgent=fail refuses every later session in this JVM too
+            String refusal = AuditAgent.refusal();
+            if (refusal != null) {
+                throw new IllegalStateException(refusal);
+            }
             return;
         }
         ClassLoader loader = Thread.currentThread().getContextClassLoader();
@@ -42,17 +47,19 @@ public final class AuditLauncherSessionListener implements LauncherSessionListen
                 LOG.log(System.Logger.Level.INFO, "model-query-select-audit: " + SelectAuditReport.RUNTIME_ATTACH_NOTE);
             } else {
                 // an agent that started too late (seams loaded first) must not audit part of the run either
-                AuditAgent.disable();
                 if (missing == AuditSettings.MissingAgent.WARN) {
+                    AuditAgent.disable();
                     LOG.log(System.Logger.Level.WARNING, "model-query-select-audit has no agent (" + reason
                             + "); tests run unaudited (" + AuditSettings.MISSING_AGENT + "=warn)");
                     return;
                 }
-                throw new IllegalStateException("model-query-select-audit is on the classpath but its javaagent is "
+                String message = "model-query-select-audit is on the classpath but its javaagent is "
                         + "not installed (" + reason + "); add "
                         + "-javaagent:${io.github.rey5137:model-query-select-audit:jar} (set by "
                         + "maven-dependency-plugin's properties goal) to your surefire or failsafe plugin argLine, or set "
-                        + AuditSettings.MISSING_AGENT + "=warn or off for a run that is not audited");
+                        + AuditSettings.MISSING_AGENT + "=warn or off for a run that is not audited";
+                AuditAgent.refuse(message);
+                throw new IllegalStateException(message);
             }
         }
         session.getLauncher().registerTestExecutionListeners(new AuditTestListener());

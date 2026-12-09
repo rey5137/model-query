@@ -39,6 +39,14 @@ class AcIns24Test {
     }
 
     @Test
+    void ac_ins_24_later_session_in_same_jvm_fails_too() throws Exception {
+        Fork result = fork("org.example.audit.MissingAgentSecondSessionMain", false);
+        assertThat(result.exit()).isNotZero();
+        assertThat(result.output()).contains("first session refused", "javaagent is not installed")
+                .doesNotContain("opened unaudited");
+    }
+
+    @Test
     void ac_ins_24_outside_junit_missing_agent_logs_once_and_does_not_throw() throws Exception {
         Fork result = fork("org.example.audit.PlainAuditMain", true);
         assertThat(result.exit()).isZero();
