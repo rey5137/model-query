@@ -14,6 +14,7 @@ public final class AuditAgent {
     private static volatile Instrumentation instrumentation;
     private static volatile boolean attachedAtRuntime;
     private static volatile boolean disabled;
+    private static volatile String refusal;
 
     private AuditAgent() {}
 
@@ -55,6 +56,17 @@ public final class AuditAgent {
 
     static void disable() {
         disabled = true;
+    }
+
+    /** Disables the audit and records why {@code missingAgent=fail} refused the session, so later ones refuse too. */
+    static void refuse(String message) {
+        refusal = message;
+        disabled = true;
+    }
+
+    /** The message a {@code missingAgent=fail} session refusal carried, or {@code null}. */
+    static String refusal() {
+        return refusal;
     }
 
     /** The {@link Instrumentation} instance handed to the agent, or {@code null}; package-private for tests. */
