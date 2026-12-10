@@ -4,6 +4,7 @@ import com.rey.modelquery.annotations.Incubating;
 import com.rey.modelquery.core.ChildLoad;
 import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.Row;
+import com.rey.modelquery.core.SelectField;
 import com.rey.modelquery.jpa.vendor.HandOffObserver;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
@@ -152,22 +153,23 @@ public final class AuditObserver implements HandOffObserver {
         }
         String method = child.map(load -> "child " + load.field().name() + " select "
                 + props.describeSelect(query.select())).orElse(call.site.method());
+        SelectField<?, ?> engineKey = child.flatMap(load -> load.field().foreignKey()).orElse(null);
         synchronized (call) {
             Map<TagKey, Tag> tags = call.tags.computeIfAbsent(query, ignored -> new HashMap<>());
             for (int i = 0; i < models.size(); i++) {
-                tagModel(models.get(i), rows.get(i), query, props, tags, call.site.callSite(), method,
+                tagModel(models.get(i), rows.get(i), query, props, engineKey, tags, call.site.callSite(), method,
                         call.site.test());
             }
         }
     }
 
     private void tagModel(Object model, Row row, ModelQuery<?, ?, ?> query, ModelProperties props,
-            Map<TagKey, Tag> tags, String callSite, String method, String test) {
+            SelectField<?, ?> engineKey, Map<TagKey, Tag> tags, String callSite, String method, String test) {
         TagKey key = new TagKey(method, props.prefix(), model.getClass(), props.selectionBitSet(query, row));
         Tag tag = tags.computeIfAbsent(key, ignored -> {
             Tag created = new Tag(callSite, method, query.select(), props.describeSelect(query.select()),
                     model.getClass().getName(), key.selected(), props.propertyBits(), props.mapped(),
-                    props.constants(), props.requestedProperties(query));
+                    props.constants(), props.requestedProperties(query, engineKey));
             ReadEvents.recordCall(created, test);
             return created;
         });
@@ -192,7 +194,8 @@ public final class AuditObserver implements HandOffObserver {
             }
             if (value instanceof Optional<?> optional && optional.isPresent()) {
                 Object nested = optional.get();
-                tagModel(nested, row, query, props.nested(property, nested.getClass()), tags, callSite, method, test);
+                tagModel(nested, row, query, props.nested(property, nested.getClass()), engineKey, tags, callSite, method,
+                        test);
             }
         }
         TAGS.put(model, tag);

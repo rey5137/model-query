@@ -65,7 +65,9 @@ class AcIns22Test extends AuditTestBase {
             assertThat(report).contains(
                     "one, select ALL: AuditOrderView.total, AuditOrderView.notes\n"
                             + "    never read in 1 call across 1 test");
-            assertThat(report).contains("child lines select ALL: AuditLineView.orderId, AuditLineView.sku");
+            // The child's foreign key is the engine's to select and read, even where the plan lists it (R-FCH-05).
+            assertThat(report).contains("child lines select ALL: AuditLineView.sku\n");
+            assertThat(report).doesNotContain("AuditLineView.orderId");
         }
     }
 
@@ -105,8 +107,9 @@ class AcIns22Test extends AuditTestBase {
             ModelQueryExecutor<AuditOrderEntity> executor = orderExecutor(em);
 
             // Select only TOTAL, but fetch plan loads LINES so the engine adds the primary key ID to the parent row,
-            // and the primary key ID to the child row for ordering. Reading TOTAL and child's SKU and ORDER_ID leaves
-            // no requested column unread; the engine-added IDs must not be listed as unread.
+            // the primary key ID to the child row for ordering, and the foreign key ORDER_ID to the child row for
+            // grouping. Reading TOTAL and the child's SKU leaves no requested column unread; the engine-added keys,
+            // never read through the model here, must not be listed as unread.
             FetchPlan<AuditOrderView> plan = FetchPlan.of(SelectSet.of(QAuditOrderView.TOTAL))
                     .child(QAuditOrderView.LINES, FetchPlan.of(SelectSet.of(QAuditLineView.SKU)));
             ModelQuery<AuditOrderEntity, Long, AuditOrderView> query = QAuditOrderView.query()
@@ -118,7 +121,6 @@ class AcIns22Test extends AuditTestBase {
             assertThat(order.total()).isEqualTo(100L);
             for (AuditLineView line : order.lines()) {
                 assertThat(line.sku()).isNotBlank();
-                assertThat(line.orderId()).isEqualTo(1L);
             }
 
             // Simulate a PortabilityCheck replay on the stack: must not be tagged or reported.

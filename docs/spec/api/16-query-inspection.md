@@ -500,7 +500,8 @@ For join and child properties the suggested remedy uses the property name rather
   `child <name> select <set>`): a column of the query's own `select()` that no read of any model from that call site,
   and no mapping-time `Row` read, touched. The report counts the tests that called each call site by the test
   method the JUnit listener recorded for the calling thread, else by the outermost application frame (D-240).
-  Engine-added keys and `PortabilityCheck` replays are excluded. Unread
+  Engine-added keys (a child load's `foreignKey` among them, even where its plan names it, R-FCH-05) and
+  `PortabilityCheck` replays are excluded. Unread
   columns are a warning, never a failure;
 - **Reads of unmapped inherited fields** (`READS OF UNMAPPED INHERITED FIELDS (warning)`);
 - **Models not observed** (`MODELS NOT OBSERVED (hook missing)`), for tagged models whose class was not hooked at load
