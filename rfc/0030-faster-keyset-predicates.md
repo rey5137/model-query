@@ -187,8 +187,8 @@ runs under each form against `EXPANSION`, on every target, H2, PostgreSQL 17 and
   - a NULL cursor value in the middle of a run, which splits it;
   - a nullable key under `honour-null-precedence`, and one under a provider default null ordering (D-36), walked
     with `after` and `before` (R-PAG-22);
-  - a `DEFAULT` key under `fail` over data with no NULLs and over data with one (both throw `MQ2202` on the same
-    page);
+  - a `DEFAULT` key under `fail` over data with no NULLs (pages, D-35) and over data with one (throws `MQ2202` on
+    the same page under every form);
   - a treated key (renders `EXPANSION`); an entity-join key;
   - typed keys: `UUID` native and stored as text, an enum as `STRING` and as `ORDINAL`, an `@Convert` key, `Instant`
     and `OffsetDateTime`, a `byte[]` key, a `String` primary key and an `@EmbeddedId`;
