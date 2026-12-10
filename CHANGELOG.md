@@ -20,6 +20,9 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
   dangling key, returned children the joined read excludes. The join is now skipped only when the parent's key
   column is the integral or `UUID` root id of the joined entity, read at the parent statement's root; children of join-plan
   models and of `through` children keep the join (D-271).
+- The select audit listed a fetch-plan child's foreign key under `UNREAD COLUMNS` when no code read it through the
+  child model. The engine selects that key to group children whether or not the plan names it, so removing it from
+  the plan could not clear the warning. It is now excluded like the other engine-added keys.
 
 ## [0.17.0] - 2026-12-05
 

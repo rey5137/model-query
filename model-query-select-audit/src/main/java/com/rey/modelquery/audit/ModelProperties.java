@@ -163,12 +163,20 @@ final class ModelProperties {
         return constant != null ? constant : select.toString();
     }
 
-    List<String> requestedProperties(ModelQuery<?, ?, ?> query) {
+    /**
+     * The properties {@code query}'s own {@code select()} maps, less {@code engineKey}: a child query's foreign key,
+     * which the engine selects and reads from the row to group children whether or not the plan names it (R-FCH-05),
+     * so it is never reported unread (api/16 §Unread columns).
+     */
+    List<String> requestedProperties(ModelQuery<?, ?, ?> query, SelectField<?, ?> engineKey) {
         if (query.select() == null) {
             return List.of();
         }
         List<String> requested = new ArrayList<>();
         for (SelectField<?, ?> field : query.select().fields()) {
+            if (field.equals(engineKey)) {
+                continue;
+            }
             String property = fieldProperties.get(field);
             if (property != null && !requested.contains(property)) {
                 requested.add(property);
