@@ -27,10 +27,11 @@ import org.hibernate.Version;
  * <p>A mismatch or a missing snapshot fails the test with a diff. Run with {@code -Dsql.snapshots.update=true} to
  * rewrite the files under {@code src/test/resources}; the change then appears in the PR diff for review.
  *
- * <p>Looking a snapshot up on Hibernate 7 or higher: {@code <vendor>/hibernate7/<name>.sql} is used when it exists,
- * else the shared {@code <vendor>/<name>.sql}. In update mode on Hibernate 7 only the {@code hibernate7/} variant is
- * written, and only when its SQL differs from the shared snapshot, which is never rewritten; Hibernate 6 is unchanged.
- * So a new snapshot is created on Hibernate 6 first.
+ * <p>Hibernate 7 and later use {@code <vendor>/hibernate7/<name>.sql} when it exists, or the shared
+ * {@code <vendor>/<name>.sql} otherwise. On an unpinned version, a mismatch also reports the recorded and running
+ * versions. Only Hibernate {@value #HIBERNATE7_SNAPSHOT_VERSION} can update variants. Change the pin before
+ * re-recording on another version. Record the shared snapshot on Hibernate 6 first, then record a variant if its
+ * SQL differs.
  */
 public final class SqlSnapshots {
 
@@ -40,7 +41,9 @@ public final class SqlSnapshots {
     private static final String RESOURCE_DIR = "src/test/resources/sql";
 
     /** Subdirectory of a vendor's snapshots that holds the Hibernate 7 variant of a shared snapshot. */
-    private static final String HIBERNATE7_DIR = "hibernate7";
+    static final String HIBERNATE7_DIR = "hibernate7";
+
+    static final String HIBERNATE7_SNAPSHOT_VERSION = "7.4.14.Final";
 
     private SqlSnapshots() {}
 
@@ -64,13 +67,21 @@ public final class SqlSnapshots {
      * does. Returns {@code actual}.
      */
     public static List<String> assertMatches(TckDatabase db, String name, List<String> actual) {
-        Path shared = snapshotFile(db, name);
-        Path variant = hibernateMajor() >= 7 ? variant(shared) : null;
+        return assertMatches(snapshotFile(db, name), actual, Version.getVersionString(),
+                Boolean.getBoolean(UPDATE_PROPERTY));
+    }
+
+    static List<String> assertMatches(Path shared, List<String> actual, String version, boolean update) {
+        Path variant = hibernateMajor(version) >= 7 ? variant(shared) : null;
         Path file = readFrom(shared, variant);
-        boolean update = Boolean.getBoolean(UPDATE_PROPERTY);
         String rendered = String.join("\n", actual) + "\n";
+        String versionMismatch = hibernate7VersionMismatch(version);
         try {
             if (update) {
+                if (!versionMismatch.isEmpty()) {
+                    fail("Cannot update SQL snapshots. %s Change the snapshot pin before re-recording.",
+                            versionMismatch);
+                }
                 if (variant == null) {
                     Files.createDirectories(shared.getParent());
                     Files.writeString(shared, rendered, StandardCharsets.UTF_8);
@@ -80,18 +91,30 @@ public final class SqlSnapshots {
                 return actual;
             }
             if (!Files.exists(file)) {
-                fail("Missing SQL snapshot %s. Captured:%n%s%nRe-run with -D%s=true to create it, then review the "
-                        + "diff.", file, rendered, UPDATE_PROPERTY);
+                String advice = versionMismatch.isEmpty()
+                        ? "Re-run with -D" + UPDATE_PROPERTY + "=true to create it, then review the diff."
+                        : versionMismatch + " Re-record on the pinned version.";
+                fail("Missing SQL snapshot %s. Captured:%n%s%n%s", file, rendered, advice);
             }
             List<String> expected = readLines(file);
             if (!expected.equals(actual)) {
-                fail("SQL differs from snapshot %s (- snapshot, + actual). Re-run with -D%s=true only if the change "
-                        + "is intended:%n%s", file, UPDATE_PROPERTY, diff(expected, actual));
+                String advice = versionMismatch.isEmpty()
+                        ? "Re-run with -D" + UPDATE_PROPERTY + "=true only if the change is intended."
+                        : versionMismatch;
+                fail("SQL differs from snapshot %s (- snapshot, + actual). %s%n%s", file, advice,
+                        diff(expected, actual));
             }
         } catch (IOException e) {
             throw new IllegalStateException("Cannot access snapshot " + file, e);
         }
         return actual;
+    }
+
+    static String hibernate7VersionMismatch(String version) {
+        return hibernateMajor(version) >= 7 && !HIBERNATE7_SNAPSHOT_VERSION.equals(version)
+                ? "%s/ snapshots are recorded on Hibernate %s. Running Hibernate %s."
+                        .formatted(HIBERNATE7_DIR, HIBERNATE7_SNAPSHOT_VERSION, version)
+                : "";
     }
 
     /**
@@ -124,7 +147,7 @@ public final class SqlSnapshots {
      */
     public static List<String> expected(DatabaseVendor vendor, String name) {
         Path shared = snapshotFile(vendor.name(), name);
-        Path file = readFrom(shared, hibernateMajor() >= 7 ? variant(shared) : null);
+        Path file = readFrom(shared, hibernateMajor(Version.getVersionString()) >= 7 ? variant(shared) : null);
         try {
             return readLines(file);
         } catch (IOException e) {
@@ -166,8 +189,7 @@ public final class SqlSnapshots {
     }
 
     /** The running Hibernate's major version from its version string, or {@code 0} when it has no leading number. */
-    private static int hibernateMajor() {
-        String version = Version.getVersionString();
+    private static int hibernateMajor(String version) {
         int end = 0;
         while (end < version.length() && Character.isDigit(version.charAt(end))) {
             end++;
