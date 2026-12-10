@@ -11,7 +11,7 @@ import org.hibernate.sql.ast.tree.select.SelectStatement;
 /**
  * Hibernate 7.4's select translation for the statement preflight (R-VND-26): the {@code SqlAstCreationContext} is the
  * factory's SQL translation engine, which 6.6's factory does not have, so it is reached reflectively and the module
- * compiles on either line. Written and tested on 7.4.11.Final; {@link Hibernate6Preflight} is the 6.6 line's.
+ * compiles on either line. Written and tested on 7.4.14.Final; {@link Hibernate6Preflight} is the 6.6 line's.
  *
  * @implSpec R-VND-26
  */

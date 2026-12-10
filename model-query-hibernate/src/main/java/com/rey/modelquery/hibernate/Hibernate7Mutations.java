@@ -19,7 +19,7 @@ import org.hibernate.sql.exec.spi.JdbcParameterBindings;
 /**
  * Hibernate 7.x's mutation calls (R-WRT-50): the {@code SqlAstCreationContext} is the factory's SQL translation
  * engine, which 6.6's factory does not have, and {@code SqmUtil.createJdbcParameterBindings} dropped the mapping
- * metamodel and the from-clause access. Written and tested on 7.4.11.Final. Every {@code org.hibernate..internal..}
+ * metamodel and the from-clause access. Written and tested on 7.4.14.Final. Every {@code org.hibernate..internal..}
  * type this module uses lives here or in {@link Hibernate6Mutations} (R-WRT-50).
  *
  * @implSpec R-WRT-50, R-VND-17
@@ -27,7 +27,7 @@ import org.hibernate.sql.exec.spi.JdbcParameterBindings;
 final class Hibernate7Mutations implements Mutations {
 
     /** The Hibernate version this adapter was tested on; another version on the line runs with one WARN. */
-    static final String TESTED = "7.4.11.Final";
+    static final String TESTED = "7.4.14.Final";
 
     /** This line's binding call, absent on 6.6, where {@link #probes} then refuses the adapter. */
     private static final Method CREATE_BINDINGS =
