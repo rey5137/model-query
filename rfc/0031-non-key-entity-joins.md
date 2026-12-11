@@ -1,0 +1,306 @@
+# RFC 0031 — Entity joins on a unique non-id key
+
+- **Status:** draft, architect review folded in
+- **Affects:**
+  - **`api/17`:** R-SRC-23 (key pairs, the inspection sentence records the uniqueness origin) and R-SRC-25 (column
+    anchors may pair with a key); R-SRC-24 (the match-count guard renders on every statement it names); new R-SRC-26
+    (what counts as a unique key, and the assertion) and R-SRC-27 (the match-count guard), and AC-SRC-71 onwards.
+  - **`api/13`:** R-AGG-16 (`firstBy` over a statement with a key join carries the guard), R-AGG-19 (unchanged
+    counting; the guard is a separate aggregate).
+  - **`api/15`:** R-FCH-04 (a child statement with a key join carries the guard before its per-parent dedup).
+  - **`processor/30`:** R-PROC-46 and the annotation table row (`On#attribute`, `JoinEntity#uniqueness`); R-PROC-48
+    (a nested `@Join(entityJoin)` over a key join).
+  - **`processor/32`, `reference/90`, `SPEC.md`:** `MQ3046` and `MQ1911` gain the key cases; `MQ2213` gains "an entity
+    join matched more than one row" with the join, the anchor values and the model key.
+  - **`engine/20`:** R-EXE-03, R-EXE-05 and R-EXE-15 (the count statement and the inline count carry the guard
+    aggregate); R-EXE-07 (`stream`), R-EXE-12 (`first`, `one`) read the guard column per row.
+  - **`engine/21`:** R-PAG-07/08 (both primary-key-first steps carry the guard), R-PAG-20/21 and the §4 export loop
+    (every page carries it); R-PAG-26 is unchanged and no longer the safety net for key joins.
+  - **`vendor/40`:** new R-VND-n, `ProviderSupport#uniqueKeys(emf, Class<?>)` and the `UniqueKey` value
+    (`@Incubating`); a `SourceFeature`-style portability answer for an aggregate over a scalar sub-query if the spike
+    finds a vendor or line without it.
+  - **`delivery/61`:** the new `@Incubating` members.
+  - **`reference/92`:** D-n (this RFC); a later D-n places the milestone in the next release.
+  - **`model-query-annotations`:** `On#attribute`, `JoinEntity#uniqueness`, the `Uniqueness` enum.
+  - **`model-query-core`:** `EntityJoin.onKey(...)` returning `KeyOn<M>`, `EntityJoin.ofKey(...)`, `Uniqueness`; the
+    guard's hidden column and aggregate.
+  - **`model-query-jpa`:** key resolution in the first-resolution checks, the guard read in the executor.
+  - **`model-query-hibernate`:** `uniqueKeys` from the natural-id mapping and the boot metadata.
+  - **`model-query-tck`:** a unique-key entity fixture, the statement matrix and the violated-key matrix.
+  - Ids are placeholders; R-VND and AC-VND numbers are assigned at acceptance (RFC 0022 and RFC 0030 both reserve in
+    that range).
+  - No `INV-*` changes: the guard keeps INV-4 and INV-5 for a violated key. Existing queries render the same SQL; only
+    queries with a key join change.
+- **Discussion:** follows a user question on `@Join(entityJoin)`. RFC 0021 A.1 and RFC 0022 §Alternatives B refused
+  a unique natural key because "the metamodel cannot show uniqueness". This RFC does not rely on showing it: every
+  statement checks, per row or per group, that the join matched at most once.
+
+## Summary
+
+An entity join (`@JoinEntity`, hand-written `EntityJoin`) today pairs its anchors with the target entity's **full
+id** and nothing else (R-PROC-46, R-SRC-23, R-SRC-25). That keeps the join to at most one row per outer row, so keys,
+cursors, counts and export pages stay correct. It also refuses the common reference by a unique business key: an
+order line's `sku_code` against `Sku.code`, a ledger row's `currency` against `Currency.isoCode`. When the outer side
+is an entity the user owns, a read-only `@ManyToOne @JoinColumn(referencedColumnName = "code")` covers it (AC-COL-15,
+D-111). When the anchor is a joined source's field, the target entity can't be changed, or the value may be an
+orphan, nothing does.
+
+This RFC adds a **key join**: an entity join whose pairs name a unique key of the target instead of its id.
+
+- **A. The pairs.** `@JoinEntity.On(column = "skuCode", attribute = "code")`, `EntityJoin.onKey(SKU_CODE, "code")`.
+  They must cover exactly one unique key the library can see: the provider's answer (a Hibernate natural id, or a
+  unique constraint from the boot metadata), a single `@Column(unique = true)`, or a `@Table` unique constraint or
+  index over explicitly named columns.
+- **B. The assertion.** `uniqueness = Uniqueness.ASSERTED` / `EntityJoin.ofKey(..., Uniqueness.ASSERTED, ...)`
+  accepts a key that is unique only in the database. Inspection shows it.
+- **C. The guard.** Whatever accepted the pairs, every statement carrying a key join checks the match count: each
+  row-returning statement selects a hidden `(select count(*) from Sku s2 where s2.code = l.sku_code)`, and each
+  count or grouped statement a hidden `max(...)` of it. A value above 1 is `MQ2213`. A violated key is always an
+  exception, never duplicated rows, an arbitrary joined value or an inflated total, whatever the order, page size or
+  statement.
+
+## Motivation
+
+A point-of-sale adopter's order-line report joins each line's `sku_code` (a plain column, written by an import job
+that doesn't resolve ids) to the catalogue's `Sku` entity, whose id is a surrogate `Long` and whose `code` carries a
+unique index. The report needs the SKU's name and category, keyset export over the lines, and a total.
+
+- **`@Join` over a read-only association** needs `OrderLineEntity` to map
+  `@ManyToOne @JoinColumn(name = "sku_code", referencedColumnName = "code", insertable = false, updatable = false)`.
+  That works when the entity is the user's, but the same report reads a `@SourceModel` of grouped returns keyed by
+  `sku_code`, and a source's field has no mapping to hang an association on (RFC 0021 A.2's gap).
+- **`@JoinEntity`** is the right shape, but `on` must name `Sku`'s id, which neither the line nor the source holds.
+- **A correlated column** (`select s.name from Sku s where s.code = l.skuCode`) is one sub-query per column and
+  can't be filtered or ordered as cheaply as a join.
+- **A native query** gives up keyset, export, the derived count and the generated mapper.
+
+The rest of the entity-join machinery (source or column anchors, `when`, chains, nested `@Join(entityJoin)`, counts,
+cursors) does not care which attributes the `ON` compares, as long as at most one target row matches. The earlier
+RFCs refused key joins because nothing could promise that. This one checks it on every statement instead of
+promising it.
+
+## Design
+
+### Part A — key pairs (R-SRC-23, R-SRC-25, R-PROC-46)
+
+**A.1 The model.** `@JoinEntity.On` gains `attribute`, a non-id attribute path of the entity:
+
+```java
+@QueryModel(root = OrderLineEntity.class)
+@JoinEntity(name = "sku", entity = SkuEntity.class,
+        on = @JoinEntity.On(column = "skuCode", attribute = "code"))
+@FilterColumn(name = "skuCode", path = "skuCode")
+public record OrderLineRow(
+        @PrimaryKey Long id,
+        Long orderId,
+        @Column(entityJoin = "sku", attribute = "name") String skuName,
+        @Column(entityJoin = "sku", attribute = "category.name") String category,
+        BigDecimal amount) {}
+```
+
+renders `left join sku s on s.code = l.sku_code` on every statement R-SRC-24 names, plus Part C's guard.
+
+- **A key pair has a nonempty `attribute`, and then `id` must be `""`** (`MQ3046` otherwise). All pairs of one join
+  are key pairs or none are (`MQ3046`).
+- **The pairs cover exactly one unique key** (A.2), each attribute once. A partial key, an extra pair, a repeated
+  attribute, an association attribute, a to-many path, a converted anchor and a boxed-type mismatch are refused with
+  the existing codes and wording (`MQ3046`; `MQ1911` at first resolution for the hand-written form).
+- **Basic attributes only**, including flattened `@Embedded` paths (`code.value`). A natural id that is an
+  association can never be matched and says so in the diagnostic. The target attribute may carry an
+  `AttributeConverter`; the anchor may not (D-191, unchanged): the join compares database values.
+- **Everything else is R-PROC-46 unchanged**: source or column anchors, `when`, chains on earlier column-anchored
+  joins, `LEFT` or `INNER`, columns over the entity and its to-one paths.
+
+**A.2 What counts as a unique key.** Discovery only decides whether the pairs are accepted. It never skips Part C.
+
+1. **The provider's answer is authoritative when present.** `ProviderSupport#uniqueKeys(emf, entityClass)` (R-VND-n)
+   returns `Optional<List<UniqueKey>>`. Present means "these are all the unique keys the mapping declares", from
+   whatever source (annotations, `orm.xml` with `metadata-complete`, overrides, the naming strategy applied). Empty
+   means "can't tell", and the library falls back to reflection. The Hibernate module answers the natural id from the
+   entity descriptor's natural-id mapping and unique constraints from the boot `Metadata` (through an `Integrator`),
+   so on Hibernate an implicit column name, an `@AttributeOverride` and an `orm.xml` override are all handled.
+2. **Reflection fallback** (`jakarta.persistence` only, INV-7): a single basic attribute with `@Column(unique = true)`
+   honouring `@AttributeOverride` on the path, or a `@Table` unique constraint or unique index whose `columnNames` /
+   `columnList` equal the attributes' **explicit** `@Column(name)` values, compared after removing quotes, case-
+   insensitively. An implicit name is never matched.
+3. **Refused as evidence, with a diagnostic naming the reason:** a non-leaf target under `TABLE_PER_CLASS` (each table
+   is unique alone; the union is not, as R-PAG-26 already notes for ids); a `@Table` on a `SINGLE_TABLE` subclass,
+   whose constraints never reach the DDL.
+
+**`UniqueKey`** is a final class (not a record, so it can grow): the flattened attribute paths, the origin (natural
+id, constraint, column, asserted) and whether the key is mutable. A mutable natural id is accepted; its value can
+change during a keyset walk ordered by a joined column, which R-PAG-14 already describes for any mutable order key.
+
+**The processor** reads `@org.hibernate.annotations.NaturalId` by name (no import, INV-7), `@Column(unique = true)`
+and `@Table`, with the reflection rules above. The generated join records the origin it found. At first resolution
+the runtime trusts that origin unless the provider gives a present answer that lacks the key, which is `MQ1911`
+naming both views. A processor-accepted key on a provider without the SPI therefore keeps working.
+
+**A.3 Nullable keys.** SQL `=` never matches `NULL`: a `NULL` anchor reads null joined columns under `LEFT` and drops
+the row under `INNER`, as an orphan id does; target rows with a `NULL` key never match; the guard counts them 0. No
+new rule.
+
+**A.4 Hand-written form.** `EntityJoin.onKey(ColumnField<M, ?, ?> anchor, String attribute)` returns a `KeyOn<M>`, a
+type of its own, taken only by `EntityJoin.ofKey(name, entity, kind, uniqueness, List<KeyOn<M>>)`. A mix of id and
+key pairs, and an assertion on an id join, therefore don't compile. The key match of A.2 runs at first resolution
+with the other metamodel checks R-SRC-23 lists.
+
+**A.5 Everything downstream** is the entity-join behaviour of R-SRC-23 to R-SRC-25:
+
+- **Counts.** `Agg.count` over the joined entity counts its first id attribute, or the row count where R-AGG-19 makes
+  it eligible (D-199). The target row has an id even though the join didn't compare it.
+- **Cursors.** A joined-entity column's identity path stays `entity(<join>).<attr...>` (R-PAG-19, D-196).
+- **Nested models.** `@Join(entityJoin = "sku")` (R-PROC-48) works over a key join. Its presence is decided by the
+  nested model's `@PrimaryKey` (R-PROC-48 rule 3), unchanged.
+- **Chains.** A later join may anchor on a key join's columns (D-215). Its own guard, if it is a key join too, counts
+  against the anchor values read through the first join.
+- **`when`.** An outer-side term only narrows the join; the guard's sub-query carries the same term.
+- **Locks, writes.** Refused for every entity join today (`MQ2211`, `MQ1903`, the write codes); no change.
+
+### Part B — an asserted key (R-SRC-26)
+
+`@JoinEntity(uniqueness = Uniqueness.ASSERTED)` (default `Uniqueness.DECLARED`) and `ofKey(..., Uniqueness.ASSERTED,
+...)` accept key pairs that A.2 can't match. The pairs must still name basic, type-matched attributes with an
+unconverted anchor; only the lookup is skipped. Inspection records each join's uniqueness origin (R-SRC-23's
+inspection sentence), so a review can list every asserted join.
+
+The assertion exists because the commonest case for this RFC (an entity the user can't change, a unique index added
+by a migration and never mirrored in the mapping) is exactly the one A.2 can't see. Since Part C guards declared and
+asserted joins alike, the assertion costs no safety; discovery catches a wrong attribute at build instead of at the
+first duplicate in production. `uniqueness` on a join without key pairs is `MQ3046`.
+
+### Part C — the match-count guard (R-SRC-27)
+
+A declared key can be violated (`@Column(unique = true)` only drives DDL generation; the schema may predate it; a
+natural id is enforced only by the DDL Hibernate generated). A violated key multiplies outer rows, and no order- or
+page-based check catches every copy: copies under an order that reads the joined side are not adjacent, a copy split
+across a page boundary is silently skipped by the next cursor, and offset pages, `stream`, `first` and child loads
+keep no state between rows. So the guard does not look at results; it asks the database per row.
+
+**The guard expression** for a key join `j` with pairs `(anchor_i, attribute_i)` and `when` term `w`:
+
+```sql
+(select count(*) from sku s2 where s2.code = l.sku_code [and <w>])
+```
+
+built in `core` as a Criteria scalar sub-query (the RFC 0015 machinery, D-150), over the join's own anchors (a source
+field, a root column, or a column read through an earlier join).
+
+| Statement | What carries the guard | Raises |
+|---|---|---|
+| every statement that returns rows: content, offset `page()`, keyset page, every export page, `stream`, `list`, `first`, `one(q)`, `one(q, key)`, `byKeys`, both primary-key-first steps, fetch-plan parent reads, through-child and plain child loads | one hidden selected column per key join, read by the executor before mapping or dedup | `MQ2213` on the first row whose count exceeds 1, naming the join, the anchor values and the model key |
+| count, page total, inline count, count over groups | one hidden `max(<guard>)` beside the count (one per key join) | `MQ2213` when the maximum exceeds 1 |
+| grouped content and exports, `Agg.*`, `firstBy` | one hidden `max(<guard>)` per group | `MQ2213` naming the group key |
+
+- **Order- and page-independent.** The count reads the target table, not the result, so it fires on the row whose key
+  is violated whatever the order, the page size or which copy the database returned first. A violated key always
+  fails on the first statement that reads an affected row; nothing returns duplicated rows, an arbitrary joined value
+  or an inflated total.
+- **Before dedup.** Child loads (R-FCH-04), the page-total dedup (R-EXE-04) and R-PAG-26's filter-only to-many dedup
+  all run after the guard column is read, so none of them can hide a violation. A model with no `@PrimaryKey` is
+  guarded the same way: the check needs no key.
+- **Unchanged counting.** The count statements count exactly what they count today; the guard is an extra aggregate
+  in the same statement, not a distinct count. A valid key never changes a total.
+- **Applies to declared and asserted keys alike.** Discovery decides acceptance, the guard decides correctness.
+- **Cost** is one unique-index probe per row, the same lookup the join itself makes; the spike measures it. If a
+  vendor or Hibernate line cannot render an aggregate over a scalar sub-query, a key join on a count or grouped
+  statement there is refused with a portability code before any statement, never run unguarded.
+
+### Vendor and provider SPI
+
+- **`ProviderSupport#uniqueKeys(EntityManagerFactory, Class<?>)`** (`@Incubating`):
+  `Optional<List<UniqueKey>>`, default `Optional.empty()`. Read once per factory and entity at first resolution. The
+  Hibernate module answers from the natural-id mapping and the boot metadata on 6.6 and 7.4 (the spike pins the
+  accessors). `ProviderSupport` is the provider-facts SPI and the code stays in `model-query-hibernate` (INV-7).
+- **No `VendorProfile` change**, unless the spike finds a vendor without aggregates over scalar sub-queries (Part C).
+
+### Spike plan
+
+On H2, PostgreSQL 14/17 and MySQL 8.0/8.4, both Hibernate lines, results in `rfc/0031-spike-results.md`:
+
+1. **Key discovery.** Natural id by annotation and by `orm.xml` (`metadata-complete`), `@Column(unique = true)` with
+   and without `@AttributeOverride`, `@Table` constraints and indexes with explicit and implicit names, a `SINGLE_TABLE`
+   subclass `@Table`, a `TABLE_PER_CLASS` non-leaf target: what the provider answer, the reflection fallback and the
+   processor each report; the Hibernate accessors on 6.6 and 7.4.
+2. **Rendering.** The key `ON` and the guard on every statement in Part C's table, source- and column-anchored,
+   `LEFT` and `INNER`, with `when` and a chain; rows equal native SQL.
+3. **Violated key.** One `code` shared by two `Sku` rows, across: orders that read the joined side (`skuName, id`),
+   nullable and descending order keys, page sizes 1 and 2 that split the copies, `first`, `one`, `stream`, both
+   primary-key-first steps, through and plain children, a selected to-many column, a customizer's to-many join, a model
+   with no `@PrimaryKey`, a grouped `sum` with an unread `LEFT` key join, and `firstBy`. Every one raises `MQ2213`.
+4. **Cost.** The guard column and the guard aggregate against the id-paired baseline at the RFC 0029 benchmark's
+   scale, on a page, a count and an export; plans show the guard as a unique-index probe on each vendor.
+5. **Portability.** `max((select count(*) ...))` in Criteria on both lines and every Tier-1 vendor.
+
+### New ids (placeholders)
+
+| Id | Statement |
+|---|---|
+| R-SRC-26 | What counts as a unique key of a joined entity (A.2), and the assertion (Part B) |
+| R-SRC-27 | The match-count guard (Part C) |
+| R-VND-n | `ProviderSupport#uniqueKeys` and `UniqueKey` |
+| AC-SRC-71 | Source- and column-anchored key joins match native SQL on Tier 1 and both lines, `LEFT` and `INNER`, with `when`, a chain and a nested `@Join(entityJoin)` |
+| AC-SRC-72 | Each recognised key source accepts the pairs; an unrecognised key, a partial key, a non-leaf `TABLE_PER_CLASS` target, a `SINGLE_TABLE` subclass `@Table`, mixed pairs and `uniqueness` on an id join are refused |
+| AC-SRC-73 | A violated key raises `MQ2213` on every statement of Part C's table, under every order and page size of spike step 3 |
+| AC-PROC-n | The processor's key discovery, the recorded origin, and the runtime's `MQ1911` when the provider disagrees |
+| AC-VND-n | The Hibernate `uniqueKeys` answers natural ids and unique constraints on 6.6 and 7.4, from annotations and `orm.xml` |
+| AC-EXE-n, AC-FCH-n, AC-AGG-n | The guard on counts and the inline count, on child loads before dedup, and on grouped reads and `firstBy` |
+
+## Other id-only restrictions, and why they stay
+
+This RFC changes only the entity join and the nested model over it:
+
+| Restriction | Rule | Stays because |
+|---|---|---|
+| `@JoinSource` pairs must be the source's full key | R-PROC-44 / `MQ3044`, R-SRC-21 / `MQ1910` | a source's key is its group key or declared `@PrimaryKey`; a source has no other unique key to match. Additive later with the same `attribute` shape |
+| `@Join(entityJoin)` nests only over a full-id join | R-PROC-48 / `MQ3047` | lifted by A.5 |
+| A to-one read by its id refuses `referencedColumnName` | R-PROC-33 / `MQ3002` | a different question (whether the foreign-key column holds the id); unaffected |
+| Writes reading a to-one by id need a primary-key reference | R-COL-29 / `MQ1004` | a write keyed on a non-unique value changes rows nobody selected, and no guard can undo a write |
+| `@Child(through)` and element-collection children key on the root `@Id` | R-FCH-14, R-FCH-19, R-FCH-20 / `MQ3406` (D-100) | a duplicate parent key merges two parents' children. A later RFC could reuse A.2 and a guard there |
+| Bulk-write keys (`whereKey`, `generateChanges`) are the id | R-WRT-08 / `MQ3306`, R-GEN-22 | as the write row above |
+
+Already non-id today: `@Join` through a mapped `referencedColumnName` association (AC-COL-15), plain `@Child` keys
+(R-FCH-03), a `@PrimaryKey` on a unique non-id column (guarded by `MQ2213`), enricher keys (R-FCH-15), and correlated
+columns, whose scalar sub-query fails in the database on a second row.
+
+## Compatibility
+
+Additive. `On#attribute` and `JoinEntity#uniqueness` default to the current meaning; `onKey`, `KeyOn`, `ofKey`,
+`Uniqueness`, `UniqueKey` and `uniqueKeys` are new. No existing model, query or SQL snapshot changes; the guard
+renders only on statements carrying a key join.
+
+## Alternatives
+
+- **Do nothing: map a read-only association.** Works for an outer entity the user owns (AC-COL-15); fails for source
+  anchors, entities the user can't change, and orphan values, which is the motivating report.
+- **Guard by result inspection** (the first draft: R-PAG-26's adjacent-key check extended to `list()` and offset pages,
+  a distinct page total, grouped queries over asserted keys refused). Rejected in architect review: copies are not
+  adjacent under an order that reads the joined side, a copy split across a page boundary is skipped silently,
+  `stream`, `first` and child loads have no check at all, a selected to-many column makes the `list()` check fire on
+  valid data, a distinct total under-counts beside a to-many column, and declared keys are no safer than asserted ones.
+- **Refuse every order that reads a key join**, keeping result inspection. Rejected: it closes only the first hole,
+  and ordering by the joined name is the motivating report's main order.
+- **A first-match join** (`on s.id = (select min(s2.id) from Sku s2 where s2.code = l.sku_code)`). Always at most one
+  row with no discovery. Rejected: it hides duplicates (the library turns silent data problems into exceptions),
+  needs a single basic id for `min`, and puts a correlated sub-query in every `ON`.
+- **Discovery only, no assertion.** Leaves out the commonest real case (Part B); users would fall back to a native
+  query with no guard at all.
+- **An opt-out of the guard for declared keys.** Rejected: a declared key can be violated as easily as an asserted
+  one, and the guard is what makes R-PAG-* hold. Revisit only with a measured cost the spike cannot accept.
+- **Check uniqueness against the database catalogue at startup.** Rejected: vendor-specific catalogue reads,
+  permissions the application user may lack, and a schema that may change after the check. The guard asks the data
+  itself, on every statement.
+
+## Resolutions to record
+
+No question stays open; each is recorded in one D-n with the spike's evidence.
+
+1. **Key pairs name exactly one unique key; discovery is the provider's present answer, else reflection over
+   `@Column(unique = true)` and explicitly named `@Table` constraints, refusing non-leaf `TABLE_PER_CLASS` targets and
+   `SINGLE_TABLE` subclass `@Table`s (A.2).**
+2. **An explicit `Uniqueness.ASSERTED` covers keys the mapping can't show, recorded in inspection (Part B).**
+3. **Every statement carrying a key join carries the match-count guard, per row or as a per-statement or per-group
+   `max`; a count above 1 is `MQ2213`, for declared and asserted keys alike; where the guard can't render, the
+   statement is refused, never run unguarded (Part C).**
+4. **The hand-written key pairs are their own type (`KeyOn`, `ofKey`), so mixed pairs don't compile (A.4).**
+5. **The other id-only restrictions stay**, for the reasons in §Other id-only restrictions.
