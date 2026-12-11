@@ -1,0 +1,10 @@
+select e1_0.id,e1_0.created,e1_0.created_nullable,e1_0.status,e1_0.due from benchmark_keyset e1_0 where (e1_0.created_nullable<=? or e1_0.created_nullable is null) and ((e1_0.created_nullable,e1_0.id)<(?,?) or e1_0.created_nullable is null) order by 3 desc,1 desc fetch first ? rows only
+
+Limit  (cost=0.42..14.80 rows=51 width=36) (actual time=125.890..125.901 rows=51 loops=1)
+  Buffers: shared hit=130051
+  ->  Index Scan using ks_created_nullable on benchmark_keyset e1_0  (cost=0.42..70968.22 rows=251715 width=36) (actual time=125.889..125.897 rows=51 loops=1)
+        Filter: (((created_nullable <= '2024-01-02 10:43:20'::timestamp without time zone) OR (created_nullable IS NULL)) AND ((ROW(created_nullable, id) < ROW('2024-01-02 10:43:20'::timestamp without time zone, '749401'::bigint)) OR (created_nullable IS NULL)))
+        Rows Removed by Filter: 500000
+        Buffers: shared hit=130051
+Planning Time: 0.129 ms
+Execution Time: 125.957 ms

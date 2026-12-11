@@ -1,6 +1,7 @@
 # RFC 0030 — Faster keyset predicates
 
-- **Status:** draft, architect review folded in
+- **Status:** not adopted as D-274 (2026-12-11, user decision): the acceptance spike failed its hard claim
+  (`rfc/0030-spike-results.md`)
 - **Affects:**
   - **`engine/21`:** R-PAG-06 (the OR-expansion stays as the reference form); R-PAG-07 and D-82 (the bind bound
     becomes `k(k+1)/2 + 1`); new R-PAG-28 (the forms), R-PAG-29 (the row-value form's renderer and binds) and

@@ -1,0 +1,13 @@
+select e1_0.id,e1_0.created,e1_0.created_nullable,e1_0.status,e1_0.due from benchmark_keyset e1_0 where e1_0.created<=? and (e1_0.created<? or e1_0.created=? and e1_0.id<?) order by case when (e1_0.created) is null then 0 else 1 end,2 desc,1 desc limit ?
+
+EXPLAIN FORMAT=TREE
+-> Limit: 51 row(s)  (cost=100570 rows=51)
+    -> Filter: ((e1_0.created <= TIMESTAMP'2024-01-02 10:43:20') and ((e1_0.created < TIMESTAMP'2024-01-02 10:43:20') or ((e1_0.created = TIMESTAMP'2024-01-02 10:43:20') and (e1_0.id < 749401))))  (cost=100570 rows=498324)
+        -> Index range scan on e1_0 using ks_created over (created = '2024-01-02 10:43:20.000000' AND 749401 < id) OR ('2024-01-02 10:43:20.000000' < created)  (cost=100570 rows=996646)
+
+
+EXPLAIN ANALYZE
+-> Limit: 51 row(s)  (cost=100570 rows=51) (actual time=0.02..0.0918 rows=51 loops=1)
+    -> Filter: ((e1_0.created <= TIMESTAMP'2024-01-02 10:43:20') and ((e1_0.created < TIMESTAMP'2024-01-02 10:43:20') or ((e1_0.created = TIMESTAMP'2024-01-02 10:43:20') and (e1_0.id < 749401))))  (cost=100570 rows=498324) (actual time=0.0192..0.0892 rows=51 loops=1)
+        -> Index range scan on e1_0 using ks_created over (created = '2024-01-02 10:43:20.000000' AND 749401 < id) OR ('2024-01-02 10:43:20.000000' < created)  (cost=100570 rows=996646) (actual time=0.0175..0.084 rows=51 loops=1)
+

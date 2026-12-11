@@ -1,0 +1,13 @@
+select e1_0.id,e1_0.created,e1_0.created_nullable,e1_0.status,e1_0.due from benchmark_keyset e1_0 where (e1_0.status>=? or e1_0.status is null) and (e1_0.status>? or e1_0.status is null or e1_0.status=? and ((e1_0.created,e1_0.id)<(?,?) or e1_0.created is null)) order by 4,2 desc,1 desc limit ?
+
+EXPLAIN FORMAT=TREE
+-> Limit: 51 row(s)  (cost=100570 rows=51)
+    -> Filter: ((e1_0.`status` > 2) or ((e1_0.`status` = 2) and ((e1_0.created,e1_0.id) < ('2024-01-02 10:48:34',558989))))  (cost=100570 rows=498323)
+        -> Index range scan on e1_0 using ks_status over (2 <= status), with index condition: ((e1_0.`status` >= 2) and ((e1_0.`status` > 2) or (e1_0.`status` = 2)))  (cost=100570 rows=498323)
+
+
+EXPLAIN ANALYZE
+-> Limit: 51 row(s)  (cost=100570 rows=51) (actual time=213..213 rows=51 loops=1)
+    -> Filter: ((e1_0.`status` > 2) or ((e1_0.`status` = 2) and ((e1_0.created,e1_0.id) < ('2024-01-02 10:48:34',558989))))  (cost=100570 rows=498323) (actual time=213..213 rows=51 loops=1)
+        -> Index range scan on e1_0 using ks_status over (2 <= status), with index condition: ((e1_0.`status` >= 2) and ((e1_0.`status` > 2) or (e1_0.`status` = 2)))  (cost=100570 rows=498323) (actual time=11.1..203 rows=99913 loops=1)
+

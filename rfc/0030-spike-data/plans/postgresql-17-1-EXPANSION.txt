@@ -1,0 +1,10 @@
+select e1_0.id,e1_0.created,e1_0.created_nullable,e1_0.status,e1_0.due from benchmark_keyset e1_0 where e1_0.created<? or e1_0.created=? and e1_0.id<? order by 2 desc,1 desc fetch first ? rows only
+
+Limit  (cost=0.42..7.64 rows=51 width=36) (actual time=158.630..158.652 rows=51 loops=1)
+  Buffers: shared hit=130051
+  ->  Index Scan using ks_created on benchmark_keyset e1_0  (cost=0.42..70968.22 rows=501711 width=36) (actual time=158.628..158.646 rows=51 loops=1)
+        Filter: ((created < '2024-01-02 10:43:20'::timestamp without time zone) OR ((created = '2024-01-02 10:43:20'::timestamp without time zone) AND (id < '749401'::bigint)))
+        Rows Removed by Filter: 500000
+        Buffers: shared hit=130051
+Planning Time: 0.130 ms
+Execution Time: 158.678 ms
