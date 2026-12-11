@@ -228,8 +228,12 @@ On H2, PostgreSQL 14/17 and MySQL 8.0/8.4, both Hibernate lines, results in `rfc
    nullable and descending order keys, page sizes 1 and 2 that split the copies, `first`, `one`, `stream`, both
    primary-key-first steps, through and plain children, a selected to-many column, a customizer's to-many join, a model
    with no `@PrimaryKey`, a grouped `sum` with an unread `LEFT` key join, and `firstBy`. Every one raises `MQ2213`.
-4. **Cost.** The guard column and the guard aggregate against the id-paired baseline at the RFC 0029 benchmark's
-   scale, on a page, a count and an export; plans show the guard as a unique-index probe on each vendor.
+4. **Cost.** The guard column and the guard aggregate against the same key join without them (the id-paired join
+   reported for reference) at the RFC 0029 benchmark's scale, on a page, a count and an export; plans show the guard
+   as a unique-index probe on each vendor. **Claim (set before the run, user 2026-12-11):** on Hibernate 7.4,
+   PostgreSQL 17 and MySQL 8.4, the median of each of the page, the count and the export with the guard is at most
+   1.25× the same key join without it, and every vendor plans the guard as a unique-index probe. A miss changes the
+   RFC, not the threshold.
 5. **Portability.** `max((select count(*) ...))` in Criteria on both lines and every Tier-1 vendor.
 
 ### New ids (placeholders)
