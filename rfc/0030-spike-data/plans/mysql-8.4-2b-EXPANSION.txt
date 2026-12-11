@@ -1,0 +1,11 @@
+select e1_0.id,e1_0.created,e1_0.created_nullable,e1_0.status,e1_0.due from benchmark_keyset e1_0 where e1_0.created_nullable<? or e1_0.created_nullable is null or e1_0.created_nullable=? and e1_0.id<? order by 3 desc,1 desc limit ?
+
+EXPLAIN FORMAT=TREE
+-> Limit: 51 row(s)  (cost=100570 rows=51)
+    -> Index range scan on e1_0 using ks_created_nullable over (created_nullable = '2024-01-02 10:43:20.000000' AND 749401 < id) OR ('2024-01-02 10:43:20.000000' < created_nullable <= NULL), with index condition: ((e1_0.created_nullable < TIMESTAMP'2024-01-02 10:43:20') or (e1_0.created_nullable is null) or ((e1_0.created_nullable = TIMESTAMP'2024-01-02 10:43:20') and (e1_0.id < 749401)))  (cost=100570 rows=498324)
+
+
+EXPLAIN ANALYZE
+-> Limit: 51 row(s)  (cost=100570 rows=51) (actual time=5.94..5.95 rows=51 loops=1)
+    -> Index range scan on e1_0 using ks_created_nullable over (created_nullable = '2024-01-02 10:43:20.000000' AND 749401 < id) OR ('2024-01-02 10:43:20.000000' < created_nullable <= NULL), with index condition: ((e1_0.created_nullable < TIMESTAMP'2024-01-02 10:43:20') or (e1_0.created_nullable is null) or ((e1_0.created_nullable = TIMESTAMP'2024-01-02 10:43:20') and (e1_0.id < 749401)))  (cost=100570 rows=498324) (actual time=5.94..5.95 rows=51 loops=1)
+

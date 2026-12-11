@@ -1,0 +1,10 @@
+select e1_0.id,e1_0.created,e1_0.created_nullable,e1_0.status,e1_0.due from benchmark_keyset e1_0 where (e1_0.status>=? or e1_0.status is null) and (e1_0.status>? or e1_0.status is null or e1_0.status=? and ((e1_0.created,e1_0.id)<(?,?) or e1_0.created is null)) order by 4,2 desc,1 desc fetch first ? rows only
+
+Limit  (cost=0.42..15.11 rows=51 width=36) (actual time=300.937..300.955 rows=51 loops=1)
+  Buffers: shared hit=373241
+  ->  Index Scan using ks_status on benchmark_keyset e1_0  (cost=0.42..79774.00 rows=277110 width=36) (actual time=300.936..300.952 rows=51 loops=1)
+        Filter: (((status >= 2) OR (status IS NULL)) AND ((status > 2) OR (status IS NULL) OR ((status = 2) AND ((ROW(created, id) < ROW('2024-01-02 10:48:34'::timestamp without time zone, '558989'::bigint)) OR (created IS NULL)))))
+        Rows Removed by Filter: 500000
+        Buffers: shared hit=373241
+Planning Time: 0.146 ms
+Execution Time: 301.004 ms

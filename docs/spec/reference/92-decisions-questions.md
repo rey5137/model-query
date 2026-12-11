@@ -3745,6 +3745,19 @@ is not a case: child keys always come from the parent read of the same call. No 
 side passes when its allocation per operation (`gc.alloc.rate.norm`) is ≤ 1.02 × reference.
 → `delivery/61` R-REL-16, `rfc/0029` Part D.
 
+**D-274 — Faster keyset predicates are not adopted (RFC 0030, 2026-12-11, user decision).** The acceptance spike
+(`rfc/0030-spike-results.md`) found the bounded and row-value forms return exactly the expansion's rows (1,893 form
+reports, 0 mismatches, on H2 2.2/2.5, PostgreSQL 14–17 and MySQL 8.0/8.4, Hibernate 6.6 and 7.4), but the hard claim
+set before the run failed: `BOUNDED` on the 50% `after` page of order 2 (`created DESC, id DESC`, `NOT NULL` column,
+no explicit precedence) on PostgreSQL 17 ran 1.01× `EXPANSION`, not ≥ 2×. PostgreSQL keeps the `OR created IS NULL`
+branch under the default `keyset.null-keys=fail`, so neither form gets an index range there. `ROW_VALUE` met its
+1.2× claim nowhere and regressed MySQL order 3 by 3–855×; `BOUNDED` gained nothing on MySQL or H2. The only win was
+an order whose leading key carries explicit null precedence (no NULL branch): 187–575× on deep PostgreSQL pages.
+Keyset paging keeps the OR-expansion of R-PAG-06 and the bind bound of R-PAG-07 and D-82. A narrower proposal
+(the bounded form only when the predicate has no NULL branch, PostgreSQL only, no row-value form) needs its own RFC
+with thresholds set before its own run; this spike's data motivates it but is not its evidence.
+→ `rfc/0030`, `docs/plan/candidates.md` #3.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.
