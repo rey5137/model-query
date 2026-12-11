@@ -331,7 +331,7 @@ The round also found two defects, to fix in the next round:
 2. A duplicate that erases the only group (`HAVING count(*) = 1`) leaves no row to carry the flag: export ends empty
    and a grouped count returns 0 instead of `MQ2213`.
 
-**Claim for the rerun (PROPOSED; the owner sets it before the run).** On Hibernate 7.4, PostgreSQL 17 and MySQL 8.4,
+**Claim for the rerun (set before the run, user 2026-12-11).** On Hibernate 7.4, PostgreSQL 17 and MySQL 8.4,
 the median with the check is at most 1.25× the same unchecked key join in every route × vendor × size cell, with
 routes page, paged export, count, inline total and grouped count, at 50, 10,000 and 100,000 target rows, every check
 round trip included; the plans show one validation per checked join per statement on the per-statement path. Plus
