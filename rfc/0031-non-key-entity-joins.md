@@ -1,44 +1,46 @@
 # RFC 0031 — Entity joins on a unique non-id key
 
-- **Status:** draft, architect review folded in
+- **Status:** draft, architect review folded in; revised after the step-4 cost miss (Spike outcome)
 - **Affects:**
   - **`api/17`:** R-SRC-23 (key pairs, the inspection sentence records the uniqueness origin) and R-SRC-25 (column
-    anchors may pair with a key); R-SRC-24 (the match-count guard renders on every statement it names); new R-SRC-26
-    (what counts as a unique key, and the assertion), R-SRC-27 (the match-count guard) and R-SRC-28 (a trusted key,
-    no guard), and AC-SRC-71 onwards.
-  - **`api/13`:** R-AGG-16 (`firstBy` over a statement with a key join carries the guard), R-AGG-19 (unchanged
-    counting; the guard is a separate aggregate).
-  - **`api/15`:** R-FCH-04 (a child statement with a key join carries the guard before its per-parent dedup).
+    anchors may pair with a key); R-SRC-24 (the key check renders on every statement it names); new R-SRC-26
+    (what counts as a unique key, and the assertion), R-SRC-27 (the key check: a per-row guard or a per-statement
+    duplicate check) and R-SRC-28 (a trusted key, no check), and AC-SRC-71 onwards.
+  - **`api/13`:** R-AGG-16 (`firstBy` over a statement with a key join carries the check), R-AGG-19 (unchanged
+    counting; the check is separate).
+  - **`api/15`:** R-FCH-04 (a child statement with a key join carries the row guard before its per-parent dedup).
   - **`processor/30`:** R-PROC-46 and the annotation table row (`On#attribute`, `JoinEntity#uniqueness`); R-PROC-48
     (a nested `@Join(entityJoin)` over a key join).
   - **`processor/32`, `reference/90`, `SPEC.md`:** `MQ3046` and `MQ1911` gain the key cases; `MQ2213` gains "an entity
     join matched more than one row" with the join, the anchor values and the model key.
-  - **`engine/20`:** R-EXE-03, R-EXE-05 and R-EXE-15 (the count statement and the inline count carry the guard
-    aggregate); R-EXE-07 (`stream`), R-EXE-12 (`first`, `one`) read the guard column per row.
-  - **`engine/21`:** R-PAG-07/08 (both primary-key-first steps carry the guard), R-PAG-20/21 and the §4 export loop
-    (every page carries it); R-PAG-26 is unchanged and no longer the safety net for key joins.
+  - **`engine/20`:** R-EXE-03, R-EXE-05 and R-EXE-15 (the count statement and the inline count carry the statement
+    check); R-EXE-07 (`stream`), R-EXE-12 (`first`, `one`) read the check flag or the row guard column.
+  - **`engine/21`:** R-PAG-07/08 (both primary-key-first steps carry the row guard), R-PAG-20/21 and the §4 export loop
+    (every page carries the statement check); R-PAG-26 is unchanged and no longer the safety net for key joins.
   - **`vendor/40`:** new R-VND-n, `ProviderSupport#uniqueKeys(emf, Class<?>)` and the `UniqueKey` value
-    (`@Incubating`); a `SourceFeature`-style portability answer for an aggregate over a scalar sub-query if the spike
-    finds a vendor or line without it.
+    (`@Incubating`); `VendorProfile` capability answers for the check renderings where vendors differ, and a
+    portability refusal where neither form renders.
   - **`delivery/61`:** the new `@Incubating` members.
   - **`reference/92`:** D-n (this RFC); a later D-n places the milestone in the next release.
-  - **`model-query-annotations`:** `On#attribute`, `JoinEntity#uniqueness`, the `Uniqueness` enum (`DECLARED`,
-    `ASSERTED`, `TRUSTED`).
-  - **`model-query-core`:** `EntityJoin.onKey(...)` returning `KeyOn<M>`, `EntityJoin.ofKey(...)`, `Uniqueness`; the
-    guard's hidden column and aggregate.
-  - **`model-query-jpa`:** key resolution in the first-resolution checks, the guard read in the executor,
-    `ModelQueryConfig#checkTrustedKeys` (`@Incubating`, default `false`) and the trusted-key data check.
+  - **`model-query-annotations`:** `On#attribute`, `JoinEntity#uniqueness`, `JoinEntity#keyValidation`, the `Uniqueness` enum
+    (`DECLARED`, `ASSERTED`) and the `KeyJoinValidation` enum (`CHECK`, `TRUST`), all new members `@Incubating`.
+  - **`model-query-core`:** `EntityJoin.onKey(...)` returning `KeyOn<M>`, `EntityJoin.ofKey(...)` (and an overload taking `KeyJoinValidation`),
+    `Uniqueness`, `KeyJoinValidation`; the row guard's hidden column and the statement check.
+  - **`model-query-jpa`:** key resolution in the first-resolution checks, the guard and check reads in the executor,
+    `ModelQueryConfig#trustedKeyAudit(TrustedKeyAudit)` (`@Incubating`, `NONE` default, `FIRST_USE`) and the trusted-key
+    audit.
+  - **`model-query-spring-boot-starter`:** the property `modelquery.entity-joins.trusted-key-audit`.
   - **`model-query-hibernate`:** `uniqueKeys` from the natural-id mapping and the boot metadata.
   - **`model-query-tck`:** a unique-key entity fixture, the statement matrix and the violated-key matrix.
   - Ids are placeholders; R-VND and AC-VND numbers are assigned at acceptance (RFC 0022 and RFC 0030 both reserve in
     that range).
-  - No `INV-*` changes: the guard keeps INV-4 and INV-5 for a violated key. A `TRUSTED` key join (Part D) is the
+  - No `INV-*` changes: the check keeps INV-4 and INV-5 for a violated key. A `TRUST` key join (Part D) is the
     user's own uniqueness contract, like the column a user maps as `@Id`, which the library also trusts unguarded; the
     invariants hold while that contract holds. Existing queries render the same SQL; only
     queries with a key join change.
 - **Discussion:** follows a user question on `@Join(entityJoin)`. RFC 0021 A.1 and RFC 0022 §Alternatives B refused
   a unique natural key because "the metamodel cannot show uniqueness". This RFC does not rely on showing it: every
-  statement checks, per row or per group, that the join matched at most once.
+  statement checks, per row or per statement, that the key holds.
 
 ## Summary
 
@@ -57,15 +59,20 @@ This RFC adds a **key join**: an entity join whose pairs name a unique key of th
   unique constraint from the boot metadata), a single `@Column(unique = true)`, or a `@Table` unique constraint or
   index over explicitly named columns.
 - **B. The assertion.** `uniqueness = Uniqueness.ASSERTED` / `EntityJoin.ofKey(..., Uniqueness.ASSERTED, ...)`
-  accepts a key that is unique only in the database. Inspection shows it.
-- **C. The guard.** Unless the join is `TRUSTED` (Part D), whatever accepted the pairs, every statement carrying a key
-  join checks the match count: each row-returning statement selects a hidden `(select count(*) from Sku s2 where
-  s2.code = l.sku_code)`, and each count or grouped statement a hidden `max(...)` of it. A value above 1 is `MQ2213`.
-  A violated key is always an exception, never duplicated rows, an arbitrary joined value or an inflated total,
-  whatever the order, page size or statement.
-- **D. The opt-out.** `uniqueness = Uniqueness.TRUSTED` drops the guard for one join, for a user who knows the key
-  is unique, can't add a constraint, and won't pay for the check. It logs a warning once and inspection shows it
-  unguarded. The guard stays the default.
+  accepts a key that is unique only in the database. `Uniqueness` (`DECLARED`, `ASSERTED`) is **key evidence** only.
+  Inspection shows it.
+- **C. The check.** Evidence and validation are separate. `KeyJoinValidation { CHECK, TRUST }` says what runs, and
+  `CHECK` is the default: whatever accepted the pairs, every statement carrying a key join checks the key. Bounded
+  flat pages and `first`/`one` carry a per-row guard, a hidden `(select count(*) from Sku s2 where s2.code =
+  l.sku_code)`. Counts, grouped statements, inline totals and exports carry a per-statement duplicate-key check,
+  `exists (select 1 from Sku s2 where s2.code is not null group by s2.code having count(*) > 1)`, evaluated once and
+  surfaced even when the result has no rows. A duplicate is `MQ2213`. A violated key is always an exception, never
+  duplicated rows, an arbitrary joined value or an inflated total, whatever the order, page size or statement. The
+  first design (a per-row guard on every statement) missed its cost claim on counts and exports; see Spike outcome.
+- **D. The opt-out.** `keyValidation = KeyJoinValidation.TRUST` renders no check for one join, for a user who
+  knows the key is unique, can't add a constraint, and won't pay for the check. It logs a warning once per join
+  definition and inspection shows `DECLARED, TRUST (unguarded)`. An optional
+  `ModelQueryConfig#trustedKeyAudit(TrustedKeyAudit.FIRST_USE)` scans trusted joins once. The check stays the default.
 
 ## Motivation
 
@@ -106,7 +113,7 @@ public record OrderLineRow(
         BigDecimal amount) {}
 ```
 
-renders `left join sku s on s.code = l.sku_code` on every statement R-SRC-24 names, plus Part C's guard.
+renders `left join sku s on s.code = l.sku_code` on every statement R-SRC-24 names, plus Part C's check.
 
 - **A key pair has a nonempty `attribute`, and then `id` must be `""`** (`MQ3046` otherwise). All pairs of one join
   are key pairs or none are (`MQ3046`).
@@ -145,12 +152,13 @@ the runtime trusts that origin unless the provider gives a present answer that l
 naming both views. A processor-accepted key on a provider without the SPI therefore keeps working.
 
 **A.3 Nullable keys.** SQL `=` never matches `NULL`: a `NULL` anchor reads null joined columns under `LEFT` and drops
-the row under `INNER`, as an orphan id does; target rows with a `NULL` key never match; the guard counts them 0. No
+the row under `INNER`, as an orphan id does; target rows with a `NULL` key never match, and the check ignores a `NULL` key tuple (never a duplicate). No
 new rule.
 
 **A.4 Hand-written form.** `EntityJoin.onKey(ColumnField<M, ?, ?> anchor, String attribute)` returns a `KeyOn<M>`, a
-type of its own, taken only by `EntityJoin.ofKey(name, entity, kind, uniqueness, List<KeyOn<M>>)`. A mix of id and
-key pairs, and an assertion on an id join, therefore don't compile. The key match of A.2 runs at first resolution
+type of its own, taken only by `EntityJoin.ofKey(name, entity, kind, uniqueness, List<KeyOn<M>>)` (an overload adds a `KeyJoinValidation` after
+`uniqueness`). A mix of id and
+key pairs, and an assertion or validation setting on an id join, therefore don't compile. The key match of A.2 runs at first resolution
 with the other metamodel checks R-SRC-23 lists.
 
 **A.5 Everything downstream** is the entity-join behaviour of R-SRC-23 to R-SRC-25:
@@ -160,9 +168,9 @@ with the other metamodel checks R-SRC-23 lists.
 - **Cursors.** A joined-entity column's identity path stays `entity(<join>).<attr...>` (R-PAG-19, D-196).
 - **Nested models.** `@Join(entityJoin = "sku")` (R-PROC-48) works over a key join. Its presence is decided by the
   nested model's `@PrimaryKey` (R-PROC-48 rule 3), unchanged.
-- **Chains.** A later join may anchor on a key join's columns (D-215). Its own guard, if it is a key join too, counts
-  against the anchor values read through the first join.
-- **`when`.** An outer-side term only narrows the join; the guard's sub-query carries the same term.
+- **Chains.** A later join may anchor on a key join's columns (D-215). Its own check, if it is a key join too, follows Part C; its
+  row guard counts against the anchor values read through the first join.
+- **`when`.** An outer-side term only narrows the join; the row guard's sub-query carries the same term, the statement check ignores it (Part C §Scope).
 - **Locks, writes.** Refused for every entity join today (`MQ2211`, `MQ1903`, the write codes); no change.
 
 ### Part B — an asserted key (R-SRC-26)
@@ -173,66 +181,103 @@ unconverted anchor; only the lookup is skipped. Inspection records each join's u
 inspection sentence), so a review can list every asserted join.
 
 The assertion exists because the commonest case for this RFC (an entity the user can't change, a unique index added
-by a migration and never mirrored in the mapping) is exactly the one A.2 can't see. Since Part C guards declared and
-asserted joins alike, the assertion costs no safety; discovery catches a wrong attribute at build instead of at the
-first duplicate in production. `uniqueness` on a join without key pairs is `MQ3046`.
+by a migration and never mirrored in the mapping) is exactly the one A.2 can't see. Since Part C checks declared and
+asserted joins alike (unless `TRUST`, Part D), the assertion costs no safety; discovery catches a wrong attribute at build instead of at the
+first duplicate in production. `uniqueness` on a join without key pairs is `MQ3046`. `Uniqueness` is evidence only; validation is Part C's
+`KeyJoinValidation`.
 
-### Part C — the match-count guard (R-SRC-27)
+### Part C — the key check (R-SRC-27)
 
 A declared key can be violated (`@Column(unique = true)` only drives DDL generation; the schema may predate it; a
 natural id is enforced only by the DDL Hibernate generated). A violated key multiplies outer rows, and no order- or
 page-based check catches every copy: copies under an order that reads the joined side are not adjacent, a copy split
 across a page boundary is silently skipped by the next cursor, and offset pages, `stream`, `first` and child loads
-keep no state between rows. So the guard does not look at results; it asks the database per row.
+keep no state between rows. So the check does not look at results; it asks the database.
 
-**The guard expression** for a key join `j` with pairs `(anchor_i, attribute_i)` and `when` term `w`:
+**Evidence and validation are separate.** `Uniqueness` (`DECLARED`, `ASSERTED`) records how the key was found.
+`KeyJoinValidation { CHECK, TRUST }` (`@Incubating`) decides what runs: `@JoinEntity(keyValidation = ...)` and a typed
+`ofKey` overload taking it. The default resolves to `CHECK`; an explicit join setting always wins. There is no
+`INHERIT` while no configuration supplies a fallback; one is added only together with such a fallback. `ASSERTED +
+CHECK` covers a migration-only key; `DECLARED + TRUST` covers a mapped key the caller vouches for (Part D).
+`keyValidation` on a join without key pairs is `MQ3046`.
+
+**Two forms.** Both count actual target rows (also under `LEFT`), exclude key tuples with a `NULL` component, apply
+the target-side `joinFilter` before grouping, and use the comparison the `ON` uses (collation and coercion).
+
+*Row guard*, for a key join `j` with pairs `(anchor_i, attribute_i)`, target-side `joinFilter` `f` and `when` term `w`:
 
 ```sql
-(select count(*) from sku s2 where s2.code = l.sku_code [and <w>])
+(select count(*) from sku s2 where s2.code = l.sku_code [and <f>] [and <w>])
 ```
 
-built in `core` as a Criteria scalar sub-query (the RFC 0015 machinery, D-150), over the join's own anchors (a source
-field, a root column, or a column read through an earlier join).
+*Statement check*:
 
-| Statement | What carries the guard | Raises |
+```sql
+exists (select 1 from sku s2 where s2.code is not null [and <f>] group by s2.code having count(*) > 1)
+```
+
+Both are built in `core` as Criteria sub-queries (the RFC 0015 machinery, D-150). The guard reads the join's own
+anchors (a source field, a root column, or a column read through an earlier join). The statement check reads the
+target only.
+
+| Statement | Form | Raises |
 |---|---|---|
-| every statement that returns rows: content, offset `page()`, keyset page, every export page, `stream`, `list`, `first`, `one(q)`, `one(q, key)`, `byKeys`, both primary-key-first steps, fetch-plan parent reads, through-child and plain child loads | one hidden selected column per key join, read by the executor before mapping or dedup | `MQ2213` on the first row whose count exceeds 1, naming the join, the anchor values and the model key |
-| count, page total, inline count, count over groups | one hidden `max(<guard>)` beside the count (one per key join) | `MQ2213` when the maximum exceeds 1 |
-| grouped content and exports, `Agg.*`, `firstBy` | one hidden `max(<guard>)` per group | `MQ2213` naming the group key |
+| bounded flat reads: offset `page()`, keyset page, `first`, `one(q)`, `one(q, key)`, `byKeys`, both primary-key-first steps (the look-ahead row included), fetch-plan parent reads, through-child and plain child loads | row guard: one hidden selected column per key join, read by the executor before mapping or dedup | `MQ2213` on the first row whose count exceeds 1, naming the join, the anchor values and the model key |
+| count, page total, inline total, count over groups, unbounded `list` and `stream`, every export statement | statement check: one hidden flag per key join, read before mapping, dedup or sink delivery | `MQ2213` when the flag is set |
+| grouped content, grouped pages, grouped exports, `Agg.*`, `firstBy` | statement check | `MQ2213` naming the join and the key attributes |
 
-- **Order- and page-independent.** The count reads the target table, not the result, so it fires on the row whose key
-  is violated whatever the order, the page size or which copy the database returned first. A violated key always
-  fails on the first statement that reads an affected row; nothing returns duplicated rows, an arbitrary joined value
-  or an inflated total.
+- **Order- and page-independent.** Both forms read the target table, not the result, so a violated key fails on the
+  first statement that reads it whatever the order, the page size or which copy the database returned first.
+- **Surfaced without a row.** The statement check reaches the executor even when the result is empty: a duplicate can
+  erase the only group (`HAVING count(*) = 1` over a doubled input), and a flag projected as an aggregate over the
+  result would vanish with it. The flag is a one-row source joined to the payload, or a check and payload read that
+  share visibility; two ordinary reads at `READ COMMITTED` race and are not accepted. It is checked before mapping,
+  dedup or sink delivery, so an export fails before its first item.
+- **Once per statement.** The target scan runs once per statement, not per row or per export page row; the plan
+  evidence of step 4 shows one validation per checked join per statement. Each export page statement carries its own.
+- **Scope.** The statement check is target-only: it can raise for a duplicate key no outer row reaches, or whose `when`
+  is false for every row. That is a data defect either way, and `MQ2213` says which form raised. Matching duplicates
+  back to eligible anchors would need outer-side work in every statement (Alternatives).
 - **Before dedup.** Child loads (R-FCH-04), the page-total dedup (R-EXE-04) and R-PAG-26's filter-only to-many dedup
-  all run after the guard column is read, so none of them can hide a violation. A model with no `@PrimaryKey` is
-  guarded the same way: the check needs no key.
-- **Unchanged counting.** The count statements count exactly what they count today; the guard is an extra aggregate
-  in the same statement, not a distinct count. A valid key never changes a total.
-- **Applies to declared and asserted keys alike** (a `TRUSTED` join opts out, Part D). Discovery decides acceptance,
-  the guard decides correctness.
-- **Cost** is one unique-index probe per row, the same lookup the join itself makes; the spike measures it. If a
-  vendor or Hibernate line cannot render an aggregate over a scalar sub-query, a key join on a count or grouped
-  statement there is refused with a portability code before any statement, never run unguarded.
+  all run after the flag is read, so none of them can hide a violation. A model with no `@PrimaryKey` is checked the
+  same way: the check needs no key.
+- **Unchanged counting.** The count statements count exactly what they count today; the check is an extra flag in
+  the same statement, not a distinct count. A valid key never changes a total.
+- **Declared and asserted keys alike** (a `TRUST` join opts out, Part D). Discovery decides acceptance, the check
+  decides correctness.
+- **Rendering.** Criteria stays the API. Provider rendering of either form sits behind `ProviderSupport` and database
+  differences behind `VendorProfile` (INV-6, INV-7). A checked shape where neither form renders soundly on a vendor or
+  Hibernate line is refused with a portability code before any statement, never run unchecked.
+- **Cost** is what the spike measures (Spike outcome); the per-row guard alone missed it on counts and exports, which
+  is why those statements use the statement check.
 
-### Part D — a trusted key (R-SRC-28)
+### Part D — trusting a key (R-SRC-28)
 
-`@JoinEntity(uniqueness = Uniqueness.TRUSTED)` / `ofKey(..., Uniqueness.TRUSTED, ...)` accepts the pairs as
-`ASSERTED` does (A.2's lookup still runs, to record the origin, but a miss doesn't refuse) and renders **no guard**:
-every statement carrying only trusted key joins renders the same SQL shape as an id join. It exists for a user who
-can't change the schema (no unique constraint can be added) and won't pay the guard's per-row probe.
+`@JoinEntity(keyValidation = KeyJoinValidation.TRUST)` / the `ofKey` overload with `KeyJoinValidation.TRUST` accepts
+the pairs under either `Uniqueness` value (A.2's lookup still runs, to record the origin, but a miss doesn't refuse)
+and renders **no check at all**: every statement carrying only `TRUST` key joins renders the same SQL shape as an id
+join, apart from the paired column. It exists for a user who can't change the schema (no unique constraint can be
+added) and won't pay the check.
 
 - **Not silent.** The user chose it, per join, as they choose the column mapped as `@Id`: the library trusts an id's
-  uniqueness without a guard too. A violated trusted key duplicates or skips rows exactly as a violated `@Id` does.
-- **Warning.** First resolution logs one `WARN` per trusted join, naming the model, the join, the key attributes and
-  the consequence ("a duplicate key duplicates or skips rows; no match-count guard"). Inspection records
-  `TRUSTED (unguarded)` beside the origin, so a review can list every unguarded join.
-- **Optional data check.** `ModelQueryConfig#checkTrustedKeys(true)` (default `false`) runs, once per factory and
-  trusted join at first resolution, `select <key> from <target> group by <key> having count(*) > 1` fetching one
-  row; a hit is `MQ2213` before any statement. It catches duplicates present at startup, not later ones, and costs
-  one scan of the target.
-- **Scope.** `TRUSTED` is per join: a statement with one guarded and one trusted key join carries the guard for the guarded join only.
-  `TRUSTED` on a join without key pairs is `MQ3046`, as for `ASSERTED`.
+  uniqueness without a check too. A violated trusted key duplicates or skips rows exactly as a violated `@Id` does.
+- **Warning.** First resolution logs one `WARN` per join definition, naming the model, the join, the key attributes and
+  the consequence ("a duplicate key duplicates or skips rows; no key check"). Inspection shows evidence and effective
+  validation separately, e.g. `DECLARED, TRUST (unguarded)`, so a review can list every unchecked join.
+- **Optional audit.** `ModelQueryConfig#trustedKeyAudit(TrustedKeyAudit)` with `NONE` (default) and `FIRST_USE`; the
+  Spring starter property is `modelquery.entity-joins.trusted-key-audit=first-use`. `FIRST_USE` runs one duplicate
+  scan per factory and join on first use, before that join's first statement:
+  `select <key> from <target> where <key> is not null group by <key> having count(*) > 1`, fetching one row, over the
+  statement check's domain (target-side `joinFilter`, the `ON`'s comparison), so a `NULL` key tuple, which the join
+  can't match, is not a duplicate. A hit is `MQ2213`. The answer is cached per factory, so a later write can
+  invalidate it; it catches duplicates present at first use, not later ones. It audits `TRUST` joins only; a `CHECK`
+  join never needs it.
+- **Visibility.** The scan runs on an entity manager of its own, outside the caller's transaction, so a caller's
+  uncommitted or rolled-back changes can't cache a wrong answer. Under JTA that entity manager joins the caller's
+  transaction and the limit applies. A later `STARTUP` value (scan at factory creation) is the possible remedy; it is
+  not in this RFC.
+- **Scope.** `TRUST` is per join: a statement with one checked and one trusted key join carries the check for the
+  checked join only. `keyValidation` on a join without key pairs is `MQ3046`.
 
 ### Vendor and provider SPI
 
@@ -240,7 +285,10 @@ can't change the schema (no unique constraint can be added) and won't pay the gu
   `Optional<List<UniqueKey>>`, default `Optional.empty()`. Read once per factory and entity at first resolution. The
   Hibernate module answers from the natural-id mapping and the boot metadata on 6.6 and 7.4 (the spike pins the
   accessors). `ProviderSupport` is the provider-facts SPI and the code stays in `model-query-hibernate` (INV-7).
-- **No `VendorProfile` change**, unless the spike finds a vendor without aggregates over scalar sub-queries (Part C).
+- **Provider rendering of the two forms** (a scalar `count` sub-query, an `exists` over a grouped sub-query, the
+  one-row check source of Part C) sits behind `ProviderSupport`, with a portable fallback in `jpa`.
+- **`VendorProfile`:** a capability answer for each rendering where vendors differ (step 5 pins the list); a shape
+  that no vendor-sound rendering covers is refused (Part C), never branched at a call site (INV-6).
 
 ### Spike plan
 
@@ -250,38 +298,62 @@ On H2, PostgreSQL 14/17 and MySQL 8.0/8.4, both Hibernate lines, results in `rfc
    and without `@AttributeOverride`, `@Table` constraints and indexes with explicit and implicit names, a `SINGLE_TABLE`
    subclass `@Table`, a `TABLE_PER_CLASS` non-leaf target: what the provider answer, the reflection fallback and the
    processor each report; the Hibernate accessors on 6.6 and 7.4.
-2. **Rendering.** The key `ON` and the guard on every statement in Part C's table, source- and column-anchored,
-   `LEFT` and `INNER`, with `when` and a chain; rows equal native SQL.
+2. **Rendering.** The key `ON` and both check forms on every statement in Part C's table, source- and column-anchored,
+   `LEFT` and `INNER`, with `when`, a target-side `joinFilter` and a chain; rows equal native SQL.
 3. **Violated key.** One `code` shared by two `Sku` rows, across: orders that read the joined side (`skuName, id`),
    nullable and descending order keys, page sizes 1 and 2 that split the copies, `first`, `one`, `stream`, both
    primary-key-first steps, through and plain children, a selected to-many column, a customizer's to-many join, a model
-   with no `@PrimaryKey`, a grouped `sum` with an unread `LEFT` key join, and `firstBy`. Every one raises `MQ2213`.
-4. **Cost.** The guard column and the guard aggregate against the same key join without them (the id-paired join
-   reported for reference) at the RFC 0029 benchmark's scale, on a page, a count and an export; plans show the guard
-   as a unique-index probe on each vendor. **Claim (set before the run, user 2026-12-11):** on Hibernate 7.4,
-   PostgreSQL 17 and MySQL 8.4, the median of each of the page, the count and the export with the guard is at most
-   1.25× the same key join without it, and every vendor plans the guard as a unique-index probe. A miss changes the
-   RFC, not the threshold.
-5. **Portability.** `max((select count(*) ...))` in Criteria on both lines and every Tier-1 vendor.
-6. **Trusted key.** A `TRUSTED` join renders the same SQL shape as an id join on every statement of Part C's table,
-   logs one `WARN` per join, shows `TRUSTED (unguarded)` in inspection; `checkTrustedKeys(true)` raises `MQ2213` on a
-   pre-existing duplicate before any statement and costs one target scan per factory (measured in step 4's run).
+   with no `@PrimaryKey`, a grouped `sum` with an unread `LEFT` key join, `firstBy`, a filtered `LEFT` join, `NULL` key
+   tuples (no false positive), and a duplicate that erases the only group (`HAVING count(*) = 1`). Every violated one
+   raises `MQ2213`, including on an empty result.
+4. **Cost.** Each check form against the same key join without it (the id-paired join reported for reference) at the
+   RFC 0029 benchmark's scale; plans show the check evaluated once per statement. Claim: see Spike outcome.
+5. **Portability.** The scalar `count` sub-query, the grouped `exists` and the one-row check source in Criteria on both
+   lines and every Tier-1 vendor; the `VendorProfile` list of Part C.
+6. **Trusted key.** A `TRUST` join renders the same SQL shape as an id join on every statement of Part C's table, logs
+   one `WARN` per join definition, shows `DECLARED, TRUST (unguarded)` in inspection; `trustedKeyAudit(FIRST_USE)`
+   raises `MQ2213` on a pre-existing duplicate before that join's statement, excludes `NULL` tuples, caches per factory,
+   and costs one target scan per factory (measured in step 4's run).
+
+#### Spike outcome (first round)
+
+The first design (a per-row guard on every statement, `Uniqueness.TRUSTED`) was spiked in steps 1-6. Step 4
+**missed** the claim set before the run (user, 2026-12-11): on Hibernate 7.4, PostgreSQL 17 and MySQL 8.4 at 50,
+10,000 and 100,000 target rows, the guard's median was at most 1.25× the same key join without it, and every vendor
+plans the guard as a unique-index probe. Measured: count 2.0-23.3×, export 1.8-17.6×, page mostly within (1.25× on
+PostgreSQL at 50 rows, 1.80× on MySQL at 10,000). PostgreSQL planned a sequential scan at 50 rows and a unique-index
+probe at 10,000 and 100,000; MySQL probed at every size. The miss changes the design (the statement check of Part C
+for counts, grouped statements, totals and exports), not the threshold.
+
+The round also found two defects, to fix in the next round:
+
+1. The row guard omits the target-side `joinFilter` that the `ON` carries, so it can reject a key that matches once.
+2. A duplicate that erases the only group (`HAVING count(*) = 1`) leaves no row to carry the flag: export ends empty
+   and a grouped count returns 0 instead of `MQ2213`.
+
+**Claim for the rerun (PROPOSED; the owner sets it before the run).** On Hibernate 7.4, PostgreSQL 17 and MySQL 8.4,
+the median with the check is at most 1.25× the same unchecked key join in every route × vendor × size cell, with
+routes page, paged export, count, inline total and grouped count, at 50, 10,000 and 100,000 target rows, every check
+round trip included; the plans show one validation per checked join per statement on the per-statement path. Plus
+differential correctness on both Hibernate lines across Tier 1, including `when`, a filtered `LEFT`, `NULL` key
+tuples and a duplicate that erases the only group. The reference switch, plans and fork-level uncertainty are recorded
+under R-REL-14/16, R-QA-17 and D-270.
 
 ### New ids (placeholders)
 
 | Id | Statement |
 |---|---|
-| R-SRC-26 | What counts as a unique key of a joined entity (A.2), and the assertion (Part B) |
-| R-SRC-27 | The match-count guard (Part C) |
-| R-SRC-28 | A trusted key: no guard, the warning, the optional data check (Part D) |
-| R-VND-n | `ProviderSupport#uniqueKeys` and `UniqueKey` |
-| AC-SRC-71 | Source- and column-anchored key joins match native SQL on Tier 1 and both lines, `LEFT` and `INNER`, with `when`, a chain and a nested `@Join(entityJoin)` |
-| AC-SRC-72 | Each recognised key source accepts the pairs; an unrecognised key, a partial key, a non-leaf `TABLE_PER_CLASS` target, a `SINGLE_TABLE` subclass `@Table`, mixed pairs and `uniqueness` on an id join are refused |
-| AC-SRC-74 | A `TRUSTED` key join renders no guard on any statement (same SQL shape as an id join), logs one `WARN` per join at first resolution, shows `TRUSTED (unguarded)` in inspection, and with `checkTrustedKeys(true)` raises `MQ2213` before any statement when the target already holds a duplicate key |
-| AC-SRC-73 | A violated key raises `MQ2213` on every statement of Part C's table, under every order and page size of spike step 3 |
+| R-SRC-26 | What counts as a unique key of a joined entity (A.2), the assertion, and `Uniqueness` as evidence only (Part B) |
+| R-SRC-27 | The key check: `KeyJoinValidation`, default `CHECK`, the row guard and the statement check, refusal where neither renders (Part C) |
+| R-SRC-28 | `KeyJoinValidation.TRUST`: no check, the warning, the inspection text, `trustedKeyAudit` (Part D) |
+| R-VND-n | `ProviderSupport#uniqueKeys` and `UniqueKey`; the rendering capability answers of Part C |
+| AC-SRC-71 | Source- and column-anchored key joins match native SQL on Tier 1 and both lines, `LEFT` and `INNER`, with `when`, a target-side `joinFilter`, a chain and a nested `@Join(entityJoin)` |
+| AC-SRC-72 | Each recognised key source accepts the pairs; an unrecognised key, a partial key, a non-leaf `TABLE_PER_CLASS` target, a `SINGLE_TABLE` subclass `@Table`, mixed pairs and `uniqueness` or `keyValidation` on an id join are refused; `keyValidation` defaults to `CHECK` and an explicit setting wins |
+| AC-SRC-73 | A violated key raises `MQ2213` on every statement of Part C's table, under every order and page size of spike step 3, also on an empty result and when a duplicate erases the only group; the row guard applies the target-side `joinFilter`; `NULL` key tuples, a `when` and a filtered `LEFT` raise no false positive; each statement renders one validation per checked join |
+| AC-SRC-74 | A `TRUST` key join renders no check on any statement (same SQL shape as an id join), logs one `WARN` per join definition, shows evidence and validation separately in inspection (`DECLARED, TRUST (unguarded)`); with `trustedKeyAudit(FIRST_USE)` it raises `MQ2213` before the join's first statement when the target holds a duplicate key (not for `NULL` tuples), once per factory and join |
 | AC-PROC-n | The processor's key discovery, the recorded origin, and the runtime's `MQ1911` when the provider disagrees |
 | AC-VND-n | The Hibernate `uniqueKeys` answers natural ids and unique constraints on 6.6 and 7.4, from annotations and `orm.xml` |
-| AC-EXE-n, AC-FCH-n, AC-AGG-n | The guard on counts and the inline count, on child loads before dedup, and on grouped reads and `firstBy` |
+| AC-EXE-n, AC-FCH-n, AC-AGG-n | The check on counts, inline totals and exports, the row guard on child loads before dedup, and the check on grouped reads and `firstBy` |
 
 ## Other id-only restrictions, and why they stay
 
@@ -297,14 +369,14 @@ This RFC changes only the entity join and the nested model over it:
 | Bulk-write keys (`whereKey`, `generateChanges`) are the id | R-WRT-08 / `MQ3306`, R-GEN-22 | as the write row above |
 
 Already non-id today: `@Join` through a mapped `referencedColumnName` association (AC-COL-15), plain `@Child` keys
-(R-FCH-03), a `@PrimaryKey` on a unique non-id column (guarded by `MQ2213`), enricher keys (R-FCH-15), and correlated
+(R-FCH-03), a `@PrimaryKey` on a unique non-id column (checked by `MQ2213`), enricher keys (R-FCH-15), and correlated
 columns, whose scalar sub-query fails in the database on a second row.
 
 ## Compatibility
 
 Additive. `On#attribute` and `JoinEntity#uniqueness` default to the current meaning; `onKey`, `KeyOn`, `ofKey`,
-`Uniqueness`, `UniqueKey` and `uniqueKeys` are new. No existing model, query or SQL snapshot changes; the guard
-renders only on statements carrying a key join.
+`Uniqueness`, `KeyJoinValidation`, `TrustedKeyAudit`, `UniqueKey` and `uniqueKeys` are new. No existing model,
+query or SQL snapshot changes; the check renders only on statements carrying a key join.
 
 ## Alternatives
 
@@ -322,15 +394,41 @@ renders only on statements carrying a key join.
   needs a single basic id for `min`, and puts a correlated sub-query in every `ON`.
 - **Discovery only, no assertion.** Leaves out the commonest real case (Part B); users would fall back to a native
   query with no guard at all.
-- **No opt-out of the guard.** The first draft refused one: a declared key can be violated as easily as an asserted
-  one, and the guard is what makes R-PAG-* hold. Changed (user, 2026-12-11): some users can't change the schema and
-  won't pay the probe; an explicit per-join `TRUSTED` with a warning is their contract, as `@Id` already is (Part D).
-  The guard stays the default.
+- **A per-row guard on every statement** (the first design). Correct, but it missed the cost claim on counts and
+  exports (Spike outcome); the statement check keeps the guarantee for those statements at a bounded cost.
+- **No opt-out of the check.** The first draft refused one: a declared key can be violated as easily as an asserted
+  one, and the check is what makes R-PAG-* hold. Changed (user, 2026-12-11): some users can't change the schema and
+  won't pay for it; an explicit per-join `KeyJoinValidation.TRUST` with a warning is their contract, as `@Id` already
+  is (Part D). `CHECK` stays the default.
+- **`Uniqueness.TRUSTED` as a third evidence value** (Part D of the first design). Rejected: it conflates how the key
+  was found with whether it is validated. `ASSERTED + CHECK` (migration-only key) and `DECLARED + TRUST` (a mapped key
+  the caller vouches for) are both meaningful and one enum can't say them.
+- **Trust the key when a database constraint exists** (skip the check on proof of a constraint). Rejected for now: it
+  needs proof of a live constraint enforced for the full key under the statement's comparison semantics (collation,
+  coercion), including deferred constraints. Mapping metadata and a cached catalogue check are weaker evidence than
+  the data.
+- **Drop the check, or make it an unchecked default** with `CHECK` opt-in. Rejected: a mapping declaration shows which
+  attributes form the key, not that the data obeys it, and every statement then fails silently when one anchor
+  matches two target rows:
+
+  | Statement | Silent effect of a duplicate key |
+  |---|---|
+  | Offset and keyset page | two slots for one root and a false `hasNext`; a tied copy skipped by a strict cursor; the same root on a nonadjacent page |
+  | Count, totals, grouped | a flat count counts two rows for one root, even through an unread `LEFT` join; grouped aggregates inflate, split a group or change `HAVING` membership |
+  | Export | offset dedup drops a joined variant; copies on separate pages both reach the sink; keyset skips a tied copy |
+  | `first`, `one`, children | a wrong joined value; `one` succeeds when a later predicate leaves one copy; two copies collapse to one child key and keep one payload |
+  | Primary-key-first | step 1 spends two slots on one key; step 2 replays one payload into both |
+
+  That breaks INV-4 and INV-5; R-PAG-26 is explicitly partial. The trust precedent (Q-26, D-154) is a documented
+  assumption about identity, which `TRUST` keeps as an explicit choice.
+- **A statement check scoped to eligible anchors** (match duplicate keys back to the outer rows through the real `ON`,
+  `when` included, before grouping and paging). Exact scope, but it needs outer-side work in every statement and
+  defeats the once-per-statement scan; the target-only check is conservative and says so in `MQ2213`.
 - **Detect a violated key without changing the SQL.** Result inspection misses copies that aren't adjacent, copies
-  split across pages, `stream`, `first`, child loads and inflated counts (above); a per-statement side check costs
-  what the guard costs. Only the one-time data check survives, as Part D's optional check, not as a guarantee.
+  split across pages, `stream`, `first`, child loads and inflated counts (above). Only the optional first-use audit
+  survives, for `TRUST` joins, as Part D's audit, not as a guarantee.
 - **Check uniqueness against the database catalogue at startup.** Rejected: vendor-specific catalogue reads,
-  permissions the application user may lack, and a schema that may change after the check. The guard asks the data
+  permissions the application user may lack, and a schema that may change after the check. The check asks the data
   itself, on every statement.
 
 ## Resolutions to record
@@ -340,12 +438,18 @@ No question stays open; each is recorded in one D-n with the spike's evidence.
 1. **Key pairs name exactly one unique key; discovery is the provider's present answer, else reflection over
    `@Column(unique = true)` and explicitly named `@Table` constraints, refusing non-leaf `TABLE_PER_CLASS` targets and
    `SINGLE_TABLE` subclass `@Table`s (A.2).**
-2. **An explicit `Uniqueness.ASSERTED` covers keys the mapping can't show, recorded in inspection (Part B).**
-3. **Every statement carrying a key join carries the match-count guard, per row or as a per-statement or per-group
-   `max`; a count above 1 is `MQ2213`, for declared and asserted keys alike; where the guard can't render, the
-   statement is refused, never run unguarded (Part C).**
-4. **`Uniqueness.TRUSTED` drops the guard for one join, with a `WARN` at first resolution, `TRUSTED (unguarded)` in
-   inspection and an optional one-time duplicate check (`checkTrustedKeys`, default off); the guard stays the default
-   (Part D).**
-5. **The hand-written key pairs are their own type (`KeyOn`, `ofKey`), so mixed pairs don't compile (A.4).**
-6. **The other id-only restrictions stay**, for the reasons in §Other id-only restrictions.
+2. **An explicit `Uniqueness.ASSERTED` covers keys the mapping can't show, recorded in inspection (Part B). `Uniqueness`
+   is key evidence only (`DECLARED`, `ASSERTED`).**
+3. **Validation is separate: `KeyJoinValidation { CHECK, TRUST }`, default `CHECK`, explicit join settings win,
+   `@Incubating` (Part C).**
+4. **Under `CHECK`, bounded flat pages and `first`/`one` carry the per-row guard (look-ahead row and both
+   primary-key-first steps included); counts, grouped statements and pages, inline totals and exports carry the
+   per-statement duplicate-key check, surfaced on an empty result and evaluated once per statement; a count above 1 or
+   a duplicate is `MQ2213`; where neither form renders soundly the shape is refused, never run unchecked (Part C).**
+5. **`KeyJoinValidation.TRUST` renders no check, with a `WARN` per join definition and `DECLARED, TRUST (unguarded)`
+   in inspection; `trustedKeyAudit(FIRST_USE)` (default `NONE`) is an optional per-factory duplicate scan of `TRUST`
+   joins, with the JTA visibility limit noted (Part D).**
+6. **The step-4 cost claim missed for the per-row guard; the design changed, the threshold did not. The rerun claim is
+   set by the owner before the run (Spike outcome).**
+7. **The hand-written key pairs are their own type (`KeyOn`, `ofKey`), so mixed pairs don't compile (A.4).**
+8. **The other id-only restrictions stay**, for the reasons in §Other id-only restrictions.
