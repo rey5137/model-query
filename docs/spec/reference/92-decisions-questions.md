@@ -3758,6 +3758,64 @@ Keyset paging keeps the OR-expansion of R-PAG-06 and the bind bound of R-PAG-07 
 with thresholds set before its own run; this spike's data motivates it but is not its evidence.
 → `rfc/0030`, `docs/plan/candidates.md` #3.
 
+**D-275 — Entity joins on a unique non-id key (RFC 0031, 2026-12-12, user decision).** An entity join may pair its
+anchors with exactly one unique key of the target instead of its id (`@JoinEntity.On#attribute`,
+`EntityJoin.onKey`/`ofKey`, `KeyOn`). The key is found from the provider's present answer
+(`ProviderSupport#uniqueKeys`, the Hibernate natural id and boot-metadata constraints), else by reflection over a
+single `@Column(unique = true)` or a `@Table` constraint or index over explicitly named columns, matched by effective
+table; non-leaf `TABLE_PER_CLASS` targets, `SINGLE_TABLE` subclass `@Table`s and id-rooted paths are refused as
+evidence. `Uniqueness { DECLARED, ASSERTED }` is evidence only; `ASSERTED` accepts a key unique only in the database
+and shows in inspection. `KeyJoinValidation { CHECK, TRUST }` is required on every key join, with no default, so the
+user picks the cost knowingly. Under `CHECK`, bounded reads (pages, `first`, `one`, `byKeys`, both primary-key-first
+steps, child loads) carry a per-row guard that applies the target-side `joinFilter`, and every count, total, grouped
+read, unbounded read and export page carries one per-statement duplicate-key check (`count(distinct)` for one column,
+a grouped `exists` for a composite key) from a one-row check source, read even on an empty result and before
+mapping, dedup or sink delivery; a violation is `MQ2213`; a shape neither form renders is refused (`MQ4014`,
+`MQ4015`), never run unchecked. `TRUST` renders the same SQL as an id join, logs one `WARN` per join definition
+instance, shows `DECLARED, TRUST (unguarded)` in inspection, and is the user's contract as `@Id` is;
+`ModelQueryConfig#trustedKeyAudit(FIRST_USE)` (default `NONE`) scans a trusted key once per factory, join definition
+and bound target filter. No `INV-*` changes. Rejected: result inspection (misses non-adjacent and page-split copies),
+a first-match join (hides duplicates), a per-row guard on every statement (2.0–23.3× on counts and exports, spike
+round 1), `CHECK` as the default (round 3: its cost grows with the target), `Uniqueness.TRUSTED` (conflates evidence
+and validation). Spike: four rounds on H2, PostgreSQL 14/17, MySQL 8.0/8.4 and both Hibernate lines
+(`rfc/0031-spike-results.md`). → `api/17` R-SRC-23 to R-SRC-28, AC-SRC-71 to AC-SRC-75; `api/13`; `api/15`
+R-FCH-04; `engine/20`; `engine/21`; `processor/30` R-PROC-46, R-PROC-48; `reference/90` `MQ1911`, `MQ2213`, `MQ3046`.
+
+**D-276 — A catalog proof removes the key check; its contracts are the caller's (RFC 0031, 2026-12-12, user
+decision).** Before the first checked statement for a mapped key (entity and key attributes) in a persistence
+factory, the library probes for a unique, non-partial constraint or index on exactly the key columns
+(`VendorProfile#keyCatalog`, PostgreSQL and MySQL; `ProviderSupport#physicalKey`, `#withReadSavepoint`; R-VND-34).
+The probe runs at the first checked read inside a transaction, on its connection, under a savepoint, outside any
+lock; the answer, positive or negative, is kept for the factory's lifetime. A failed probe caches a negative answer
+and logs one line (user accepted the recommendation). A cached answer makes no JDBC call; a read outside a
+transaction keeps the check and caches nothing. A proved key renders the same SQL as `TRUST`. The proof is a D-270
+optimisation: reference the unproven check behind an `EngineSwitches` switch, differential catalogue over the key-join
+statements of R-SRC-27's table, benchmark result round 4 (30 of 30 cells within 1.05× of `TRUST`, worst 1.048×;
+`KeyJoinJdbcCallsTest` equal calls). Without a proof the check costs within 1.07× through 10,000 target keys,
+1.11–1.18× at 100,000, and a row-guarded page up to 1.27×; the docs state this before the user picks a mode. The
+caller's contracts, with no introspection: each anchor and its target key column compare under the same collation
+(a key unique only under the target's collation can pass the statement check and the proof; the bounded row guard
+still raises for a duplicate it reaches); a proof follows the relation resolved at first use (an unqualified table
+under a later `search_path` or default schema reuses it; a schema-qualified mapping has no caveat); the relation keeps
+its enforcing index for the factory's lifetime. Rejected: a probe per statement keyed by the resolved relation (three
+round trips a statement, round 3 missed 8 of 30), a catalogue sweep at startup. → `api/17` R-SRC-27, AC-SRC-75;
+`vendor/40` R-VND-34; `delivery/60` §2.
+
+**D-277 — Key-join integration decisions (RFC 0031, 2026-12-11/12, user decision).** The Spring starter binds
+`modelquery.entity-joins.trusted-key-audit` (`@Incubating`) to `trustedKeyAudit`, named to match the other groups'
+properties in the milestone spec (R-SPR-08); the portability dry run keeps the setting. Under JTA the trusted-key scan
+runs in the caller's global transaction and takes one extra connection for one statement: documented, with no
+`jakarta.transaction` dependency. The offline portability check answers each trusted-key scan as clean, runs no
+statement and caches nothing, through the not-API `jpa.vendor` seam `TrustedKeyScans.offline` with its own
+LayeringRules entry, as `InlineCountFallback` (D-139). AC-SRC-25's list of reads without a `BuiltQuery` gains the
+trusted-key scan, whose overload takes a `TrustedKey`. The spike's `HibernateUniqueKeys` reads Hibernate's
+`Table.uniqueKeys` field reflectively (`getUniqueKeys()` mutates boot metadata); M41 replaces that read or pins it per
+Hibernate line with a test. → `api/16` R-INS-*, AC-SRC-25; `integration/50` R-SPR-08; `vendor/40` R-VND-33.
+
+**D-278 — Key joins are M41 in 0.18.0; the freeze moves to M42 (RFC 0031, 2026-12-12, user decision).** M41 ships in
+0.18.0 (the release waits for it), slices M41.0 to M41.6 at `opus` / `high`; the freeze, M42, stays last.
+→ `docs/plan/mvp-plan` §41.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.
