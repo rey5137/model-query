@@ -147,6 +147,12 @@ public interface VendorProfile {
         return feature == SourceFeature.RECURSIVE_DERIVED_READ ? sources(SourceFeature.RECURSIVE) : sources(feature);
     }
 
+    /** Whether a one-row key check can left-join its payload in the same statement (R-SRC-27). */
+    @Incubating
+    default boolean statementKeyChecks() {
+        return false;
+    }
+
     /**
      * Whether the database has {@code feature}, so a filter operator that requires it runs (api/12 R-FLT-20,
      * R-VND-23, D-167). {@code false}, the default, fails safe: the filter is then refused with {@code MQ4015} before

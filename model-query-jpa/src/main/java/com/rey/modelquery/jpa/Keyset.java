@@ -27,12 +27,13 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
+import java.util.BitSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 /**
  * The keyset of an ungrouped query, or of a primary key alone: its order closed by the primary key, the cursor read
@@ -488,36 +489,32 @@ final class Keyset<M> {
     private record Placeholder(ParameterExpression<?> parameter) {}
 
     /**
-     * The cursors whose {@link #after} predicates are the shapes of every later page, each value a fresh placeholder
-     * parameter: every value non-NULL, then each combination of NULLs at the keys whose cursor value can be NULL,
-     * {@code 2^k} cursors over {@code k} such keys (R-VND-26). A primary-key column and a key that refuses its NULLs
-     * never carry one (R-PAG-03, R-PAG-05).
+     * Starts with an all-non-NULL cursor for the checked statement's cursor-predicate shape and bind budget.
+     * The treat preflight also visits every nullable variant (R-VND-26), lazily and without a fixed-width mask.
      */
-    List<Object[]> laterPageCursors(CriteriaBuilder cb) {
-        List<Integer> nullable = new ArrayList<>();
-        for (int i = 0; i < keys.size(); i++) {
-            if (!keys.get(i).refuseNull() && !keys.get(i).primaryKey()) {
-                nullable.add(i);
-            }
-        }
-        List<Object[]> cursors = new ArrayList<>();
-        for (int nulls = 0; nulls < 1 << nullable.size(); nulls++) {
-            Set<Integer> nullKeys = new HashSet<>();
-            for (int bit = 0, rest = nulls; rest != 0; bit++, rest >>= 1) {
-                if ((rest & 1) != 0) {
-                    nullKeys.add(nullable.get(bit));
-                }
-            }
-            cursors.add(placeholders(cb, nullKeys));
-        }
-        return cursors;
+    Stream<Object[]> laterPageCursors(CriteriaBuilder cb) {
+        int[] nullable = IntStream.range(0, keys.size())
+                .filter(i -> !keys.get(i).refuseNull() && !keys.get(i).primaryKey()).toArray();
+        return Stream.iterate(new BitSet(), bits -> bits.length() <= nullable.length, Keyset::nextNullMask)
+                .map(bits -> placeholders(cb, nullable, bits));
     }
 
-    private Object[] placeholders(CriteriaBuilder cb, Set<Integer> nullKeys) {
+    private static BitSet nextNullMask(BitSet bits) {
+        var next = (BitSet) bits.clone();
+        int carry = bits.nextClearBit(0);
+        next.clear(0, carry);
+        next.set(carry);
+        return next;
+    }
+
+    private Object[] placeholders(CriteriaBuilder cb, int[] nullable, BitSet nulls) {
         Object[] cursor = new Object[keys.size()];
+        int bit = 0;
         for (int i = 0; i < cursor.length; i++) {
-            cursor[i] = nullKeys.contains(i) ? null
-                    : new Placeholder(cb.parameter(box(column(keys.get(i)).attributeType())));
+            if (bit < nullable.length && nullable[bit] == i && nulls.get(bit++)) {
+                continue;
+            }
+            cursor[i] = new Placeholder(cb.parameter(cursorType(keys.get(i))));
         }
         return cursor;
     }

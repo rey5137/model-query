@@ -198,7 +198,7 @@ row's keyset value changes while it is used.
 - Keyset paging refuses a locked query with `MQ2211` (`engine/20` R-EXE-14): a locking clause can return ordered rows
   out of order under READ COMMITTED, and `SKIP_LOCKED` moves the cursor past locked rows for good.
 
-**R-PAG-26** *(D-154, D-160)* On every root, a keyset page, each export page, `byKeys`, `one(q, key)` and a fetch
+**R-PAG-26** *(D-154, D-160, D-279)* On every root, a keyset page, each export page, `byKeys`, `one(q, key)` and a fetch
 plan's parent rows check for a duplicate primary key before returning the page or key-to-row map. A page compares
 adjacent row keys; a key-to-row map refuses a key seen twice. An identity duplicate is `MQ2213`, naming the model
 and key, including a non-id model key matching two rows. When the built statement has a filter-only to-many join
@@ -213,6 +213,11 @@ an assigned id can duplicate a key as a `TABLE_PER_CLASS` hierarchy can. The gua
 
 The bounded-read row guard for a checked key join (R-SRC-27, D-275) also raises `MQ2213` when more than one
 target row matches an anchor. The diagnostic names the join, the anchor values and the model key where declared.
+Each grouped, offset and keyset export page carries the R-SRC-27 statement check before deduplication and delivery.
+This includes both statements of a primary-key-first page. Export preflights those shapes before its first page.
+The primary-key-first row statement is preflighted at its full batch size and each possible shorter size.
+Keyset export preflights provider support for the cursor predicate with the largest bind count. Treat preflight
+still examines each possible cursor NULL pattern (R-VND-26).
 
 **R-PAG-27** *(D-154)* An offset `page()` with a total over a statement with a treated node logs one `WARNING`
 `MQ2214` if it returns at least one row and more rows than `total - offset`. It returns the page unchanged. The

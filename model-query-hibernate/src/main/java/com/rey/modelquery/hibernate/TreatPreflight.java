@@ -180,7 +180,7 @@ final class TreatPreflight extends AbstractSqlAstWalker {
             });
         }
         walk.declarations(expected);
-        walk.top = statement.getQueryPart() instanceof QuerySpec spec ? spec : null;
+        walk.top = HibernateKeyJoinStatement.payloadSpec(sqm, statement);
         if (walk.refusal == null) {
             statement.accept(walk);
         }

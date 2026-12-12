@@ -1,5 +1,6 @@
 package com.rey.modelquery.jpa.vendor;
 
+import com.rey.modelquery.annotations.Incubating;
 import com.rey.modelquery.core.AggregateFeature;
 import com.rey.modelquery.core.ModelQueryExecutionException;
 import com.rey.modelquery.core.MqCode;
@@ -220,6 +221,12 @@ enum BuiltInProfile implements VendorProfile {
     },
 
     OTHER(DatabaseVendor.OTHER, 1_000, 2_000, NullOrdering.UNKNOWN);
+
+    @Override
+    @Incubating
+    public boolean statementKeyChecks() {
+        return this != OTHER;
+    }
 
     /** The portable query timeout hint, in milliseconds (R-PRF-05). */
     static final String TIMEOUT_HINT = "jakarta.persistence.query.timeout";

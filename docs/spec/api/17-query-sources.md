@@ -821,20 +821,37 @@ returns null joined columns, while an `INNER` drops the row.
   requirements for the pairs and anchor. Inspection records the assertion. Uniqueness records evidence regardless
   of the validation chosen.
 
-**R-SRC-27** *(D-275, D-276, D-277, D-278, `@Incubating`)* **Bounded key-join row guard.** With
-`KeyJoinValidation.CHECK`, offset and keyset pages, `first`, both forms of `one`, `byKeys`, both primary-key-first
-page steps, and plain and through fetch-plan child loads carry a hidden correlated count per checked key join on
-flat statements. The count uses the key pairs, target-side `joinFilter` and `when` term of the join's `ON`. The
-executor checks each count, including lookahead rows, before mapping or deduplication. A count greater than one
-raises `MQ2213` naming the join, the anchor values and the model key where declared (R-PAG-26).
+**R-SRC-27** *(D-275, D-276, D-277, D-278, D-279, `@Incubating`)* **Key-join validation.** With
+`KeyJoinValidation.CHECK`, bounded flat read statements without an inline total carry a hidden correlated count
+per checked key join. These include bounded `list` and `stream`, offset and keyset page content, `first`, both
+forms of `one`, `byKeys`, both primary-key-first page steps, and plain and through fetch-plan child loads. The
+row step of a primary-key-first page carries the guard even when the key step has an inline total. The count uses
+the key pairs, target-side `joinFilter` and `when` term of the join's `ON`. Before mapping or deduplication, the
+executor checks each count, including on lookahead rows. A count greater than one raises `MQ2213` naming the join,
+the anchor values and the model key where declared (R-PAG-26).
 
-The guard's hidden aliases are allocated against the final projection, including customizer selections and any
-inline total. On a `DISTINCT` projection, hidden guard values are constant on valid rows and carry diagnostics on
+The guard's hidden aliases are allocated against the final projection, including customizer selections. On a
+`DISTINCT` projection, hidden guard values are constant on valid rows and carry diagnostics on
 violations. Each SQL occurrence of a guard parameter counts toward the bind limit, including repeated filter
 binds. The guard's statement budget includes an upper bound for provider IN-list padding on each filter occurrence,
 including the join's `ON`. Page preflight and primary-key-first step-2 sizing use that budget. If the statement
 exceeds the limit, `MQ1307` refuses it before SQL (R-FLT-09, R-PAG-07).
-`KeyJoinValidation.TRUST` renders the key `ON` without a guard.
+
+Each count, separate or inline page total, unbounded list or stream, grouped read (including `Agg.*`, `firstBy`
+and grouped child loads), and every export statement carries one statement flag per `CHECK` join. A one-row
+source compares `count(distinct key)` with `count(key)` for a single key column, or uses `exists` over non-NULL
+target tuples grouped by the composite key and having `count(*) > 1`. Both forms apply the target-side
+`joinFilter`. The statement check reads only the target, so a duplicate can raise even when no anchor reaches it
+or every anchor's `when` is false. The flag and payload share one SQL statement: the one-row check source
+left-joins the payload, with paging bounds inside it and a presence marker that distinguishes an empty payload
+from a row whose selections are all NULL. Hibernate puts source-backed payloads in a top-level CTE and preserves
+the generated CTE keys. Subtype restrictions declared on the read apply to its payload query spec during treat
+preflight. Hidden aliases account for customizer selections and inline totals. The executor reads
+the flag before mapping, deduplication or delivery and raises `MQ2213`
+naming the join and the key attributes if it is set. A missing provider rendering is `MQ4014` and an unsupported
+vendor is `MQ4015`, before SQL and reported by `PortabilityCheck`. Grouped child preflight uses the child load's key
+parameter mode before the parent statement. Export preflights its statement shapes before the first page
+(R-PAG-26). `KeyJoinValidation.TRUST` renders the key `ON` without either check.
 
 ## 10. Acceptance criteria
 
@@ -912,7 +929,7 @@ exceeds the limit, `MQ1307` refuses it before SQL (R-FLT-09, R-PAG-07).
 | AC-SRC-70 | A source over a `tree(...)` or `recursive(...)`, including a joined grouped source, is `MQ4018` before any statement when H2 reports a version below 2.3; supported versions read the expected rows and retain depth and cycle checks. A direct joined tree remains allowed; portability reports the refusal (R-SRC-11, D-269). |
 | AC-SRC-71 | LEFT and INNER key joins match native SQL on every R-SRC-24 statement on Tier 1 and both lines. |
 | AC-SRC-72 | Recognised keys resolve. R-SRC-26 rejects invalid evidence, pairs and validation settings. |
-| AC-SRC-73 | Bounded reads check key joins as detailed below (R-SRC-27, statement-check rows: M41.3). |
+| AC-SRC-73 | Row guards and statement checks validate key joins as detailed below (R-SRC-27). |
 
 AC-SRC-71 covers column and source anchors, null and unmatched anchors, and the target-side filter and `when` in
 the key join's `ON`. Content, count, offset totals, keyset pages, both primary-key-first steps, `byKeys`, `first`,
@@ -923,14 +940,26 @@ unrecognised and partial keys, non-leaf `TABLE_PER_CLASS`, a `SINGLE_TABLE` subc
 attributes and mixed pairs. It also refuses `uniqueness` or `keyValidation` on an id join and missing validation
 on a key join.
 
-AC-SRC-73 covers offset and keyset pages, `first`, `one(q)`, `one(q, key)`, `byKeys`, both primary-key-first
-page steps, and plain and through fetch-plan child loads on Tier 1 and both lines. Two target matches for an
-anchor raise `MQ2213` before mapping, naming the join, the anchor values and the model key. A source anchor's
-guard accepts a row when the `ON` terms leave one match. Offset page preflight and step-2 sizing refuse an
-over-limit bind count with `MQ1307` before SQL, including provider IN-list padding. A `DISTINCT` query keeps its
-valid row count when hidden guard values differ before normalization. Guard aliases coexist with aliases from a
-customizer and an inline total.
-Run `KeyJoinExecutionTest.ac_src_73_*`.
+AC-SRC-73 covers bounded lists and streams, offset and keyset pages, `first`, `one(q)`, `one(q, key)`, `byKeys`,
+both primary-key-first page steps, and plain and through fetch-plan child loads on Tier 1 and both lines. Two
+target matches for an anchor raise `MQ2213` before mapping, naming the join, the anchor values and the model key.
+A source anchor's guard accepts a row when the `ON` terms leave one match. Offset page preflight and step-2 sizing
+refuse an over-limit bind count with `MQ1307` before SQL, including provider IN-list padding. A `DISTINCT` query
+keeps its valid row count when hidden guard values differ before normalization. Guard aliases coexist with aliases
+from a customizer.
+
+Counts and totals, unbounded lists and streams, grouped reads and child loads, aggregates and `firstBy`, and
+offset and keyset exports raise `MQ2213` before consuming a duplicate payload. The check survives an empty
+result and a `HAVING` that erases the only group. NULL key tuples and a filtered `LEFT` target with one remaining
+match pass, and a duplicate target key fails even when `when` disables every match. Exports validate after the
+first page as well as on it, including when a duplicate appears between primary-key-first Steps 1 and 2.
+Recorded SQL has exactly one row guard per checked join on bounded flat reads and one flag per checked join
+on statement-checked reads, with neither for `TRUST`. Unsupported grouped child collection parameters,
+later keyset cursor predicates, and primary-key-first
+export batches and tails are refused before SQL. Portability reports unsupported statement shapes. An unlimited
+read with a subtype restriction and a treated NULL test returns the same rows as the bounded read.
+Run `KeyJoinExecutionTest.ac_src_73_*`, `ac_exe_03_*`, `ac_exe_04_*`, `ac_exe_18_*`, `ac_fch_02_*`,
+`ac_fch_03_*`, `ac_agg_09_*`, `ac_agg_10_*` and `TreatCellsTest.ac_src_73_*`.
 
 Run `EntityJoinTest.ac_src_72_*`, `EntityKeyChecksTest.ac_proc_69_*` and
 `EntityKeyChecksTest.ac_src_72_*` for the factory and processor cases. Runtime coverage includes

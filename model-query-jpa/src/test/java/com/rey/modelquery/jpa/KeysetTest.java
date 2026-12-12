@@ -442,7 +442,7 @@ class KeysetTest {
     /** Which positions of each later-page cursor are NULL, as a string of 'n' (NULL) and 'v' (a placeholder). */
     private static List<String> shapesOf(ModelQuery<?, ?, Row3> q, NullOrdering ordering, KeysetNullKeys nullKeys) {
         try (EntityManager em = sessions.createEntityManager()) {
-            return keyset(q, ordering, nullKeys).laterPageCursors(em.getCriteriaBuilder()).stream()
+            return keyset(q, ordering, nullKeys).laterPageCursors(em.getCriteriaBuilder())
                     .map(c -> Arrays.stream(c).map(v -> v == null ? "n" : "v").reduce("", String::concat))
                     .toList();
         }
@@ -478,14 +478,14 @@ class KeysetTest {
                 KeysetNullKeys.FAIL)).containsExactly("vvvv", "nvvv", "vvnv", "nvnv");
     }
 
-    /** The rows {@code keyset.after} the {@code index}th later-page cursor selects once its placeholders are bound: a to 1, id to 5. */
+    /** The rows after the {@code index}th later-page cursor with its placeholders bound: a to 1, id to 5. */
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static List<Long> afterPlaceholders(ModelQuery<KeysetRowEntity, Long, Row3> q, Keyset<Row3> keyset,
             int index) {
         try (EntityManager em = sessions.createEntityManager()) {
             CriteriaBuilder cb = em.getCriteriaBuilder();
             BuiltQuery<Row3> built = q.buildQuery(cb, Phase.MODEL, portable());
-            Object[] cursor = keyset.laterPageCursors(cb).get(index);
+            Object[] cursor = keyset.laterPageCursors(cb).skip(index).findFirst().orElseThrow();
             built.query().where(keyset.after(cursor, built.joins(), cb).predicate());
             keyset.appendOrder(built, cb);
             TypedQuery<Tuple> typed = em.createQuery(built.query());
@@ -522,7 +522,7 @@ class KeysetTest {
         try (EntityManager em = sessions.createEntityManager()) {
             var q = query(of(A, true, NullPrecedence.FIRST));
             List<Object[]> cursors = keyset(q, NullOrdering.NULLS_FIRST, KeysetNullKeys.FAIL)
-                    .laterPageCursors(em.getCriteriaBuilder());
+                    .laterPageCursors(em.getCriteriaBuilder()).toList();
             assertThat(cursors).hasSize(2).allSatisfy(c -> assertThat(c).hasSize(2));
             assertThat(cursors.get(0)[0]).isNotNull().isNotSameAs(cursors.get(0)[1]);
             assertThat(cursors.get(0)[1]).isNotSameAs(cursors.get(1)[1]);

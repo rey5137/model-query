@@ -1,6 +1,8 @@
 package com.rey.modelquery.tck.portability;
 
+import com.rey.modelquery.annotations.JoinKind;
 import com.rey.modelquery.core.ConstantRenderer;
+import com.rey.modelquery.core.EntityJoinRenderer;
 import com.rey.modelquery.core.NullPrecedence;
 import com.rey.modelquery.core.NullPrecedenceRenderer;
 import com.rey.modelquery.core.SequenceRenderer;
@@ -13,8 +15,11 @@ import com.rey.modelquery.jpa.spi.LockSupport;
 import com.rey.modelquery.jpa.spi.ProviderSupport;
 import com.rey.modelquery.jpa.spi.ReturningSupport;
 import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.Tuple;
 import jakarta.persistence.TypedQuery;
 import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.From;
+import jakarta.persistence.criteria.Predicate;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URL;
@@ -25,7 +30,9 @@ import java.util.Enumeration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 /**
@@ -37,6 +44,9 @@ import java.util.stream.Stream;
 public class NoSourceProviderSupport implements ProviderSupport {
 
     private static final String SERVICE = "META-INF/services/" + ProviderSupport.class.getName();
+
+    private static final ThreadLocal<java.util.function.Predicate<CriteriaQuery<Tuple>>> REFUSED_PAYLOAD =
+            new ThreadLocal<>();
 
     private final HibernateProviderSupport hibernate = new HibernateProviderSupport();
 
@@ -118,6 +128,42 @@ public class NoSourceProviderSupport implements ProviderSupport {
     @Override
     public Optional<Map<String, Object>> offlineProperties(DatabaseVendor vendor) {
         return hibernate.offlineProperties(vendor);
+    }
+
+    public static void servingFirstKeyStatementsOnly(Runnable work) {
+        servingRefusingKeyStatements(payload -> payload.getRestriction() != null
+                || !payload.getGroupList().isEmpty(), work);
+    }
+
+    public static void servingRefusingKeyStatements(java.util.function.Predicate<CriteriaQuery<Tuple>> refused,
+            Runnable work) {
+        REFUSED_PAYLOAD.set(refused);
+        try {
+            serving(RefusingKeyStatementProvider.class, work);
+        } finally {
+            REFUSED_PAYLOAD.remove();
+        }
+    }
+
+    public static class RefusingKeyStatementProvider extends NoSourceProviderSupport {
+        @Override
+        public Optional<EntityJoinRenderer> entityJoins() {
+            EntityJoinRenderer delegate = new HibernateProviderSupport().entityJoins().orElseThrow();
+            return Optional.of(new EntityJoinRenderer() {
+                @Override
+                public <E> From<?, E> join(From<?, ?> anchor, Class<E> entity, JoinKind kind,
+                        Function<From<?, E>, Predicate> on) {
+                    return delegate.join(anchor, entity, kind, on);
+                }
+
+                @Override
+                public Optional<CriteriaQuery<Tuple>> checkedKeyStatement(CriteriaQuery<Tuple> payload,
+                        CriteriaQuery<Tuple> checks, OptionalInt offset, int maxRows) {
+                    return REFUSED_PAYLOAD.get().test(payload) ? Optional.empty()
+                            : delegate.checkedKeyStatement(payload, checks, offset, maxRows);
+                }
+            });
+        }
     }
 
     /** Runs {@code work} where this class is the only {@code ProviderSupport} {@code ServiceLoader} finds. */

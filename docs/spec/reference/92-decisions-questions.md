@@ -3766,8 +3766,9 @@ single `@Column(unique = true)` or a `@Table` constraint or index over explicitl
 table; non-leaf `TABLE_PER_CLASS` targets, `SINGLE_TABLE` subclass `@Table`s and id-rooted paths are refused as
 evidence. `Uniqueness { DECLARED, ASSERTED }` is evidence only; `ASSERTED` accepts a key unique only in the database
 and shows in inspection. `KeyJoinValidation { CHECK, TRUST }` is required on every key join, with no default, so the
-user picks the cost knowingly. Under `CHECK`, bounded reads (pages, `first`, `one`, `byKeys`, both primary-key-first
-steps, child loads) carry a per-row guard that applies the target-side `joinFilter`, and every count, total, grouped
+user picks the cost knowingly. Under `CHECK`, bounded flat reads (finite `list` and `stream`, pages without an inline
+total, `first`, `one`, `byKeys`, both primary-key-first steps, child loads) carry a per-row guard that applies the
+target-side `joinFilter`, and every count, total, grouped
 read, unbounded read and export page carries one per-statement duplicate-key check (`count(distinct)` for one column,
 a grouped `exists` for a composite key) from a one-row check source, read even on an empty result and before
 mapping, dedup or sink delivery; a violation is `MQ2213`; a shape neither form renders is refused (`MQ4014`,
@@ -3815,6 +3816,12 @@ Hibernate line with a test. → `api/16` R-INS-*, AC-SRC-25; `integration/50` R-
 **D-278 — Key joins are M41 in 0.18.0; the freeze moves to M42 (RFC 0031, 2026-12-12, user decision).** M41 ships in
 0.18.0 (the release waits for it), slices M41.0 to M41.6 at `opus` / `high`; the freeze, M42, stays last.
 → `docs/plan/mvp-plan` §41.
+
+**D-279 — Preflight the executed key-join statement shapes (RFC 0031, M41.3 review).** For a keyset export, probe
+the provider with the cursor predicate that uses the most binds. Walk NULL variants lazily when treat preflight
+requires them. Probe primary-key-first export row batches and tails with the same restriction as execution, and
+grouped children with their load's key parameter mode. When Hibernate wraps a read, attribute subtype declarations
+to its payload query spec. → `api/17` R-SRC-27 and AC-SRC-73, `api/15` AC-FCH-03, `engine/21` R-PAG-26.
 
 ## 2. Open questions
 

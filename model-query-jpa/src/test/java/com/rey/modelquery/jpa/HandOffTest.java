@@ -373,11 +373,13 @@ class HandOffTest {
             List<Parent> general = executor.list(PARENTS, Limit.unlimited());
             var built = PARENTS.buildQuery(em.getCriteriaBuilder(), Phase.MODEL,
                     RenderOptions.portable());
+            // The installed observer makes list retain rows. Invoke the direct mapper with no key-join check.
+            var checkType = Class.forName(DefaultModelQueryExecutor.class.getName() + "$CheckedKeyStatement");
             var method = DefaultModelQueryExecutor.class.getDeclaredMethod("mapFetch", ModelQuery.class,
-                    BuiltQuery.class, TypedQuery.class);
+                    BuiltQuery.class, TypedQuery.class, checkType);
             method.setAccessible(true);
             List<Parent> direct = (List<Parent>) method.invoke(executor, PARENTS, built,
-                    em.createQuery(built.query()));
+                    em.createQuery(built.query()), null);
             assertThat(direct).hasSize(3).isEqualTo(general);
             // A second call must capture its own keys, irrespective of statement selection order (INV-9).
             var reordered = PARENTS.withFetch(FetchPlan.of(SelectSet.of(PARENT_A, PARENT_ID))
@@ -385,7 +387,7 @@ class HandOffTest {
             var next = reordered.buildQuery(em.getCriteriaBuilder(), Phase.MODEL,
                     RenderOptions.portable());
             List<Parent> repeated = (List<Parent>) method.invoke(executor, reordered, next,
-                    em.createQuery(next.query()));
+                    em.createQuery(next.query()), null);
             assertThat(repeated).isEqualTo(executor.list(reordered, Limit.unlimited()));
         }
     }

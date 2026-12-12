@@ -303,3 +303,17 @@ generated `GROUP_KEYS` `SelectSet`, and `QProductSales.query()` comes pre-config
 | AC-AGG-30 | `firstBy` whose value or order key reads a to-many join an earlier column created is `MQ1412`, as one that adds the join is, whatever the column order (R-AGG-16). |
 | AC-AGG-31 | INNER entity-join counts over the table, its id column and an INNER to-one descendant render `count(*)` when the attached root is eligible, for column and source anchors, including composite and embedded ids. LEFT, filtered LEFT, customizer and distinct counts keep their identity forms and unmatched rows count 0. Every INNER claim agrees with native `count(id)`, grouped and ungrouped, on every Tier-1 vendor and both Hibernate lines (R-AGG-19, D-199). `RowCountTest.ac_agg_31_entity_join_counts_match_native_ids_for_both_anchors_and_every_join_kind`, `ac_agg_31_inner_entity_joins_with_composite_and_embedded_ids_count_one_identity`, `RowCountEligibilityTest.ac_agg_31_an_entity_join_and_its_descendants_follow_the_recorded_kind_and_attached_root` and `HibernateEntityJoinTest.ac_agg_31_inner_entity_and_inner_descendant_count_rows`. |
 | AC-AGG-32 | A filtered COUNT over empty root and joined-entity inputs returns 0 on every Tier-1 vendor and both Hibernate lines; a filtered SUM over the same input stays NULL. Filtered COUNT wraps the provider or CASE count in `coalesce(<count>, 0)` (R-AGG-17, R-AGG-19, D-199). `RowCountTest.ac_agg_32_filtered_counts_over_empty_roots_and_entity_joins_are_zero_and_sums_stay_null` and `RowCountEligibilityTest.ac_agg_32_filtered_counts_over_empty_roots_and_entity_joins_are_zero_with_either_renderer`. |
+
+**AC-AGG-09.** Grouped reads, including a keyless export, check a key join even when `HAVING` erases the sole
+group (R-SRC-27). Run `KeyJoinExecutionTest.ac_agg_09_*`.
+
+**AC-AGG-10.** An aggregate selection without `groupBy` still returns its one row with valid target keys. A
+checked duplicate raises `MQ2213` before the result is read (R-SRC-27).
+Run `KeyJoinExecutionTest.ac_agg_10_ac_agg_18_ac_agg_19_key_checks_cover_aggregates_and_first_by`.
+
+**AC-AGG-18.** On H2 and PostgreSQL a grouped `firstBy` with a checked key join raises `MQ2213` when `HAVING`
+erases the group (R-SRC-27).
+Run `KeyJoinExecutionTest.ac_agg_10_ac_agg_18_ac_agg_19_key_checks_cover_aggregates_and_first_by`.
+
+**AC-AGG-19.** A checked key join does not change the `FIRST_BY` refusal on a vendor without that feature.
+Run `KeyJoinExecutionTest.ac_agg_10_ac_agg_18_ac_agg_19_key_checks_cover_aggregates_and_first_by`.

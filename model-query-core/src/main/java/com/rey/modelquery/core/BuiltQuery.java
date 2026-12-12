@@ -104,6 +104,43 @@ public final class BuiltQuery<M> {
         }
     }
 
+    /** Checks a bounded streamed row before the executor hands it to the mapper. */
+    @Incubating
+    public void checkKeyJoinRow(Object label, Tuple row) {
+        if (joins != null) {
+            joins.keyGuardProjection().check(label, row);
+        }
+    }
+
+    /** Whether the statement reaches a checked entity key join (R-SRC-27). */
+    @Incubating
+    public boolean hasKeyJoinChecks() {
+        return joins != null && !joins.keyJoinGuards().isEmpty();
+    }
+
+    /** Builds one target-only flag per checked join in registration order (R-SRC-27). */
+    @Incubating
+    public List<KeyCheck> statementKeyChecks(CriteriaQuery<Tuple> checks) {
+        return hasKeyJoinChecks()
+                ? joins.keyJoinGuards().stream().map(guard -> joins.statementKeyGuard(checks, guard)).toList()
+                : List.of();
+    }
+
+    /** The flag and filter context of a statement key check (R-SRC-27). */
+    @Incubating
+    public record KeyCheck(@Incubating EntityJoin<?, ?> join, @Incubating Expression<Integer> flag,
+            @Incubating JoinContext joins) {
+
+        /** Refuses a statement whose target-only flag found a duplicate (R-SRC-27). */
+        @Incubating
+        public void check(Object label, Number value) {
+            if (value.intValue() != 0) {
+                throw new ModelQueryExecutionException(MqCode.MQ2213, label + ": statement check found a duplicate for "
+                        + join + ", key attributes " + join.onKey().stream().map(KeyOn::attribute).toList());
+            }
+        }
+    }
+
     /** The row view over the tuples of {@link #query()}. */
     public RowSelection selection() {
         return selection;

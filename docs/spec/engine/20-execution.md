@@ -462,3 +462,14 @@ returning clause, compose into one statement.
 | AC-EXE-28 | Two caller keys converting to one value but grouping differently are read once, grouped by the first, with no `MQ2213` (R-EXE-18). |
 | AC-EXE-29 | With `groupWhen`, `byKeys` whose rule returns `false` runs R-EXE-13's chunks with `all`'s values bound and no re-read, and one whose rule returns `true` runs per group, with the same map on both branches when rows lie in their group; the rule isn't called for one group, for keys whose ungrouped chunks equal the grouped rounds, or for no keys; a `null` group value is `MQ1502` and the rule's exception propagates unwrapped, both before any statement; `MQ1708` at `build()` for an `EQ`-read group param; at the `KeyGroups` terminal call, `MQ1502` for a `null` or mistyped catch-all value and `MQ1708` for `verifyMissing(all)` unequal to `groupWhen`'s `all`; `minKeysPerGroup(0)` and `maxGroups(0)` throw `IllegalArgumentException` (R-EXE-18, `api/15` R-FCH-18). |
 | AC-EXE-30 | A filter through an element collection, on a basic element, a converted one, an embeddable element's attribute, a map's value and an embeddable map value's attribute, alone or in an `or` with a root term, renders one `exists` and no outer join, and `list` and `count` return each root once though it holds a matching element twice; `exists(TAGS_TABLE, …)`, a bare `exists(TAGS_TABLE)` and `notExists` over the generated constant return the roots with such elements; a statement selecting `ColumnField.element(...)` keeps the join, a row per element, and `count` counts them; an element column on a join of embeddables is `MQ1002`; keyset paging and an offset export ordered by an element column are `MQ2204` (R-PAG-13) (R-EXE-16, R-EXE-04, D-249, D-258). Tested by `ElementFilterTest.ac_exe_30_*` and `ElementColumnTest.ac_exe_30_*`. |
+
+**AC-EXE-03.** A grouped count with a checked key join raises `MQ2213` even when `HAVING` erases the sole group
+(R-SRC-27). Run `KeyJoinExecutionTest.ac_exe_03_*`.
+
+**AC-EXE-04.** The statement check is separate from the payload's distinct-root count. A duplicate target key
+raises `MQ2213` even when the customizer's to-many join uses distinct-root counting (R-SRC-27).
+Run `KeyJoinExecutionTest.ac_exe_04_*`.
+
+**AC-EXE-18.** An inline total with a checked key join preserves unmatched LEFT source rows, generated CTE keys
+and a customizer's projection alias. A checked total raises `MQ2213` even on an empty page (R-SRC-27).
+Run `KeyJoinExecutionTest.ac_exe_18_*` and `ac_src_73_count_checks_an_unreachable_duplicate_on_an_empty_statement`.
