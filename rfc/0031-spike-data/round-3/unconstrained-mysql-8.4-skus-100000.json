@@ -1,0 +1,1382 @@
+[
+    {
+        "jmhVersion": "1.37",
+        "benchmark": "com.rey.modelquery.tck.benchmarks.KeyJoinBenchmark.count",
+        "mode": "avgt",
+        "threads": 1,
+        "forks": 8,
+        "jvm": "$JAVA_HOME/bin/java",
+        "jvmArgs": [
+            "-Dbenchmarks.hibernate.version=7.4.14.Final",
+            "-Dbenchmarks.keyjoin.vendor=mysql",
+            "-Dbenchmarks.keyjoin.server=8.4.13",
+            "-Dbenchmarks.keyjoin.lines=387653",
+            "-Dbenchmarks.keyjoin.skus=100000",
+            "-Dbenchmarks.keyjoin.targetConstraint=false"
+        ],
+        "jdkVersion": "21.0.8",
+        "vmName": "OpenJDK 64-Bit Server VM",
+        "vmVersion": "21.0.8+9-LTS",
+        "warmupIterations": 2,
+        "warmupTime": "1 s",
+        "warmupBatchSize": 1,
+        "measurementIterations": 3,
+        "measurementTime": "1 s",
+        "measurementBatchSize": 1,
+        "params": {
+            "form": "GUARDED"
+        },
+        "primaryMetric": {
+            "score": 567.4161693333334,
+            "scoreError": 7.061463756458029,
+            "scoreConfidence": [
+                560.3547055768754,
+                574.4776330897914
+            ],
+            "scorePercentiles": {
+                "0.0": 554.668396,
+                "50.0": 571.1210834999999,
+                "90.0": 577.7466875,
+                "95.0": 580.9738125,
+                "99.0": 581.966375,
+                "99.9": 581.966375,
+                "99.99": 581.966375,
+                "99.999": 581.966375,
+                "99.9999": 581.966375,
+                "100.0": 581.966375
+            },
+            "scoreUnit": "ms/op",
+            "rawData": [
+                [
+                    557.9201875,
+                    555.371854,
+                    554.668396
+                ],
+                [
+                    571.0736875,
+                    572.523875,
+                    571.1684795
+                ],
+                [
+                    577.996125,
+                    577.49725,
+                    565.2066455
+                ],
+                [
+                    556.5778545,
+                    556.755125,
+                    555.2202705
+                ],
+                [
+                    557.088208,
+                    556.440667,
+                    558.39925
+                ],
+                [
+                    572.298646,
+                    573.2649795,
+                    570.8934795
+                ],
+                [
+                    574.8289795,
+                    574.385417,
+                    575.9107915
+                ],
+                [
+                    581.966375,
+                    574.897,
+                    575.634521
+                ]
+            ]
+        },
+        "secondaryMetrics": {}
+    },
+    {
+        "jmhVersion": "1.37",
+        "benchmark": "com.rey.modelquery.tck.benchmarks.KeyJoinBenchmark.count",
+        "mode": "avgt",
+        "threads": 1,
+        "forks": 8,
+        "jvm": "$JAVA_HOME/bin/java",
+        "jvmArgs": [
+            "-Dbenchmarks.hibernate.version=7.4.14.Final",
+            "-Dbenchmarks.keyjoin.vendor=mysql",
+            "-Dbenchmarks.keyjoin.server=8.4.13",
+            "-Dbenchmarks.keyjoin.lines=387653",
+            "-Dbenchmarks.keyjoin.skus=100000",
+            "-Dbenchmarks.keyjoin.targetConstraint=false"
+        ],
+        "jdkVersion": "21.0.8",
+        "vmName": "OpenJDK 64-Bit Server VM",
+        "vmVersion": "21.0.8+9-LTS",
+        "warmupIterations": 2,
+        "warmupTime": "1 s",
+        "warmupBatchSize": 1,
+        "measurementIterations": 3,
+        "measurementTime": "1 s",
+        "measurementBatchSize": 1,
+        "params": {
+            "form": "TRUSTED"
+        },
+        "primaryMetric": {
+            "score": 479.7775127222221,
+            "scoreError": 3.2817741198857378,
+            "scoreConfidence": [
+                476.4957386023364,
+                483.05928684210784
+            ],
+            "scorePercentiles": {
+                "0.0": 475.0930416666667,
+                "50.0": 477.9151595,
+                "90.0": 488.44848616666667,
+                "95.0": 489.37237158333335,
+                "99.0": 489.4785,
+                "99.9": 489.4785,
+                "99.99": 489.4785,
+                "99.999": 489.4785,
+                "99.9999": 489.4785,
+                "100.0": 489.4785
+            },
+            "scoreUnit": "ms/op",
+            "rawData": [
+                [
+                    477.1559443333333,
+                    478.69743066666666,
+                    477.517861
+                ],
+                [
+                    482.2031803333333,
+                    482.19784733333336,
+                    477.0749583333333
+                ],
+                [
+                    478.278125,
+                    476.92343066666666,
+                    475.0930416666667
+                ],
+                [
+                    477.103875,
+                    489.05398633333334,
+                    477.43097233333333
+                ],
+                [
+                    487.842986,
+                    483.9350973333333,
+                    475.292139
+                ],
+                [
+                    478.273097,
+                    480.77658333333335,
+                    483.6322636666667
+                ],
+                [
+                    477.557222,
+                    476.0349723333333,
+                    475.89941666666664
+                ],
+                [
+                    480.04583333333335,
+                    477.16154166666666,
+                    489.4785
+                ]
+            ]
+        },
+        "secondaryMetrics": {}
+    },
+    {
+        "jmhVersion": "1.37",
+        "benchmark": "com.rey.modelquery.tck.benchmarks.KeyJoinBenchmark.count",
+        "mode": "avgt",
+        "threads": 1,
+        "forks": 8,
+        "jvm": "$JAVA_HOME/bin/java",
+        "jvmArgs": [
+            "-Dbenchmarks.hibernate.version=7.4.14.Final",
+            "-Dbenchmarks.keyjoin.vendor=mysql",
+            "-Dbenchmarks.keyjoin.server=8.4.13",
+            "-Dbenchmarks.keyjoin.lines=387653",
+            "-Dbenchmarks.keyjoin.skus=100000",
+            "-Dbenchmarks.keyjoin.targetConstraint=false"
+        ],
+        "jdkVersion": "21.0.8",
+        "vmName": "OpenJDK 64-Bit Server VM",
+        "vmVersion": "21.0.8+9-LTS",
+        "warmupIterations": 2,
+        "warmupTime": "1 s",
+        "warmupBatchSize": 1,
+        "measurementIterations": 3,
+        "measurementTime": "1 s",
+        "measurementBatchSize": 1,
+        "params": {
+            "form": "ID"
+        },
+        "primaryMetric": {
+            "score": 164.50243079365083,
+            "scoreError": 1.4844312619935756,
+            "scoreConfidence": [
+                163.01799953165727,
+                165.9868620556444
+            ],
+            "scorePercentiles": {
+                "0.0": 161.88097028571428,
+                "50.0": 164.00536007142858,
+                "90.0": 168.41727083333333,
+                "95.0": 168.979295125,
+                "99.0": 169.06279166666667,
+                "99.9": 169.06279166666667,
+                "99.99": 169.06279166666667,
+                "99.999": 169.06279166666667,
+                "99.9999": 169.06279166666667,
+                "100.0": 169.06279166666667
+            },
+            "scoreUnit": "ms/op",
+            "rawData": [
+                [
+                    163.53500585714286,
+                    164.36689885714287,
+                    164.61197014285713
+                ],
+                [
+                    161.88097028571428,
+                    162.91755357142858,
+                    162.1789107142857
+                ],
+                [
+                    165.96008342857144,
+                    163.41869042857144,
+                    162.33339885714287
+                ],
+                [
+                    168.10573616666667,
+                    163.64783328571428,
+                    163.60109528571428
+                ],
+                [
+                    164.35764285714285,
+                    166.104881,
+                    168.7288055
+                ],
+                [
+                    163.56817857142858,
+                    164.246,
+                    163.6210357142857
+                ],
+                [
+                    163.959494,
+                    164.05122614285713,
+                    163.41554757142856
+                ],
+                [
+                    169.06279166666667,
+                    166.14476185714287,
+                    164.23982728571428
+                ]
+            ]
+        },
+        "secondaryMetrics": {}
+    },
+    {
+        "jmhVersion": "1.37",
+        "benchmark": "com.rey.modelquery.tck.benchmarks.KeyJoinBenchmark.export",
+        "mode": "avgt",
+        "threads": 1,
+        "forks": 8,
+        "jvm": "$JAVA_HOME/bin/java",
+        "jvmArgs": [
+            "-Dbenchmarks.hibernate.version=7.4.14.Final",
+            "-Dbenchmarks.keyjoin.vendor=mysql",
+            "-Dbenchmarks.keyjoin.server=8.4.13",
+            "-Dbenchmarks.keyjoin.lines=387653",
+            "-Dbenchmarks.keyjoin.skus=100000",
+            "-Dbenchmarks.keyjoin.targetConstraint=false"
+        ],
+        "jdkVersion": "21.0.8",
+        "vmName": "OpenJDK 64-Bit Server VM",
+        "vmVersion": "21.0.8+9-LTS",
+        "warmupIterations": 2,
+        "warmupTime": "1 s",
+        "warmupBatchSize": 1,
+        "measurementIterations": 3,
+        "measurementTime": "1 s",
+        "measurementBatchSize": 1,
+        "params": {
+            "form": "GUARDED"
+        },
+        "primaryMetric": {
+            "score": 1810.2101215416671,
+            "scoreError": 22.892893195775635,
+            "scoreConfidence": [
+                1787.3172283458914,
+                1833.103014737443
+            ],
+            "scorePercentiles": {
+                "0.0": 1761.56975,
+                "50.0": 1807.959833,
+                "90.0": 1862.9691255,
+                "95.0": 1881.931052,
+                "99.0": 1884.676958,
+                "99.9": 1884.676958,
+                "99.99": 1884.676958,
+                "99.999": 1884.676958,
+                "99.9999": 1884.676958,
+                "100.0": 1884.676958
+            },
+            "scoreUnit": "ms/op",
+            "rawData": [
+                [
+                    1787.610125,
+                    1767.942167,
+                    1873.693334
+                ],
+                [
+                    1803.905834,
+                    1797.064916,
+                    1822.762208
+                ],
+                [
+                    1793.296208,
+                    1761.56975,
+                    1841.315334
+                ],
+                [
+                    1807.970875,
+                    1801.299833,
+                    1812.905083
+                ],
+                [
+                    1816.224834,
+                    1852.244917,
+                    1830.473291
+                ],
+                [
+                    1790.233875,
+                    1810.547375,
+                    1809.978167
+                ],
+                [
+                    1777.126125,
+                    1794.684542,
+                    1811.075042
+                ],
+                [
+                    1807.948791,
+                    1788.493333,
+                    1884.676958
+                ]
+            ]
+        },
+        "secondaryMetrics": {}
+    },
+    {
+        "jmhVersion": "1.37",
+        "benchmark": "com.rey.modelquery.tck.benchmarks.KeyJoinBenchmark.export",
+        "mode": "avgt",
+        "threads": 1,
+        "forks": 8,
+        "jvm": "$JAVA_HOME/bin/java",
+        "jvmArgs": [
+            "-Dbenchmarks.hibernate.version=7.4.14.Final",
+            "-Dbenchmarks.keyjoin.vendor=mysql",
+            "-Dbenchmarks.keyjoin.server=8.4.13",
+            "-Dbenchmarks.keyjoin.lines=387653",
+            "-Dbenchmarks.keyjoin.skus=100000",
+            "-Dbenchmarks.keyjoin.targetConstraint=false"
+        ],
+        "jdkVersion": "21.0.8",
+        "vmName": "OpenJDK 64-Bit Server VM",
+        "vmVersion": "21.0.8+9-LTS",
+        "warmupIterations": 2,
+        "warmupTime": "1 s",
+        "warmupBatchSize": 1,
+        "measurementIterations": 3,
+        "measurementTime": "1 s",
+        "measurementBatchSize": 1,
+        "params": {
+            "form": "TRUSTED"
+        },
+        "primaryMetric": {
+            "score": 1578.4013402083337,
+            "scoreError": 26.910254935987016,
+            "scoreConfidence": [
+                1551.4910852723467,
+                1605.3115951443208
+            ],
+            "scorePercentiles": {
+                "0.0": 1523.6105,
+                "50.0": 1571.9937504999998,
+                "90.0": 1634.849417,
+                "95.0": 1658.51248975,
+                "99.0": 1664.38325,
+                "99.9": 1664.38325,
+                "99.99": 1664.38325,
+                "99.999": 1664.38325,
+                "99.9999": 1664.38325,
+                "100.0": 1664.38325
+            },
+            "scoreUnit": "ms/op",
+            "rawData": [
+                [
+                    1592.542125,
+                    1557.289291,
+                    1584.192333
+                ],
+                [
+                    1579.59975,
+                    1628.798625,
+                    1612.522083
+                ],
+                [
+                    1585.442541,
+                    1533.574917,
+                    1572.422459
+                ],
+                [
+                    1640.900209,
+                    1613.496541,
+                    1553.968041
+                ],
+                [
+                    1606.701541,
+                    1562.664709,
+                    1550.514
+                ],
+                [
+                    1664.38325,
+                    1546.604833,
+                    1533.096291
+                ],
+                [
+                    1565.838875,
+                    1523.6105,
+                    1564.024209
+                ],
+                [
+                    1574.903208,
+                    1562.976792,
+                    1571.565042
+                ]
+            ]
+        },
+        "secondaryMetrics": {}
+    },
+    {
+        "jmhVersion": "1.37",
+        "benchmark": "com.rey.modelquery.tck.benchmarks.KeyJoinBenchmark.export",
+        "mode": "avgt",
+        "threads": 1,
+        "forks": 8,
+        "jvm": "$JAVA_HOME/bin/java",
+        "jvmArgs": [
+            "-Dbenchmarks.hibernate.version=7.4.14.Final",
+            "-Dbenchmarks.keyjoin.vendor=mysql",
+            "-Dbenchmarks.keyjoin.server=8.4.13",
+            "-Dbenchmarks.keyjoin.lines=387653",
+            "-Dbenchmarks.keyjoin.skus=100000",
+            "-Dbenchmarks.keyjoin.targetConstraint=false"
+        ],
+        "jdkVersion": "21.0.8",
+        "vmName": "OpenJDK 64-Bit Server VM",
+        "vmVersion": "21.0.8+9-LTS",
+        "warmupIterations": 2,
+        "warmupTime": "1 s",
+        "warmupBatchSize": 1,
+        "measurementIterations": 3,
+        "measurementTime": "1 s",
+        "measurementBatchSize": 1,
+        "params": {
+            "form": "ID"
+        },
+        "primaryMetric": {
+            "score": 693.6961693125,
+            "scoreError": 12.88677385680176,
+            "scoreConfidence": [
+                680.8093954556983,
+                706.5829431693018
+            ],
+            "scorePercentiles": {
+                "0.0": 665.423208,
+                "50.0": 691.586521,
+                "90.0": 716.271,
+                "95.0": 728.5157815,
+                "99.0": 730.7173545,
+                "99.9": 730.7173545,
+                "99.99": 730.7173545,
+                "99.999": 730.7173545,
+                "99.9999": 730.7173545,
+                "100.0": 730.7173545
+            },
+            "scoreUnit": "ms/op",
+            "rawData": [
+                [
+                    698.2207085,
+                    721.9110625,
+                    690.708396
+                ],
+                [
+                    690.51825,
+                    694.985708,
+                    687.724625
+                ],
+                [
+                    680.599229,
+                    698.2328335,
+                    680.154792
+                ],
+                [
+                    709.4117085,
+                    710.6309375,
+                    678.9905625
+                ],
+                [
+                    680.562583,
+                    704.408979,
+                    669.9090415
+                ],
+                [
+                    709.184146,
+                    710.214792,
+                    669.899896
+                ],
+                [
+                    665.423208,
+                    706.2982085,
+                    683.897375
+                ],
+                [
+                    730.7173545,
+                    692.464646,
+                    683.639021
+                ]
+            ]
+        },
+        "secondaryMetrics": {}
+    },
+    {
+        "jmhVersion": "1.37",
+        "benchmark": "com.rey.modelquery.tck.benchmarks.KeyJoinBenchmark.groupedCount",
+        "mode": "avgt",
+        "threads": 1,
+        "forks": 8,
+        "jvm": "$JAVA_HOME/bin/java",
+        "jvmArgs": [
+            "-Dbenchmarks.hibernate.version=7.4.14.Final",
+            "-Dbenchmarks.keyjoin.vendor=mysql",
+            "-Dbenchmarks.keyjoin.server=8.4.13",
+            "-Dbenchmarks.keyjoin.lines=387653",
+            "-Dbenchmarks.keyjoin.skus=100000",
+            "-Dbenchmarks.keyjoin.targetConstraint=false"
+        ],
+        "jdkVersion": "21.0.8",
+        "vmName": "OpenJDK 64-Bit Server VM",
+        "vmVersion": "21.0.8+9-LTS",
+        "warmupIterations": 2,
+        "warmupTime": "1 s",
+        "warmupBatchSize": 1,
+        "measurementIterations": 3,
+        "measurementTime": "1 s",
+        "measurementBatchSize": 1,
+        "params": {
+            "form": "GUARDED"
+        },
+        "primaryMetric": {
+            "score": 762.7512838333336,
+            "scoreError": 7.863681927715699,
+            "scoreConfidence": [
+                754.8876019056179,
+                770.6149657610492
+            ],
+            "scorePercentiles": {
+                "0.0": 755.8416665,
+                "50.0": 759.918094,
+                "90.0": 780.07116675,
+                "95.0": 795.6819065,
+                "99.0": 796.7376045,
+                "99.9": 796.7376045,
+                "99.99": 796.7376045,
+                "99.999": 796.7376045,
+                "99.9999": 796.7376045,
+                "100.0": 796.7376045
+            },
+            "scoreUnit": "ms/op",
+            "rawData": [
+                [
+                    758.9323125,
+                    759.868521,
+                    792.5148125
+                ],
+                [
+                    796.7376045,
+                    759.967667,
+                    767.627521
+                ],
+                [
+                    763.581479,
+                    758.650042,
+                    760.3766665
+                ],
+                [
+                    760.3055835,
+                    755.8416665,
+                    757.332125
+                ],
+                [
+                    762.7663335,
+                    761.6598335,
+                    762.272458
+                ],
+                [
+                    762.949,
+                    757.0756875,
+                    757.958854
+                ],
+                [
+                    756.632229,
+                    759.5428955,
+                    757.1257705
+                ],
+                [
+                    762.376833,
+                    756.937146,
+                    756.9977705
+                ]
+            ]
+        },
+        "secondaryMetrics": {}
+    },
+    {
+        "jmhVersion": "1.37",
+        "benchmark": "com.rey.modelquery.tck.benchmarks.KeyJoinBenchmark.groupedCount",
+        "mode": "avgt",
+        "threads": 1,
+        "forks": 8,
+        "jvm": "$JAVA_HOME/bin/java",
+        "jvmArgs": [
+            "-Dbenchmarks.hibernate.version=7.4.14.Final",
+            "-Dbenchmarks.keyjoin.vendor=mysql",
+            "-Dbenchmarks.keyjoin.server=8.4.13",
+            "-Dbenchmarks.keyjoin.lines=387653",
+            "-Dbenchmarks.keyjoin.skus=100000",
+            "-Dbenchmarks.keyjoin.targetConstraint=false"
+        ],
+        "jdkVersion": "21.0.8",
+        "vmName": "OpenJDK 64-Bit Server VM",
+        "vmVersion": "21.0.8+9-LTS",
+        "warmupIterations": 2,
+        "warmupTime": "1 s",
+        "warmupBatchSize": 1,
+        "measurementIterations": 3,
+        "measurementTime": "1 s",
+        "measurementBatchSize": 1,
+        "params": {
+            "form": "TRUSTED"
+        },
+        "primaryMetric": {
+            "score": 691.4878272916667,
+            "scoreError": 26.71889397667832,
+            "scoreConfidence": [
+                664.7689333149883,
+                718.2067212683451
+            ],
+            "scorePercentiles": {
+                "0.0": 651.160625,
+                "50.0": 698.700146,
+                "90.0": 734.3571872499999,
+                "95.0": 772.90925525,
+                "99.0": 784.212521,
+                "99.9": 784.212521,
+                "99.99": 784.212521,
+                "99.999": 784.212521,
+                "99.9999": 784.212521,
+                "100.0": 784.212521
+            },
+            "scoreUnit": "ms/op",
+            "rawData": [
+                [
+                    654.3854375,
+                    653.191417,
+                    653.2620415
+                ],
+                [
+                    655.2146875,
+                    651.160625,
+                    654.096146
+                ],
+                [
+                    655.994375,
+                    654.0687085,
+                    653.550958
+                ],
+                [
+                    784.212521,
+                    712.946396,
+                    738.999458
+                ],
+                [
+                    712.575896,
+                    711.496896,
+                    711.43275
+                ],
+                [
+                    710.36025,
+                    698.8800625,
+                    698.9825
+                ],
+                [
+                    696.2872085,
+                    695.5544585,
+                    729.7149165
+                ],
+                [
+                    710.607979,
+                    700.2119375,
+                    698.5202295
+                ]
+            ]
+        },
+        "secondaryMetrics": {}
+    },
+    {
+        "jmhVersion": "1.37",
+        "benchmark": "com.rey.modelquery.tck.benchmarks.KeyJoinBenchmark.groupedCount",
+        "mode": "avgt",
+        "threads": 1,
+        "forks": 8,
+        "jvm": "$JAVA_HOME/bin/java",
+        "jvmArgs": [
+            "-Dbenchmarks.hibernate.version=7.4.14.Final",
+            "-Dbenchmarks.keyjoin.vendor=mysql",
+            "-Dbenchmarks.keyjoin.server=8.4.13",
+            "-Dbenchmarks.keyjoin.lines=387653",
+            "-Dbenchmarks.keyjoin.skus=100000",
+            "-Dbenchmarks.keyjoin.targetConstraint=false"
+        ],
+        "jdkVersion": "21.0.8",
+        "vmName": "OpenJDK 64-Bit Server VM",
+        "vmVersion": "21.0.8+9-LTS",
+        "warmupIterations": 2,
+        "warmupTime": "1 s",
+        "warmupBatchSize": 1,
+        "measurementIterations": 3,
+        "measurementTime": "1 s",
+        "measurementBatchSize": 1,
+        "params": {
+            "form": "ID"
+        },
+        "primaryMetric": {
+            "score": 244.11291553541665,
+            "scoreError": 5.520359382328732,
+            "scoreConfidence": [
+                238.5925561530879,
+                249.63327491774538
+            ],
+            "scorePercentiles": {
+                "0.0": 235.949525,
+                "50.0": 241.2816958,
+                "90.0": 255.54937512499998,
+                "95.0": 256.9634946875,
+                "99.0": 257.42494775,
+                "99.9": 257.42494775,
+                "99.99": 257.42494775,
+                "99.999": 257.42494775,
+                "99.9999": 257.42494775,
+                "100.0": 257.42494775
+            },
+            "scoreUnit": "ms/op",
+            "rawData": [
+                [
+                    235.949525,
+                    236.7052,
+                    237.238125
+                ],
+                [
+                    236.6843082,
+                    251.4961145,
+                    255.5791355
+                ],
+                [
+                    237.9175,
+                    238.4849916,
+                    242.608975
+                ],
+                [
+                    240.8936166,
+                    238.6240166,
+                    237.8702084
+                ],
+                [
+                    240.8324834,
+                    241.669775,
+                    239.8522
+                ],
+                [
+                    251.32911475,
+                    252.737229,
+                    255.51961475
+                ],
+                [
+                    237.6401084,
+                    246.5340168,
+                    257.42494775
+                ],
+                [
+                    242.5338916,
+                    252.1052605,
+                    250.4796145
+                ]
+            ]
+        },
+        "secondaryMetrics": {}
+    },
+    {
+        "jmhVersion": "1.37",
+        "benchmark": "com.rey.modelquery.tck.benchmarks.KeyJoinBenchmark.inlineTotal",
+        "mode": "avgt",
+        "threads": 1,
+        "forks": 8,
+        "jvm": "$JAVA_HOME/bin/java",
+        "jvmArgs": [
+            "-Dbenchmarks.hibernate.version=7.4.14.Final",
+            "-Dbenchmarks.keyjoin.vendor=mysql",
+            "-Dbenchmarks.keyjoin.server=8.4.13",
+            "-Dbenchmarks.keyjoin.lines=387653",
+            "-Dbenchmarks.keyjoin.skus=100000",
+            "-Dbenchmarks.keyjoin.targetConstraint=false"
+        ],
+        "jdkVersion": "21.0.8",
+        "vmName": "OpenJDK 64-Bit Server VM",
+        "vmVersion": "21.0.8+9-LTS",
+        "warmupIterations": 2,
+        "warmupTime": "1 s",
+        "warmupBatchSize": 1,
+        "measurementIterations": 3,
+        "measurementTime": "1 s",
+        "measurementBatchSize": 1,
+        "params": {
+            "form": "GUARDED"
+        },
+        "primaryMetric": {
+            "score": 977.7024366458336,
+            "scoreError": 37.82111389696627,
+            "scoreConfidence": [
+                939.8813227488673,
+                1015.5235505427999
+            ],
+            "scorePercentiles": {
+                "0.0": 927.728125,
+                "50.0": 959.2127292499999,
+                "90.0": 1083.9534795,
+                "95.0": 1086.2494792500001,
+                "99.0": 1086.779375,
+                "99.9": 1086.779375,
+                "99.99": 1086.779375,
+                "99.999": 1086.779375,
+                "99.9999": 1086.779375,
+                "100.0": 1086.779375
+            },
+            "scoreUnit": "ms/op",
+            "rawData": [
+                [
+                    942.987125,
+                    956.0645,
+                    960.879375
+                ],
+                [
+                    959.7690835,
+                    971.437,
+                    973.8361665
+                ],
+                [
+                    927.728125,
+                    973.411896,
+                    956.5871875
+                ],
+                [
+                    1075.906708,
+                    973.2573335,
+                    948.0780625
+                ],
+                [
+                    958.656375,
+                    969.8911455,
+                    953.2343335
+                ],
+                [
+                    948.969021,
+                    944.6873335,
+                    949.5280625
+                ],
+                [
+                    960.614479,
+                    952.8922705,
+                    951.7565625
+                ],
+                [
+                    1086.779375,
+                    1083.247167,
+                    1084.659792
+                ]
+            ]
+        },
+        "secondaryMetrics": {}
+    },
+    {
+        "jmhVersion": "1.37",
+        "benchmark": "com.rey.modelquery.tck.benchmarks.KeyJoinBenchmark.inlineTotal",
+        "mode": "avgt",
+        "threads": 1,
+        "forks": 8,
+        "jvm": "$JAVA_HOME/bin/java",
+        "jvmArgs": [
+            "-Dbenchmarks.hibernate.version=7.4.14.Final",
+            "-Dbenchmarks.keyjoin.vendor=mysql",
+            "-Dbenchmarks.keyjoin.server=8.4.13",
+            "-Dbenchmarks.keyjoin.lines=387653",
+            "-Dbenchmarks.keyjoin.skus=100000",
+            "-Dbenchmarks.keyjoin.targetConstraint=false"
+        ],
+        "jdkVersion": "21.0.8",
+        "vmName": "OpenJDK 64-Bit Server VM",
+        "vmVersion": "21.0.8+9-LTS",
+        "warmupIterations": 2,
+        "warmupTime": "1 s",
+        "warmupBatchSize": 1,
+        "measurementIterations": 3,
+        "measurementTime": "1 s",
+        "measurementBatchSize": 1,
+        "params": {
+            "form": "TRUSTED"
+        },
+        "primaryMetric": {
+            "score": 871.9440556041665,
+            "scoreError": 41.42262951945773,
+            "scoreConfidence": [
+                830.5214260847088,
+                913.3666851236242
+            ],
+            "scorePercentiles": {
+                "0.0": 815.5733335,
+                "50.0": 853.5591877500001,
+                "90.0": 953.3368335,
+                "95.0": 955.439140625,
+                "99.0": 955.79475,
+                "99.9": 955.79475,
+                "99.99": 955.79475,
+                "99.999": 955.79475,
+                "99.9999": 955.79475,
+                "100.0": 955.79475
+            },
+            "scoreUnit": "ms/op",
+            "rawData": [
+                [
+                    937.1155625,
+                    937.356458,
+                    955.79475
+                ],
+                [
+                    954.3723125,
+                    952.3013545,
+                    941.72125
+                ],
+                [
+                    923.76675,
+                    892.4357705,
+                    918.9535835
+                ],
+                [
+                    859.7298335,
+                    847.388542,
+                    876.606146
+                ],
+                [
+                    816.168271,
+                    817.309021,
+                    815.744458
+                ],
+                [
+                    819.379125,
+                    835.703042,
+                    815.9466875
+                ],
+                [
+                    816.7973125,
+                    815.5733335,
+                    872.3171665
+                ],
+                [
+                    836.588146,
+                    826.3700625,
+                    841.218396
+                ]
+            ]
+        },
+        "secondaryMetrics": {}
+    },
+    {
+        "jmhVersion": "1.37",
+        "benchmark": "com.rey.modelquery.tck.benchmarks.KeyJoinBenchmark.inlineTotal",
+        "mode": "avgt",
+        "threads": 1,
+        "forks": 8,
+        "jvm": "$JAVA_HOME/bin/java",
+        "jvmArgs": [
+            "-Dbenchmarks.hibernate.version=7.4.14.Final",
+            "-Dbenchmarks.keyjoin.vendor=mysql",
+            "-Dbenchmarks.keyjoin.server=8.4.13",
+            "-Dbenchmarks.keyjoin.lines=387653",
+            "-Dbenchmarks.keyjoin.skus=100000",
+            "-Dbenchmarks.keyjoin.targetConstraint=false"
+        ],
+        "jdkVersion": "21.0.8",
+        "vmName": "OpenJDK 64-Bit Server VM",
+        "vmVersion": "21.0.8+9-LTS",
+        "warmupIterations": 2,
+        "warmupTime": "1 s",
+        "warmupBatchSize": 1,
+        "measurementIterations": 3,
+        "measurementTime": "1 s",
+        "measurementBatchSize": 1,
+        "params": {
+            "form": "ID"
+        },
+        "primaryMetric": {
+            "score": 396.19333736111116,
+            "scoreError": 6.197436588562598,
+            "scoreConfidence": [
+                389.99590077254857,
+                402.39077394967376
+            ],
+            "scorePercentiles": {
+                "0.0": 385.0629583333333,
+                "50.0": 395.185382,
+                "90.0": 408.50782633333336,
+                "95.0": 416.2888853333333,
+                "99.0": 417.01340266666665,
+                "99.9": 417.01340266666665,
+                "99.99": 417.01340266666665,
+                "99.999": 417.01340266666665,
+                "99.9999": 417.01340266666665,
+                "100.0": 417.01340266666665
+            },
+            "scoreUnit": "ms/op",
+            "rawData": [
+                [
+                    396.48555566666664,
+                    400.17330533333336,
+                    399.9367916666667
+                ],
+                [
+                    417.01340266666665,
+                    414.11533333333335,
+                    402.90031933333336
+                ],
+                [
+                    393.5046806666667,
+                    393.7661943333333,
+                    393.8852083333333
+                ],
+                [
+                    386.18768033333333,
+                    385.0629583333333,
+                    393.27316666666667
+                ],
+                [
+                    401.617597,
+                    400.3144443333333,
+                    402.515889
+                ],
+                [
+                    391.510236,
+                    389.0946666666667,
+                    389.282778
+                ],
+                [
+                    398.1256666666667,
+                    397.756639,
+                    397.3103193333333
+                ],
+                [
+                    387.15402766666665,
+                    386.7198613333333,
+                    390.933375
+                ]
+            ]
+        },
+        "secondaryMetrics": {}
+    },
+    {
+        "jmhVersion": "1.37",
+        "benchmark": "com.rey.modelquery.tck.benchmarks.KeyJoinBenchmark.page",
+        "mode": "avgt",
+        "threads": 1,
+        "forks": 8,
+        "jvm": "$JAVA_HOME/bin/java",
+        "jvmArgs": [
+            "-Dbenchmarks.hibernate.version=7.4.14.Final",
+            "-Dbenchmarks.keyjoin.vendor=mysql",
+            "-Dbenchmarks.keyjoin.server=8.4.13",
+            "-Dbenchmarks.keyjoin.lines=387653",
+            "-Dbenchmarks.keyjoin.skus=100000",
+            "-Dbenchmarks.keyjoin.targetConstraint=false"
+        ],
+        "jdkVersion": "21.0.8",
+        "vmName": "OpenJDK 64-Bit Server VM",
+        "vmVersion": "21.0.8+9-LTS",
+        "warmupIterations": 2,
+        "warmupTime": "1 s",
+        "warmupBatchSize": 1,
+        "measurementIterations": 3,
+        "measurementTime": "1 s",
+        "measurementBatchSize": 1,
+        "params": {
+            "form": "GUARDED"
+        },
+        "primaryMetric": {
+            "score": 3.979172025326377,
+            "scoreError": 0.32249718216435963,
+            "scoreConfidence": [
+                3.6566748431620173,
+                4.301669207490737
+            ],
+            "scorePercentiles": {
+                "0.0": 3.4920481557093423,
+                "50.0": 3.8745166441858725,
+                "90.0": 4.711192406310916,
+                "95.0": 4.975915726118421,
+                "99.0": 5.038532705,
+                "99.9": 5.038532705,
+                "99.99": 5.038532705,
+                "99.999": 5.038532705,
+                "99.9999": 5.038532705,
+                "100.0": 5.038532705
+            },
+            "scoreUnit": "ms/op",
+            "rawData": [
+                [
+                    4.038100861111111,
+                    4.788064789473684,
+                    4.521997747747748
+                ],
+                [
+                    3.927576145098039,
+                    3.749429880597015,
+                    3.8553842961538463
+                ],
+                [
+                    3.9062467587548637,
+                    3.690854014705882,
+                    3.598786571942446
+                ],
+                [
+                    4.512883553571428,
+                    4.634320023148148,
+                    4.1479128760330575
+                ],
+                [
+                    3.8936489922178987,
+                    3.710361111111111,
+                    3.563236359430605
+                ],
+                [
+                    3.8329425287356322,
+                    3.61890523465704,
+                    3.990626824701195
+                ],
+                [
+                    5.038532705,
+                    3.93351568627451,
+                    3.6360455776173284
+                ],
+                [
+                    3.800686553030303,
+                    3.6180213610108303,
+                    3.4920481557093423
+                ]
+            ]
+        },
+        "secondaryMetrics": {}
+    },
+    {
+        "jmhVersion": "1.37",
+        "benchmark": "com.rey.modelquery.tck.benchmarks.KeyJoinBenchmark.page",
+        "mode": "avgt",
+        "threads": 1,
+        "forks": 8,
+        "jvm": "$JAVA_HOME/bin/java",
+        "jvmArgs": [
+            "-Dbenchmarks.hibernate.version=7.4.14.Final",
+            "-Dbenchmarks.keyjoin.vendor=mysql",
+            "-Dbenchmarks.keyjoin.server=8.4.13",
+            "-Dbenchmarks.keyjoin.lines=387653",
+            "-Dbenchmarks.keyjoin.skus=100000",
+            "-Dbenchmarks.keyjoin.targetConstraint=false"
+        ],
+        "jdkVersion": "21.0.8",
+        "vmName": "OpenJDK 64-Bit Server VM",
+        "vmVersion": "21.0.8+9-LTS",
+        "warmupIterations": 2,
+        "warmupTime": "1 s",
+        "warmupBatchSize": 1,
+        "measurementIterations": 3,
+        "measurementTime": "1 s",
+        "measurementBatchSize": 1,
+        "params": {
+            "form": "TRUSTED"
+        },
+        "primaryMetric": {
+            "score": 2.179546531637345,
+            "scoreError": 0.14387958026382358,
+            "scoreConfidence": [
+                2.0356669513735213,
+                2.3234261119011688
+            ],
+            "scorePercentiles": {
+                "0.0": 1.8574660977859778,
+                "50.0": 2.198343465150648,
+                "90.0": 2.424480761594115,
+                "95.0": 2.5538719283393343,
+                "99.0": 2.5966420569948188,
+                "99.9": 2.5966420569948188,
+                "99.99": 2.5966420569948188,
+                "99.999": 2.5966420569948188,
+                "99.9999": 2.5966420569948188,
+                "100.0": 2.5966420569948188
+            },
+            "scoreUnit": "ms/op",
+            "rawData": [
+                [
+                    2.3598996478873238,
+                    2.187314945652174,
+                    2.1623844967741936
+                ],
+                [
+                    2.5966420569948188,
+                    2.289220605022831,
+                    2.2177668694690267
+                ],
+                [
+                    2.4255615423728814,
+                    2.2093719846491227,
+                    2.230998329621381
+                ],
+                [
+                    2.37835590023753,
+                    2.22058803539823,
+                    2.1705557678958787
+                ],
+                [
+                    2.423399980815348,
+                    2.2721572398190046,
+                    1.9636533757338552
+                ],
+                [
+                    2.2435742713004485,
+                    2.1082317536842106,
+                    1.8574660977859778
+                ],
+                [
+                    2.1385111044776117,
+                    2.051543279022403,
+                    2.0717711345755694
+                ],
+                [
+                    1.9580355625,
+                    1.8670369423791822,
+                    1.9050758352272728
+                ]
+            ]
+        },
+        "secondaryMetrics": {}
+    },
+    {
+        "jmhVersion": "1.37",
+        "benchmark": "com.rey.modelquery.tck.benchmarks.KeyJoinBenchmark.page",
+        "mode": "avgt",
+        "threads": 1,
+        "forks": 8,
+        "jvm": "$JAVA_HOME/bin/java",
+        "jvmArgs": [
+            "-Dbenchmarks.hibernate.version=7.4.14.Final",
+            "-Dbenchmarks.keyjoin.vendor=mysql",
+            "-Dbenchmarks.keyjoin.server=8.4.13",
+            "-Dbenchmarks.keyjoin.lines=387653",
+            "-Dbenchmarks.keyjoin.skus=100000",
+            "-Dbenchmarks.keyjoin.targetConstraint=false"
+        ],
+        "jdkVersion": "21.0.8",
+        "vmName": "OpenJDK 64-Bit Server VM",
+        "vmVersion": "21.0.8+9-LTS",
+        "warmupIterations": 2,
+        "warmupTime": "1 s",
+        "warmupBatchSize": 1,
+        "measurementIterations": 3,
+        "measurementTime": "1 s",
+        "measurementBatchSize": 1,
+        "params": {
+            "form": "ID"
+        },
+        "primaryMetric": {
+            "score": 2.1231368517219056,
+            "scoreError": 0.1391233747574576,
+            "scoreConfidence": [
+                1.984013476964448,
+                2.262260226479363
+            ],
+            "scorePercentiles": {
+                "0.0": 1.917197896749522,
+                "50.0": 2.08652364091858,
+                "90.0": 2.4718745255839414,
+                "95.0": 2.5642040875387595,
+                "99.0": 2.585160206718346,
+                "99.9": 2.585160206718346,
+                "99.99": 2.585160206718346,
+                "99.999": 2.585160206718346,
+                "99.9999": 2.585160206718346,
+                "100.0": 2.585160206718346
+            },
+            "scoreUnit": "ms/op",
+            "rawData": [
+                [
+                    2.187163497826087,
+                    2.1866917211328976,
+                    2.0710939214876034
+                ],
+                [
+                    2.0942243916666667,
+                    2.0307135720081138,
+                    1.9810086948818897
+                ],
+                [
+                    2.1253109532908705,
+                    2.008130260521042,
+                    1.9250311711538461
+                ],
+                [
+                    2.0906832818371606,
+                    2.0487587038539554,
+                    1.917197896749522
+                ],
+                [
+                    2.1111367805907175,
+                    2.082364,
+                    2.3568039223529413
+                ],
+                [
+                    2.145194147751606,
+                    1.9938759087301587,
+                    1.9354421965317918
+                ],
+                [
+                    2.1434551486199576,
+                    2.0694802310838445,
+                    1.9226147813688212
+                ],
+                [
+                    2.442413321167883,
+                    2.585160206718346,
+                    2.50133573
+                ]
+            ]
+        },
+        "secondaryMetrics": {}
+    }
+]

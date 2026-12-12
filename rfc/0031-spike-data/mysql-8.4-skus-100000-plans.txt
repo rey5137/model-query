@@ -1,0 +1,363 @@
+Hibernate 7.4.14.Final
+mysql 8.4.13
+387653 lines, 100000 SKUs
+
+## PAGE
+select l1_0.id,s1_0.label,(select count(1) from benchmark_key_sku s2_0 where s2_0.code=l1_0.sku_code),l1_0.sku_code from benchmark_key_line l1_0 join benchmark_key_sku s1_0 on s1_0.code=l1_0.sku_code order by 1 limit ?,?
+Binds: [0, 51]
+EXPLAIN FORMAT=JSON
+{
+  "query_block": {
+    "select_id": 1,
+    "cost_info": {
+      "query_cost": "174282.05"
+    },
+    "ordering_operation": {
+      "using_filesort": false,
+      "nested_loop": [
+        {
+          "table": {
+            "table_name": "l1_0",
+            "access_type": "index",
+            "key": "PRIMARY",
+            "used_key_parts": [
+              "id"
+            ],
+            "key_length": "8",
+            "rows_examined_per_scan": 51,
+            "rows_produced_per_join": 386634,
+            "filtered": "100.00",
+            "cost_info": {
+              "read_cost": "296.75",
+              "eval_cost": "38663.40",
+              "prefix_cost": "38960.15",
+              "data_read_per_join": "156M"
+            },
+            "used_columns": [
+              "id",
+              "sku_code"
+            ],
+            "attached_condition": "(`key_join_benchmark`.`l1_0`.`sku_code` is not null)"
+          }
+        },
+        {
+          "table": {
+            "table_name": "s1_0",
+            "access_type": "eq_ref",
+            "possible_keys": [
+              "uk_benchmark_key_sku_code"
+            ],
+            "key": "uk_benchmark_key_sku_code",
+            "used_key_parts": [
+              "code"
+            ],
+            "key_length": "402",
+            "ref": [
+              "key_join_benchmark.l1_0.sku_code"
+            ],
+            "rows_examined_per_scan": 1,
+            "rows_produced_per_join": 386634,
+            "filtered": "100.00",
+            "cost_info": {
+              "read_cost": "96658.50",
+              "eval_cost": "38663.40",
+              "prefix_cost": "174282.05",
+              "data_read_per_join": "300M"
+            },
+            "used_columns": [
+              "id",
+              "code",
+              "label"
+            ]
+          }
+        }
+      ],
+      "select_list_subqueries": [
+        {
+          "dependent": true,
+          "cacheable": false,
+          "query_block": {
+            "select_id": 2,
+            "cost_info": {
+              "query_cost": "0.35"
+            },
+            "table": {
+              "table_name": "s2_0",
+              "access_type": "eq_ref",
+              "possible_keys": [
+                "uk_benchmark_key_sku_code"
+              ],
+              "key": "uk_benchmark_key_sku_code",
+              "used_key_parts": [
+                "code"
+              ],
+              "key_length": "402",
+              "ref": [
+                "key_join_benchmark.l1_0.sku_code"
+              ],
+              "rows_examined_per_scan": 1,
+              "rows_produced_per_join": 1,
+              "filtered": "100.00",
+              "using_index": true,
+              "cost_info": {
+                "read_cost": "0.25",
+                "eval_cost": "0.10",
+                "prefix_cost": "0.35",
+                "data_read_per_join": "816"
+              },
+              "used_columns": [
+                "code"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}
+EXPLAIN ANALYZE
+-> Limit: 51 row(s)  (cost=96664 rows=51) (actual time=0.0341..0.135 rows=51 loops=1)
+    -> Nested loop inner join  (cost=96664 rows=51) (actual time=0.0336..0.133 rows=51 loops=1)
+        -> Filter: (l1_0.sku_code is not null)  (cost=0.0398 rows=51) (actual time=0.0176..0.0254 rows=51 loops=1)
+            -> Index scan on l1_0 using PRIMARY  (cost=0.0398 rows=51) (actual time=0.0117..0.0175 rows=51 loops=1)
+        -> Single-row index lookup on s1_0 using uk_benchmark_key_sku_code (code=l1_0.sku_code)  (cost=0.25 rows=1) (actual time=0.0019..0.00192 rows=1 loops=51)
+-> Select #2 (subquery in projection; dependent)
+    -> Aggregate: count(1)  (cost=0.45 rows=1) (actual time=0.00126..0.00127 rows=1 loops=51)
+        -> Single-row covering index lookup on s2_0 using uk_benchmark_key_sku_code (code=l1_0.sku_code)  (cost=0.35 rows=1) (actual time=0.0011..0.00112 rows=1 loops=51)
+
+
+## COUNT
+select count(*),max((select count(1) from benchmark_key_sku s2_0 where s2_0.code=l1_0.sku_code)) from benchmark_key_line l1_0 join benchmark_key_sku s1_0 on s1_0.code=l1_0.sku_code
+Binds: []
+EXPLAIN FORMAT=JSON
+{
+  "query_block": {
+    "select_id": 1,
+    "cost_info": {
+      "query_cost": "174282.05"
+    },
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "l1_0",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 386634,
+          "rows_produced_per_join": 386634,
+          "filtered": "100.00",
+          "cost_info": {
+            "read_cost": "296.75",
+            "eval_cost": "38663.40",
+            "prefix_cost": "38960.15",
+            "data_read_per_join": "156M"
+          },
+          "used_columns": [
+            "sku_code"
+          ]
+        }
+      },
+      {
+        "table": {
+          "table_name": "s1_0",
+          "access_type": "eq_ref",
+          "possible_keys": [
+            "uk_benchmark_key_sku_code"
+          ],
+          "key": "uk_benchmark_key_sku_code",
+          "used_key_parts": [
+            "code"
+          ],
+          "key_length": "402",
+          "ref": [
+            "key_join_benchmark.l1_0.sku_code"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 386634,
+          "filtered": "100.00",
+          "using_index": true,
+          "cost_info": {
+            "read_cost": "96658.50",
+            "eval_cost": "38663.40",
+            "prefix_cost": "174282.05",
+            "data_read_per_join": "300M"
+          },
+          "used_columns": [
+            "code"
+          ]
+        }
+      }
+    ],
+    "select_list_subqueries": [
+      {
+        "dependent": true,
+        "cacheable": false,
+        "query_block": {
+          "select_id": 2,
+          "cost_info": {
+            "query_cost": "0.35"
+          },
+          "table": {
+            "table_name": "s2_0",
+            "access_type": "eq_ref",
+            "possible_keys": [
+              "uk_benchmark_key_sku_code"
+            ],
+            "key": "uk_benchmark_key_sku_code",
+            "used_key_parts": [
+              "code"
+            ],
+            "key_length": "402",
+            "ref": [
+              "key_join_benchmark.l1_0.sku_code"
+            ],
+            "rows_examined_per_scan": 1,
+            "rows_produced_per_join": 1,
+            "filtered": "100.00",
+            "using_index": true,
+            "cost_info": {
+              "read_cost": "0.25",
+              "eval_cost": "0.10",
+              "prefix_cost": "0.35",
+              "data_read_per_join": "816"
+            },
+            "used_columns": [
+              "code"
+            ]
+          }
+        }
+      }
+    ]
+  }
+}
+EXPLAIN ANALYZE
+-> Aggregate: count(0), max((select #2))  (cost=212945 rows=1) (actual time=1037..1037 rows=1 loops=1)
+    -> Nested loop inner join  (cost=174282 rows=386634) (actual time=0.0335..490 rows=387653 loops=1)
+        -> Table scan on l1_0  (cost=38960 rows=386634) (actual time=0.0297..36.6 rows=387653 loops=1)
+        -> Single-row covering index lookup on s1_0 using uk_benchmark_key_sku_code (code=l1_0.sku_code)  (cost=0.25 rows=1) (actual time=0.00107..0.00108 rows=1 loops=387653)
+-> Select #2 (subquery in projection; dependent)
+    -> Aggregate: count(1)  (cost=0.45 rows=1) (actual time=0.00124..0.00126 rows=1 loops=387653)
+        -> Single-row covering index lookup on s2_0 using uk_benchmark_key_sku_code (code=l1_0.sku_code)  (cost=0.35 rows=1) (actual time=0.00111..0.00112 rows=1 loops=387653)
+
+
+## EXPORT
+select s1_0.label,count(*),max((select count(1) from benchmark_key_sku s2_0 where s2_0.code=l1_0.sku_code)) from benchmark_key_line l1_0 join benchmark_key_sku s1_0 on s1_0.code=l1_0.sku_code group by 1 order by 1 limit ?,?
+Binds: [0, 100001]
+EXPLAIN FORMAT=JSON
+{
+  "query_block": {
+    "select_id": 1,
+    "cost_info": {
+      "query_cost": "560916.05"
+    },
+    "ordering_operation": {
+      "using_filesort": false,
+      "grouping_operation": {
+        "using_temporary_table": true,
+        "using_filesort": true,
+        "cost_info": {
+          "sort_cost": "386634.00"
+        },
+        "nested_loop": [
+          {
+            "table": {
+              "table_name": "l1_0",
+              "access_type": "ALL",
+              "rows_examined_per_scan": 386634,
+              "rows_produced_per_join": 386634,
+              "filtered": "100.00",
+              "cost_info": {
+                "read_cost": "296.75",
+                "eval_cost": "38663.40",
+                "prefix_cost": "38960.15",
+                "data_read_per_join": "156M"
+              },
+              "used_columns": [
+                "id",
+                "sku_code"
+              ]
+            }
+          },
+          {
+            "table": {
+              "table_name": "s1_0",
+              "access_type": "eq_ref",
+              "possible_keys": [
+                "uk_benchmark_key_sku_code"
+              ],
+              "key": "uk_benchmark_key_sku_code",
+              "used_key_parts": [
+                "code"
+              ],
+              "key_length": "402",
+              "ref": [
+                "key_join_benchmark.l1_0.sku_code"
+              ],
+              "rows_examined_per_scan": 1,
+              "rows_produced_per_join": 386634,
+              "filtered": "100.00",
+              "cost_info": {
+                "read_cost": "96658.50",
+                "eval_cost": "38663.40",
+                "prefix_cost": "174282.05",
+                "data_read_per_join": "300M"
+              },
+              "used_columns": [
+                "id",
+                "code",
+                "label"
+              ]
+            }
+          }
+        ],
+        "select_list_subqueries": [
+          {
+            "dependent": true,
+            "cacheable": false,
+            "query_block": {
+              "select_id": 2,
+              "cost_info": {
+                "query_cost": "0.35"
+              },
+              "table": {
+                "table_name": "s2_0",
+                "access_type": "eq_ref",
+                "possible_keys": [
+                  "uk_benchmark_key_sku_code"
+                ],
+                "key": "uk_benchmark_key_sku_code",
+                "used_key_parts": [
+                  "code"
+                ],
+                "key_length": "402",
+                "ref": [
+                  "func"
+                ],
+                "rows_examined_per_scan": 1,
+                "rows_produced_per_join": 1,
+                "filtered": "100.00",
+                "using_index": true,
+                "cost_info": {
+                  "read_cost": "0.25",
+                  "eval_cost": "0.10",
+                  "prefix_cost": "0.35",
+                  "data_read_per_join": "816"
+                },
+                "used_columns": [
+                  "code"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}
+EXPLAIN ANALYZE
+-> Limit: 100001 row(s)  (actual time=2194..2200 rows=100000 loops=1)
+    -> Sort: s1_0.label, limit input to 100001 row(s) per chunk  (actual time=2194..2196 rows=100000 loops=1)
+        -> Table scan on <temporary>  (actual time=2166..2177 rows=100000 loops=1)
+            -> Aggregate using temporary table  (actual time=2166..2166 rows=99999 loops=1)
+                -> Nested loop inner join  (cost=174282 rows=386634) (actual time=0.0331..636 rows=387653 loops=1)
+                    -> Table scan on l1_0  (cost=38960 rows=386634) (actual time=0.0232..40.6 rows=387653 loops=1)
+                    -> Single-row index lookup on s1_0 using uk_benchmark_key_sku_code (code=l1_0.sku_code)  (cost=0.25 rows=1) (actual time=0.00143..0.00145 rows=1 loops=387653)
+

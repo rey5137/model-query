@@ -1,0 +1,1054 @@
+Hibernate 7.4.14.Final
+mysql 8.4.13
+387653 lines, 100000 SKUs
+targetConstraint=false
+
+## PAGE statement 1
+select l1_0.id,s1_0.label,(select count(1) from benchmark_key_sku s2_0 where s2_0.code=l1_0.sku_code),l1_0.sku_code from benchmark_key_line l1_0 join benchmark_key_sku s1_0 on s1_0.code=l1_0.sku_code order by 1 limit ?,?
+Binds: [0, 51]
+EXPLAIN FORMAT=JSON
+{
+  "query_block": {
+    "select_id": 1,
+    "cost_info": {
+      "query_cost": "184516.46"
+    },
+    "ordering_operation": {
+      "using_filesort": false,
+      "nested_loop": [
+        {
+          "table": {
+            "table_name": "l1_0",
+            "access_type": "index",
+            "key": "PRIMARY",
+            "used_key_parts": [
+              "id"
+            ],
+            "key_length": "8",
+            "rows_examined_per_scan": 47,
+            "rows_produced_per_join": 387370,
+            "filtered": "100.00",
+            "cost_info": {
+              "read_cost": "296.75",
+              "eval_cost": "38737.00",
+              "prefix_cost": "39033.75",
+              "data_read_per_join": "156M"
+            },
+            "used_columns": [
+              "id",
+              "sku_code"
+            ],
+            "attached_condition": "(`key_join_benchmark`.`l1_0`.`sku_code` is not null)"
+          }
+        },
+        {
+          "table": {
+            "table_name": "s1_0",
+            "access_type": "ref",
+            "possible_keys": [
+              "ix_benchmark_key_sku_code"
+            ],
+            "key": "ix_benchmark_key_sku_code",
+            "used_key_parts": [
+              "code"
+            ],
+            "key_length": "402",
+            "ref": [
+              "key_join_benchmark.l1_0.sku_code"
+            ],
+            "rows_examined_per_scan": 1,
+            "rows_produced_per_join": 415664,
+            "filtered": "100.00",
+            "cost_info": {
+              "read_cost": "103916.22",
+              "eval_cost": "41566.49",
+              "prefix_cost": "184516.46",
+              "data_read_per_join": "323M"
+            },
+            "used_columns": [
+              "id",
+              "code",
+              "label"
+            ]
+          }
+        }
+      ],
+      "select_list_subqueries": [
+        {
+          "dependent": true,
+          "cacheable": false,
+          "query_block": {
+            "select_id": 2,
+            "cost_info": {
+              "query_cost": "0.36"
+            },
+            "table": {
+              "table_name": "s2_0",
+              "access_type": "ref",
+              "possible_keys": [
+                "ix_benchmark_key_sku_code"
+              ],
+              "key": "ix_benchmark_key_sku_code",
+              "used_key_parts": [
+                "code"
+              ],
+              "key_length": "402",
+              "ref": [
+                "key_join_benchmark.l1_0.sku_code"
+              ],
+              "rows_examined_per_scan": 1,
+              "rows_produced_per_join": 1,
+              "filtered": "100.00",
+              "using_index": true,
+              "cost_info": {
+                "read_cost": "0.25",
+                "eval_cost": "0.11",
+                "prefix_cost": "0.36",
+                "data_read_per_join": "875"
+              },
+              "used_columns": [
+                "code"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}
+EXPLAIN ANALYZE
+-> Limit: 51 row(s)  (cost=103921 rows=50.4) (actual time=0.618..0.747 rows=51 loops=1)
+    -> Nested loop inner join  (cost=103921 rows=50.4) (actual time=0.613..0.74 rows=51 loops=1)
+        -> Filter: (l1_0.sku_code is not null)  (cost=0.0366 rows=47) (actual time=0.591..0.6 rows=51 loops=1)
+            -> Index scan on l1_0 using PRIMARY  (cost=0.0366 rows=47) (actual time=0.0182..0.0249 rows=51 loops=1)
+        -> Index lookup on s1_0 using ix_benchmark_key_sku_code (code=l1_0.sku_code)  (cost=0.268 rows=1.07) (actual time=0.00223..0.00241 rows=1 loops=51)
+-> Select #2 (subquery in projection; dependent)
+    -> Aggregate: count(1)  (cost=0.466 rows=1) (actual time=0.0017..0.00172 rows=1 loops=51)
+        -> Covering index lookup on s2_0 using ix_benchmark_key_sku_code (code=l1_0.sku_code)  (cost=0.358 rows=1.07) (actual time=0.00133..0.00152 rows=1 loops=51)
+
+
+## COUNT statement 1
+select var__11_0.c0,var__11_0.c1,derived1_0.c0 from (select (select case when count(distinct s1_0.code)<>count(s1_0.code) then 1 else 0 end from benchmark_key_sku s1_0)) derived1_0(c0) left join (select count(*),1 from benchmark_key_line l1_0 join benchmark_key_sku s2_0 on s2_0.code=l1_0.sku_code) var__11_0(c0,c1) on 1=1
+Binds: []
+EXPLAIN FORMAT=JSON
+{
+  "query_block": {
+    "select_id": 1,
+    "cost_info": {
+      "query_cost": "1.00"
+    },
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "derived1_0",
+          "access_type": "system",
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1,
+          "filtered": "100.00",
+          "cost_info": {
+            "read_cost": "0.00",
+            "eval_cost": "0.10",
+            "prefix_cost": "0.00",
+            "data_read_per_join": "16"
+          },
+          "used_columns": [
+            "c0"
+          ],
+          "materialized_from_subquery": {
+            "using_temporary_table": true,
+            "dependent": false,
+            "cacheable": true,
+            "query_block": {
+              "select_id": 2,
+              "message": "No tables used",
+              "optimized_away_subqueries": [
+                {
+                  "dependent": false,
+                  "cacheable": true,
+                  "query_block": {
+                    "select_id": 3,
+                    "cost_info": {
+                      "query_cost": "10088.05"
+                    },
+                    "table": {
+                      "table_name": "s1_0",
+                      "access_type": "index",
+                      "key": "ix_benchmark_key_sku_code",
+                      "used_key_parts": [
+                        "code"
+                      ],
+                      "key_length": "402",
+                      "rows_examined_per_scan": 99998,
+                      "rows_produced_per_join": 99998,
+                      "filtered": "100.00",
+                      "using_index": true,
+                      "cost_info": {
+                        "read_cost": "88.25",
+                        "eval_cost": "9999.80",
+                        "prefix_cost": "10088.05",
+                        "data_read_per_join": "77M"
+                      },
+                      "used_columns": [
+                        "code"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "table": {
+          "table_name": "var__11_0",
+          "access_type": "system",
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1,
+          "filtered": "100.00",
+          "cost_info": {
+            "read_cost": "0.00",
+            "eval_cost": "0.10",
+            "prefix_cost": "0.00",
+            "data_read_per_join": "24"
+          },
+          "used_columns": [
+            "c0",
+            "c1"
+          ],
+          "materialized_from_subquery": {
+            "using_temporary_table": true,
+            "dependent": false,
+            "cacheable": true,
+            "query_block": {
+              "select_id": 4,
+              "cost_info": {
+                "query_cost": "177796.42"
+              },
+              "nested_loop": [
+                {
+                  "table": {
+                    "table_name": "l1_0",
+                    "access_type": "ALL",
+                    "rows_examined_per_scan": 387370,
+                    "rows_produced_per_join": 387370,
+                    "filtered": "100.00",
+                    "cost_info": {
+                      "read_cost": "296.75",
+                      "eval_cost": "38737.00",
+                      "prefix_cost": "39033.75",
+                      "data_read_per_join": "156M"
+                    },
+                    "used_columns": [
+                      "sku_code"
+                    ]
+                  }
+                },
+                {
+                  "table": {
+                    "table_name": "s2_0",
+                    "access_type": "ref",
+                    "possible_keys": [
+                      "ix_benchmark_key_sku_code"
+                    ],
+                    "key": "ix_benchmark_key_sku_code",
+                    "used_key_parts": [
+                      "code"
+                    ],
+                    "key_length": "402",
+                    "ref": [
+                      "key_join_benchmark.l1_0.sku_code"
+                    ],
+                    "rows_examined_per_scan": 1,
+                    "rows_produced_per_join": 415664,
+                    "filtered": "100.00",
+                    "using_index": true,
+                    "cost_info": {
+                      "read_cost": "97196.19",
+                      "eval_cost": "41566.49",
+                      "prefix_cost": "177796.43",
+                      "data_read_per_join": "323M"
+                    },
+                    "used_columns": [
+                      "code"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  }
+}
+EXPLAIN ANALYZE
+-> Rows fetched before execution  (cost=0..0 rows=1) (actual time=250e-6..292e-6 rows=1 loops=1)
+
+
+## INLINE_TOTAL statement 1
+select var__11_0.c0,var__11_0.c1,var__11_0.c2,var__11_0.c3,derived1_0.c0 from (select (select case when count(distinct s1_0.code)<>count(s1_0.code) then 1 else 0 end from benchmark_key_sku s1_0)) derived1_0(c0) left join (select l1_0.id,s2_0.label,count(1) over(),1 from benchmark_key_line l1_0 join benchmark_key_sku s2_0 on s2_0.code=l1_0.sku_code order by 1 limit 0,50) var__11_0(c0,c1,c2,c3) on 1=1 order by 1
+Binds: []
+EXPLAIN FORMAT=JSON
+{
+  "query_block": {
+    "select_id": 1,
+    "cost_info": {
+      "query_cost": "58.12"
+    },
+    "ordering_operation": {
+      "using_temporary_table": true,
+      "using_filesort": true,
+      "cost_info": {
+        "sort_cost": "50.00"
+      },
+      "nested_loop": [
+        {
+          "table": {
+            "table_name": "derived1_0",
+            "access_type": "system",
+            "rows_examined_per_scan": 1,
+            "rows_produced_per_join": 1,
+            "filtered": "100.00",
+            "cost_info": {
+              "read_cost": "0.00",
+              "eval_cost": "0.10",
+              "prefix_cost": "0.00",
+              "data_read_per_join": "16"
+            },
+            "used_columns": [
+              "c0"
+            ],
+            "materialized_from_subquery": {
+              "using_temporary_table": true,
+              "dependent": false,
+              "cacheable": true,
+              "query_block": {
+                "select_id": 2,
+                "message": "No tables used",
+                "optimized_away_subqueries": [
+                  {
+                    "dependent": false,
+                    "cacheable": true,
+                    "query_block": {
+                      "select_id": 3,
+                      "cost_info": {
+                        "query_cost": "10088.05"
+                      },
+                      "table": {
+                        "table_name": "s1_0",
+                        "access_type": "index",
+                        "key": "ix_benchmark_key_sku_code",
+                        "used_key_parts": [
+                          "code"
+                        ],
+                        "key_length": "402",
+                        "rows_examined_per_scan": 99998,
+                        "rows_produced_per_join": 99998,
+                        "filtered": "100.00",
+                        "using_index": true,
+                        "cost_info": {
+                          "read_cost": "88.25",
+                          "eval_cost": "9999.80",
+                          "prefix_cost": "10088.05",
+                          "data_read_per_join": "77M"
+                        },
+                        "used_columns": [
+                          "code"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "table": {
+            "table_name": "var__11_0",
+            "access_type": "ALL",
+            "rows_examined_per_scan": 50,
+            "rows_produced_per_join": 50,
+            "filtered": "100.00",
+            "cost_info": {
+              "read_cost": "3.12",
+              "eval_cost": "5.00",
+              "prefix_cost": "8.12",
+              "data_read_per_join": "21K"
+            },
+            "used_columns": [
+              "c0",
+              "c1",
+              "c2",
+              "c3"
+            ],
+            "attached_condition": "<if>(is_not_null_compl(var__11_0), true, true)",
+            "materialized_from_subquery": {
+              "using_temporary_table": true,
+              "dependent": false,
+              "cacheable": true,
+              "query_block": {
+                "select_id": 4,
+                "cost_info": {
+                  "query_cost": "184516.46"
+                },
+                "ordering_operation": {
+                  "using_filesort": false,
+                  "windowing": {
+                    "windows": [
+                      {
+                        "name": "<unnamed window>",
+                        "frame_buffer": {
+                          "using_temporary_table": true,
+                          "optimized_frame_evaluation": true
+                        },
+                        "functions": [
+                          "count"
+                        ]
+                      }
+                    ],
+                    "nested_loop": [
+                      {
+                        "table": {
+                          "table_name": "l1_0",
+                          "access_type": "index",
+                          "key": "PRIMARY",
+                          "used_key_parts": [
+                            "id"
+                          ],
+                          "key_length": "8",
+                          "rows_examined_per_scan": 46,
+                          "rows_produced_per_join": 387370,
+                          "filtered": "100.00",
+                          "cost_info": {
+                            "read_cost": "296.75",
+                            "eval_cost": "38737.00",
+                            "prefix_cost": "39033.75",
+                            "data_read_per_join": "156M"
+                          },
+                          "used_columns": [
+                            "id",
+                            "sku_code"
+                          ]
+                        }
+                      },
+                      {
+                        "table": {
+                          "table_name": "s2_0",
+                          "access_type": "ref",
+                          "possible_keys": [
+                            "ix_benchmark_key_sku_code"
+                          ],
+                          "key": "ix_benchmark_key_sku_code",
+                          "used_key_parts": [
+                            "code"
+                          ],
+                          "key_length": "402",
+                          "ref": [
+                            "key_join_benchmark.l1_0.sku_code"
+                          ],
+                          "rows_examined_per_scan": 1,
+                          "rows_produced_per_join": 415664,
+                          "filtered": "100.00",
+                          "cost_info": {
+                            "read_cost": "103916.22",
+                            "eval_cost": "41566.49",
+                            "prefix_cost": "184516.46",
+                            "data_read_per_join": "323M"
+                          },
+                          "used_columns": [
+                            "id",
+                            "code",
+                            "label"
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
+EXPLAIN ANALYZE
+-> Sort: var__11_0.c0  (actual time=852..852 rows=50 loops=1)
+    -> Stream results  (cost=8.12 rows=50) (actual time=852..852 rows=50 loops=1)
+        -> Nested loop left join  (cost=8.12 rows=50) (actual time=852..852 rows=50 loops=1)
+            -> Rows fetched before execution  (cost=0..0 rows=1) (actual time=0..42e-6 rows=1 loops=1)
+            -> Table scan on var__11_0  (cost=5..8.12 rows=49.4) (actual time=852..852 rows=50 loops=1)
+                -> Materialize  (cost=5..5 rows=50) (actual time=852..852 rows=50 loops=1)
+                    -> Limit: 50 row(s)  (cost=0 rows=49.4) (actual time=852..852 rows=50 loops=1)
+                        -> Window aggregate with buffering: count(1) OVER ()   (cost=0 rows=49.4) (actual time=852..852 rows=50 loops=1)
+                            -> Nested loop inner join  (cost=103921 rows=49.4) (actual time=0.0148..626 rows=387653 loops=1)
+                                -> Index scan on l1_0 using PRIMARY  (cost=0.0358 rows=46) (actual time=0.00692..32.9 rows=387653 loops=1)
+                                -> Index lookup on s2_0 using ix_benchmark_key_sku_code (code=l1_0.sku_code)  (cost=0.268 rows=1.07) (actual time=0.00131..0.00143 rows=1 loops=387653)
+
+
+## GROUPED_COUNT statement 1
+select var__11_0.c0,var__11_0.c1,var__11_0.c2,derived1_0.c0 from (select (select case when count(distinct s1_0.code)<>count(s1_0.code) then 1 else 0 end from benchmark_key_sku s1_0)) derived1_0(c0) left join (select s2_0.label,count(1) over(),1 from benchmark_key_line l1_0 join benchmark_key_sku s2_0 on s2_0.code=l1_0.sku_code group by 1 limit 1) var__11_0(c0,c1,c2) on 1=1
+Binds: []
+EXPLAIN FORMAT=JSON
+{
+  "query_block": {
+    "select_id": 1,
+    "cost_info": {
+      "query_cost": "1.00"
+    },
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "derived1_0",
+          "access_type": "system",
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1,
+          "filtered": "100.00",
+          "cost_info": {
+            "read_cost": "0.00",
+            "eval_cost": "0.10",
+            "prefix_cost": "0.00",
+            "data_read_per_join": "16"
+          },
+          "used_columns": [
+            "c0"
+          ],
+          "materialized_from_subquery": {
+            "using_temporary_table": true,
+            "dependent": false,
+            "cacheable": true,
+            "query_block": {
+              "select_id": 2,
+              "message": "No tables used",
+              "optimized_away_subqueries": [
+                {
+                  "dependent": false,
+                  "cacheable": true,
+                  "query_block": {
+                    "select_id": 3,
+                    "cost_info": {
+                      "query_cost": "10088.05"
+                    },
+                    "table": {
+                      "table_name": "s1_0",
+                      "access_type": "index",
+                      "key": "ix_benchmark_key_sku_code",
+                      "used_key_parts": [
+                        "code"
+                      ],
+                      "key_length": "402",
+                      "rows_examined_per_scan": 99998,
+                      "rows_produced_per_join": 99998,
+                      "filtered": "100.00",
+                      "using_index": true,
+                      "cost_info": {
+                        "read_cost": "88.25",
+                        "eval_cost": "9999.80",
+                        "prefix_cost": "10088.05",
+                        "data_read_per_join": "77M"
+                      },
+                      "used_columns": [
+                        "code"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "table": {
+          "table_name": "var__11_0",
+          "access_type": "system",
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1,
+          "filtered": "100.00",
+          "cost_info": {
+            "read_cost": "0.00",
+            "eval_cost": "0.10",
+            "prefix_cost": "0.00",
+            "data_read_per_join": "424"
+          },
+          "used_columns": [
+            "c0",
+            "c1",
+            "c2"
+          ],
+          "materialized_from_subquery": {
+            "using_temporary_table": true,
+            "dependent": false,
+            "cacheable": true,
+            "query_block": {
+              "select_id": 4,
+              "cost_info": {
+                "query_cost": "184516.46"
+              },
+              "windowing": {
+                "windows": [
+                  {
+                    "name": "<unnamed window>",
+                    "frame_buffer": {
+                      "using_temporary_table": true,
+                      "optimized_frame_evaluation": true
+                    },
+                    "functions": [
+                      "count"
+                    ]
+                  }
+                ],
+                "grouping_operation": {
+                  "using_temporary_table": true,
+                  "using_filesort": false,
+                  "nested_loop": [
+                    {
+                      "table": {
+                        "table_name": "l1_0",
+                        "access_type": "ALL",
+                        "rows_examined_per_scan": 387370,
+                        "rows_produced_per_join": 387370,
+                        "filtered": "100.00",
+                        "cost_info": {
+                          "read_cost": "296.75",
+                          "eval_cost": "38737.00",
+                          "prefix_cost": "39033.75",
+                          "data_read_per_join": "156M"
+                        },
+                        "used_columns": [
+                          "id",
+                          "sku_code"
+                        ]
+                      }
+                    },
+                    {
+                      "table": {
+                        "table_name": "s2_0",
+                        "access_type": "ref",
+                        "possible_keys": [
+                          "ix_benchmark_key_sku_code"
+                        ],
+                        "key": "ix_benchmark_key_sku_code",
+                        "used_key_parts": [
+                          "code"
+                        ],
+                        "key_length": "402",
+                        "ref": [
+                          "key_join_benchmark.l1_0.sku_code"
+                        ],
+                        "rows_examined_per_scan": 1,
+                        "rows_produced_per_join": 415664,
+                        "filtered": "100.00",
+                        "cost_info": {
+                          "read_cost": "103916.22",
+                          "eval_cost": "41566.49",
+                          "prefix_cost": "184516.46",
+                          "data_read_per_join": "323M"
+                        },
+                        "used_columns": [
+                          "id",
+                          "code",
+                          "label"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}
+EXPLAIN ANALYZE
+-> Rows fetched before execution  (cost=0..0 rows=1) (actual time=42e-6..84e-6 rows=1 loops=1)
+
+
+## EXPORT statement 1
+select var__11_0.c0,var__11_0.c1,var__11_0.c2,derived1_0.c0 from (select (select case when count(distinct s1_0.code)<>count(s1_0.code) then 1 else 0 end from benchmark_key_sku s1_0)) derived1_0(c0) left join (select s2_0.label,count(*),1 from benchmark_key_line l1_0 join benchmark_key_sku s2_0 on s2_0.code=l1_0.sku_code group by 1 order by 1 limit 0,50001) var__11_0(c0,c1,c2) on 1=1 order by 1
+Binds: []
+EXPLAIN FORMAT=JSON
+{
+  "query_block": {
+    "select_id": 1,
+    "cost_info": {
+      "query_cost": "55628.61"
+    },
+    "ordering_operation": {
+      "using_temporary_table": true,
+      "using_filesort": true,
+      "cost_info": {
+        "sort_cost": "50001.00"
+      },
+      "nested_loop": [
+        {
+          "table": {
+            "table_name": "derived1_0",
+            "access_type": "system",
+            "rows_examined_per_scan": 1,
+            "rows_produced_per_join": 1,
+            "filtered": "100.00",
+            "cost_info": {
+              "read_cost": "0.00",
+              "eval_cost": "0.10",
+              "prefix_cost": "0.00",
+              "data_read_per_join": "16"
+            },
+            "used_columns": [
+              "c0"
+            ],
+            "materialized_from_subquery": {
+              "using_temporary_table": true,
+              "dependent": false,
+              "cacheable": true,
+              "query_block": {
+                "select_id": 2,
+                "message": "No tables used",
+                "optimized_away_subqueries": [
+                  {
+                    "dependent": false,
+                    "cacheable": true,
+                    "query_block": {
+                      "select_id": 3,
+                      "cost_info": {
+                        "query_cost": "10088.05"
+                      },
+                      "table": {
+                        "table_name": "s1_0",
+                        "access_type": "index",
+                        "key": "ix_benchmark_key_sku_code",
+                        "used_key_parts": [
+                          "code"
+                        ],
+                        "key_length": "402",
+                        "rows_examined_per_scan": 99998,
+                        "rows_produced_per_join": 99998,
+                        "filtered": "100.00",
+                        "using_index": true,
+                        "cost_info": {
+                          "read_cost": "88.25",
+                          "eval_cost": "9999.80",
+                          "prefix_cost": "10088.05",
+                          "data_read_per_join": "77M"
+                        },
+                        "used_columns": [
+                          "code"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "table": {
+            "table_name": "var__11_0",
+            "access_type": "ALL",
+            "rows_examined_per_scan": 50001,
+            "rows_produced_per_join": 50001,
+            "filtered": "100.00",
+            "cost_info": {
+              "read_cost": "627.51",
+              "eval_cost": "5000.10",
+              "prefix_cost": "5627.61",
+              "data_read_per_join": "20M"
+            },
+            "used_columns": [
+              "c0",
+              "c1",
+              "c2"
+            ],
+            "attached_condition": "<if>(is_not_null_compl(var__11_0), true, true)",
+            "materialized_from_subquery": {
+              "using_temporary_table": true,
+              "dependent": false,
+              "cacheable": true,
+              "query_block": {
+                "select_id": 4,
+                "cost_info": {
+                  "query_cost": "600181.36"
+                },
+                "ordering_operation": {
+                  "using_filesort": false,
+                  "grouping_operation": {
+                    "using_temporary_table": true,
+                    "using_filesort": true,
+                    "cost_info": {
+                      "sort_cost": "415664.89"
+                    },
+                    "nested_loop": [
+                      {
+                        "table": {
+                          "table_name": "l1_0",
+                          "access_type": "ALL",
+                          "rows_examined_per_scan": 387370,
+                          "rows_produced_per_join": 387370,
+                          "filtered": "100.00",
+                          "cost_info": {
+                            "read_cost": "296.75",
+                            "eval_cost": "38737.00",
+                            "prefix_cost": "39033.75",
+                            "data_read_per_join": "156M"
+                          },
+                          "used_columns": [
+                            "id",
+                            "sku_code"
+                          ]
+                        }
+                      },
+                      {
+                        "table": {
+                          "table_name": "s2_0",
+                          "access_type": "ref",
+                          "possible_keys": [
+                            "ix_benchmark_key_sku_code"
+                          ],
+                          "key": "ix_benchmark_key_sku_code",
+                          "used_key_parts": [
+                            "code"
+                          ],
+                          "key_length": "402",
+                          "ref": [
+                            "key_join_benchmark.l1_0.sku_code"
+                          ],
+                          "rows_examined_per_scan": 1,
+                          "rows_produced_per_join": 415664,
+                          "filtered": "100.00",
+                          "cost_info": {
+                            "read_cost": "103916.22",
+                            "eval_cost": "41566.49",
+                            "prefix_cost": "184516.46",
+                            "data_read_per_join": "323M"
+                          },
+                          "used_columns": [
+                            "id",
+                            "code",
+                            "label"
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
+EXPLAIN ANALYZE
+-> Sort: var__11_0.c0  (actual time=753..754 rows=50001 loops=1)
+    -> Stream results  (cost=5628 rows=50001) (actual time=738..746 rows=50001 loops=1)
+        -> Nested loop left join  (cost=5628 rows=50001) (actual time=738..742 rows=50001 loops=1)
+            -> Rows fetched before execution  (cost=0..0 rows=1) (actual time=41e-6..83e-6 rows=1 loops=1)
+            -> Table scan on var__11_0  (cost=5628..5628 rows=0) (actual time=738..741 rows=50001 loops=1)
+                -> Materialize  (cost=5000..5000 rows=50001) (actual time=738..738 rows=50001 loops=1)
+                    -> Limit: 50001 row(s)  (actual time=732..734 rows=50001 loops=1)
+                        -> Sort: s2_0.label, limit input to 50001 row(s) per chunk  (actual time=732..733 rows=50001 loops=1)
+                            -> Table scan on <temporary>  (actual time=712..718 rows=100000 loops=1)
+                                -> Aggregate using temporary table  (actual time=712..712 rows=100000 loops=1)
+                                    -> Nested loop inner join  (cost=184516 rows=415665) (actual time=0.0399..628 rows=387653 loops=1)
+                                        -> Table scan on l1_0  (cost=39034 rows=387370) (actual time=0.0305..34.3 rows=387653 loops=1)
+                                        -> Index lookup on s2_0 using ix_benchmark_key_sku_code (code=l1_0.sku_code)  (cost=0.268 rows=1.07) (actual time=0.00131..0.00143 rows=1 loops=387653)
+
+
+## EXPORT statement 2
+select var__11_0.c0,var__11_0.c1,var__11_0.c2,derived1_0.c0 from (select (select case when count(distinct s1_0.code)<>count(s1_0.code) then 1 else 0 end from benchmark_key_sku s1_0)) derived1_0(c0) left join (select s2_0.label,count(*),1 from benchmark_key_line l1_0 join benchmark_key_sku s2_0 on s2_0.code=l1_0.sku_code group by 1 order by 1 limit 50001,50001) var__11_0(c0,c1,c2) on 1=1 order by 1
+Binds: []
+EXPLAIN FORMAT=JSON
+{
+  "query_block": {
+    "select_id": 1,
+    "cost_info": {
+      "query_cost": "111254.72"
+    },
+    "ordering_operation": {
+      "using_temporary_table": true,
+      "using_filesort": true,
+      "cost_info": {
+        "sort_cost": "100002.00"
+      },
+      "nested_loop": [
+        {
+          "table": {
+            "table_name": "derived1_0",
+            "access_type": "system",
+            "rows_examined_per_scan": 1,
+            "rows_produced_per_join": 1,
+            "filtered": "100.00",
+            "cost_info": {
+              "read_cost": "0.00",
+              "eval_cost": "0.10",
+              "prefix_cost": "0.00",
+              "data_read_per_join": "16"
+            },
+            "used_columns": [
+              "c0"
+            ],
+            "materialized_from_subquery": {
+              "using_temporary_table": true,
+              "dependent": false,
+              "cacheable": true,
+              "query_block": {
+                "select_id": 2,
+                "message": "No tables used",
+                "optimized_away_subqueries": [
+                  {
+                    "dependent": false,
+                    "cacheable": true,
+                    "query_block": {
+                      "select_id": 3,
+                      "cost_info": {
+                        "query_cost": "10088.05"
+                      },
+                      "table": {
+                        "table_name": "s1_0",
+                        "access_type": "index",
+                        "key": "ix_benchmark_key_sku_code",
+                        "used_key_parts": [
+                          "code"
+                        ],
+                        "key_length": "402",
+                        "rows_examined_per_scan": 99998,
+                        "rows_produced_per_join": 99998,
+                        "filtered": "100.00",
+                        "using_index": true,
+                        "cost_info": {
+                          "read_cost": "88.25",
+                          "eval_cost": "9999.80",
+                          "prefix_cost": "10088.05",
+                          "data_read_per_join": "77M"
+                        },
+                        "used_columns": [
+                          "code"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "table": {
+            "table_name": "var__11_0",
+            "access_type": "ALL",
+            "rows_examined_per_scan": 100002,
+            "rows_produced_per_join": 100002,
+            "filtered": "100.00",
+            "cost_info": {
+              "read_cost": "1252.53",
+              "eval_cost": "10000.20",
+              "prefix_cost": "11252.73",
+              "data_read_per_join": "40M"
+            },
+            "used_columns": [
+              "c0",
+              "c1",
+              "c2"
+            ],
+            "attached_condition": "<if>(is_not_null_compl(var__11_0), true, true)",
+            "materialized_from_subquery": {
+              "using_temporary_table": true,
+              "dependent": false,
+              "cacheable": true,
+              "query_block": {
+                "select_id": 4,
+                "cost_info": {
+                  "query_cost": "600181.36"
+                },
+                "ordering_operation": {
+                  "using_filesort": false,
+                  "grouping_operation": {
+                    "using_temporary_table": true,
+                    "using_filesort": true,
+                    "cost_info": {
+                      "sort_cost": "415664.89"
+                    },
+                    "nested_loop": [
+                      {
+                        "table": {
+                          "table_name": "l1_0",
+                          "access_type": "ALL",
+                          "rows_examined_per_scan": 387370,
+                          "rows_produced_per_join": 387370,
+                          "filtered": "100.00",
+                          "cost_info": {
+                            "read_cost": "296.75",
+                            "eval_cost": "38737.00",
+                            "prefix_cost": "39033.75",
+                            "data_read_per_join": "156M"
+                          },
+                          "used_columns": [
+                            "id",
+                            "sku_code"
+                          ]
+                        }
+                      },
+                      {
+                        "table": {
+                          "table_name": "s2_0",
+                          "access_type": "ref",
+                          "possible_keys": [
+                            "ix_benchmark_key_sku_code"
+                          ],
+                          "key": "ix_benchmark_key_sku_code",
+                          "used_key_parts": [
+                            "code"
+                          ],
+                          "key_length": "402",
+                          "ref": [
+                            "key_join_benchmark.l1_0.sku_code"
+                          ],
+                          "rows_examined_per_scan": 1,
+                          "rows_produced_per_join": 415664,
+                          "filtered": "100.00",
+                          "cost_info": {
+                            "read_cost": "103916.22",
+                            "eval_cost": "41566.49",
+                            "prefix_cost": "184516.46",
+                            "data_read_per_join": "323M"
+                          },
+                          "used_columns": [
+                            "id",
+                            "code",
+                            "label"
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
+EXPLAIN ANALYZE
+-> Sort: var__11_0.c0  (actual time=760..761 rows=49999 loops=1)
+    -> Stream results  (cost=11253 rows=100002) (actual time=744..753 rows=49999 loops=1)
+        -> Nested loop left join  (cost=11253 rows=100002) (actual time=744..749 rows=49999 loops=1)
+            -> Rows fetched before execution  (cost=0..0 rows=1) (actual time=42e-6..125e-6 rows=1 loops=1)
+            -> Table scan on var__11_0  (cost=11253..11253 rows=0) (actual time=744..747 rows=49999 loops=1)
+                -> Materialize  (cost=10000..10000 rows=100002) (actual time=744..744 rows=49999 loops=1)
+                    -> Limit/Offset: 50001/50001 row(s)  (actual time=738..741 rows=49999 loops=1)
+                        -> Sort: s2_0.label, limit input to 100002 row(s) per chunk  (actual time=736..739 rows=100000 loops=1)
+                            -> Table scan on <temporary>  (actual time=718..723 rows=100000 loops=1)
+                                -> Aggregate using temporary table  (actual time=718..718 rows=100000 loops=1)
+                                    -> Nested loop inner join  (cost=184516 rows=415665) (actual time=0.0387..628 rows=387653 loops=1)
+                                        -> Table scan on l1_0  (cost=39034 rows=387370) (actual time=0.0302..35.4 rows=387653 loops=1)
+                                        -> Index lookup on s2_0 using ix_benchmark_key_sku_code (code=l1_0.sku_code)  (cost=0.268 rows=1.07) (actual time=0.00131..0.00144 rows=1 loops=387653)
+
