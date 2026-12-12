@@ -569,32 +569,23 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         refuseKeyGroups(q, "list(query, limit)");
         checkFirstRun(q);
         LOG.log(DEBUG, () -> "list " + q + ": " + limit);
-        BuiltQuery<M> built = null;
-        Optional<LockSupport> lock = Optional.empty();
-        if (q.lock().isPresent()) {
-            // The refusals run before the zero-limit short cut and before any statement (R-EXE-14).
-            built = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions);
-            lock = lockChecks(q, built, "list(query, limit)");
+        if (zeroLimit(limit) && q.lock().isEmpty() && !preflights(q)) {
+            return List.of(); // no statement runs for a zero limit (R-EXE-06)
         }
-        if (preflights(q)) {
-            // Before the zero-limit short cut too, so a refused statement fails the same way for any limit.
-            if (built == null) {
-                built = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions);
-            }
-            preflight(q, "list", StatementShape.CONTENT, built);
-        }
+        BuiltQuery<M> built = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions);
+        Optional<LockSupport> lock = lockChecks(q, built, "list(query, limit)");
+        var validation = limitedKeyCheck(q, built, limit);
+        preflightRead(q, "list", built, validation);
         if (zeroLimit(limit)) {
             return List.of(); // no statement runs for a zero limit (R-EXE-06)
         }
-        if (built == null) {
-            built = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions);
-        }
-        TypedQuery<Tuple> query = limited(q, built, limit);
+        TypedQuery<Tuple> query = limited(q, built, limit, validation);
         applyLock(lock, q, query);
         if (flatMapping(q)) {
-            return mapFlat(q, built, query);
+            return mapFlat(q, built, query, validation);
         }
-        return directMapping() ? mapFetch(q, built, query) : models(q, mapAll(q, built, query));
+        return directMapping() ? mapFetch(q, built, query, validation)
+                : models(q, mapAll(q, built, query, validation));
     }
 
     // ---- single-row reads
@@ -620,9 +611,6 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         BuiltQuery<M> built = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions);
         built.query().orderBy(List.<Order>of()); // at most one row is read, so no order (R-EXE-12)
         selectKeyJoinGuards(q, built);
-        if (preflights(q)) {
-            preflight(q, "one(query)", StatementShape.CONTENT, built);
-        }
         return atMostOne(q, built, "one(query)", null);
     }
 
@@ -657,13 +645,11 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         built.query().orderBy(orders);
         selectKeyJoinGuards(q, built);
         Optional<LockSupport> lock = lockChecks(q, built, "first(query)");
-        if (preflights(q)) {
-            preflight(q, "first(query)", StatementShape.CONTENT, built);
-        }
-        TypedQuery<Tuple> query = create(q, built);
-        query.setMaxResults(1);
+        var validation = keyCheck(q, built, q.isGrouped(), OptionalInt.empty(), 1);
+        preflightRead(q, "first(query)", built, validation);
+        TypedQuery<Tuple> query = limited(q, built, Limit.of(1), validation);
         applyLock(lock, q, query);
-        return modelOf(q, built, rows(q, built, query));
+        return modelOf(q, built, rows(q, built, query, validation));
     }
 
     @Override
@@ -782,7 +768,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      * provider's window renderer: after {@code buildQuery}, so the customizer can't drop it, and before any preflight,
      * so the statement checked is the one run (R-EXE-15, R-VND-27).
      */
-    private void selectInlineTotal(BuiltQuery<?> built) {
+    private int selectInlineTotal(BuiltQuery<?> built) {
         CriteriaBuilder cb = em.getCriteriaBuilder();
         // inlineCounts holds only where the provider serves sources() (R-EXE-15 fallback 1).
         SourceRenderer renderer = vendor.providerSupport().flatMap(ProviderSupport::sources).orElseThrow();
@@ -792,13 +778,21 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         Selection<?> own = query.getSelection();
         var selected = new ArrayList<Selection<?>>(own.isCompoundSelection() ? own.getCompoundSelectionItems()
                 : List.of(own));
-        selected.add(total.alias(INLINE_TOTAL));
+        Set<String> aliases = new HashSet<>();
+        selected.forEach(selection -> aliases.add(selection.getAlias()));
+        String alias = INLINE_TOTAL;
+        for (int suffix = 1; aliases.contains(alias); suffix++) {
+            alias = INLINE_TOTAL + "_" + suffix;
+        }
+        int slot = selected.size();
+        selected.add(total.alias(alias));
         query.multiselect(selected);
+        return slot;
     }
 
-    /** The total {@code tuple}'s {@link #INLINE_TOTAL} window read, by its alias (R-EXE-15). */
-    private static long inlineTotal(Tuple tuple) {
-        return ((Number) tuple.get(INLINE_TOTAL)).longValue();
+    /** The total {@code tuple}'s window read, by its position in the final projection (R-EXE-15). */
+    private static long inlineTotal(Tuple tuple, int slot) {
+        return ((Number) tuple.get(slot)).longValue();
     }
 
     /** Logs {@code reason} at {@code DEBUG} the first time this executor falls back for {@code q} (R-EXE-15). */
@@ -1068,11 +1062,14 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      */
     private <M> Optional<M> atMostOne(ModelQuery<E, ?, M> q, BuiltQuery<M> built, String call,
             PrimaryKey<M, ?> uniqueKey) {
+        var validation = keyCheck(q, built, q.isGrouped(), OptionalInt.empty(), 2);
+        if (uniqueKey == null) {
+            preflightRead(q, call, built, validation);
+        }
         Optional<LockSupport> lock = lockChecks(q, built, call);
-        TypedQuery<Tuple> query = create(q, built);
-        query.setMaxResults(2);
+        TypedQuery<Tuple> query = limited(q, built, Limit.of(2), validation);
         applyLock(lock, q, query);
-        List<Tuple> tuples = rows(q, built, query);
+        List<Tuple> tuples = rows(q, built, query, validation);
         if (tuples.size() > 1) {
             if (uniqueKey != null && filterOnlyToManyJoin(built).isEmpty()) {
                 throw duplicateKey(q, Keys.keyOf(q, uniqueKey, built.selection().row(tuples.get(0))));
@@ -1294,21 +1291,20 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         }
         checkFirstRun(q);
         LOG.log(DEBUG, () -> "stream " + q + ": " + limit);
-        BuiltQuery<M> built = null;
-        if (preflights(q)) {
-            // Before the zero-limit short cut, as list's, so a refused statement fails the same way for any limit.
-            built = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions);
-            preflight(q, "stream", StatementShape.CONTENT, built);
+        if (zeroLimit(limit) && !preflights(q)) {
+            try (Stream<M> none = Stream.empty()) {
+                return body.apply(none);
+            }
         }
+        BuiltQuery<M> built = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions);
+        var validation = limitedKeyCheck(q, built, limit);
+        preflightRead(q, "stream", built, validation);
         if (zeroLimit(limit)) {
             try (Stream<M> none = Stream.empty()) {
                 return body.apply(none); // no statement runs for a zero limit (R-EXE-06)
             }
         }
-        if (built == null) {
-            built = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions);
-        }
-        TypedQuery<Tuple> query = limited(q, built, limit);
+        TypedQuery<Tuple> query = limited(q, built, limit, validation);
         // Precondition first, so a refusal runs no statement. The profile decides the size from the configured one,
         // and the provider's support opens the stream with it (R-EXE-08, R-QRY-15, R-VND-12).
         vendor.profile().checkStreamingPreconditions(em);
@@ -1326,7 +1322,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 return model;
             }
         };
-        try (Stream<Tuple> tuples = resultStream(q, built, query, fetchSize);
+        try (Stream<Tuple> tuples = resultStream(q, built, query, fetchSize, validation);
                 Stream<M> models = tuples.map(map)) {
             return body.apply(models);
         }
@@ -1337,7 +1333,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      * source's checks read from the first row before that row is handed on (R-SRC-08, AC-SRC-25).
      */
     private <M> Stream<Tuple> resultStream(Object label, BuiltQuery<M> built, TypedQuery<Tuple> query,
-            int fetchSize) {
+            int fetchSize, CheckedKeyStatement validation) {
         Optional<ProviderSupport> support = vendor.providerSupport();
         Stream<Tuple> tuples;
         if (support.isPresent()) {
@@ -1346,7 +1342,14 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             warnOfUnsetFetchSize();
             tuples = query.getResultStream();
         }
-        if (built.recursionChecks().isEmpty()) {
+        if (validation == null && built.hasKeyJoinChecks()) {
+            // A filter keeps terminal operations such as count() from skipping validation of consumed rows.
+            tuples = tuples.filter(tuple -> {
+                built.checkKeyJoinRow(label, tuple);
+                return true;
+            });
+        }
+        if (built.recursionChecks().isEmpty() && validation == null) {
             return tuples;
         }
         // The first row is read here, before the stream is handed on, so no terminal operation of the caller's,
@@ -1356,6 +1359,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         List<Tuple> first = new ArrayList<>(1);
         try {
             rest.tryAdvance(first::add);
+            if (validation != null && !hasCheckedPayload(label, validation, first)) {
+                first.clear();
+            }
             SourceChecks.checkRecursion(label, built, first);
         } catch (RuntimeException e) {
             tuples.close();
@@ -1392,6 +1398,64 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         return create(label, em, built.query(), null, null, built.joins());
     }
 
+    private CheckedKeyStatement keyCheck(Object label, BuiltQuery<?> built, boolean perStatement, OptionalInt offset,
+            int maxRows) {
+        return perStatement && built.hasKeyJoinChecks() ? checkedKeyStatement(label, built, offset, maxRows) : null;
+    }
+
+    /** Builds the one-row check and payload as one statement, with bounds applied inside the payload (R-SRC-27). */
+    private CheckedKeyStatement checkedKeyStatement(Object label, BuiltQuery<?> built, OptionalInt offset,
+            int maxRows) {
+        var renderer = renderOptions.entityJoinRenderer().orElseThrow(() -> new ModelQueryConfigurationException(
+                MqCode.MQ4014, label + ": the provider has no statement key check renderer"));
+        if (!vendor.profile().statementKeyChecks()) {
+            throw new ModelQueryConfigurationException(MqCode.MQ4015,
+                    label + ": the vendor cannot join a statement key check to its payload");
+        }
+        CriteriaQuery<Tuple> source = em.getCriteriaBuilder().createTupleQuery();
+        var checks = built.statementKeyChecks(source);
+        var flags = new ArrayList<Selection<?>>(checks.size());
+        for (int index = 0; index < checks.size(); index++) {
+            flags.add(checks.get(index).flag().alias("mq_key_flag_" + index));
+        }
+        source.multiselect(flags);
+        CriteriaQuery<Tuple> query = renderer.checkedKeyStatement(built.query(), source, offset, maxRows)
+                .orElseThrow(() -> new ModelQueryConfigurationException(MqCode.MQ4014,
+                        label + ": the provider cannot join a statement key check to this payload"));
+        Selection<?> selection = built.query().getSelection();
+        int marker = selection.isCompoundSelection() ? selection.getCompoundSelectionItems().size() : 1;
+        int repeatedBinds = checks.stream().mapToInt(check -> check.joins().repeatedExpressionBinds()).sum()
+                + renderer.keyGuardPaddingBinds(query) + built.joins().repeatedExpressionBinds();
+        return new CheckedKeyStatement(query, checks, marker, repeatedBinds);
+    }
+
+    private record CheckedKeyStatement(CriteriaQuery<Tuple> query, List<BuiltQuery.KeyCheck> checks, int marker,
+            int repeatedBinds) {
+
+        boolean hasPayload(Object label, Tuple first) {
+            for (int index = 0; index < checks.size(); index++) {
+                checks.get(index).check(label, (Number) first.get(marker + index + 1));
+            }
+            return first.get(marker) != null;
+        }
+    }
+
+    private TypedQuery<Tuple> create(Object label, BuiltQuery<?> built, CheckedKeyStatement validation) {
+        return checked(label, bindKeyStatement(built, validation), null, null, validation.repeatedBinds());
+    }
+
+    private int keyCheckBinds(CheckedKeyStatement validation) {
+        return em.createQuery(validation.query()).getParameters().size() + validation.repeatedBinds();
+    }
+
+    private TypedQuery<Tuple> bindKeyStatement(BuiltQuery<?> built, CheckedKeyStatement validation) {
+        TypedQuery<Tuple> typed = em.createQuery(validation.query());
+        Set<ParameterExpression<?>> kept = validation.query().getParameters();
+        bindValues(typed, built.joins(), kept);
+        validation.checks().forEach(check -> bindValues(typed, check.joins(), kept));
+        return typed;
+    }
+
     /** A statement of {@code query} on {@code on}, a chunk's own {@code EntityManager} or the caller's. */
     private <T> TypedQuery<T> create(Object label, EntityManager on, CriteriaQuery<T> query) {
         return create(label, on, query, null, null, null);
@@ -1418,7 +1482,12 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      */
     private <T> TypedQuery<T> checked(Object label, TypedQuery<T> typed, Keyset<?> keyset, Object[] cursor,
             JoinContext joins) {
-        int binds = typed.getParameters().size() + (joins == null ? 0 : joins.repeatedExpressionBinds());
+        return checked(label, typed, keyset, cursor, joins == null ? 0 : joins.repeatedExpressionBinds());
+    }
+
+    private <T> TypedQuery<T> checked(Object label, TypedQuery<T> typed, Keyset<?> keyset, Object[] cursor,
+            int repeatedBinds) {
+        int binds = typed.getParameters().size() + repeatedBinds;
         int cursorBinds = keyset == null || cursor == null ? 0 : keyset.cursorBinds(cursor);
         if (keyset != null) {
             withinCursorBindLimit(label, binds - cursorBinds, keyset);
@@ -1513,6 +1582,11 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      * first row before any row is returned (R-SRC-08, AC-SRC-25). Every {@code Tuple} list read goes through here.
      */
     private <M> List<Tuple> rows(Object label, BuiltQuery<M> built, TypedQuery<Tuple> query) {
+        return rows(label, built, query, null);
+    }
+
+    private <M> List<Tuple> rows(Object label, BuiltQuery<M> built, TypedQuery<Tuple> query,
+            CheckedKeyStatement validation) {
         long start = System.nanoTime();
         List<Tuple> rows;
         try {
@@ -1520,10 +1594,20 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         } catch (PersistenceException e) {
             throw timeoutCancellation(e);
         }
+        if (validation != null && !hasCheckedPayload(label, validation, rows)) {
+            rows = List.of();
+        }
         traceTimed(label, rows.size() + (rows.size() == 1 ? " row" : " rows"), start);
         SourceChecks.checkRecursion(label, built, rows);
         built.checkKeyJoinRows(label, rows);
         return rows;
+    }
+
+    private static boolean hasCheckedPayload(Object label, CheckedKeyStatement validation, List<Tuple> rows) {
+        if (rows.isEmpty()) {
+            throw new ModelQueryConfigurationException(MqCode.MQ4014, label + ": the statement lost its key checks");
+        }
+        return validation.hasPayload(label, rows.get(0));
     }
 
     /**
@@ -1642,8 +1726,25 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         }
     }
 
+    private <M> CheckedKeyStatement limitedKeyCheck(ModelQuery<?, ?, M> q, BuiltQuery<M> built, Limit limit) {
+        if (!q.isGrouped() && limit.maxRows().isPresent()) {
+            selectKeyJoinGuards(q, built);
+            return null;
+        }
+        var validation = keyCheck(q, built, true, OptionalInt.empty(), limit.maxRows().orElse(Integer.MAX_VALUE));
+        if (validation != null && q.lock().isPresent()) {
+            throw new ModelQueryConfigurationException(MqCode.MQ4014,
+                    q + ": the statement key check cannot carry a payload lock");
+        }
+        return validation;
+    }
+
     /** {@code built}'s statement for {@code q}, capped at {@code limit}'s rows if it has any. */
-    private <M> TypedQuery<Tuple> limited(ModelQuery<E, ?, M> q, BuiltQuery<M> built, Limit limit) {
+    private <M> TypedQuery<Tuple> limited(ModelQuery<E, ?, M> q, BuiltQuery<M> built, Limit limit,
+            CheckedKeyStatement validation) {
+        if (validation != null) {
+            return create(q, built, validation);
+        }
         TypedQuery<Tuple> query = create(q, built);
         limit.maxRows().ifPresent(query::setMaxResults);
         return query;
@@ -1689,7 +1790,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         // and then run as built (R-VND-26).
         Counting<M> counting = mode != CountMode.NO_COUNT ? preflightedCounting(q, clientSide) : null;
         BuiltQuery<M> first = null;
-        boolean checkedKeyJoin = !q.isGrouped() && q.entityJoins().stream()
+        boolean checkedKeyJoin = q.entityJoins().stream()
                 .anyMatch(join -> join.keyValidation().orElse(null) == KeyJoinValidation.CHECK);
         if (mode != CountMode.ONLY_COUNT
                 && (preflights(q) || mode == CountMode.INLINE_COUNT && inlineCounts || checkedKeyJoin)) {
@@ -1703,17 +1804,21 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         if (mode == CountMode.INLINE_COUNT) {
             InlineCountFallback.decided(!useInlineCount);
         }
-        if (useInlineCount) {
-            selectInlineTotal(first);
+        int inlineTotalSlot = useInlineCount ? selectInlineTotal(first) : -1;
+        int contentSize = mode == CountMode.NO_COUNT && size < Integer.MAX_VALUE ? size + 1 : size;
+        CheckedKeyStatement validation = first == null ? null
+                : keyCheck(q, first, useInlineCount || q.isGrouped(), OptionalInt.of(offset), contentSize);
+        if (validation != null) {
+            withinBindLimit(q, keyCheckBinds(validation), 0);
         }
-        if (first != null && selectKeyJoinGuards(q, first) && withCount && !useInlineCount) {
+        if (first != null && validation == null && selectKeyJoinGuards(q, first) && withCount && !useInlineCount) {
             // A guarded page's bind refusal precedes its separate count (R-PAG-13).
             int binds = em.createQuery(first.query()).getParameters().size() + first.joins().repeatedExpressionBinds();
             withinBindLimit(q, binds, 0);
         }
         if (first != null && preflights(q)) {
-            preflight(q, twoStep(q, offset) ? "primary-key-first page's keys" : "page",
-                    StatementShape.CONTENT, first);
+            preflight(q, twoStep(q, offset) ? "primary-key-first page's keys" : "page", StatementShape.CONTENT,
+                    validation == null ? first.query() : validation.query(), first.expectedNarrowings());
         }
         switch (mode) {
             case ONLY_COUNT: {
@@ -1723,7 +1828,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             }
             case INLINE_COUNT:
                 if (useInlineCount) {
-                    return inlineCounted(q, page, batch, first, counting);
+                    return inlineCounted(q, page, batch, first, counting, inlineTotalSlot, validation);
                 }
                 // A fallback reads the total from COUNT's statements, exactly as COUNT does (R-EXE-15).
                 inlineFallback.ifPresent(reason -> logInlineCountFallback(q, reason));
@@ -1734,7 +1839,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     logInlineCountPastEnd(q, offset);
                 }
                 List<M> content = offset >= total ? List.of()
-                        : models(q, fetch(q, offset, size, batch, everyColumn, first));
+                        : models(q, fetch(q, offset, size, batch, everyColumn, first, validation));
                 warnOfContradictedTotal(q, offset, content.size(), total);
                 return new Slice<>(content, page.pageNumber(), size, offset + (long) content.size() < total,
                         OptionalLong.of(total));
@@ -1742,8 +1847,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             default: {
                 // One row beyond the page tells whether another follows, so an exact multiple of the page size
                 // does not report a next page that is empty (R-EXE-02).
-                List<Loaded<M>> rows = fetch(q, offset, size == Integer.MAX_VALUE ? size : size + 1, batch,
-                        everyColumn, first);
+                List<Loaded<M>> rows = fetch(q, offset, contentSize, batch, everyColumn, first, validation);
                 boolean hasNext = rows.size() > size;
                 // The plan runs after the probe row is dropped, so that row's children are never read (R-FCH-09).
                 return new Slice<>(models(q, hasNext ? rows.subList(0, size) : rows), page.pageNumber(), size,
@@ -1758,16 +1862,21 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      * statement runs, as a page past the end can't tell an empty result from an offset beyond it (R-EXE-15 fallback 5).
      */
     private <M> Slice<M> inlineCounted(ModelQuery<E, ?, M> q, PageSpec page, int batch, BuiltQuery<M> first,
-            Counting<M> counting) {
+            Counting<M> counting, int totalSlot, CheckedKeyStatement validation) {
         int offset = page.offset();
         int size = page.pageSize();
-        TypedQuery<Tuple> query = create(q, first);
-        query.setFirstResult(offset);
-        query.setMaxResults(size);
-        List<Tuple> tuples = rows(q, first, query);
+        TypedQuery<Tuple> query;
+        if (validation == null) {
+            query = create(q, first);
+            query.setFirstResult(offset);
+            query.setMaxResults(size);
+        } else {
+            query = create(q, first, validation);
+        }
+        List<Tuple> tuples = rows(q, first, query, validation);
         long total;
         if (!tuples.isEmpty()) {
-            total = inlineTotal(tuples.get(0));
+            total = inlineTotal(tuples.get(0), totalSlot);
         } else if (offset == 0) {
             total = 0;
         } else {
@@ -1843,8 +1952,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         if (preflights(q)) {
             // This page, then the shape of each later page it can lead to, either way, before this page runs.
             preflight(q, "keyset page", StatementShape.CONTENT, built);
-            preflightLaterPages(q, forward, true, "later keyset page");
-            preflightLaterPages(q, forward.reversed(), true, "later keyset page read before its cursor");
+            preflightLaterPages(q, forward, true, "later keyset page", keyset.size() + 1);
+            preflightLaterPages(q, forward.reversed(), true, "later keyset page read before its cursor",
+                    keyset.size() + 1);
         }
         int size = keyset.size();
         // One row beyond the page tells whether another follows (R-PAG-21); size + 1 fits an int (KeysetSpec).
@@ -3370,6 +3480,14 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         preflight(q, statement, shape, built.query(), built.expectedNarrowings());
     }
 
+    private void preflightRead(ModelQuery<?, ?, ?> q, String statement, BuiltQuery<?> built,
+            CheckedKeyStatement validation) {
+        if (preflights(q)) {
+            preflight(q, statement, StatementShape.CONTENT, validation == null ? built.query() : validation.query(),
+                    built.expectedNarrowings());
+        }
+    }
+
     /** As {@link #preflight(ModelQuery, String, StatementShape, BuiltQuery)}, for {@code query} built by another. */
     private void preflight(ModelQuery<?, ?, ?> q, String statement, StatementShape shape, CriteriaQuery<?> query,
             List<ExpectedNarrowing> expected) {
@@ -3383,15 +3501,17 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     }
 
     /**
-     * Preflights each later page of a keyset read, built as the read builds it, with a placeholder parameter for
-     * each cursor value: every value non-NULL, then each combination of NULLs at the keys that can hold one
-     * (R-VND-26). {@code reorder}
+     * Preflights the cursor-predicate shape with the largest bind count. Treat preflight also checks each
+     * combination of NULLs at the keys that can hold one (R-VND-26). {@code reorder}
      * replaces the order with the keyset's, as {@code page(query, KeysetSpec)} does; else the tie-breakers are
      * appended to the query's own, as a keyset export does.
      */
-    private <M> void preflightLaterPages(ModelQuery<E, ?, M> q, Keyset<M> keyset, boolean reorder, String read) {
+    private <M> void preflightLaterPages(ModelQuery<E, ?, M> q, Keyset<M> keyset, boolean reorder, String read,
+            int maxRows) {
         CriteriaBuilder cb = em.getCriteriaBuilder();
-        for (Object[] cursor : keyset.laterPageCursors(cb)) {
+        boolean treat = preflights(q);
+        for (var cursors = keyset.laterPageCursors(cb).iterator(); cursors.hasNext();) {
+            Object[] cursor = cursors.next();
             BuiltQuery<M> built = q.buildQuery(cb, Phase.MODEL, renderOptions);
             Predicate after = keyset.after(cursor, built.joins(), cb).predicate();
             Predicate own = built.query().getRestriction();
@@ -3402,10 +3522,19 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             } else {
                 keyset.appendOrder(built, cb);
             }
+            var validation = keyCheck(q, built, !reorder, OptionalInt.empty(), maxRows);
+            if (validation != null) {
+                int cursorBinds = keyset.cursorBinds(cursor);
+                int binds = keyCheckBinds(validation);
+                withinCursorBindLimit(q, binds - cursorBinds, keyset);
+                withinBindLimit(q, binds, cursorBinds);
+            }
+            if (!treat) {
+                return;
+            }
             long nulls = Arrays.stream(cursor).filter(Objects::isNull).count();
-            preflight(q, read + ", over a cursor with " + (nulls == 0 ? "no NULL value"
-                    : nulls == 1 ? "a NULL value" : nulls + " NULL values"),
-                    StatementShape.CONTENT, built);
+            preflightRead(q, read + ", over a cursor with " + (nulls == 0 ? "no NULL value"
+                    : nulls == 1 ? "a NULL value" : nulls + " NULL values"), built, validation);
         }
     }
 
@@ -3524,17 +3653,28 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             checkFirstRun(load.query()); // the child's own phases and plan, its nested children included
         }
         load.requireBindableKeys(built); // the keys bind after the parent statement ran (R-FLT-08)
-        selectKeyJoinGuards(load.query(), built);
-        withinBindLimit(load, childOwnBinds(load, built) + 1, 0);
+        if (load.query().isGrouped() && built.hasKeyJoinChecks()) {
+            restrictChildRound(load, built, em.getCriteriaBuilder(), Collections.singletonList(null));
+            var validation = childKeyCheck(load, built, 1);
+            withinBindLimit(load, keyCheckBinds(validation), 0);
+            preflightRead(load.query(), "child load", built, validation);
+        } else {
+            selectKeyJoinGuards(load.query(), built);
+            int ownBinds = em.createQuery(built.query()).getParameters().size() + childExtraBinds(load, built, null);
+            withinBindLimit(load, ownBinds + 1, 0);
+        }
     }
 
-    /**
-     * A child statement's own binds, before any key is added (R-PAG-07, D-32), plus the values its memoised expressions
-     * repeat (R-COL-19); a dialect that binds the LIMIT of {@code maxPerParent} as a parameter takes one more.
-     */
-    private int childOwnBinds(ChildLoad<?, ?> load, BuiltQuery<?> built) {
-        return em.createQuery(built.query()).getParameters().size() + built.joins().repeatedExpressionBinds()
-                + (load.maxPerParent() > 0 ? 1 : 0);
+    private CheckedKeyStatement childKeyCheck(ChildLoad<?, ?> load, BuiltQuery<?> built, int keyCount) {
+        int maxRows = load.maxPerParent() <= 0 ? Integer.MAX_VALUE
+                : (int) Math.min((long) keyCount * load.maxPerParent() + 1, Integer.MAX_VALUE);
+        return keyCheck(load, built, load.query().isGrouped(), OptionalInt.empty(), maxRows);
+    }
+
+    private static int childExtraBinds(ChildLoad<?, ?> load, BuiltQuery<?> built, CheckedKeyStatement validation) {
+        // The wrapper includes bounds in its criteria. Otherwise reserve a bind for the provider's LIMIT.
+        return validation == null ? built.joins().repeatedExpressionBinds() + (load.maxPerParent() > 0 ? 1 : 0)
+                : validation.repeatedBinds();
     }
 
     // ---- page content
@@ -3544,7 +3684,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      * page, which {@code page} sized before any statement.
      */
     private <M> List<Loaded<M>> fetch(ModelQuery<E, ?, M> q, int offset, int maxRows, int batch) {
-        return fetch(q, offset, maxRows, batch, false, null);
+        return fetch(q, offset, maxRows, batch, false, null, null);
     }
 
     /**
@@ -3553,26 +3693,24 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      * statement, which the caller built and preflighted (R-VND-26).
      */
     private <M> List<Loaded<M>> fetch(ModelQuery<E, ?, M> q, int offset, int maxRows, int batch,
-            boolean everyColumn, BuiltQuery<M> first) {
+            boolean everyColumn, BuiltQuery<M> first, CheckedKeyStatement validation) {
         if (twoStep(q, offset)) {
             PrimaryKey<M, ?> key = q.primaryKey().orElseThrow(); // primaryKeyFirst(...) needs one (MQ1201)
             // Read the page's keys in the stable order, then their rows: the same rows as the one-step page, a key
             // read twice through a customizer's to-many join, or one R-EXE-16 leaves in the statement, included.
-            List<Object> keys = readKeys(q, key, first != null ? first : keyQuery(q), offset, maxRows);
+            List<Object> keys = readKeys(q, key, first != null ? first : keyQuery(q), offset, maxRows, null);
             boolean uniqueParents = q.fetch().filter(DefaultModelQueryExecutor::hasFetchWork).isPresent();
             return readByKeys(q, key, keys, batch, uniqueParents, true);
         }
         BuiltQuery<M> built = first != null ? first : offsetPage(q, everyColumn);
-        TypedQuery<Tuple> query = create(q, built);
-        query.setFirstResult(offset);
-        query.setMaxResults(maxRows);
-        return mapAll(q, offset, built, query);
+        TypedQuery<Tuple> query = window(q, built, validation, offset, maxRows);
+        return mapAll(q, offset, built, query, validation);
     }
 
     // Reads the window inside mapAll: the TCK's differential hooks tell the mapping paths apart by this frame.
     private <M> List<Loaded<M>> mapAll(ModelQuery<E, ?, M> q, int offset, BuiltQuery<M> built,
-            TypedQuery<Tuple> query) {
-        return mapOffsetWindow(q, offset, built, rows(q, built, query));
+            TypedQuery<Tuple> query, CheckedKeyStatement validation) {
+        return mapOffsetWindow(q, offset, built, rows(q, built, query, validation));
     }
 
     private <M> List<Loaded<M>> mapOffsetWindow(ModelQuery<E, ?, M> q, int offset, BuiltQuery<M> built,
@@ -3746,13 +3884,22 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         return built;
     }
 
-    /** Step 1: the primary keys of {@code maxRows} rows from {@code offset}, in {@code keyQuery}'s order. */
-    private <M> List<Object> readKeys(ModelQuery<E, ?, M> q, PrimaryKey<M, ?> key, BuiltQuery<M> keyQuery,
+    private <M> TypedQuery<Tuple> window(Object label, BuiltQuery<M> built, CheckedKeyStatement validation,
             int offset, int maxRows) {
-        TypedQuery<Tuple> query = create(q, keyQuery);
+        if (validation != null) {
+            return create(label, built, validation);
+        }
+        TypedQuery<Tuple> query = create(label, built);
         query.setFirstResult(offset);
         query.setMaxResults(maxRows);
-        return keysOf(q, key, keyQuery, rows(q, keyQuery, query));
+        return query;
+    }
+
+    /** Step 1: the primary keys of {@code maxRows} rows from {@code offset}, in {@code keyQuery}'s order. */
+    private <M> List<Object> readKeys(ModelQuery<E, ?, M> q, PrimaryKey<M, ?> key, BuiltQuery<M> keyQuery,
+            int offset, int maxRows, CheckedKeyStatement validation) {
+        TypedQuery<Tuple> query = window(q, keyQuery, validation, offset, maxRows);
+        return keysOf(q, key, keyQuery, rows(q, keyQuery, query, validation));
     }
 
     /** The primary keys of {@code rows}, step 1's rows of {@code keyQuery}, in order. */
@@ -3785,14 +3932,13 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             List<Object> batchKeys = distinct.subList(from, Math.min(distinct.size(), from + batch));
             BuiltQuery<M> built = q.buildQuery(cb, Phase.MODEL_BY_KEYS, renderOptions);
             boolean filterOnly = filterOnlyToManyJoin(built).isPresent();
-            Predicate byKey = key.in(batchKeys, built.joins(), cb, false);
-            Predicate own = built.query().getRestriction();
-            built.query().where(own == null ? byKey : cb.and(own, byKey));
-            appendStableOrder(q, built);
+            restrictRowsByKeys(q, key, built, cb, batchKeys);
             if (bounded) {
                 selectKeyJoinGuards(q, built);
             }
-            for (Tuple tuple : rows(q, built, create(q, built))) {
+            var validation = keyCheck(q, built, !bounded, OptionalInt.empty(), Integer.MAX_VALUE);
+            var query = validation == null ? create(q, built) : create(q, built, validation);
+            for (Tuple tuple : rows(q, built, query, validation)) {
                 Object rowKey = Keys.keyOf(q, key, built.selection().row(tuple));
                 if (found.putIfAbsent(rowKey, new Found<>(built, tuple, filterOnly)) != null && unique
                         && !filterOnly) {
@@ -3827,11 +3973,18 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      * is {@code MQ1502} here, before step 1 (R-FLT-08).
      */
     private <M> int keyBatchSize(ModelQuery<E, ?, M> q, PrimaryKey<M, ?> key, BuiltQuery<M> byKeys) {
+        return keyBatchSize(q, key, byKeys, null);
+    }
+
+    private <M> int keyBatchSize(ModelQuery<E, ?, M> q, PrimaryKey<M, ?> key, BuiltQuery<M> byKeys,
+            CheckedKeyStatement validation) {
         key.requireBindable(byKeys.joins());
         // The statement's own binds, the query's values and the customizer's, before any key is added. JPA reports a
         // literal the provider binds as a parameter of the query; one it renders inline takes no bind. A memoised
         // expression used twice reports once, so its repeated renderings are added back (R-COL-19).
-        int ownBinds = em.createQuery(byKeys.query()).getParameters().size() + byKeys.joins().repeatedExpressionBinds();
+        int ownBinds = validation == null
+                ? em.createQuery(byKeys.query()).getParameters().size() + byKeys.joins().repeatedExpressionBinds()
+                : keyCheckBinds(validation) - key.columns().size(); // the checked sizing probe includes one key
         withinBindLimit(q, ownBinds + key.columns().size(), 0);
         return keyLimits.clamp(ownBinds, key.columns().size(), primaryKeyFirstBatchSize);
     }
@@ -3850,8 +4003,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      * unless an observer is installed (R-INS-18).
      * Presizes the list to the materialized result size (exact, never from {@code Limit.of(Integer.MAX_VALUE)}).
      */
-    private <M> List<M> mapFlat(ModelQuery<?, ?, M> q, BuiltQuery<M> built, TypedQuery<Tuple> query) {
-        List<Tuple> tuples = rows(q, built, query);
+    private <M> List<M> mapFlat(ModelQuery<?, ?, M> q, BuiltQuery<M> built, TypedQuery<Tuple> query,
+            CheckedKeyStatement validation) {
+        List<Tuple> tuples = rows(q, built, query, validation);
         List<M> result = new ArrayList<>(tuples.size());
         // The rows are kept only for an installed observer, to hand off with their models (R-INS-18).
         List<Loaded<M>> loaded = observing() ? new ArrayList<>(tuples.size()) : null;
@@ -3866,8 +4020,10 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         return loaded == null ? result : handOff(q, null, result, loaded);
     }
 
-    private <M> List<Loaded<M>> mapAll(Object label, BuiltQuery<M> built, TypedQuery<Tuple> query) {
-        return mapAll(built, rows(label, built, query));
+    // As for offset windows, the TCK observes this frame to distinguish the retained mapping path.
+    private <M> List<Loaded<M>> mapAll(Object label, BuiltQuery<M> built, TypedQuery<Tuple> query,
+            CheckedKeyStatement validation) {
+        return mapAll(built, rows(label, built, query, validation));
     }
 
     private static <M> List<Loaded<M>> mapAll(BuiltQuery<M> built, List<Tuple> tuples) {
@@ -3880,8 +4036,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     }
 
     /** Maps fetch rows once, retaining only raw keys needed after mapping (R-FCH-05, R-COL-11). */
-    private <M> List<M> mapFetch(ModelQuery<?, ?, M> q, BuiltQuery<M> built, TypedQuery<Tuple> query) {
-        List<Tuple> tuples = rows(q, built, query);
+    private <M> List<M> mapFetch(ModelQuery<?, ?, M> q, BuiltQuery<M> built, TypedQuery<Tuple> query,
+            CheckedKeyStatement validation) {
+        List<Tuple> tuples = rows(q, built, query, validation);
         FetchPlan<M> plan = q.fetch().orElseThrow();
         PrimaryKey<M, ?> key = hasFetchWork(plan) ? q.primaryKey().orElse(null) : null;
         var captured = new FetchRows<>(plan, key == null ? List.of() : key.columns(), tuples.size());
@@ -4023,16 +4180,14 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             BuiltQuery<M> byKeys = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL_BY_KEYS, renderOptions);
             refuseToManySelection(q, byKeys, "primary-key-first paging");
             keyQuery = keyQuery(q);
-            batch = keyBatchSize(q, key, byKeys);
-            preflightRowsByKeys(q, byKeys);
+            batch = preflightExportRowsByKeys(q, key, byKeys, pageSize);
+            // Step 1 has this shape at any nonzero offset.
+            var keysCheck = keyCheck(q, keyQuery, true, OptionalInt.of(1), pageSize);
+            preflightExport(q, "primary-key-first export page's keys", keyQuery, keysCheck);
         }
-        if (preflights(q)) {
-            // Every page runs one of these statements, at another offset (R-VND-26).
-            preflight(q, "export page", StatementShape.CONTENT, built);
-            if (keyQuery != null) {
-                preflight(q, "primary-key-first export page's keys", StatementShape.CONTENT, keyQuery);
-            }
-        }
+        // Every page runs one of these statements, at another offset (R-VND-26).
+        var firstCheck = keyCheck(q, built, true, OptionalInt.of(offset), pageSize);
+        preflightExport(q, "export page", built, firstCheck);
         // The only state carried from page to page, so memory stays bounded by one page (R-PAG-02, INV-4).
         Set<Object> previousKeys = Set.of();
         while (passed < limit) {
@@ -4042,7 +4197,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             if (keyQuery != null && twoStep(q, offset)) {
                 // Only an ungrouped query with a primary key gets here (MQ1201, MQ1402); keyQuery is unset only when
                 // the limit cannot reach the threshold, where a duplicate-thinned page may still cross it.
-                List<Object> pageKeys = readKeys(q, key, keyQuery, offset, pageSize);
+                var validation = keyCheck(q, keyQuery, true, OptionalInt.of(offset), pageSize);
+                List<Object> pageKeys = readKeys(q, key, keyQuery, offset, pageSize, validation);
                 if (filterOnlyToManyJoin(keyQuery).isEmpty()) {
                     checkAdjacentKeys(q, pageKeys);
                 }
@@ -4056,10 +4212,10 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 fresh = readByKeys(q, key, freshKeys, batch, true, false);
                 read = pageKeys.size();
             } else {
-                TypedQuery<Tuple> query = create(q, built);
-                query.setFirstResult(offset);
-                query.setMaxResults(pageSize);
-                List<Tuple> rows = rows(q, built, query);
+                var validation = offset == 0 ? firstCheck : keyCheck(q, built, true, OptionalInt.of(offset),
+                        pageSize);
+                var query = window(q, built, validation, offset, pageSize);
+                List<Tuple> rows = rows(q, built, query, validation);
                 if (key != null && filterOnlyToManyJoin(built).isEmpty()) {
                     checkAdjacentKeys(q, rows.stream()
                             .map(tuple -> keyOfRow.apply(built.selection().row(tuple))).toList());
@@ -4089,6 +4245,49 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         return passed;
     }
 
+    /** Preflights the largest Step 2 batch and every possible shorter batch before reading any export page. */
+    private <M> int preflightExportRowsByKeys(ModelQuery<E, ?, M> q, PrimaryKey<M, ?> key, BuiltQuery<M> single,
+            int pageSize) {
+        CriteriaBuilder cb = em.getCriteriaBuilder();
+        boolean checked = single.hasKeyJoinChecks();
+        if (!checked && !preflights(q)) {
+            appendStableOrder(q, single);
+            return keyBatchSize(q, key, single);
+        }
+        int uncheckedBatch = checked ? 0 : keyBatchSize(q, key, single);
+        Object value = key.columns().size() == 1 ? null : Collections.nCopies(key.columns().size(), null);
+        restrictRowsByKeys(q, key, single, cb, Collections.singletonList(value));
+        var validation = keyCheck(q, single, true, OptionalInt.empty(), Integer.MAX_VALUE);
+        int batch = checked ? keyBatchSize(q, key, single, validation) : uncheckedBatch;
+        String statement = "primary-key-first export page's rows";
+        preflightExport(q, statement, single, validation);
+        for (int count = Math.min(batch, pageSize); count > 1; count--) {
+            BuiltQuery<M> rows = q.buildQuery(cb, Phase.MODEL_BY_KEYS, renderOptions);
+            restrictRowsByKeys(q, key, rows, cb, Collections.nCopies(count, value));
+            preflightExport(q, statement, rows, keyCheck(q, rows, true, OptionalInt.empty(), Integer.MAX_VALUE));
+        }
+        return batch;
+    }
+
+    private <M> void restrictRowsByKeys(ModelQuery<E, ?, M> q, PrimaryKey<M, ?> key, BuiltQuery<M> built,
+            CriteriaBuilder cb, List<Object> keys) {
+        restrictToKeys(built, cb, key.in(keys, built.joins(), cb, false));
+        appendStableOrder(q, built);
+    }
+
+    private static void restrictToKeys(BuiltQuery<?> built, CriteriaBuilder cb, Predicate byKey) {
+        Predicate own = built.query().getRestriction();
+        built.query().where(own == null ? byKey : cb.and(own, byKey));
+    }
+
+    private void preflightExport(ModelQuery<?, ?, ?> q, String statement, BuiltQuery<?> built,
+            CheckedKeyStatement validation) {
+        if (validation != null) {
+            withinBindLimit(q, keyCheckBinds(validation), 0);
+        }
+        preflightRead(q, statement, built, validation);
+    }
+
     /**
      * The export loop of engine/21 §4 in keyset mode: each page is the rows after the last row of the page before, so
      * no offset is skipped and no page overlaps the last (R-PAG-04, R-PAG-06). {@code first} is the unrestricted first
@@ -4109,10 +4308,11 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         keyset.appendOrder(first, cb);
         // Each later page binds a cursor read from the page before: refuse one that can't bind before any page runs.
         keyset.requireBindableCursors(first.joins());
-        if (preflights(q)) {
-            // The first page, then each later page's shape, before the first page runs (R-VND-26).
-            preflight(q, "keyset export page", StatementShape.CONTENT, first);
-            preflightLaterPages(q, keyset, false, "later keyset export page");
+        // The first page, then each later page's shape, before the first page runs (R-VND-26, R-SRC-27).
+        var firstCheck = keyCheck(q, first, true, OptionalInt.empty(), pageSize);
+        preflightRead(q, "keyset export page", first, firstCheck);
+        if (firstCheck != null || preflights(q)) {
+            preflightLaterPages(q, keyset, false, "later keyset export page", pageSize);
         }
         while (passed < limit) {
             Keyset.Beyond after = null;
@@ -4123,12 +4323,18 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 built.query().where(own == null ? after.predicate() : cb.and(own, after.predicate()));
                 keyset.appendOrder(built, cb);
             }
-            TypedQuery<Tuple> query = create(q, em, built.query(), keyset, cursor, built.joins());
+            var validation = cursor == null ? firstCheck : keyCheck(q, built, true, OptionalInt.empty(), pageSize);
+            TypedQuery<Tuple> query;
+            if (validation == null) {
+                query = create(q, em, built.query(), keyset, cursor, built.joins());
+                query.setMaxResults(pageSize);
+            } else {
+                query = checked(q, bindKeyStatement(built, validation), keyset, cursor, validation.repeatedBinds());
+            }
             if (after != null) {
                 after.bindTo(query);
             }
-            query.setMaxResults(pageSize);
-            List<Tuple> rows = rows(q, built, query);
+            List<Tuple> rows = rows(q, built, query, validation);
             checkPageKeys(q, key, built, rows);
             Set<Object> keys = new HashSet<>();
             List<Loaded<M>> fresh = new ArrayList<>(rows.size());
@@ -4888,6 +5094,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         private KeyRun probed;
         private BuiltQuery<C> probeBuilt;
         private TypedQuery<Tuple> probe;
+        private CheckedKeyStatement probeValidation;
         private ParameterExpression<?> probeKeyParameter;
 
         ChildRounds(ChildLoad<?, C> load, ModelQuery<?, ?, C> q, CriteriaBuilder cb) {
@@ -4909,16 +5116,23 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         int size(KeyRun first) {
             List<Object> roundKeys = first.keys().subList(0, Math.min(first.keys().size(),
                     keyLimits.clamp(0, 1, OptionalInt.empty())));
-            BuiltQuery<C> built = childRound(load, q, cb, roundKeys, first.values());
-            TypedQuery<Tuple> query = em.createQuery(built.query());
-            bindValues(query, built.joins(), built.query().getParameters());
-            int ownBinds = Math.max(0, query.getParameters().size() + built.joins().repeatedExpressionBinds()
-                    + (load.maxPerParent() > 0 ? 1 : 0) - roundKeys.size());
+            BuiltQuery<C> built = childRound(load, cb, roundKeys, first.values());
+            var validation = childKeyCheck(load, built, roundKeys.size());
+            TypedQuery<Tuple> query;
+            if (validation == null) {
+                query = em.createQuery(built.query());
+                bindValues(query, built.joins(), built.query().getParameters());
+            } else {
+                query = bindKeyStatement(built, validation);
+            }
+            int ownBinds = Math.max(0, query.getParameters().size() + childExtraBinds(load, built, validation)
+                    - roundKeys.size());
             size = keyLimits.clamp(ownBinds, 1, OptionalInt.empty());
             if (roundKeys.size() <= size) {
                 probed = first;
                 probeBuilt = built;
                 probe = query;
+                probeValidation = validation;
                 probeKeyParameter = keyParameter(built, roundKeys);
             }
             return size;
@@ -4929,26 +5143,35 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             BuiltQuery<C> built = null;
             TypedQuery<Tuple> query = null;
             ParameterExpression<?> keyParameter = null;
+            CheckedKeyStatement validation = null;
             int roundSize = 0;
             for (int from = 0; from < run.keys().size(); from += size) {
                 List<Object> roundKeys = run.keys().subList(from, Math.min(run.keys().size(), from + size));
                 // Reuse only within this key group, at the same bind count; a short tail is built separately.
                 if (keyParameter != null && roundKeys.size() == roundSize) {
                     bind(query, keyParameter, roundKeys);
-                    query = checked(load, query, null, null, built.joins());
+                    query = checkedChild(built, query, validation);
                 } else if (run == probed && from == 0) {
                     built = probeBuilt;
-                    query = checked(load, probe, null, null, built.joins());
+                    validation = probeValidation;
+                    query = checkedChild(built, probe, validation);
                     keyParameter = probeKeyParameter;
                     probed = null;
                 } else {
-                    built = childRound(load, q, cb, roundKeys, run.values());
-                    query = create(load, built);
+                    built = childRound(load, cb, roundKeys, run.values());
+                    validation = childKeyCheck(load, built, roundKeys.size());
+                    query = validation == null ? create(load, built) : create(load, built, validation);
                     keyParameter = keyParameter(built, roundKeys);
                 }
                 roundSize = roundKeys.size();
-                read(roundKeys, built, query);
+                read(roundKeys, built, query, validation);
             }
+        }
+
+        private TypedQuery<Tuple> checkedChild(BuiltQuery<C> built, TypedQuery<Tuple> query,
+                CheckedKeyStatement validation) {
+            int binds = validation == null ? built.joins().repeatedExpressionBinds() : validation.repeatedBinds();
+            return checked(load, query, null, null, binds);
         }
 
         private ParameterExpression<?> keyParameter(BuiltQuery<C> built, List<Object> keys) {
@@ -4957,12 +5180,13 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     .map(Map.Entry::getKey).findFirst().orElse(null);
         }
 
-        private void read(List<Object> roundKeys, BuiltQuery<C> built, TypedQuery<Tuple> query) {
+        private void read(List<Object> roundKeys, BuiltQuery<C> built, TypedQuery<Tuple> query,
+                CheckedKeyStatement validation) {
             long cap = (long) roundKeys.size() * load.maxPerParent() + 1;
-            if (load.maxPerParent() > 0) {
+            if (load.maxPerParent() > 0 && validation == null) {
                 query.setMaxResults((int) Math.min(cap, Integer.MAX_VALUE));
             }
-            List<Tuple> tuples = rows(load, built, query);
+            List<Tuple> tuples = rows(load, built, query, validation);
             // Requested keys start empty: one lookup validates membership and finds the child dedupe set. Under a
             // bound, count every row read as well, for MQ2603's diagnostic.
             Map<Object, Set<Object>> kept = new HashMap<>(Math.max(16, roundKeys.size() * 4 / 3 + 1));
@@ -5066,15 +5290,18 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      * One round of {@link #childrenOf}: {@code load}'s statement built again, filtered to {@code roundKeys}, with
      * {@code values}, a key group's, bound (R-FCH-04, R-FCH-18).
      */
-    private <C> BuiltQuery<C> childRound(ChildLoad<?, C> load, ModelQuery<?, ?, C> q, CriteriaBuilder cb,
+    private <C> BuiltQuery<C> childRound(ChildLoad<?, C> load, CriteriaBuilder cb,
             List<Object> roundKeys, Map<QueryParam<?>, Object> values) {
         BuiltQuery<C> built = load.build(cb, renderOptions, values);
-        Predicate byKey = load.keyIn(built, roundKeys);
-        Predicate own = built.query().getRestriction();
-        built.query().where(own == null ? byKey : cb.and(own, byKey));
-        appendStableOrder(q, built);
-        selectKeyJoinGuards(q, built);
+        restrictChildRound(load, built, cb, roundKeys);
         return built;
+    }
+
+    private <C> void restrictChildRound(ChildLoad<?, C> load, BuiltQuery<C> built, CriteriaBuilder cb,
+            List<Object> roundKeys) {
+        restrictToKeys(built, cb, load.keyIn(built, roundKeys));
+        appendStableOrder(load.query(), built);
+        selectKeyJoinGuards(load.query(), built);
     }
 
     /**
@@ -5123,6 +5350,11 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      */
     private <M> Counting<M> preflightedCounting(ModelQuery<E, ?, M> q, Optional<String> clientSide) {
         Counting<M> counting = counting(q, clientSide);
+        if (counting.built().hasKeyJoinChecks()) {
+            var validation = checkedKeyStatement(q, counting.built(), OptionalInt.empty(),
+                    counting.groupTotalSlot() >= 0 ? 1 : Integer.MAX_VALUE);
+            counting = counting.withValidation(validation);
+        }
         if (preflights(q)) {
             preflight(q, "count", StatementShape.COUNT, counting.statement(),
                     counting.built().expectedNarrowings());
@@ -5133,6 +5365,11 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     /** Runs {@code counting}, the count statement {@link #counting} built for {@code q}. */
     private <M> long countRows(ModelQuery<E, ?, M> q, Counting<M> counting) {
         BuiltQuery<M> built = counting.built();
+        CheckedKeyStatement validation = counting.validation();
+        if (counting.groupTotalSlot() >= 0) {
+            var totals = rows(q, built, create(q, built, validation), validation);
+            return totals.isEmpty() ? 0 : inlineTotal(totals.get(0), counting.groupTotalSlot());
+        }
         if (counting.groups() != null) {
             return single(q, create(q, em, counting.groups(), null, null, built.joins()));
         }
@@ -5141,7 +5378,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 LOG.log(System.Logger.Level.WARNING, "count over the grouped query on {0} runs it and counts its "
                         + "rows in memory, because the treat renderer refuses the count of its groups: {1} (R-EXE-03)",
                         rootEntity.getSimpleName(), counting.refusal().get());
-            } else if (!counting.referenceGroups() && built.recursionChecks().isEmpty() && !q.joinsSource()) {
+            } else if (validation == null && !counting.referenceGroups() && built.recursionChecks().isEmpty()
+                    && !q.joinsSource()) {
                 // A query that joins a source, like one whose source carries checks, is counted here on every
                 // provider (D-192), so adding one would not help.
                 LOG.log(System.Logger.Level.WARNING, "count over the grouped query on {0} runs it and counts its "
@@ -5150,7 +5388,11 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                         rootEntity.getSimpleName());
             }
             // Read through the check site: the group rows carry the checks, and no group carries none (R-SRC-08).
-            return rows(q, built, create(q, built)).size();
+            return validation == null ? rows(q, built, create(q, built)).size()
+                    : rows(q, built, create(q, built, validation), validation).size();
+        }
+        if (validation != null) {
+            return ((Number) rows(q, built, create(q, built, validation), validation).get(0).get(0)).longValue();
         }
         return ((Number) single(q, built, create(q, built)).get(0)).longValue();
     }
@@ -5164,10 +5406,19 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      * groups (R-EXE-15). {@code referenceGroups} marks a provider count bypassed by the reference switch.
      */
     private record Counting<M>(BuiltQuery<M> built, CriteriaQuery<Long> groups, boolean inMemory,
-            Optional<String> refusal, Optional<String> notWindowed, boolean referenceGroups) {
+            Optional<String> refusal, Optional<String> notWindowed, boolean referenceGroups, int groupTotalSlot,
+            CheckedKeyStatement validation) {
+
+        Counting<M> withValidation(CheckedKeyStatement checked) {
+            return new Counting<>(built, groups, inMemory, refusal, notWindowed, referenceGroups, groupTotalSlot,
+                    checked);
+        }
 
         /** The statement the count runs. */
         CriteriaQuery<?> statement() {
+            if (validation != null) {
+                return validation.query();
+            }
             return groups != null ? groups : built.query();
         }
     }
@@ -5183,7 +5434,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             // rows a select-only or order-only treat narrows away, and count(root) those a null-accepting predicate
             // keeps (R-COL-35, R-EXE-05). A grouped query keeps its count of groups below.
             return new Counting<>(q.buildRootIdCount(cb, renderOptions), null, false, Optional.empty(),
-                    Optional.of("COUNT counts a treated, ungrouped root on a freshly built statement"), false);
+                    Optional.of("COUNT counts a treated, ungrouped root on a freshly built statement"), false, -1,
+                    null);
         }
         BuiltQuery<M> built = q.buildQuery(cb, Phase.MODEL, renderOptions);
         CriteriaQuery<Tuple> query = built.query();
@@ -5215,7 +5467,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 : !built.recursionChecks().isEmpty()
                         ? Optional.of("COUNT selects the recursive source's checks beside its count")
                         : Optional.empty();
-        return new Counting<>(built, null, false, Optional.empty(), notWindowed, false);
+        return new Counting<>(built, null, false, Optional.empty(), notWindowed, false, -1, null);
     }
 
     /**
@@ -5240,6 +5492,16 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             keys.addAll(checks);
             query.multiselect(keys);
         }
+        if (built.hasKeyJoinChecks()) {
+            // Count the groups within the payload, so even an erased last group leaves the key flags readable.
+            if (inlineCounts && checks.isEmpty() && clientSide.isEmpty() && switches.groupedCount()
+                    && !query.isDistinct()) {
+                return new Counting<>(built, null, false, Optional.empty(), Optional.empty(), false,
+                        selectInlineTotal(built), null);
+            }
+            return new Counting<>(built, null, true, clientSide,
+                    Optional.of("COUNT reads groups with a statement key check"), !switches.groupedCount(), -1, null);
+        }
         // A count over groups over a source that carries checks counts client-side: whatever the provider's
         // createCountQuery() projects, the grouped query's CTE ends up inside its derived table, out of the checks'
         // reach, and with zero groups no row carries them (R-EXE-03, RFC 0014 §3). The provider support only builds
@@ -5253,14 +5515,14 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         boolean referenceGroups = !switches.groupedCount() && count.isPresent();
         if (referenceGroups) {
             return new Counting<>(built, null, true, clientSide,
-                    Optional.of("the reference switch counts the group rows client-side"), true);
+                    Optional.of("the reference switch counts the group rows client-side"), true, -1, null);
         }
         Optional<String> notWindowed = count.isPresent() ? Optional.empty()
                 : Optional.of("COUNT counts the groups client-side: " + (clientSide.isPresent()
                         ? "the treat renderer refuses their count" : !checks.isEmpty()
                         ? "the source carries checks" : q.joinsSource()
                         ? "the query joins a source" : "no ProviderSupport counts groups"));
-        return new Counting<>(built, count.orElse(null), count.isEmpty(), clientSide, notWindowed, false);
+        return new Counting<>(built, count.orElse(null), count.isEmpty(), clientSide, notWindowed, false, -1, null);
     }
 
     private static boolean hasToManyJoin(From<?, ?> from) {

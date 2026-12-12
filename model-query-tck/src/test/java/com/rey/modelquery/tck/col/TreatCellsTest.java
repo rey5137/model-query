@@ -3,10 +3,14 @@ package com.rey.modelquery.tck.col;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.rey.modelquery.annotations.JoinKind;
+import com.rey.modelquery.annotations.KeyJoinValidation;
+import com.rey.modelquery.annotations.Uniqueness;
 import com.rey.modelquery.core.Agg;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.Correlated;
 import com.rey.modelquery.core.CountMode;
+import com.rey.modelquery.core.EntityJoin;
 import com.rey.modelquery.core.ExportOptions;
 import com.rey.modelquery.core.Expr;
 import com.rey.modelquery.core.ExpressionField;
@@ -29,6 +33,7 @@ import com.rey.modelquery.core.RowLock;
 import com.rey.modelquery.core.SelectField;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.Slice;
+import com.rey.modelquery.core.SourceJoin;
 import com.rey.modelquery.core.SourceQuery;
 import com.rey.modelquery.core.StatementShape;
 import com.rey.modelquery.core.SubSelect;
@@ -90,6 +95,26 @@ class TreatCellsTest {
 
     /** Every use set with {@code TYPE}, of any size, the candidates its type table is probed with (AC-COL-49). */
     private static final List<Set<TreatUse>> TYPE_CANDIDATES = candidates(true);
+
+    @TckTest
+    void ac_src_73_statement_check_preserves_the_payloads_declared_type_restriction(TckDatabase db) {
+        var tree = singleTable();
+        tree.seeded(db, (em, renderer) -> {
+            var join = EntityJoin.ofKey("paymentByStatus", tree.payment, JoinKind.LEFT, Uniqueness.ASSERTED,
+                    KeyJoinValidation.CHECK, List.of(EntityJoin.onKey(tree.status, "status")));
+            var builder = ModelQuery.builder(tree.root, row -> row.get(tree.id).toString()).joinEntity(join)
+                    .select(SelectSet.of(tree.id)).where(f -> f.ofType(tree.root, tree.card).isNull(tree.number));
+            var query = builder.build();
+            var executor = ModelQueryExecutor.create(em, tree.payment, ModelQueryConfig.defaults());
+            assertThat(executor.list(query, Limit.of(5))).containsExactly("3");
+            assertThat(executor.list(query, Limit.unlimited())).containsExactly("3");
+
+            var bodyId = ColumnField.of(Body.class, tree.root, "id", Long.class).named("id");
+            var body = SourceQuery.builder(Body.class, tree.root, SelectSet.of(bodyId), PrimaryKey.of(bodyId)).build();
+            var source = SourceJoin.of("ids", Body.class, JoinKind.LEFT, List.of(SourceJoin.on(tree.id, bodyId)));
+            assertThat(executor.list(builder.joinSource(source, body).build(), Limit.unlimited())).containsExactly("3");
+        });
+    }
 
     @TckTest
     void ac_vnd_19_every_admitted_cell_runs_per_strategy_with_its_values_rows_and_total(TckDatabase db) {

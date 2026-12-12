@@ -30,7 +30,7 @@ public final class ValueOperands {
             Class<T> type, Object value, String label, ParameterSink sink) {
         Optional<OperandBinder> binder = typedBy == null ? Optional.empty() : options.operandBinder();
         if (binder.isEmpty() || !binder.get().typesBy(typedBy)) {
-            requireMappingIndependent(label, value.getClass(), binder.isPresent());
+            requireMappingIndependent(label, value == null ? type : value.getClass(), binder.isPresent());
             ParameterExpression<T> parameter = cb.parameter(type);
             sink.add(parameter, value);
             return parameter;

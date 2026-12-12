@@ -426,3 +426,11 @@ so.
 | AC-FCH-48 | A non-empty filter on a basic-valued map fails with `MQ1714` naming the field at plan build; an empty filter is allowed. An element-model filter with an unbound parameter is `MQ1512` at plan build (R-FCH-20, D-263). |
 | AC-FCH-49 | `MapChildQuery` keeps its original filters and bound when copied, and `where` replaces earlier filters (R-FCH-20, INV-9). |
 | AC-FCH-50 | Without observers, fetch-plan list reads and nested child rounds retain mapped models and captured raw/scoped keys instead of a `Row`/`Loaded` per row, with alias-based `Tuple` access. Models, child order, dedupe (including filter-only to-many joins), key groups with `verifyMissing`, bounds, nested/value/map children and diagnostics match retained-row execution; observer calls and parent paging keep retained rows and cursor values (R-COL-10, INV-9, D-184, D-241; `HandOffTest`, `FetchPlanDirectTest`). |
+
+**AC-FCH-02.** A plain or through child with a duplicate checked key fails before child mapping and deduplication.
+A grouped child fails even when `HAVING` eliminates the group (R-SRC-27).
+Run `KeyJoinExecutionTest.ac_fch_02_*` and `ac_src_73_grouped_child_checks_an_erased_group`.
+
+**AC-FCH-03.** A grouped child whose key check cannot render is refused with `MQ4014` or `MQ4015` before the
+parent statement, including when the renderer refuses its collection-valued key parameter. `PortabilityCheck`
+reports the refusal (R-SRC-27). Run `KeyJoinExecutionTest.ac_fch_03_*`.

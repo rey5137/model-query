@@ -2,10 +2,12 @@ package com.rey.modelquery.core;
 
 import com.rey.modelquery.annotations.Incubating;
 import com.rey.modelquery.annotations.JoinKind;
+import jakarta.persistence.Tuple;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Subquery;
+import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.function.Function;
 
@@ -35,5 +37,17 @@ public interface EntityJoinRenderer {
     @Incubating
     default int keyGuardPaddingBinds(CriteriaQuery<?> query) {
         return 0;
+    }
+
+    /**
+     * Left-joins the bounded payload to the one-row check source, appending its presence marker, then the flags.
+     * An empty result refuses the shape with {@code MQ4014}.
+     *
+     * @implSpec R-SRC-27
+     */
+    @Incubating
+    default Optional<CriteriaQuery<Tuple>> checkedKeyStatement(CriteriaQuery<Tuple> payload,
+            CriteriaQuery<Tuple> checks, OptionalInt offset, int maxRows) {
+        return Optional.empty();
     }
 }

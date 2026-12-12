@@ -652,8 +652,7 @@ public final class JoinContext {
         var terms = new ArrayList<>(guard.matches().apply(target));
         var filters = joinFilters.getOrDefault(join.root().key(), List.of());
         if (!filters.isEmpty()) {
-            var inner = JoinContext.of(target, cb, subquery, renderOptions);
-            inner.joinEntity(join.root().key(), target, target, false, null);
+            var inner = keyGuardContext(join, target, subquery);
             terms.addAll(inner.renderJoinFilter(filters));
             addSubqueryBinds(inner);
         }
@@ -666,6 +665,33 @@ public final class JoinContext {
                     () -> new ModelQueryConfigurationException(MqCode.MQ4014,
                             join + ": the provider cannot count binds of a repeated filtered key guard"));
         });
+    }
+
+    BuiltQuery.KeyCheck statementKeyGuard(CriteriaQuery<?> checks, KeyJoinGuard guard) {
+        EntityJoin<?, ?> join = guard.join();
+        Subquery<Integer> duplicate = checks.subquery(Integer.class);
+        Root<?> target = duplicate.from(join.entity());
+        JoinContext inner = keyGuardContext(join, target, duplicate);
+        var terms = new ArrayList<>(inner.renderJoinFilter(joinFilters.getOrDefault(join.root().key(), List.of())));
+        List<Expression<?>> keys = join.onKey().stream()
+                .<Expression<?>>map(pair -> ModelQuery.entityId(target, pair.attribute())).toList();
+        if (keys.size() == 1) {
+            Expression<?> key = keys.get(0);
+            duplicate.select(cb.<Integer>selectCase().when(cb.notEqual(cb.countDistinct(key), cb.count(key)), 1)
+                    .otherwise(0)).where(terms.toArray(Predicate[]::new));
+            return new BuiltQuery.KeyCheck(join, duplicate, inner);
+        }
+        keys.forEach(key -> terms.add(cb.isNotNull(key)));
+        duplicate.select(cb.literal(1)).where(terms.toArray(Predicate[]::new)).groupBy(keys)
+                .having(cb.gt(cb.count(cb.literal(1)), 1L));
+        Expression<Integer> flag = cb.<Integer>selectCase().when(cb.exists(duplicate), 1).otherwise(0);
+        return new BuiltQuery.KeyCheck(join, flag, inner);
+    }
+
+    private JoinContext keyGuardContext(EntityJoin<?, ?> join, Root<?> target, Subquery<?> subquery) {
+        var inner = JoinContext.of(target, cb, subquery, renderOptions);
+        inner.joinEntity(join.root().key(), target, target, false, null);
+        return inner;
     }
 
     /** Resolves a registered entity join, never falling back to the statement root (R-SRC-23). */

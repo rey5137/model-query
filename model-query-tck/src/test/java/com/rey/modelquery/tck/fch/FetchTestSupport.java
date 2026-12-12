@@ -74,6 +74,11 @@ public final class FetchTestSupport {
 
     /** As {@link #limited(TckDatabase, int)}, with at most {@code maxBindParameters} binds a statement when above 0. */
     public static VendorProfile limited(TckDatabase db, int maxInListSize, int maxBindParameters) {
+        return limited(db, maxInListSize, maxBindParameters, true);
+    }
+
+    public static VendorProfile limited(TckDatabase db, int maxInListSize, int maxBindParameters,
+            boolean statementKeyChecks) {
         VendorProfile builtIn = profile(db);
         return new VendorProfile() {
             @Override
@@ -89,6 +94,11 @@ public final class FetchTestSupport {
             @Override
             public int maxBindParameters() {
                 return maxBindParameters > 0 ? maxBindParameters : builtIn.maxBindParameters();
+            }
+
+            @Override
+            public boolean statementKeyChecks() {
+                return statementKeyChecks && builtIn.statementKeyChecks();
             }
 
             @Override

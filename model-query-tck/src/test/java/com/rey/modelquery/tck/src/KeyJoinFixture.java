@@ -118,6 +118,7 @@ final class KeyJoinFixture {
         @Convert(converter = SkuCodeConverter.class)
         String code;
         String name;
+        Long region;
 
         Sku() {
         }

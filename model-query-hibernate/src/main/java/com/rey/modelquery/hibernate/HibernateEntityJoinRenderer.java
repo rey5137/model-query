@@ -5,6 +5,7 @@ import com.rey.modelquery.annotations.JoinKind;
 import com.rey.modelquery.core.EntityJoinRenderer;
 import com.rey.modelquery.core.ModelQueryConfigurationException;
 import com.rey.modelquery.core.MqCode;
+import jakarta.persistence.Tuple;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.Predicate;
@@ -37,6 +38,13 @@ final class HibernateEntityJoinRenderer implements EntityJoinRenderer {
     @Incubating
     HibernateEntityJoinRenderer(Optional<EntityMethods> methods) {
         this.methods = methods;
+    }
+
+    @Override
+    @Incubating
+    public Optional<CriteriaQuery<Tuple>> checkedKeyStatement(CriteriaQuery<Tuple> payload,
+            CriteriaQuery<Tuple> checks, OptionalInt offset, int maxRows) {
+        return HibernateKeyJoinStatement.wrap(payload, checks, offset, maxRows);
     }
 
     @Override
