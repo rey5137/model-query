@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<entity-mappings xmlns="http://www.hibernate.org/xsd/orm/mapping" version="3.1">
+    <entity class="com.rey.modelquery.tck.src.KeyJoinFixture$XmlKeys" name="XmlKeys"
+            access="FIELD" metadata-complete="true">
+        <table name="mq_xml_keys"/>
+        <attributes>
+            <id name="id"/>
+            <natural-id>
+                <basic name="naturalCode"/>
+            </natural-id>
+            <basic name="xmlUnique"><column name="xml_unique" unique="true"/></basic>
+            <basic name="ignoredAnnotation"/>
+        </attributes>
+    </entity>
+    <entity class="com.rey.modelquery.tck.src.KeyJoinFixture$SingleTableLeaf" name="SingleTableLeaf"
+            access="FIELD" metadata-complete="true">
+        <attributes>
+            <basic name="code"><column name="ignored_code"/></basic>
+        </attributes>
+    </entity>
+</entity-mappings>

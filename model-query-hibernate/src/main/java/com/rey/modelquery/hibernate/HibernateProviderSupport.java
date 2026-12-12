@@ -16,6 +16,7 @@ import com.rey.modelquery.core.SequenceRenderer;
 import com.rey.modelquery.core.SourceRenderer;
 import com.rey.modelquery.core.SubqueryRenderer;
 import com.rey.modelquery.core.TreatRenderer;
+import com.rey.modelquery.core.UniqueKey;
 import com.rey.modelquery.jpa.spi.DatabaseVendor;
 import com.rey.modelquery.jpa.spi.EntityWriteSupport;
 import com.rey.modelquery.jpa.spi.ForeignKeyColumn;
@@ -554,6 +555,12 @@ public final class HibernateProviderSupport implements ProviderSupport {
     @Incubating
     public Optional<EntityJoinRenderer> entityJoins() {
         return Optional.of(HibernateEntityJoinRenderer.INSTANCE);
+    }
+
+    @Override
+    @Incubating
+    public Optional<List<UniqueKey>> uniqueKeys(EntityManagerFactory emf, Class<?> entity) {
+        return sessionFactory(emf).flatMap(factory -> HibernateUniqueKeys.uniqueKeys(factory, entity));
     }
 
     /** Ordered scalar sub-queries through the same Criteria methods on both Hibernate lines (R-VND-25). */

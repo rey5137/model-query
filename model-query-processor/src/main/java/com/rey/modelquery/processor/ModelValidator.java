@@ -108,7 +108,7 @@ final class ModelValidator {
 
     ModelValidator(
             Types types, EntityMetamodel metamodel, NestedModels nestedModels, BuiltInConverters builtIns,
-            List<ModelDefinition> sources) {
+            List<ModelDefinition> sources, EntityKeyDiscovery keys) {
         this.types = types;
         this.metamodel = metamodel;
         this.nestedModels = nestedModels;
@@ -118,7 +118,7 @@ final class ModelValidator {
         this.sourceChecks = new SourceModelChecks(metamodel, sources);
         this.treatChecks = new TreatChecks(types, metamodel);
         this.joinSourceChecks = new JoinSourceChecks(types, metamodel);
-        this.entityJoinChecks = new EntityJoinChecks(types, metamodel, builtIns);
+        this.entityJoinChecks = new EntityJoinChecks(types, metamodel, builtIns, keys);
         this.nestedJoinChecks = new NestedJoinChecks(metamodel, nestedModels, builtIns);
     }
 

@@ -13,9 +13,11 @@ import com.rey.modelquery.core.SequenceRenderer;
 import com.rey.modelquery.core.SourceRenderer;
 import com.rey.modelquery.core.SubqueryRenderer;
 import com.rey.modelquery.core.TreatRenderer;
+import com.rey.modelquery.core.UniqueKey;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.TypedQuery;
 import jakarta.persistence.criteria.CriteriaQuery;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -194,6 +196,15 @@ public interface ProviderSupport {
     /** Root-anchored entity joins off a joined source (R-VND-32, R-SRC-24). */
     @Incubating
     default Optional<EntityJoinRenderer> entityJoins() {
+        return Optional.empty();
+    }
+
+    /**
+     * The effective mapped keys of the entity in the factory (R-VND-33). A present empty list means the
+     * mapping has no qualifying key. An empty optional leaves discovery to the portable rules.
+     */
+    @Incubating
+    default Optional<List<UniqueKey>> uniqueKeys(EntityManagerFactory emf, Class<?> entity) {
         return Optional.empty();
     }
 

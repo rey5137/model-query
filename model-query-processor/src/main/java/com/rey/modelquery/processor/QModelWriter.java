@@ -1,5 +1,6 @@
 package com.rey.modelquery.processor;
 
+import com.rey.modelquery.annotations.Incubating;
 import com.rey.modelquery.processor.JoinedTable.JoinedColumn;
 import com.rey.modelquery.processor.ModelDefinition.AggregateDefinition;
 import com.rey.modelquery.processor.ModelDefinition.AggregateOrder;
@@ -72,6 +73,13 @@ final class QModelWriter {
     private static final ClassName SOURCE_JOIN = ClassName.get(CORE, "SourceJoin");
     private static final ClassName JOIN_SCOPE = ClassName.get(CORE, "JoinScope");
     private static final ClassName JOIN_KIND = ClassName.get("com.rey.modelquery.annotations", "JoinKind");
+    @Incubating
+    private static final ClassName UNIQUENESS = ClassName.get("com.rey.modelquery.annotations", "Uniqueness");
+    @Incubating
+    private static final ClassName KEY_ORIGIN = ClassName.get("com.rey.modelquery.core", "UniqueKey", "Origin");
+    @Incubating
+    private static final ClassName KEY_VALIDATION = ClassName.get(
+            "com.rey.modelquery.annotations", "KeyJoinValidation");
     private static final ClassName MODEL_UPDATE = ClassName.get(CORE, "ModelUpdate");
     private static final ClassName MODEL_DELETE = ClassName.get(CORE, "ModelDelete");
     private static final ClassName CHANGES = ClassName.get(CORE, "Changes");
@@ -90,15 +98,18 @@ final class QModelWriter {
     private final BuiltInConverters builtIns;
     private final FetchFieldWriter fetchFields;
     private final Nullness nullness;
+    @Incubating
+    private final EntityKeyDiscovery keys;
 
     QModelWriter(
             Types types, EntityMetamodel metamodel, NestedModels nestedModels, BuiltInConverters builtIns,
-            Nullness nullness) {
+            Nullness nullness, EntityKeyDiscovery keys) {
         this.nullness = nullness;
         this.types = types;
         this.metamodel = metamodel;
         this.nestedModels = nestedModels;
         this.builtIns = builtIns;
+        this.keys = keys;
         this.fetchFields = new FetchFieldWriter(types, metamodel, nestedModels, nullness);
     }
 
@@ -799,12 +810,16 @@ final class QModelWriter {
             NestedJoins under) {
         String prefix = under == null ? "" : under.table().prefix() + "_";
         var pairs = new ArrayList<CodeBlock>();
+        String factory = join.keyJoin() ? "onKey" : "on";
         for (ModelDefinition.EntityJoinOn pair : join.on()) {
-            String id = pair.id().isEmpty() ? metamodel.id(model.entityRoot(join.name())).attributes().iterator().next()
-                    : pair.id();
+            String attribute = pair.attribute();
+            if (!join.keyJoin()) {
+                attribute = pair.id().isEmpty()
+                        ? metamodel.id(model.entityRoot(join.name())).attributes().iterator().next() : pair.id();
+            }
             if (join.source().isEmpty()) {
                 var anchor = EntityJoinAnchors.resolve(model, metamodel, builtIns, pair.column()).anchor();
-                pairs.add(CodeBlock.of("$T.on($L, $S)", ENTITY_JOIN, prefix + anchor.constant(), id));
+                pairs.add(CodeBlock.of("$T.$L($L, $S)", ENTITY_JOIN, factory, prefix + anchor.constant(), attribute));
                 continue;
             }
             JoinSourceDefinition source = model.joinSources().stream()
@@ -820,11 +835,32 @@ final class QModelWriter {
                             prefix + QueryModelReader.constantName(source.name()),
                             generatedName(source.sourceModel()), field.constant())
                     : CodeBlock.of("$L", exposed.constant());
-            pairs.add(CodeBlock.of("$T.on($L, $S)", ENTITY_JOIN, anchor, id));
+            pairs.add(CodeBlock.of("$T.$L($L, $S)", ENTITY_JOIN, factory, anchor, attribute));
         }
-        CodeBlock initializer = CodeBlock.of("$T.of($S, $T.class, $T.$L, $L)", ENTITY_JOIN,
-                under == null ? join.name() : under.name(), TypeName.get(join.entity()), JOIN_KIND, join.kind(),
-                listOf(pairs));
+        String name = under == null ? join.name() : under.name();
+        TypeName entity = TypeName.get(join.entity());
+        CodeBlock initializer;
+        if (!join.keyJoin()) {
+            initializer = CodeBlock.of("$T.of($S, $T.class, $T.$L, $L)", ENTITY_JOIN, name, entity, JOIN_KIND,
+                    join.kind(), listOf(pairs));
+        } else if (join.asserted()) {
+            initializer = CodeBlock.of("$T.ofKey($S, $T.class, $T.$L, $T.ASSERTED, $T.$L, $L)", ENTITY_JOIN,
+                    name, entity, JOIN_KIND, join.kind(), UNIQUENESS, KEY_VALIDATION, join.keyValidation().get(0),
+                    listOf(pairs));
+        } else if (under != null) {
+            CodeBlock key = CodeBlock.of("$T.$L.uniqueKey().orElseThrow()", generatedName(model),
+                    QueryModelReader.constantName(join.name()));
+            initializer = CodeBlock.of("$T.ofKey($S, $T.class, $T.$L, $L, $L.origin(), $L.mutable(), $T.$L)",
+                    ENTITY_JOIN, name, entity, JOIN_KIND, join.kind(), listOf(pairs), key, key,
+                    KEY_VALIDATION, join.keyValidation().get(0));
+        } else {
+            Set<String> attributes = join.on().stream().map(ModelDefinition.EntityJoinOn::attribute)
+                    .collect(java.util.stream.Collectors.toSet());
+            var key = keys.match(model.entityRoot(join.name()), attributes);
+            initializer = CodeBlock.of("$T.ofKey($S, $T.class, $T.$L, $L, $T.$L, $L, $T.$L)", ENTITY_JOIN, name,
+                    entity, JOIN_KIND, join.kind(), listOf(pairs), KEY_ORIGIN, key.origin(), key.mutable(),
+                    KEY_VALIDATION, join.keyValidation().get(0));
+        }
         for (ModelDefinition.EntityJoinWhen term : join.when()) {
             var anchor = EntityJoinAnchors.resolve(model, metamodel, builtIns, term.column()).anchor();
             var value = EntityJoinAnchors.whenValue(types, anchor.type(), term.value());

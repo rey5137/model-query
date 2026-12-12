@@ -2,9 +2,11 @@ package com.rey.modelquery.core;
 
 import com.rey.modelquery.annotations.Incubating;
 import jakarta.persistence.metamodel.Metamodel;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Function;
 
 /**
  * The facts about the target database a query build may render by: IN-list and bind-parameter limits and an
@@ -20,7 +22,7 @@ public final class RenderOptions {
     /** The limits of the {@code OTHER} profile, which are safe on any database (R-VND-06). */
     private static final RenderOptions PORTABLE =
             new RenderOptions(1_000, 2_000, null, null, null, null, null, null, null, null, null, false, null, null,
-                    null, null, Map.of(), true);
+                    null, null, Map.of(), true, null);
 
     final boolean childKeyWithoutJoin;
 
@@ -34,6 +36,8 @@ public final class RenderOptions {
     private final SubqueryRenderer subqueryRenderer;
     private final TreatRenderer treatRenderer;
     private final Metamodel metamodel;
+    @Incubating
+    private final Function<Class<?>, Optional<List<UniqueKey>>> uniqueKeys;
     private final OperatorGate operatorGate;
     private final OperandBinder operandBinder;
     private final boolean inlinesValues;
@@ -53,7 +57,7 @@ public final class RenderOptions {
             OperatorGate operatorGate, OperandBinder operandBinder, boolean inlinesValues,
             NullSafeEqualityRenderer nullSafeEquality, AggregateRenderer aggregateRenderer,
             AggregateGate aggregateGate, EntityJoinRenderer entityJoinRenderer, Map<QueryParam<?>, Object> bindings,
-            boolean childKeyWithoutJoin) {
+            boolean childKeyWithoutJoin, Function<Class<?>, Optional<List<UniqueKey>>> uniqueKeys) {
         this.maxInListSize = maxInListSize;
         this.maxBindParameters = maxBindParameters;
         this.nullPrecedenceRenderer = nullPrecedenceRenderer;
@@ -64,6 +68,7 @@ public final class RenderOptions {
         this.subqueryRenderer = subqueryRenderer;
         this.treatRenderer = treatRenderer;
         this.metamodel = metamodel;
+        this.uniqueKeys = uniqueKeys;
         this.operatorGate = operatorGate;
         this.operandBinder = operandBinder;
         this.inlinesValues = inlinesValues;
@@ -90,7 +95,7 @@ public final class RenderOptions {
                     + maxInListSize + " and " + maxBindParameters);
         }
         return new RenderOptions(maxInListSize, maxBindParameters, null, null, null, null, null, null, null, null,
-                null, false, null, null, null, null, Map.of(), true);
+                null, false, null, null, null, null, Map.of(), true, null);
     }
 
     /** These options with {@code renderer} rendering explicit null precedence. */
@@ -98,7 +103,7 @@ public final class RenderOptions {
         return new RenderOptions(maxInListSize, maxBindParameters, Objects.requireNonNull(renderer, "renderer"),
                 constantRenderer, sequenceRenderer, sourceRenderer, subqueryRenderer, treatRenderer, metamodel,
                 operatorGate, operandBinder, inlinesValues, nullSafeEquality,
-                aggregateRenderer, aggregateGate, entityJoinRenderer, bindings, childKeyWithoutJoin);
+                aggregateRenderer, aggregateGate, entityJoinRenderer, bindings, childKeyWithoutJoin, uniqueKeys);
     }
 
     /** These options with {@code renderer} rendering a column-typed constant (R-COL-27). */
@@ -106,7 +111,7 @@ public final class RenderOptions {
         return new RenderOptions(maxInListSize, maxBindParameters, nullPrecedenceRenderer,
                 Objects.requireNonNull(renderer, "renderer"), sequenceRenderer, sourceRenderer, subqueryRenderer,
                 treatRenderer, metamodel, operatorGate, operandBinder, inlinesValues, nullSafeEquality,
-                aggregateRenderer, aggregateGate, entityJoinRenderer, bindings, childKeyWithoutJoin);
+                aggregateRenderer, aggregateGate, entityJoinRenderer, bindings, childKeyWithoutJoin, uniqueKeys);
     }
 
     /** These options with {@code renderer} rendering a sequence's next value (R-COL-28). */
@@ -114,7 +119,7 @@ public final class RenderOptions {
         return new RenderOptions(maxInListSize, maxBindParameters, nullPrecedenceRenderer, constantRenderer,
                 Objects.requireNonNull(renderer, "renderer"), sourceRenderer, subqueryRenderer, treatRenderer,
                 metamodel, operatorGate, operandBinder, inlinesValues, nullSafeEquality,
-                aggregateRenderer, aggregateGate, entityJoinRenderer, bindings, childKeyWithoutJoin);
+                aggregateRenderer, aggregateGate, entityJoinRenderer, bindings, childKeyWithoutJoin, uniqueKeys);
     }
 
     /** These options with {@code renderer} registering a source's CTE on every statement that reads it (R-SRC-12). */
@@ -122,7 +127,7 @@ public final class RenderOptions {
         return new RenderOptions(maxInListSize, maxBindParameters, nullPrecedenceRenderer, constantRenderer,
                 sequenceRenderer, Objects.requireNonNull(renderer, "renderer"), subqueryRenderer, treatRenderer,
                 metamodel, operatorGate, operandBinder, inlinesValues, nullSafeEquality,
-                aggregateRenderer, aggregateGate, entityJoinRenderer, bindings, childKeyWithoutJoin);
+                aggregateRenderer, aggregateGate, entityJoinRenderer, bindings, childKeyWithoutJoin, uniqueKeys);
     }
 
     /** Sets the renderer for entity joins anchored at the statement root (R-VND-32). */
@@ -131,7 +136,7 @@ public final class RenderOptions {
         return new RenderOptions(maxInListSize, maxBindParameters, nullPrecedenceRenderer, constantRenderer,
                 sequenceRenderer, sourceRenderer, subqueryRenderer, treatRenderer, metamodel, operatorGate,
                 operandBinder, inlinesValues, nullSafeEquality, aggregateRenderer, aggregateGate,
-                Objects.requireNonNull(renderer, "renderer"), bindings, childKeyWithoutJoin);
+                Objects.requireNonNull(renderer, "renderer"), bindings, childKeyWithoutJoin, uniqueKeys);
     }
 
     /** These options with {@code renderer} limiting an ordered scalar sub-query to one row (R-VND-25). */
@@ -140,7 +145,7 @@ public final class RenderOptions {
         return new RenderOptions(maxInListSize, maxBindParameters, nullPrecedenceRenderer, constantRenderer,
                 sequenceRenderer, sourceRenderer, Objects.requireNonNull(renderer, "renderer"), treatRenderer,
                 metamodel, operatorGate, operandBinder, inlinesValues, nullSafeEquality,
-                aggregateRenderer, aggregateGate, entityJoinRenderer, bindings, childKeyWithoutJoin);
+                aggregateRenderer, aggregateGate, entityJoinRenderer, bindings, childKeyWithoutJoin, uniqueKeys);
     }
 
     /** These options with the provider's treated-path renderer (R-VND-26). */
@@ -149,7 +154,7 @@ public final class RenderOptions {
         return new RenderOptions(maxInListSize, maxBindParameters, nullPrecedenceRenderer, constantRenderer,
                 sequenceRenderer, sourceRenderer, subqueryRenderer, Objects.requireNonNull(renderer, "renderer"),
                 metamodel, operatorGate, operandBinder, inlinesValues, nullSafeEquality,
-                aggregateRenderer, aggregateGate, entityJoinRenderer, bindings, childKeyWithoutJoin);
+                aggregateRenderer, aggregateGate, entityJoinRenderer, bindings, childKeyWithoutJoin, uniqueKeys);
     }
 
     /**
@@ -162,7 +167,21 @@ public final class RenderOptions {
                 sequenceRenderer, sourceRenderer, subqueryRenderer, treatRenderer,
                 Objects.requireNonNull(metamodel, "metamodel"), operatorGate, operandBinder, inlinesValues,
                 nullSafeEquality,
-                aggregateRenderer, aggregateGate, entityJoinRenderer, bindings, childKeyWithoutJoin);
+                aggregateRenderer, aggregateGate, entityJoinRenderer, bindings, childKeyWithoutJoin, uniqueKeys);
+    }
+
+    /** These options with the persistence provider's declared unique-key lookup (R-VND-33). */
+    @Incubating
+    public RenderOptions withUniqueKeys(Function<Class<?>, Optional<List<UniqueKey>>> lookup) {
+        return new RenderOptions(maxInListSize, maxBindParameters, nullPrecedenceRenderer, constantRenderer,
+                sequenceRenderer, sourceRenderer, subqueryRenderer, treatRenderer, metamodel, operatorGate,
+                operandBinder, inlinesValues, nullSafeEquality, aggregateRenderer, aggregateGate, entityJoinRenderer,
+                bindings, childKeyWithoutJoin, Objects.requireNonNull(lookup, "lookup"));
+    }
+
+    @Incubating
+    Optional<List<UniqueKey>> uniqueKeys(Class<?> entity) {
+        return uniqueKeys == null ? Optional.empty() : uniqueKeys.apply(entity);
     }
 
     /**
@@ -174,7 +193,7 @@ public final class RenderOptions {
         return new RenderOptions(maxInListSize, maxBindParameters, nullPrecedenceRenderer, constantRenderer,
                 sequenceRenderer, sourceRenderer, subqueryRenderer, treatRenderer, metamodel,
                 Objects.requireNonNull(gate, "gate"), operandBinder, inlinesValues, nullSafeEquality,
-                aggregateRenderer, aggregateGate, entityJoinRenderer, bindings, childKeyWithoutJoin);
+                aggregateRenderer, aggregateGate, entityJoinRenderer, bindings, childKeyWithoutJoin, uniqueKeys);
     }
 
     /** These options with the provider's {@code binder}, typing an operator's value by its column (R-VND-24). */
@@ -183,7 +202,7 @@ public final class RenderOptions {
         return new RenderOptions(maxInListSize, maxBindParameters, nullPrecedenceRenderer, constantRenderer,
                 sequenceRenderer, sourceRenderer, subqueryRenderer, treatRenderer, metamodel, operatorGate,
                 Objects.requireNonNull(binder, "binder"), inlinesValues, nullSafeEquality,
-                aggregateRenderer, aggregateGate, entityJoinRenderer, bindings, childKeyWithoutJoin);
+                aggregateRenderer, aggregateGate, entityJoinRenderer, bindings, childKeyWithoutJoin, uniqueKeys);
     }
 
     /**
@@ -195,7 +214,7 @@ public final class RenderOptions {
         return new RenderOptions(maxInListSize, maxBindParameters, nullPrecedenceRenderer, constantRenderer,
                 sequenceRenderer, sourceRenderer, subqueryRenderer, treatRenderer, metamodel, operatorGate,
                 operandBinder, inlines, nullSafeEquality,
-                aggregateRenderer, aggregateGate, entityJoinRenderer, bindings, childKeyWithoutJoin);
+                aggregateRenderer, aggregateGate, entityJoinRenderer, bindings, childKeyWithoutJoin, uniqueKeys);
     }
 
     /**
@@ -208,7 +227,7 @@ public final class RenderOptions {
                 sequenceRenderer, sourceRenderer, subqueryRenderer, treatRenderer, metamodel, operatorGate,
                 operandBinder, inlinesValues, Objects.requireNonNull(renderer, "renderer"), aggregateRenderer,
                 aggregateGate,
-                entityJoinRenderer, bindings, childKeyWithoutJoin);
+                entityJoinRenderer, bindings, childKeyWithoutJoin, uniqueKeys);
     }
 
     /** These options with the provider's aggregate renderer, which shapes an aggregate's SQL (R-VND-30, R-AGG-17). */
@@ -218,7 +237,7 @@ public final class RenderOptions {
                 sequenceRenderer, sourceRenderer, subqueryRenderer, treatRenderer, metamodel, operatorGate,
                 operandBinder, inlinesValues, nullSafeEquality, Objects.requireNonNull(renderer, "renderer"),
                 aggregateGate,
-                entityJoinRenderer, bindings, childKeyWithoutJoin);
+                entityJoinRenderer, bindings, childKeyWithoutJoin, uniqueKeys);
     }
 
     /** These options with the vendor's answers for every {@link AggregateFeature} (R-VND-29). */
@@ -228,7 +247,7 @@ public final class RenderOptions {
                 sequenceRenderer, sourceRenderer, subqueryRenderer, treatRenderer, metamodel, operatorGate,
                 operandBinder, inlinesValues, nullSafeEquality, aggregateRenderer,
                 Objects.requireNonNull(gate, "gate"),
-                entityJoinRenderer, bindings, childKeyWithoutJoin);
+                entityJoinRenderer, bindings, childKeyWithoutJoin, uniqueKeys);
     }
 
     /** The most values one {@code IN} list takes before it is split (R-FLT-09). */
@@ -334,14 +353,15 @@ public final class RenderOptions {
                 orElse(other.operatorGate, operatorGate), orElse(other.operandBinder, operandBinder),
                 other.inlinesValues || inlinesValues, orElse(other.nullSafeEquality, nullSafeEquality),
                 orElse(other.aggregateRenderer, aggregateRenderer), orElse(other.aggregateGate, aggregateGate),
-                orElse(other.entityJoinRenderer, entityJoinRenderer), other.bindings, other.childKeyWithoutJoin);
+                orElse(other.entityJoinRenderer, entityJoinRenderer), other.bindings, other.childKeyWithoutJoin,
+                orElse(other.uniqueKeys, uniqueKeys));
     }
 
     RenderOptions withChildKeyWithoutJoin(boolean enabled) {
         return new RenderOptions(maxInListSize, maxBindParameters, nullPrecedenceRenderer, constantRenderer,
                 sequenceRenderer, sourceRenderer, subqueryRenderer, treatRenderer, metamodel, operatorGate,
                 operandBinder, inlinesValues, nullSafeEquality, aggregateRenderer, aggregateGate, entityJoinRenderer,
-                bindings, enabled);
+                bindings, enabled, uniqueKeys);
     }
 
     /** These options with {@code bindings}, the param values of the query or source body they render (R-COL-40). */
@@ -352,7 +372,7 @@ public final class RenderOptions {
         return new RenderOptions(maxInListSize, maxBindParameters, nullPrecedenceRenderer, constantRenderer,
                 sequenceRenderer, sourceRenderer, subqueryRenderer, treatRenderer, metamodel, operatorGate,
                 operandBinder, inlinesValues, nullSafeEquality, aggregateRenderer, aggregateGate, entityJoinRenderer,
-                bindings, childKeyWithoutJoin);
+                bindings, childKeyWithoutJoin, uniqueKeys);
     }
 
     /** The param values of the query or source body rendered with these options; empty outside one (R-COL-40). */

@@ -773,7 +773,12 @@ public final class ModelQuery<E, K, M> {
         RenderOptions options = joins.renderOptions();
         options.metamodel().ifPresent(metamodel -> entityJoins.forEach(join -> {
             try {
-                join.checkIds(metamodel.entity(join.entity()));
+                EntityType<?> target = metamodel.entity(join.entity());
+                if (join.isKeyJoin()) {
+                    join.checkKey(target, options);
+                } else {
+                    join.checkIds(target);
+                }
             } catch (IllegalArgumentException e) {
                 throw new ModelQueryDefinitionException(MqCode.MQ1911,
                         join + ": target must be a mapped entity", e);
@@ -859,7 +864,7 @@ public final class ModelQuery<E, K, M> {
             joins.joinSource(join.root().key(), joined, outer, join.kind() == JoinKind.INNER,
                     source.keyColumns().get(0));
             for (EntityJoin<M, ?> entityJoin : entityJoins) {
-                if (entityJoin.on().get(0).anchor().table().key().equals(join.root().key())) {
+                if (entityJoin.pairs().get(0).anchor().table().key().equals(join.root().key())) {
                     joinEntity(entityJoin, entityJoinRenderer(options), statementRoot, joins);
                 }
             }
@@ -889,7 +894,7 @@ public final class ModelQuery<E, K, M> {
     private <T> void joinEntity(EntityJoin<M, T> join, EntityJoinRenderer renderer, From<?, ?> root,
             JoinContext joins) {
         var anchors = new ArrayList<ColumnField<M, ?, ?>>();
-        join.on().forEach(pair -> anchors.add(pair.anchor()));
+        join.pairs().forEach(pair -> anchors.add(pair.anchor()));
         join.when().ifPresent(when -> anchors.add(when.column()));
         var paths = new ArrayList<Path<?>>();
         for (ColumnField<M, ?, ?> anchor : anchors) {
@@ -913,11 +918,15 @@ public final class ModelQuery<E, K, M> {
             calls[0]++;
             called[0] = entity;
             EntityType<?> type = entityType(join, entity, joins);
-            join.checkIds(type);
+            if (!join.isKeyJoin()) {
+                join.checkIds(type);
+            } else if (joins.renderOptions().metamodel().isEmpty()) {
+                join.checkKey(type, joins.renderOptions());
+            }
             CriteriaBuilder cb = joins.cb();
             var equal = new ArrayList<Predicate>();
-            for (int i = 0; i < join.on().size(); i++) {
-                equal.add(cb.equal(entityId(entity, join.on().get(i).idAttribute()), paths.get(i)));
+            for (int i = 0; i < join.pairs().size(); i++) {
+                equal.add(cb.equal(entityId(entity, join.targetAttribute(i)), paths.get(i)));
             }
             join.when().ifPresent(when -> equal.add(whenTerm(join, when, paths.get(paths.size() - 1), joins)));
             // Registered here, not after the renderer returns: filter columns need it while the ON is built.

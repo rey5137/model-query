@@ -1,5 +1,7 @@
 package com.rey.modelquery.processor;
 
+import com.rey.modelquery.annotations.Incubating;
+
 import com.rey.modelquery.processor.ModelDefinition.EntityJoinDefinition;
 import com.rey.modelquery.processor.ModelDefinition.EntityJoinOn;
 import java.util.HashSet;
@@ -18,11 +20,14 @@ final class EntityJoinChecks {
     private final Types types;
     private final EntityMetamodel metamodel;
     private final BuiltInConverters builtIns;
+    @Incubating
+    private final EntityKeyDiscovery keys;
 
-    EntityJoinChecks(Types types, EntityMetamodel metamodel, BuiltInConverters builtIns) {
+    EntityJoinChecks(Types types, EntityMetamodel metamodel, BuiltInConverters builtIns, EntityKeyDiscovery keys) {
         this.types = types;
         this.metamodel = metamodel;
         this.builtIns = builtIns;
+        this.keys = keys;
     }
 
     boolean check(ModelDefinition model, Diagnostics diagnostics) {
@@ -97,6 +102,19 @@ final class EntityJoinChecks {
         boolean fields = false;
         boolean columns = false;
         boolean shapeOk = true;
+        boolean key = join.keyJoin();
+        if (!key && !join.uniqueness().isEmpty()) {
+            error(model, join.name(), "uniqueness requires key pairs", diagnostics);
+            shapeOk = false;
+        }
+        if (!key && join.keyValidationWritten()) {
+            error(model, join.name(), "keyValidation requires key pairs", diagnostics);
+            shapeOk = false;
+        }
+        if (key && join.keyValidation().size() != 1) {
+            error(model, join.name(), "keyValidation must name exactly one of CHECK or TRUST", diagnostics);
+            shapeOk = false;
+        }
         for (var pair : join.on()) {
             boolean field = !pair.field().isEmpty();
             boolean column = !pair.column().isEmpty();
@@ -106,6 +124,11 @@ final class EntityJoinChecks {
             }
             fields |= field;
             columns |= column;
+            if (key && (pair.attribute().isEmpty() || !pair.id().isEmpty())) {
+                error(model, join.name(), "key pairs must name attribute only; a join cannot mix id and key pairs",
+                        diagnostics);
+                shapeOk = false;
+            }
         }
         if (fields && columns) {
             error(model, join.name(), "on(...) pairs mix a joined source's fields with the root's columns",
@@ -136,19 +159,25 @@ final class EntityJoinChecks {
         Set<String> required = id.components().isEmpty() ? id.attributes() : id.components();
         var paired = new HashSet<String>();
         for (var pair : join.on()) {
-            String path = pair.id();
-            if (path.isEmpty() && id.components().isEmpty() && required.size() == 1) {
+            String path = key ? pair.attribute() : pair.id();
+            if (!key && path.isEmpty() && id.components().isEmpty() && required.size() == 1) {
                 path = required.iterator().next();
             }
             var walk = metamodel.walk(entity, path);
             boolean basic = walk.problem() == null && !walk.steps().isEmpty()
                     && walk.steps().get(walk.steps().size() - 1).attribute().kind() == EntityAttribute.Kind.BASIC
-                    && walk.steps().stream().noneMatch(step -> step.attribute().joinable());
-            if (!required.contains(path) || !basic) {
-                error(model, join.name(), "'" + path + "' must be a basic id attribute", diagnostics);
+                    && walk.steps().subList(0, walk.steps().size() - 1).stream()
+                            .allMatch(step -> step.attribute().kind() == EntityAttribute.Kind.EMBEDDED);
+            String pairKind = key ? "key attribute" : "id attribute";
+            boolean wrongKind = key ? basic && id.attributes().contains(walk.steps().get(0).attribute().name())
+                    : !required.contains(path);
+            if (!basic || wrongKind) {
+                error(model, join.name(), "'" + path + "' must be a basic "
+                        + (key ? "non-id attribute via embedded attributes only; "
+                                + "associations and to-many paths cannot be key pairs" : pairKind), diagnostics);
             }
             if (!paired.add(path)) {
-                error(model, join.name(), "pairs id attribute '" + path + "' more than once", diagnostics);
+                error(model, join.name(), "pairs " + pairKind + " '" + path + "' more than once", diagnostics);
             }
             var anchorId = basic ? walk.steps().get(walk.steps().size() - 1).attribute() : null;
             if (fields && sourceJoin != null && sourceJoin.sourceModel() != null) {
@@ -157,7 +186,12 @@ final class EntityJoinChecks {
                 checkColumnAnchor(join, pair, anchorId, model, diagnostics);
             }
         }
-        if (required.isEmpty() || !paired.equals(required)) {
+        if (key && !join.asserted()) {
+            String refusal = keys.match(entity, paired).refusal();
+            if (refusal != null) {
+                error(model, join.name(), refusal + "; pairs " + paired, diagnostics);
+            }
+        } else if (!key && (required.isEmpty() || !paired.equals(required))) {
             error(model, join.name(), "id pairs must cover every basic id attribute exactly once", diagnostics);
         }
         checkWhen(model, join, diagnostics);
@@ -177,8 +211,9 @@ final class EntityJoinChecks {
             error(model, join.name(), "anchor field '" + pair.field() + "' has a converter", diagnostics);
         } else if (id != null && !types.isSameType(ProcessorTypes.boxed(types, field.type()),
                 ProcessorTypes.boxed(types, id.type()))) {
-            error(model, join.name(), "anchor field '" + pair.field() + "' and id have different boxed types",
-                    diagnostics);
+            String target = join.keyJoin() ? "key attribute '" + pair.attribute() + "'" : "id";
+            error(model, join.name(), "anchor field '" + pair.field() + "' and " + target
+                    + " have different boxed types", diagnostics);
         }
     }
 
@@ -197,7 +232,9 @@ final class EntityJoinChecks {
         }
         if (id != null && !types.isSameType(ProcessorTypes.boxed(types, resolution.anchor().type()),
                 ProcessorTypes.boxed(types, id.type()))) {
-            error(model, join.name(), "anchor column '" + pair.column() + "' and id have different boxed types",
+            String target = join.keyJoin() ? "key attribute '" + pair.attribute() + "'" : "id";
+            error(model, join.name(), "anchor column '" + pair.column() + "' and " + target
+                    + " have different boxed types",
                     diagnostics);
         }
     }

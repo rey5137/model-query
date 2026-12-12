@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="3.0">
+    <entity class="com.rey.modelquery.hibernate.UniqueKeysTest$XmlItem" access="FIELD" metadata-complete="true">
+        <table name="xml_unique_item">
+            <unique-constraint>
+                <column-name>external_code</column-name>
+            </unique-constraint>
+        </table>
+        <attributes>
+            <id name="id"/>
+            <basic name="externalCode"><column name="external_code"/></basic>
+            <basic name="ignoredAnnotation"/>
+        </attributes>
+    </entity>
+</entity-mappings>
