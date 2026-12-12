@@ -10,18 +10,24 @@ import jakarta.persistence.Converter;
 import jakarta.persistence.Embeddable;
 import jakarta.persistence.Embedded;
 import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Index;
 import jakarta.persistence.Inheritance;
 import jakarta.persistence.InheritanceType;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
+import java.util.List;
 import java.util.stream.Stream;
 import org.hibernate.SessionFactory;
 import org.hibernate.annotations.NaturalId;
 import org.hibernate.boot.MetadataSources;
 import org.hibernate.boot.registry.StandardServiceRegistryBuilder;
 import org.hibernate.cfg.AvailableSettings;
+import org.hibernate.resource.jdbc.spi.StatementInspector;
 
 final class KeyJoinFixture {
 
@@ -36,13 +42,36 @@ final class KeyJoinFixture {
         return factoryWithMapping(database, null, entities);
     }
 
+    static SessionFactory factory(TckDatabase database, StatementInspector inspector, Class<?>... entities) {
+        return factory(database, null, inspector, entities);
+    }
+
+    static SessionFactory factoryWithInListPadding(TckDatabase database, StatementInspector inspector,
+            Class<?>... entities) {
+        return factory(database, null, inspector, true, entities);
+    }
+
     static SessionFactory factoryWithMapping(TckDatabase database, String mapping, Class<?>... entities) {
+        return factory(database, mapping, null, entities);
+    }
+
+    private static SessionFactory factory(TckDatabase database, String mapping, StatementInspector inspector,
+            Class<?>... entities) {
+        return factory(database, mapping, inspector, false, entities);
+    }
+
+    private static SessionFactory factory(TckDatabase database, String mapping, StatementInspector inspector,
+            boolean inListPadding, Class<?>... entities) {
         var settings = new StandardServiceRegistryBuilder()
                 .applySetting(AvailableSettings.JAKARTA_JDBC_URL, database.jdbcUrl())
                 .applySetting(AvailableSettings.JAKARTA_JDBC_USER, database.username())
                 .applySetting(AvailableSettings.JAKARTA_JDBC_PASSWORD, database.password())
                 .applySetting(AvailableSettings.HBM2DDL_AUTO, "create-only")
+                .applySetting(AvailableSettings.IN_CLAUSE_PARAMETER_PADDING, inListPadding)
                 .applySetting("hibernate.hbm2ddl.halt_on_error", true);
+        if (inspector != null) {
+            settings.applySetting(AvailableSettings.STATEMENT_INSPECTOR, inspector);
+        }
         var registry = settings.build();
         try {
             var sources = new MetadataSources(registry).addAnnotatedClasses(entities);
@@ -63,6 +92,13 @@ final class KeyJoinFixture {
         Long id;
         @Column(name = "sku_code")
         String skuCode;
+        @ManyToOne(fetch = FetchType.LAZY)
+        @JoinColumn(name = "parent_id")
+        OrderLine parent;
+        @Column(name = "parent_id", insertable = false, updatable = false)
+        Long parentId;
+        @OneToMany(mappedBy = "parent")
+        List<OrderLine> children;
 
         OrderLine() {
         }

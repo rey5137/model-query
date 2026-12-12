@@ -1,6 +1,7 @@
 package com.rey.modelquery.core;
 
 import com.rey.modelquery.annotations.Incubating;
+import com.rey.modelquery.annotations.KeyJoinValidation;
 import com.rey.modelquery.annotations.JoinKind;
 import jakarta.persistence.Tuple;
 import jakarta.persistence.criteria.CriteriaBuilder;
@@ -924,11 +925,7 @@ public final class ModelQuery<E, K, M> {
                 join.checkKey(type, joins.renderOptions());
             }
             CriteriaBuilder cb = joins.cb();
-            var equal = new ArrayList<Predicate>();
-            for (int i = 0; i < join.pairs().size(); i++) {
-                equal.add(cb.equal(entityId(entity, join.targetAttribute(i)), paths.get(i)));
-            }
-            join.when().ifPresent(when -> equal.add(whenTerm(join, when, paths.get(paths.size() - 1), joins)));
+            var equal = entityJoinMatches(join, paths, entity, joins);
             // Registered here, not after the renderer returns: filter columns need it while the ON is built.
             joins.joinEntity(join.root().key(), entity, root, join.kind() == JoinKind.INNER,
                     entityId(entity, EntityJoin.idAttributes(type).keySet().iterator().next()));
@@ -940,6 +937,20 @@ public final class ModelQuery<E, K, M> {
                     + renderer.getClass().getName() + " must call on exactly once and apply its predicate as the "
                     + "ON of the join it returns (R-VND-32); it called on " + calls[0] + " time(s)");
         }
+        if (join.keyValidation().orElse(null) == KeyJoinValidation.CHECK) {
+            joins.guardKeyJoin(new KeyJoinGuard(join, List.copyOf(paths.subList(0, join.pairs().size())),
+                    target -> entityJoinMatches(join, paths, target, joins)));
+        }
+    }
+
+    private static List<Predicate> entityJoinMatches(EntityJoin<?, ?> join, List<Path<?>> paths, From<?, ?> target,
+            JoinContext joins) {
+        var equal = new ArrayList<Predicate>();
+        for (int i = 0; i < join.pairs().size(); i++) {
+            equal.add(joins.cb().equal(entityId(target, join.targetAttribute(i)), paths.get(i)));
+        }
+        join.when().ifPresent(when -> equal.add(whenTerm(join, when, paths.get(paths.size() - 1), joins)));
+        return equal;
     }
 
     /**

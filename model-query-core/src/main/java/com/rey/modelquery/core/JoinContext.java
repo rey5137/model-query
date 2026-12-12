@@ -103,6 +103,8 @@ public final class JoinContext {
      * nested contexts, as {@link #parameters} is, so a sub-query reads the statement's join.
      */
     private final Map<JoinKey, JoinedSource> joinedSources;
+    private final List<KeyJoinGuard> keyJoinGuards = new ArrayList<>();
+    private KeyJoinGuard.Projection keyGuardProjection = KeyJoinGuard.Projection.EMPTY;
     /** The narrowing a treat of {@link #root} declares: a path {@code exists}'s correlated root, else none. */
     private ExpectedNarrowing.Kind declares;
     /** This context's entry in {@link #narrowings}, made by the first treat of {@link #root}; else {@code null}. */
@@ -296,6 +298,10 @@ public final class JoinContext {
             return List.of();
         }
         appliedFilters.add(key);
+        return renderJoinFilter(terms);
+    }
+
+    private List<Predicate> renderJoinFilter(List<Filter> terms) {
         boolean previous = buildingFilter;
         buildingFilter = true;
         try {
@@ -485,7 +491,16 @@ public final class JoinContext {
     /** The additional binds from repeated expressions and collection parameter expansion (R-COL-19, D-80). */
     @EngineFacing
     public int repeatedExpressionBinds() {
-        return repeatedExpressionBinds[0];
+        return repeatedExpressionBinds[0] + keyGuardProjection.repeatedBinds();
+    }
+
+    /** Resolves the node and reports its bind charge separately, in case the projection already holds it. */
+    <T> T uncharged(Supplier<T> resolve, int[] charged) {
+        int before = repeatedExpressionBinds[0];
+        T node = resolve.get();
+        charged[0] = repeatedExpressionBinds[0] - before;
+        repeatedExpressionBinds[0] = before;
+        return node;
     }
 
     /**
@@ -612,6 +627,45 @@ public final class JoinContext {
     /** Registers an entity join, its attached root, kind and first id path (R-AGG-19). */
     void joinEntity(JoinKey key, From<?, ?> join, From<?, ?> outer, boolean inner, Path<?> firstId) {
         joinedSources.put(key, new JoinedSource(join, outer, inner, firstId, true));
+    }
+
+    void guardKeyJoin(KeyJoinGuard guard) {
+        keyJoinGuards.add(guard);
+    }
+
+    List<KeyJoinGuard> keyJoinGuards() {
+        return keyJoinGuards;
+    }
+
+    KeyJoinGuard.Projection keyGuardProjection() {
+        return keyGuardProjection;
+    }
+
+    void keyGuardProjection(KeyJoinGuard.Projection projection) {
+        this.keyGuardProjection = projection;
+    }
+
+    KeyJoinGuard.Count rowKeyGuard(KeyJoinGuard guard) {
+        EntityJoin<?, ?> join = guard.join();
+        Subquery<Long> subquery = query.subquery(Long.class);
+        Root<?> target = subquery.from(join.entity());
+        var terms = new ArrayList<>(guard.matches().apply(target));
+        var filters = joinFilters.getOrDefault(join.root().key(), List.of());
+        if (!filters.isEmpty()) {
+            var inner = JoinContext.of(target, cb, subquery, renderOptions);
+            inner.joinEntity(join.root().key(), target, target, false, null);
+            terms.addAll(inner.renderJoinFilter(filters));
+            addSubqueryBinds(inner);
+        }
+        subquery.select(cb.count(cb.literal(1))).where(terms.toArray(Predicate[]::new));
+        return new KeyJoinGuard.Count(subquery, () -> {
+            if (filters.isEmpty() && join.when().isEmpty()) {
+                return 0;
+            }
+            return renderOptions.entityJoinRenderer().orElseThrow().keyGuardBinds(subquery).orElseThrow(
+                    () -> new ModelQueryConfigurationException(MqCode.MQ4014,
+                            join + ": the provider cannot count binds of a repeated filtered key guard"));
+        });
     }
 
     /** Resolves a registered entity join, never falling back to the statement root (R-SRC-23). */

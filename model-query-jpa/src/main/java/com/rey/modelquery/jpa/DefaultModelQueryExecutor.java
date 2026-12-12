@@ -2,6 +2,7 @@ package com.rey.modelquery.jpa;
 
 import com.rey.modelquery.annotations.Incubating;
 import com.rey.modelquery.annotations.JoinKind;
+import com.rey.modelquery.annotations.KeyJoinValidation;
 import com.rey.modelquery.annotations.WindowFrame;
 import com.rey.modelquery.annotations.WindowFunction;
 import com.rey.modelquery.core.AggregateFeature;
@@ -618,6 +619,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         warnOfIgnoredOrder(q, "one(query)");
         BuiltQuery<M> built = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions);
         built.query().orderBy(List.<Order>of()); // at most one row is read, so no order (R-EXE-12)
+        selectKeyJoinGuards(q, built);
         if (preflights(q)) {
             preflight(q, "one(query)", StatementShape.CONTENT, built);
         }
@@ -653,6 +655,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             }
         }
         built.query().orderBy(orders);
+        selectKeyJoinGuards(q, built);
         Optional<LockSupport> lock = lockChecks(q, built, "first(query)");
         if (preflights(q)) {
             preflight(q, "first(query)", StatementShape.CONTENT, built);
@@ -716,6 +719,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         Predicate byKey = primaryKey.equal(key, built.joins(), cb);
         Predicate own = built.query().getRestriction();
         built.query().where(own == null ? byKey : cb.and(own, byKey));
+        selectKeyJoinGuards(q, built);
         return built;
     }
 
@@ -948,6 +952,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         // A locked chunk is ordered by primary key, so concurrent callers lock in the same order; without a lock
         // chunks cannot be ordered across statements (R-EXE-13, R-EXE-14).
         built.query().orderBy(lock.isPresent() ? primaryKeyOrders(primaryKey, built, cb) : List.<Order>of());
+        selectKeyJoinGuards(q, built);
         return built;
     }
 
@@ -1517,6 +1522,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         }
         traceTimed(label, rows.size() + (rows.size() == 1 ? " row" : " rows"), start);
         SourceChecks.checkRecursion(label, built, rows);
+        built.checkKeyJoinRows(label, rows);
         return rows;
     }
 
@@ -1675,6 +1681,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             // checked against the bind limit here, not after step 1 found keys (R-PAG-07, D-138).
             BuiltQuery<M> byKeys = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL_BY_KEYS, renderOptions);
             refuseToManySelection(q, byKeys, "primary-key-first paging");
+            selectKeyJoinGuards(q, byKeys);
             batch = keyBatchSize(q, q.primaryKey().orElseThrow(), byKeys); // primaryKeyFirst(...) needs one (MQ1201)
             preflightRowsByKeys(q, byKeys);
         }
@@ -1682,7 +1689,10 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         // and then run as built (R-VND-26).
         Counting<M> counting = mode != CountMode.NO_COUNT ? preflightedCounting(q, clientSide) : null;
         BuiltQuery<M> first = null;
-        if (mode != CountMode.ONLY_COUNT && (preflights(q) || mode == CountMode.INLINE_COUNT && inlineCounts)) {
+        boolean checkedKeyJoin = !q.isGrouped() && q.entityJoins().stream()
+                .anyMatch(join -> join.keyValidation().orElse(null) == KeyJoinValidation.CHECK);
+        if (mode != CountMode.ONLY_COUNT
+                && (preflights(q) || mode == CountMode.INLINE_COUNT && inlineCounts || checkedKeyJoin)) {
             first = twoStep(q, offset) ? keyQuery(q) : offsetPage(q, everyColumn);
         }
         // Fallbacks 1-4 are decided on the statements as built, after the customizer; the window is selected before
@@ -1695,6 +1705,11 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         }
         if (useInlineCount) {
             selectInlineTotal(first);
+        }
+        if (first != null && selectKeyJoinGuards(q, first) && withCount && !useInlineCount) {
+            // A guarded page's bind refusal precedes its separate count (R-PAG-13).
+            int binds = em.createQuery(first.query()).getParameters().size() + first.joins().repeatedExpressionBinds();
+            withinBindLimit(q, binds, 0);
         }
         if (first != null && preflights(q)) {
             preflight(q, twoStep(q, offset) ? "primary-key-first page's keys" : "page",
@@ -1763,7 +1778,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         if (twoStep(q, offset)) {
             PrimaryKey<M, ?> key = q.primaryKey().orElseThrow(); // primaryKeyFirst(...) needs one (MQ1201)
             boolean uniqueParents = q.fetch().filter(DefaultModelQueryExecutor::hasFetchWork).isPresent();
-            rows = readByKeys(q, key, keysOf(q, key, first, tuples), batch, uniqueParents);
+            rows = readByKeys(q, key, keysOf(q, key, first, tuples), batch, uniqueParents, true);
         } else {
             rows = mapOffsetWindow(q, offset, first, tuples);
         }
@@ -1824,6 +1839,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             built.query().where(own == null ? after.predicate() : cb.and(own, after.predicate()));
         }
         readKeyset.applyOrder(built, cb);
+        selectKeyJoinGuards(q, built);
         if (preflights(q)) {
             // This page, then the shape of each later page it can lead to, either way, before this page runs.
             preflight(q, "keyset page", StatementShape.CONTENT, built);
@@ -3382,6 +3398,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             built.query().where(own == null ? after : cb.and(own, after));
             if (reorder) {
                 keyset.applyOrder(built, cb);
+                selectKeyJoinGuards(q, built);
             } else {
                 keyset.appendOrder(built, cb);
             }
@@ -3507,6 +3524,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             checkFirstRun(load.query()); // the child's own phases and plan, its nested children included
         }
         load.requireBindableKeys(built); // the keys bind after the parent statement ran (R-FLT-08)
+        selectKeyJoinGuards(load.query(), built);
         withinBindLimit(load, childOwnBinds(load, built) + 1, 0);
     }
 
@@ -3542,7 +3560,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             // read twice through a customizer's to-many join, or one R-EXE-16 leaves in the statement, included.
             List<Object> keys = readKeys(q, key, first != null ? first : keyQuery(q), offset, maxRows);
             boolean uniqueParents = q.fetch().filter(DefaultModelQueryExecutor::hasFetchWork).isPresent();
-            return readByKeys(q, key, keys, batch, uniqueParents);
+            return readByKeys(q, key, keys, batch, uniqueParents, true);
         }
         BuiltQuery<M> built = first != null ? first : offsetPage(q, everyColumn);
         TypedQuery<Tuple> query = create(q, built);
@@ -3574,6 +3592,11 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         BuiltQuery<M> built = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions);
         appendStableOrder(q, built, everyColumn);
         return built;
+    }
+
+    /** Bounded flat reads add their guard after customizers and any other projection changes (R-SRC-27). */
+    private static <M> boolean selectKeyJoinGuards(ModelQuery<?, ?, M> q, BuiltQuery<M> built) {
+        return !q.isGrouped() && built.selectKeyJoinGuards(q.primaryKey().map(PrimaryKey::columns).orElseGet(List::of));
     }
 
     /**
@@ -3749,7 +3772,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      * key whose row no longer matches between the two steps is skipped.
      */
     private <M> List<Loaded<M>> readByKeys(ModelQuery<E, ?, M> q, PrimaryKey<M, ?> key, List<Object> keys,
-            int batch, boolean unique) {
+            int batch, boolean unique, boolean bounded) {
         if (keys.isEmpty()) {
             return List.of();
         }
@@ -3766,6 +3789,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             Predicate own = built.query().getRestriction();
             built.query().where(own == null ? byKey : cb.and(own, byKey));
             appendStableOrder(q, built);
+            if (bounded) {
+                selectKeyJoinGuards(q, built);
+            }
             for (Tuple tuple : rows(q, built, create(q, built))) {
                 Object rowKey = Keys.keyOf(q, key, built.selection().row(tuple));
                 if (found.putIfAbsent(rowKey, new Found<>(built, tuple, filterOnly)) != null && unique
@@ -4026,7 +4052,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                         freshKeys.add(rowKey);
                     }
                 }
-                fresh = readByKeys(q, key, freshKeys, batch, true); // only the fresh keys' rows are read (R-PAG-07)
+                // Only the fresh keys' rows are read (R-PAG-07).
+                fresh = readByKeys(q, key, freshKeys, batch, true, false);
                 read = pageKeys.size();
             } else {
                 TypedQuery<Tuple> query = create(q, built);
@@ -5046,6 +5073,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         Predicate own = built.query().getRestriction();
         built.query().where(own == null ? byKey : cb.and(own, byKey));
         appendStableOrder(q, built);
+        selectKeyJoinGuards(q, built);
         return built;
     }
 

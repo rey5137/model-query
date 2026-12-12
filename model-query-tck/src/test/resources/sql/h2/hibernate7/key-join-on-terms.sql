@@ -1,0 +1,6 @@
+select ol2_0.id,s1_0.id,s1_0.name from mq_sku_order_lines ol2_0 left join (select ol1_0.id,ol1_0.sku_code from mq_sku_order_lines ol1_0 where ol1_0.id<?) var_1_11_0(mq_id,mq_skuCode) on var_1_11_0.mq_id=ol2_0.id join mq_skus s1_0 on s1_0.code=var_1_11_0.mq_skuCode order by 1
+select count(*) from mq_sku_order_lines ol2_0 left join (select ol1_0.id,ol1_0.sku_code from mq_sku_order_lines ol1_0 where ol1_0.id<?) var_1_11_0(mq_id,mq_skuCode) on var_1_11_0.mq_id=ol2_0.id join mq_skus s1_0 on s1_0.code=var_1_11_0.mq_skuCode
+select ol2_0.id,s1_0.id,s1_0.name from mq_sku_order_lines ol2_0 left join (select ol1_0.id,ol1_0.sku_code from mq_sku_order_lines ol1_0 where ol1_0.id<?) var_1_11_0(mq_id,mq_skuCode) on var_1_11_0.mq_id=ol2_0.id left join mq_skus s1_0 on s1_0.code=var_1_11_0.mq_skuCode order by 1
+select count(*) from mq_sku_order_lines ol2_0 left join (select ol1_0.id,ol1_0.sku_code from mq_sku_order_lines ol1_0 where ol1_0.id<?) var_1_11_0(mq_id,mq_skuCode) on var_1_11_0.mq_id=ol2_0.id left join mq_skus s1_0 on s1_0.code=var_1_11_0.mq_skuCode
+select ol1_0.id,s1_0.id,s1_0.name from mq_sku_order_lines ol1_0 left join mq_skus s1_0 on s1_0.code=ol1_0.sku_code and (s1_0.name<>? or s1_0.name is null) order by 1
+select ol1_0.id,s1_0.id,s1_0.name from mq_sku_order_lines ol1_0 left join mq_skus s1_0 on s1_0.code=ol1_0.sku_code and ol1_0.id=? order by 1
