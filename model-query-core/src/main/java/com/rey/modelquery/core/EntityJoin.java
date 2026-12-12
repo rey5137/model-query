@@ -43,6 +43,7 @@ public final class EntityJoin<M, E> {
     private final UniqueKey key;
     @Incubating
     private final KeyJoinValidation keyValidation;
+    private final Set<String> keyAttributes;
     private final TableField<E, E> root;
     private final When<M> when;
 
@@ -56,6 +57,7 @@ public final class EntityJoin<M, E> {
         this.pairs = onKey.isEmpty() ? on : onKey;
         this.key = key;
         this.keyValidation = keyValidation;
+        this.keyAttributes = onKey.isEmpty() ? Set.of() : Set.copyOf(keyAttributes(onKey));
         this.when = when;
         TableField<E, E> joined = TableField.joinedEntity(name, entity);
         this.root = within == null ? joined : joined.within(within);
@@ -369,6 +371,10 @@ public final class EntityJoin<M, E> {
     @Incubating
     boolean isKeyJoin() {
         return !onKey.isEmpty();
+    }
+
+    boolean needsKeyCheck(RenderOptions options) {
+        return !options.provesKeyJoin(entity, keyAttributes);
     }
 
     @Incubating

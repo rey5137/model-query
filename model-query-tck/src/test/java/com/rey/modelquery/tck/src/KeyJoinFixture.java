@@ -22,6 +22,7 @@ import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import java.util.List;
 import java.util.stream.Stream;
+import javax.sql.DataSource;
 import org.hibernate.SessionFactory;
 import org.hibernate.annotations.NaturalId;
 import org.hibernate.boot.MetadataSources;
@@ -29,7 +30,7 @@ import org.hibernate.boot.registry.StandardServiceRegistryBuilder;
 import org.hibernate.cfg.AvailableSettings;
 import org.hibernate.resource.jdbc.spi.StatementInspector;
 
-final class KeyJoinFixture {
+public final class KeyJoinFixture {
 
     private KeyJoinFixture() {
     }
@@ -65,8 +66,19 @@ final class KeyJoinFixture {
         var settings = new StandardServiceRegistryBuilder()
                 .applySetting(AvailableSettings.JAKARTA_JDBC_URL, database.jdbcUrl())
                 .applySetting(AvailableSettings.JAKARTA_JDBC_USER, database.username())
-                .applySetting(AvailableSettings.JAKARTA_JDBC_PASSWORD, database.password())
-                .applySetting(AvailableSettings.HBM2DDL_AUTO, "create-only")
+                .applySetting(AvailableSettings.JAKARTA_JDBC_PASSWORD, database.password());
+        return factory(settings, mapping, inspector, inListPadding, entities);
+    }
+
+    public static SessionFactory factory(DataSource dataSource, StatementInspector inspector, Class<?>... entities) {
+        var settings = new StandardServiceRegistryBuilder()
+                .applySetting(AvailableSettings.JAKARTA_NON_JTA_DATASOURCE, dataSource);
+        return factory(settings, null, inspector, false, entities);
+    }
+
+    private static SessionFactory factory(StandardServiceRegistryBuilder settings, String mapping,
+            StatementInspector inspector, boolean inListPadding, Class<?>... entities) {
+        settings.applySetting(AvailableSettings.HBM2DDL_AUTO, "create-only")
                 .applySetting(AvailableSettings.IN_CLAUSE_PARAMETER_PADDING, inListPadding)
                 .applySetting("hibernate.hbm2ddl.halt_on_error", true);
         if (inspector != null) {
@@ -85,9 +97,28 @@ final class KeyJoinFixture {
         }
     }
 
+    public static void seed(SessionFactory factory) {
+        seed(factory, "A", "B", "orphan");
+    }
+
+    public static void seed(SessionFactory factory, String first, String second, String orphan) {
+        factory.inTransaction(session -> {
+            session.persist(new Sku(101L, first, "visible"));
+            session.persist(new Sku(102L, second, "hidden"));
+            var parent = new OrderLine(1L, "stored:" + first);
+            session.persist(parent);
+            for (var child : List.of(new OrderLine(2L, "stored:" + second), new OrderLine(3L, orphan),
+                    new OrderLine(4L, null))) {
+                child.parent = parent;
+                session.persist(child);
+            }
+            session.persist(new OrderLine(5L, "stored:" + first));
+        });
+    }
+
     @Entity
     @Table(name = "mq_sku_order_lines")
-    static class OrderLine {
+    public static class OrderLine {
         @Id
         Long id;
         @Column(name = "sku_code")
@@ -111,7 +142,7 @@ final class KeyJoinFixture {
 
     @Entity
     @Table(name = "mq_skus")
-    static class Sku {
+    public static class Sku {
         @Id
         Long id;
         @Column(unique = true)

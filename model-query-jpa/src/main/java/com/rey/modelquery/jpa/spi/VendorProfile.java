@@ -6,6 +6,8 @@ import com.rey.modelquery.core.NullOrdering;
 import com.rey.modelquery.core.OperatorFeature;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.util.Optional;
 
@@ -151,6 +153,28 @@ public interface VendorProfile {
     @Incubating
     default boolean statementKeyChecks() {
         return false;
+    }
+
+    /** The catalog probe for target keys on the read transaction's connection (R-VND-34). */
+    @Incubating
+    default Optional<KeyCatalog> keyCatalog() {
+        return Optional.empty();
+    }
+
+    /** Resolves a mapped target key using the read transaction's connection (R-VND-34). */
+    @Incubating
+    @FunctionalInterface
+    interface KeyCatalog {
+        /** Resolves the physical relation and key columns, if supported. */
+        Optional<Target> resolve(Connection connection, ProviderSupport.PhysicalKey key) throws SQLException;
+
+        /** An identified relation and key in the catalog (R-VND-34). */
+        @Incubating
+        @FunctionalInterface
+        interface Target {
+            /** Whether an enforcing unique index covers exactly these key columns. */
+            boolean hasUniqueIndex(Connection connection) throws SQLException;
+        }
     }
 
     /**

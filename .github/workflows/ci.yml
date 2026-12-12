@@ -59,7 +59,8 @@ jobs:
         if: matrix.java == 21
         run: >-
           ./mvnw -B -ntp test -Pbenchmarks -pl model-query-tck -am
-          -Dtest=BenchmarkHarnessChecks -Dsurefire.failIfNoSpecifiedTests=false
+          -Dtest=BenchmarkHarnessChecks,KeyJoinBenchmarkHarnessChecks,KeyJoinPlansChecks
+          -Dsurefire.failIfNoSpecifiedTests=false
       - name: Differential pinned seeds
         if: github.event_name == 'pull_request' && matrix.java == 21
         timeout-minutes: 7

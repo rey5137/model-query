@@ -124,6 +124,10 @@ public final class BenchmarkDatabase {
     }
 
     static void createTables(Connection conn) throws SQLException {
+        createTables(conn, true);
+    }
+
+    static void createTables(Connection conn, boolean withIndexes) throws SQLException {
         try (Statement st = conn.createStatement()) {
             st.execute("CREATE TABLE IF NOT EXISTS store ("
                     + "id BIGINT PRIMARY KEY, code VARCHAR(50) NOT NULL, name VARCHAR(255) NOT NULL)");
@@ -143,13 +147,14 @@ public final class BenchmarkDatabase {
                     + "product_sku VARCHAR(100) NOT NULL, quantity DECIMAL(10,3) NOT NULL, "
                     + "unit_price DECIMAL(10,2) NOT NULL, line_total DECIMAL(12,2) NOT NULL)");
 
-            // Indexes for POS schema
-            st.execute("CREATE INDEX IF NOT EXISTS idx_sale_store_time ON sale(store_id, sale_time)");
-            st.execute("CREATE INDEX IF NOT EXISTS idx_sale_terminal ON sale(terminal_id)");
-            st.execute("CREATE INDEX IF NOT EXISTS idx_sale_cashier ON sale(cashier_id)");
-            st.execute("CREATE INDEX IF NOT EXISTS idx_sale_line_sale ON sale_line(sale_id)");
-            st.execute("CREATE INDEX IF NOT EXISTS idx_terminal_store ON terminal(store_id)");
-            st.execute("CREATE INDEX IF NOT EXISTS idx_cashier_store ON cashier(store_id)");
+            if (withIndexes) {
+                st.execute("CREATE INDEX IF NOT EXISTS idx_sale_store_time ON sale(store_id, sale_time)");
+                st.execute("CREATE INDEX IF NOT EXISTS idx_sale_terminal ON sale(terminal_id)");
+                st.execute("CREATE INDEX IF NOT EXISTS idx_sale_cashier ON sale(cashier_id)");
+                st.execute("CREATE INDEX IF NOT EXISTS idx_sale_line_sale ON sale_line(sale_id)");
+                st.execute("CREATE INDEX IF NOT EXISTS idx_terminal_store ON terminal(store_id)");
+                st.execute("CREATE INDEX IF NOT EXISTS idx_cashier_store ON cashier(store_id)");
+            }
         }
     }
 }

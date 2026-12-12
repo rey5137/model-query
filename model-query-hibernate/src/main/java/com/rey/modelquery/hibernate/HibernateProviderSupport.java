@@ -6,6 +6,7 @@ import com.rey.modelquery.core.AggregateRenderer;
 import com.rey.modelquery.core.ConstantRenderer;
 import com.rey.modelquery.core.EntityJoinRenderer;
 import com.rey.modelquery.core.ModelQueryConfigurationException;
+import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.NullPrecedence;
 import com.rey.modelquery.core.NullPrecedenceRenderer;
@@ -24,6 +25,7 @@ import com.rey.modelquery.jpa.spi.InsertSupport;
 import com.rey.modelquery.jpa.spi.LockSupport;
 import com.rey.modelquery.jpa.spi.ProviderSupport;
 import com.rey.modelquery.jpa.spi.ReturningSupport;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.PersistenceException;
 import jakarta.persistence.TypedQuery;
@@ -33,9 +35,14 @@ import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Order;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Subquery;
+import jakarta.persistence.metamodel.ManagedType;
+import jakarta.persistence.metamodel.SingularAttribute;
 import java.io.Serializable;
+import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -48,8 +55,10 @@ import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
+import org.hibernate.Session;
 import org.hibernate.SessionFactory;
 import org.hibernate.Version;
+import org.hibernate.annotations.ColumnTransformer;
 import org.hibernate.boot.model.naming.Identifier;
 import org.hibernate.boot.model.relational.SqlStringGenerationContext;
 import org.hibernate.boot.spi.SessionFactoryOptions;
@@ -66,6 +75,8 @@ import org.hibernate.jpa.HibernateHints;
 import org.hibernate.metamodel.mapping.EntityAssociationMapping;
 import org.hibernate.metamodel.mapping.ForeignKeyDescriptor;
 import org.hibernate.persister.entity.EntityPersister;
+import org.hibernate.persister.entity.UnionSubclassEntityPersister;
+import org.hibernate.sql.Template;
 import org.hibernate.query.SortDirection;
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 import org.hibernate.query.criteria.JpaCriteriaQuery;
@@ -561,6 +572,106 @@ public final class HibernateProviderSupport implements ProviderSupport {
     @Incubating
     public Optional<List<UniqueKey>> uniqueKeys(EntityManagerFactory emf, Class<?> entity) {
         return sessionFactory(emf).flatMap(factory -> HibernateUniqueKeys.uniqueKeys(factory, entity));
+    }
+
+    @Override
+    public Optional<PhysicalKey> physicalKey(EntityManagerFactory emf, Class<?> entity, Set<String> attributes) {
+        var mapping = sessionFactory(emf).map(factory -> factory.getMappingMetamodel().findEntityDescriptor(entity));
+        if (mapping.isEmpty() || mapping.get() instanceof UnionSubclassEntityPersister) {
+            return Optional.empty();
+        }
+        String table = null;
+        Set<String> columns = new LinkedHashSet<>();
+        for (String attribute : attributes) {
+            try {
+                var column = HibernateMutations.selectable(mapping.get(), attribute);
+                String read = column.getCustomReadExpression();
+                if (column.isFormula() || (read != null && !read.equals(Template.TEMPLATE
+                        + "." + column.getSelectionExpression()))
+                        || hasColumnReadTransform(emf.getMetamodel().managedType(entity), attribute)
+                        || (table != null && !table.equals(column.getContainingTableExpression()))) {
+                    return Optional.empty();
+                }
+                var jdbc = column.getJdbcMapping();
+                Class<?> mappedType = jdbc.getMappedJavaType().getJavaTypeClass();
+                var jdbcType = jdbc.getJdbcType();
+                if (jdbc.getValueConverter() == null && (!mappedType.equals(jdbc.getJdbcJavaType().getJavaTypeClass())
+                        || (Number.class.isAssignableFrom(mappedType) && jdbcType.isString())
+                        || (CharSequence.class.isAssignableFrom(mappedType) && jdbcType.isNumber()))) {
+                    return Optional.empty();
+                }
+                table = column.getContainingTableExpression();
+                columns.add(column.getSelectionExpression());
+            } catch (ModelQueryDefinitionException | IllegalArgumentException unavailable) {
+                return Optional.empty();
+            }
+        }
+        return table == null || columns.size() != attributes.size()
+                ? Optional.empty() : Optional.of(new PhysicalKey(table, columns));
+    }
+
+    // An explicit identity read can have the same Hibernate template as the default column read.
+    private static boolean hasColumnReadTransform(ManagedType<?> type, String path) {
+        for (String segment : path.split("\\.")) {
+            SingularAttribute<?, ?> attribute = type.getSingularAttribute(segment);
+            if (attribute.getJavaMember() instanceof AnnotatedElement member) {
+                for (ColumnTransformer transform : member.getAnnotationsByType(ColumnTransformer.class)) {
+                    if (!transform.read().isEmpty()) {
+                        return true;
+                    }
+                }
+            }
+            if (!(attribute.getType() instanceof ManagedType<?> nested)) {
+                return false;
+            }
+            type = nested;
+        }
+        return false;
+    }
+
+    @Override
+    public <T> Optional<T> withReadSavepoint(EntityManager em, ReadProbe<T> probe) throws SQLException {
+        if (!em.isJoinedToTransaction()) {
+            return Optional.empty();
+        }
+        try {
+            return em.unwrap(Session.class).doReturningWork(connection -> {
+                try {
+                    return probeAtSavepoint(connection, probe);
+                } catch (SQLException failed) {
+                    // The probe owner logs the failure after recovery, once for this mapped key.
+                    throw new ReadProbeFailure(failed);
+                }
+            });
+        } catch (ReadProbeFailure failed) {
+            throw (SQLException) failed.getCause();
+        }
+    }
+
+    private static final class ReadProbeFailure extends RuntimeException {
+        private ReadProbeFailure(SQLException cause) {
+            super(cause);
+        }
+    }
+
+    private static <T> Optional<T> probeAtSavepoint(Connection connection, ReadProbe<T> probe) throws SQLException {
+        if (connection.getAutoCommit()) {
+            return Optional.empty();
+        }
+        var savepoint = connection.setSavepoint();
+        try {
+            T result = probe.run(connection);
+            connection.releaseSavepoint(savepoint);
+            return Optional.ofNullable(result);
+        } catch (SQLException | RuntimeException failed) {
+            try {
+                connection.rollback(savepoint);
+                connection.releaseSavepoint(savepoint);
+            } catch (SQLException recovery) {
+                failed.addSuppressed(recovery);
+            }
+            throw failed;
+        }
     }
 
     /** Ordered scalar sub-queries through the same Criteria methods on both Hibernate lines (R-VND-25). */

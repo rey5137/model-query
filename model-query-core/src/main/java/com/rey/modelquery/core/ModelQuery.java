@@ -1,8 +1,8 @@
 package com.rey.modelquery.core;
 
 import com.rey.modelquery.annotations.Incubating;
-import com.rey.modelquery.annotations.KeyJoinValidation;
 import com.rey.modelquery.annotations.JoinKind;
+import com.rey.modelquery.annotations.KeyJoinValidation;
 import jakarta.persistence.Tuple;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
