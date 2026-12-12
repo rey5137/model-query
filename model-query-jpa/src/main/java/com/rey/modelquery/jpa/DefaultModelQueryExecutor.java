@@ -1,5 +1,6 @@
 package com.rey.modelquery.jpa;
 
+import com.rey.modelquery.annotations.Incubating;
 import com.rey.modelquery.annotations.JoinKind;
 import com.rey.modelquery.annotations.WindowFrame;
 import com.rey.modelquery.annotations.WindowFunction;
@@ -47,6 +48,7 @@ import com.rey.modelquery.core.RecursiveSpec;
 import com.rey.modelquery.core.RenderOptions;
 import com.rey.modelquery.core.TreatChecks;
 import com.rey.modelquery.core.StatementShape;
+import com.rey.modelquery.core.UniqueKey;
 import com.rey.modelquery.core.Row;
 import com.rey.modelquery.core.RowCounts;
 import com.rey.modelquery.core.RowLock;
@@ -140,6 +142,7 @@ import java.util.Set;
 import java.util.Spliterator;
 import java.util.TreeSet;
 import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
@@ -230,6 +233,10 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
 
     /** The mapped entity classes of each factory, read from its metamodel once; weak, so a closed factory is freed. */
     private static final Map<EntityManagerFactory, Set<Class<?>>> MAPPED_ENTITIES =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    @Incubating
+    private static final Map<EntityManagerFactory, Map<Class<?>, Optional<List<UniqueKey>>>> UNIQUE_KEYS =
             Collections.synchronizedMap(new WeakHashMap<>());
 
     private final EntityManager em;
@@ -338,9 +345,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 .flatMap(ProviderSupport::aggregates)
                 .map(options::withAggregateRenderer)
                 .orElse(options);
+        RenderOptions optionsBeforeEntityJoins = options;
         options = vendor.providerSupport()
-                .flatMap(ProviderSupport::entityJoins)
-                .map(options::withEntityJoinRenderer)
+                .map(support -> entityJoins(emf, support, optionsBeforeEntityJoins))
                 .orElse(options);
         // Asked once, as the binder is; without a ProviderSupport no Hibernate key is read here (R-VND-28, INV-7).
         options = options.withInlinesValues(vendor.providerSupport()
@@ -365,6 +372,13 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 .filter(support -> support.sources().isPresent())
                 .map(support -> support.inlineCounts(emf))
                 .orElse(false);
+    }
+
+    @Incubating
+    private static RenderOptions entityJoins(EntityManagerFactory emf, ProviderSupport support, RenderOptions options) {
+        return support.entityJoins().map(options::withEntityJoinRenderer).orElse(options)
+                .withUniqueKeys(entity -> UNIQUE_KEYS.computeIfAbsent(emf, factory -> new ConcurrentHashMap<>())
+                        .computeIfAbsent(entity, type -> support.uniqueKeys(emf, type).map(List::copyOf)));
     }
 
     DefaultModelQueryExecutor<E> withSwitches(EngineSwitches switches, UnaryOperator<RenderOptions> renderOptions) {

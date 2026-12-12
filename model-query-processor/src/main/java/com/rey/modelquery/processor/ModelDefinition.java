@@ -1,5 +1,7 @@
 package com.rey.modelquery.processor;
 
+import com.rey.modelquery.annotations.Incubating;
+import com.rey.modelquery.annotations.Uniqueness;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -360,19 +362,31 @@ record ModelDefinition(
         }
     }
 
-    /** An entity join as declared, before its id and anchor checks (R-PROC-46). */
+    /** An entity join as declared, before its target and anchor checks (R-PROC-46). */
     record EntityJoinDefinition(
             String name, String source, TypeMirror entity, String kind, List<EntityJoinOn> on,
-            List<EntityJoinWhen> when) {
+            List<EntityJoinWhen> when, String uniqueness, List<String> keyValidation, boolean keyValidationWritten) {
 
         EntityJoinDefinition {
             on = List.copyOf(on);
             when = List.copyOf(when);
+            keyValidation = List.copyOf(keyValidation);
+        }
+
+        @Incubating
+        boolean keyJoin() {
+            return on.stream().anyMatch(pair -> !pair.attribute().isEmpty());
+        }
+
+        @Incubating
+        boolean asserted() {
+            return Uniqueness.ASSERTED.name().equals(uniqueness);
         }
     }
 
-    /** One column of the joined source, or of the root, paired with an entity id attribute. */
-    record EntityJoinOn(String field, String column, String id) {}
+    /** One column of the joined source, or of the root, paired with an entity attribute. */
+    @Incubating
+    record EntityJoinOn(String field, String column, String id, String attribute) {}
 
     /** One static term of an entity join: a column of the root or a to-one path from it, and its value. */
     record EntityJoinWhen(String column, String value) {}

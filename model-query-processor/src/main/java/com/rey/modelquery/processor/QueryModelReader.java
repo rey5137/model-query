@@ -240,7 +240,8 @@ final class QueryModelReader {
                     AnnotationMirror each = (AnnotationMirror) ((AnnotationValue) pair).getValue();
                     on.add(new EntityJoinOn(explicit(each, "field") instanceof String field ? field : "",
                             explicit(each, "column") instanceof String column ? column : "",
-                            explicit(each, "id") instanceof String id ? id : ""));
+                            explicit(each, "id") instanceof String id ? id : "",
+                            explicit(each, "attribute") instanceof String attribute ? attribute : ""));
                 }
             }
             var when = new ArrayList<EntityJoinWhen>();
@@ -251,10 +252,21 @@ final class QueryModelReader {
                             explicit(each, "value") instanceof String value ? value : ""));
                 }
             }
+            Object validationMember = explicit(annotation, "keyValidation");
+            var validation = new ArrayList<String>();
+            if (validationMember instanceof List<?> modes) {
+                for (Object mode : modes) {
+                    if (((AnnotationValue) mode).getValue() instanceof Element constant) {
+                        validation.add(constant.getSimpleName().toString());
+                    }
+                }
+            }
             joins.add(new EntityJoinDefinition(explicit(annotation, "name") instanceof String name ? name : "",
                     explicit(annotation, "source") instanceof String source ? source : "", type(annotation, "entity"),
                     explicit(annotation, "type") instanceof Element kind ? kind.getSimpleName().toString()
-                            : JoinKind.LEFT.name(), on, when));
+                            : JoinKind.LEFT.name(), on, when,
+                    explicit(annotation, "uniqueness") instanceof Element uniqueness
+                            ? uniqueness.getSimpleName().toString() : "", validation, validationMember != null));
         }
         return joins;
     }

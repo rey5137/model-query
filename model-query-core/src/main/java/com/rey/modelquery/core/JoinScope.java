@@ -51,15 +51,18 @@ public final class JoinScope {
             throw refused(where, "they join a different entity or kind");
         }
         requireRegistered(where, nested.root(), outer.root());
-        requireSameSize(where, nested.on(), outer.on());
-        for (int i = 0; i < nested.on().size(); i++) {
-            EntityJoin.On<?> in = nested.on().get(i);
-            EntityJoin.On<?> out = outer.on().get(i);
-            if (!in.idAttribute().equals(out.idAttribute())) {
-                throw refused(where, "pair " + i + " pairs id '" + out.idAttribute() + "', not '"
-                        + in.idAttribute() + "'");
+        if (nested.isKeyJoin() != outer.isKeyJoin()) {
+            throw refused(where, "they pair different kinds of target attribute");
+        }
+        requireSameSize(where, nested.pairs(), outer.pairs());
+        for (int i = 0; i < nested.pairs().size(); i++) {
+            String in = nested.targetAttribute(i);
+            String out = outer.targetAttribute(i);
+            if (!in.equals(out)) {
+                String kind = nested.isKeyJoin() ? "key attribute" : "id";
+                throw refused(where, "pair " + i + " pairs " + kind + " '" + out + "', not '" + in + "'");
             }
-            requireReRooted(where, in.anchor(), out.anchor());
+            requireReRooted(where, nested.pairs().get(i).anchor(), outer.pairs().get(i).anchor());
         }
         Optional<? extends EntityJoin.When<?>> in = nested.when();
         Optional<? extends EntityJoin.When<?>> out = outer.when();

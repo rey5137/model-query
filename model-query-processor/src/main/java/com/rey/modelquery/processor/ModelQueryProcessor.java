@@ -79,6 +79,8 @@ public final class ModelQueryProcessor extends AbstractProcessor {
 
     /** Where the bindings of this round and earlier ones are written, to read them again in a later round. */
     private final Set<Origin> origins = new LinkedHashSet<>();
+    @Incubating
+    private final Set<String> entityNames = new LinkedHashSet<>();
 
     /** The bindings whose model's {@code root}, or a nested model's, named no class in the round before (D-107). */
     private final List<DeferredBinding> deferredBindings = new ArrayList<>();
@@ -132,6 +134,13 @@ public final class ModelQueryProcessor extends AbstractProcessor {
                         ModelBindings.modelType(binding).getQualifiedName().toString(), binding));
         var nestedModels = new NestedModels(reader, bound);
         var metamodel = new EntityMetamodel(types, elements);
+        TypeElement entityAnnotation = elements.getTypeElement("jakarta.persistence.Entity");
+        if (entityAnnotation != null) {
+            roundEnv.getElementsAnnotatedWith(entityAnnotation).stream().filter(TypeElement.class::isInstance)
+                    .map(TypeElement.class::cast).forEach(type -> entityNames.add(type.getQualifiedName().toString()));
+        }
+        var keys = new EntityKeyDiscovery(metamodel, entityNames.stream().map(elements::getTypeElement)
+                .filter(Objects::nonNull).collect(Collectors.toSet()));
         var builtIns = new BuiltInConverters(elements);
         if (nullness == null) {
             nullness = nullness(elements);
@@ -143,8 +152,8 @@ public final class ModelQueryProcessor extends AbstractProcessor {
                         .map(model -> elements.getTypeElement(model.name())).filter(Objects::nonNull))
                 .distinct().map(element -> reader.read(element, Kind.SOURCE)).filter(Objects::nonNull).toList();
         var round = new Round(reader, nestedModels,
-                new ModelValidator(types, metamodel, nestedModels, builtIns, sources),
-                new QModelWriter(types, metamodel, nestedModels, builtIns, nullness),
+                new ModelValidator(types, metamodel, nestedModels, builtIns, sources, keys),
+                new QModelWriter(types, metamodel, nestedModels, builtIns, nullness, keys),
                 // A model module without Bean Validation, or without model-query-jpa, compiles and references neither.
                 new ChangesWriter(types, metamodel, elements.getTypeElement(ChangesWriter.VALID_CHANGES) != null
                         && elements.getTypeElement(ChangesWriter.CONSTRAINT) != null, nullness),

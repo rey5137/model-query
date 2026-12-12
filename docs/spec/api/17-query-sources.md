@@ -664,15 +664,18 @@ returns, refuses a joined source with `MQ4014` and still renders every other sou
   (R-PROC-44); `ModelUpdate`, `ModelDelete`, `InsertColumns` and `ModelInsert.select` take no source.
 
 **R-SRC-23** *(D-193, `@Incubating`)* **Entity joins off joined sources.** An immutable `EntityJoin<M, E>`
-binds an entity's full id to fields of one registered joined source. `EntityJoin.of(...)` takes a unique name,
+binds an entity's full id or a unique non-id key to fields of one registered joined source.
+For id pairs, `EntityJoin.of(...)` takes a unique name,
 the entity class, `annotations.JoinKind` (`LEFT` by default, or `INNER`) and immutable `EntityJoin.on(ColumnField<M, ?, ?> anchor, String idAttribute)`
 pairs (the id attribute stays a `String`; the former key type parameter is gone, D-196); `Builder#joinEntity` registers it. Its `root()` is a joined-entity `TableField`, keyed by the name, safe to
 share as a `static final` definition (INV-9). Columns read its basic attributes or to-one paths. A LEFT join keeps
 an outer row when the source or entity is unmatched and yields null joined values; INNER drops either unmatched
 row. Separate names joining the same entity remain separate. Inspection includes each entity join and its kind,
-anchor and id pairs, and each join filter in force (R-COL-39).
+anchor and pairs, and each join filter in force (R-COL-39). For a key join it shows evidence (`DECLARED` with its
+discovered origin, or `ASSERTED`) and validation separately, for example `DECLARED, TRUST (unguarded)`. Inspection
+of a hand-written `DECLARED` join indicates that its origin is resolved per persistence factory.
 
-The pairs cover every basic id attribute exactly once, including all attributes of an `@IdClass` or the flattened
+Id pairs cover every basic id attribute exactly once, including all attributes of an `@IdClass` or the flattened
 basic attributes of an `@EmbeddedId`. A pair's unconverted source attribute type equals the id attribute's type
 after boxing (`int` and `Integer` agree, D-191). Association ids and to-many paths below a joined entity are refused.
 `MQ1911` is raised at build, without a metamodel, for a converted anchor, pairs spanning two joined sources, an
@@ -683,8 +686,8 @@ metamodel, the renderer or provider decides: Hibernate may throw its own `Illega
 `From` whose model is no `EntityType` is `MQ4014`). A column over an entity join the query does not bind,
 or a named source or entity-join column under a join plan (R-FCH-07, AC-FCH-05), is `MQ1003`; `MQ1910` stays the
 source-binding code. A to-one column below an entity join resolves by its model field name, as the root's does. A cursor's identity
-path for an entity-join column is `entity(<join>).<attr...>` (R-PAG-19, D-196). The processor forms and `MQ3046`
-belong to M33.2.
+path for an entity-join column is `entity(<join>).<attr...>` (R-PAG-19, D-196).
+R-PROC-46 covers the processor forms and `MQ3046`.
 
 `Agg.count` over an INNER joined entity, its id column or an INNER to-one join below it renders the row count
 `count(*)` when its attached root is eligible (R-AGG-19, D-199), for source and column anchors alike, including
@@ -723,10 +726,11 @@ Lock `MQ1903`, child-model `MQ3039` and the source-query write restrictions rema
 
 **R-SRC-25** *(D-197, D-215, D-218, `@Incubating`)* **Entity joins anchored on outer columns.** An `EntityJoin` whose
 pairs read columns of the root, of a column-anchored entity join bound before it, or of a to-one path from either
-(R-COL-25), joins with no joined source: `EntityJoin.on(anchor, idAttribute)` takes such a column, and
-`Builder#joinEntity` registers it with no `SourceQuery`. R-SRC-23's id rule holds unchanged (the full basic id, each
-attribute once, boxed types equal), so the join adds at most one row per outer row. All pairs of one join read one
-joined source, or all read the root, earlier entity joins and their to-one paths; pairs may span several of them.
+(R-COL-25), joins with no joined source. Both `EntityJoin.on(anchor, idAttribute)` and
+`EntityJoin.onKey(anchor, attribute)` take such a column, and `Builder#joinEntity` registers the join with no
+`SourceQuery`. With id pairs the join adds at most one row per outer row, by R-SRC-23. Key pairs follow R-SRC-26.
+All pairs of one join read one joined source, or all read the root, earlier entity joins and their to-one paths;
+pairs may span several of them.
 
 - **Anchor rule.** `MQ1911` at build, without a metamodel: pairs mixing a joined source's columns with the root's, an
   anchor over a treated node (R-COL-35), over a source, an `Outer` lift, a converted anchor, and any entity join on a
@@ -738,8 +742,8 @@ joined source, or all read the root, earlier entity joins and their to-one paths
   chains stay refused; such a join's `when` column reading any entity join is `MQ1911` at `when`); and an `INNER` join
   reading a `LEFT` one, which would drop every outer row the `LEFT` join misses (declare it `LEFT`, as RFC 0024 Part A
   rule 4). `LEFT` on `INNER` and `INNER` on `INNER` are allowed, at any depth. At first resolution, before
-  any statement: R-SRC-23's id checks, an anchor through a to-many path, and an anchor that reads a to-one by its id
-  (R-COL-29; anchor on the foreign key's basic column instead).
+  any statement: target checks in R-SRC-23 and R-SRC-26, an anchor through a to-many path, and an anchor that
+  reads a to-one by its id (R-COL-29; anchor on the foreign key's basic column instead).
 - **The static `when` term.** `EntityJoin#when(column, value)` returns a copy of the join whose one `ON` also ANDs
   `column = value`, for a polymorphic reference whose ids collide across tables. The value is a definition constant
   (INV-9), bound as a statement parameter, through the operand binder under inline value handling. Its column follows
@@ -774,6 +778,43 @@ joined source, or all read the root, earlier entity joins and their to-one paths
   `InsertColumns#add` on one is `MQ1801`; a `ModelUpdate` or `ModelDelete` `where` reading one is `MQ1003` at
   statement build, since a write binds no entity join; `persist` returning a model of a query with `joinEntity(...)`
   is `MQ1809`.
+
+**R-SRC-26** *(D-275, `@Incubating`)* **Unique non-id keys of joined entities.** Each key pair names a distinct
+basic attribute, including a basic path through embeddables. Paths rooted at an id and paths through associations
+are refused. The anchor is unconverted and has the same boxed type as the attribute. A target converter is
+allowed and equality uses the database value. A declared join's pairs cover exactly one unique key, irrespective
+of pair order. SQL equality never matches a null key or anchor. A `LEFT` preserves the unmatched outer row and
+returns null joined columns, while an `INNER` drops the row.
+
+- `@JoinEntity.On(attribute = "...")` leaves `id` empty. A join cannot mix id and key pairs. In hand-written
+  definitions, `EntityJoin.onKey(anchor, attribute)` returns a `KeyOn<M>` for
+  `EntityJoin.ofKey(name, entity, kind, uniqueness, validation, pairs)`. `EntityJoin.of` takes only id pairs.
+- Every key join supplies `KeyJoinValidation.CHECK` or `TRUST` explicitly. The annotation member is an array
+  with an empty default and a key join requires exactly one entry. Spelling either `uniqueness` or
+  `keyValidation` on an id join is `MQ3046`, as is missing or multiple validation on a key join. The factory
+  reports missing validation as `MQ1911`. Key matching on the actual mapping occurs at first resolution, before
+  any statement. `MQ1911` covers invalid attributes, repeated, partial, extra or unknown key pairs and incompatible
+  types. The processor uses `MQ3046` for invalid annotation forms (R-PROC-46).
+- A present provider answer, including an empty list, is authoritative (R-VND-33). It can recognise natural ids and
+  constraints or unique indexes whose columns the provider names implicitly or maps through XML. An association
+  natural id is not a basic key.
+- When the provider cannot answer, reflection recognises `@Column(unique = true)`, honouring
+  `@AttributeOverride`. A basic alias with the same explicit column name on the same effective table can use
+  that column's uniqueness. Reflection matches unique constraints and indexes on each effective `@Table`
+  to explicit `@Column(name)` values. Quoted column and table identifiers match other quoted identifiers
+  case-sensitively. Unquoted identifiers match case-insensitively. Under `JOINED`, each ancestor's declarations
+  apply to the attributes on its table. Each basic alias can cover its physical column on its own.
+  An implicit column name supplies no evidence under reflection.
+- A non-leaf `TABLE_PER_CLASS` target cannot prove a declared key by uniqueness on each table. First resolution
+  checks leaf status against the effective provider mapping or, for the portable fallback, the metamodel.
+  A `@Table` on a `SINGLE_TABLE` subclass cannot supply evidence. A refusal names the reason.
+- Generated joins record the origin found by the processor. Re-rooting a compiled model's join preserves the
+  recorded origin and mutability. When the provider cannot answer at runtime, resolution accepts the recorded
+  origin subject to the leaf-status check. If the provider answers and omits the key, `MQ1911` reports the two
+  views. A hand-written declared join discovers its key at first resolution.
+- `Uniqueness.DECLARED` is the annotation default. `Uniqueness.ASSERTED` waives key discovery and retains all
+  requirements for the pairs and anchor. Inspection records the assertion. Uniqueness records evidence regardless
+  of the validation chosen.
 
 ## 10. Acceptance criteria
 
@@ -849,3 +890,18 @@ joined source, or all read the root, earlier entity joins and their to-one paths
 | AC-SRC-68 | An `INNER` joined source whose outer column reads through a `joinFilter` join is `MQ1912` before any statement, root-anchored and entity-anchored, on `list` and `count` (R-SRC-21, D-195, D-218). |
 | AC-SRC-69 | A `through` child statement whose child query joins a source anchored on a column-anchored entity join attaches the source to the statement's root and renders it after the path's joins and the entity join, reading the native SQL's rows (R-SRC-24, D-218). |
 | AC-SRC-70 | A source over a `tree(...)` or `recursive(...)`, including a joined grouped source, is `MQ4018` before any statement when H2 reports a version below 2.3; supported versions read the expected rows and retain depth and cycle checks. A direct joined tree remains allowed; portability reports the refusal (R-SRC-11, D-269). |
+| AC-SRC-72 | Recognised keys resolve. R-SRC-26 rejects invalid evidence, pairs and validation settings. |
+
+AC-SRC-72 covers each recognised key source, including the rules for effective tables and aliases, and refuses
+unrecognised and partial keys, non-leaf `TABLE_PER_CLASS`, a `SINGLE_TABLE` subclass's `@Table`, id-rooted
+attributes and mixed pairs. It also refuses `uniqueness` or `keyValidation` on an id join and missing validation
+on a key join.
+
+Run `EntityJoinTest.ac_src_72_*`, `EntityKeyChecksTest.ac_proc_69_*` and
+`EntityKeyChecksTest.ac_src_72_*` for the factory and processor cases. Runtime coverage includes
+`KeyDiscoveryExecutionTest.ac_src_72_effective_keys_and_reflection_fallback`,
+`KeyDiscoveryExecutionTest.ac_src_72_reflection_discovers_ancestor_constraints_and_indexes_on_joined_targets`,
+`KeyDiscoveryExecutionTest.ac_src_72_reflection_discovers_a_read_only_alias_of_an_explicit_unique_column`,
+`KeyDiscoveryExecutionTest.ac_src_72_table_per_class_requires_evidence_of_leaf_status`,
+`KeyDiscoveryExecutionTest.ac_src_72_provider_read_only_aliases_keep_all_physical_key_paths` and
+`KeyJoinExecutionTest.ac_src_72_pairs_match_database_values_and_do_not_match_null`.

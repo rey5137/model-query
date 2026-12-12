@@ -1,5 +1,7 @@
 package com.rey.modelquery.processor;
 
+import com.rey.modelquery.annotations.Incubating;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -280,7 +282,7 @@ final class EntityMetamodel {
     }
 
     /** {@code type} and its managed superclasses, topmost first, each with its type arguments applied. */
-    private List<DeclaredType> hierarchy(DeclaredType type) {
+    List<DeclaredType> hierarchy(DeclaredType type) {
         var chain = new ArrayList<DeclaredType>();
         chain.add(type);
         TypeMirror current = type;
@@ -302,7 +304,7 @@ final class EntityMetamodel {
      * The hierarchy's default access type: property access when the identifier is mapped on a getter, else
      * {@code inherited}, which is field access for an entity and the owner's access for an embeddable.
      */
-    private static boolean defaultsToProperty(List<DeclaredType> hierarchy, boolean inherited) {
+    static boolean defaultsToProperty(List<DeclaredType> hierarchy, boolean inherited) {
         for (DeclaredType type : hierarchy) {
             for (Element member : type.asElement().getEnclosedElements()) {
                 if (hasAny(member, IDS)) {
@@ -315,6 +317,17 @@ final class EntityMetamodel {
 
     private Map<String, EntityAttribute> attributes(List<DeclaredType> hierarchy, boolean propertyDefault) {
         var attributes = new LinkedHashMap<String, EntityAttribute>();
+        persistentMembers(hierarchy, propertyDefault)
+                .forEach((name, member) -> attributes.put(name, attribute(name, member.type(), member.element())));
+        return attributes;
+    }
+
+    @Incubating
+    record PersistentMember(TypeMirror type, Element element) {}
+
+    @Incubating
+    Map<String, PersistentMember> persistentMembers(List<DeclaredType> hierarchy, boolean propertyDefault) {
+        var members = new LinkedHashMap<String, PersistentMember>();
         for (DeclaredType type : hierarchy) {
             Boolean declared = propertyAccess(type.asElement());
             boolean property = declared != null ? declared : propertyDefault;
@@ -327,21 +340,21 @@ final class EntityMetamodel {
                 if (member.getKind() == ElementKind.FIELD) {
                     if (!viaProperty && !member.getModifiers().contains(Modifier.TRANSIENT)) {
                         String name = member.getSimpleName().toString();
-                        attributes.put(name, attribute(name, types.asMemberOf(type, member), member));
+                        members.put(name, new PersistentMember(types.asMemberOf(type, member), member));
                     }
                 } else if (member.getKind() == ElementKind.METHOD && viaProperty) {
                     String name = propertyName((ExecutableElement) member);
                     if (name != null) {
                         TypeMirror returned = ((ExecutableType) types.asMemberOf(type, member)).getReturnType();
-                        attributes.put(name, attribute(name, returned, member));
+                        members.put(name, new PersistentMember(returned, member));
                     }
                 }
             }
         }
-        return attributes;
+        return members;
     }
 
-    private EntityAttribute attribute(String name, TypeMirror type, Element member) {
+    EntityAttribute attribute(String name, TypeMirror type, Element member) {
         boolean version = hasAny(member, List.of(VERSION));
         // What the database stores: a branch must map its fields as its shape does, or the combined rows would read
         // differently (R-PROC-38).

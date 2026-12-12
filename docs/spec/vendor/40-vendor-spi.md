@@ -666,6 +666,25 @@ join is the same instance the renderer passed to `on` (a wrapper or proxy is ref
 (`getOn()` non-null, read through `Join#getOn` or a public `getOn()` declared on a public type the returned object
 implements; unverified if there is none). Otherwise, or if `getOn` throws or cannot be invoked, it is `MQ4014`, naming the renderer class (D-196, AC-VND-22).
 
+**R-VND-33** *(D-275, D-277, `@Incubating`)* `ProviderSupport#uniqueKeys(EntityManagerFactory, Class<?>)`
+returns an `Optional<List<UniqueKey>>`, with `Optional.empty()` as the default. The executor reads the answer once
+per factory and entity. A present list is the mapping's complete answer, and an empty optional permits the JPA
+reflection fallback in core (R-SRC-26, INV-7). `UniqueKey` is an immutable final class carrying the flattened basic
+attribute paths, origin (natural id, constraint, column or asserted) and mutability. A physical key with aliases
+stores the alternate paths per column. `attributes()` gives one representative path per column, preferring an
+updatable path. `forAttributes(paths)` resolves the key and mutability for a requested set containing exactly
+one path per column. Mutable natural ids qualify. The normal rules for changes to order keys during a keyset walk
+still apply (R-PAG-14).
+
+Hibernate answers natural ids from the entity descriptor and snapshots constraints, unique indexes and unique
+columns from boot metadata in an integrator, including annotations, `orm.xml`, overrides and the naming strategy.
+Hibernate captures the snapshot once per factory at boot in a pass linear in the mapping, keeping only declared keys.
+The boot snapshot keeps one entry per physical key and matches alias combinations on request.
+Extended `metadata-complete` XML exposes the natural id on 7.4. On 6.6 it exposes the unique column and omits the
+natural id. Boot unique-key access is pinned and tested on 6.6 and 7.4. The pin checks the Hibernate line and field
+signature before reading and leaves boot metadata untouched. If the pin is unavailable, the provider declines to
+answer.
+
 ## 2. Detection
 
 **R-VND-04** Resolution order:
@@ -750,14 +769,13 @@ explicitly (`likeIgnoreCase`, `nullsFirst`), and the library renders it the same
 | AC-VND-18 | A subtype `@SQLRestriction` on 6.6, a null/not-null discriminator value and an `@IdClass` or `@EmbeddedId` hierarchy are `MQ4016`; a root `@SQLRestriction` runs; each admitted mapping variant runs under its own cells (R-VND-26, D-154). |
 | AC-VND-19 | Every admitted cell a definition reaches runs as a TCK case per strategy on every Tier-1 vendor and both lines, asserting ids, values, the row count and the total, on each mapping variant as well; each admitted `COUNT` cell as `count(root.id)`; probing the renderer with synthesized sites, per strategy, shape, anchoring, shared column and variant, admits exactly the use sets the cases run, so a set no definition reaches is refused (D-156) (R-VND-26, D-154). |
 | AC-VND-20 | A treated `ModelUpdate`/`ModelDelete` `where` and a treated returning model (`updateReturning`, `deleteReturning`, `persist`) are `MQ4016` before any statement, on every strategy, vendor and path, key-first included (R-VND-26, D-154). |
-| AC-VND-21 | On both lines and every strategy, the preflight of an unanchored `count(root)` over `isNull` is `MQ4016` and of its anchored form empty, with no JDBC statement; each later keyset page shape, over every combination of NULL cursor values, is preflighted before page 1, a keyset
+| AC-VND-21 | On both lines and every strategy, the preflight of an unanchored `count(root)` over `isNull` is `MQ4016` and of its anchored form empty, with no JDBC statement; each later keyset page shape, over every combination of NULL cursor values, is preflighted before page 1, a keyset `export`'s too, and `byKeys` with no keys and its first chunk built again; a `TABLE_PER_CLASS`, `JOINED` or formula discriminator restriction leaving out a subtype is refused; an unrecognised AST shape and a narrowing it can't attribute are `MQ4016`; a declared path `exists` root, `not` and `or` forms included, is admitted and a wider, narrower, sibling, missing, left-over or two-subtype declaration refused; an `or` reading the treated root in some branches only declares nothing; a nested `TABLE_PER_CLASS` union keeping its root's table is admitted under a null id or an exact `clazz_` restriction and refused under a `CASE`-guarded inherited column; a correlated count over its own treated root passes with no declaration; a `TABLE_PER_CLASS` treated `INNER` target retaining a concrete base or sibling branch with a real join key and no effective subtype restriction is `MQ4016` before any statement, while a NULL join key still admits the subtype-only selection; a to-one `LEFT` target keeps an empty Optional for a base, sibling or absent target and a present Optional for a subtype with NULL values, and an unguarded presence key is refused; grouped derived counts, later keyset pages, streams and unguarded reads through nested target joins are checked before any statement; admitted joins page through the entire fixture; unknown target shapes fail closed; every admitted cell passes the preflight (R-VND-26, D-157, D-161). |
 | AC-VND-22 | An `EntityJoinRenderer` that never calls `on`, calls it twice, returns a join other than the one it passed to `on` (a wrapper or proxy), or returns a join with no `ON`, or one whose `getOn` throws or cannot be invoked (no `getOn` on a public type: unverified), is `MQ4014` naming the renderer class, before any statement (R-VND-32). Tests: `ac_vnd_22_*`. |
-`export`'s too, and `byKeys` with no keys and its first chunk built again; a `TABLE_PER_CLASS`, `JOINED` or formula
-discriminator restriction leaving out a subtype is refused; an unrecognised AST shape and a narrowing it can't attribute are `MQ4016`; a declared path `exists` root, `not` and `or` forms included, is admitted and a wider, narrower, sibling, missing, left-over or two-subtype declaration refused; an `or` reading the treated root in some branches only declares nothing; a nested `TABLE_PER_CLASS` union keeping its root's table is admitted under a null id or an exact `clazz_` restriction and refused under a `CASE`-guarded inherited column; a correlated count over its own treated root passes with no declaration; a `TABLE_PER_CLASS` treated `INNER` target
-retaining a concrete base or sibling branch with a real join key and no effective subtype restriction is `MQ4016`
-before any statement, while a NULL join key still admits the subtype-only selection; a to-one `LEFT` target
-keeps an empty Optional for a base, sibling or absent target and a present Optional for a subtype with NULL values,
-and an unguarded presence key is refused; grouped derived counts, later keyset pages, streams and unguarded reads
-through nested target joins are checked before any statement; admitted joins page through the entire fixture;
-unknown target shapes fail closed; every admitted cell passes the
-preflight (R-VND-26, D-157, D-161). |
+| AC-VND-25 | Hibernate discovers mapped keys from annotations and XML on 6.6 and 7.4 (R-VND-33). |
+
+Run `UniqueKeysTest.ac_vnd_25_reads_natural_ids_basic_columns_and_whole_constraints_from_the_mapping`,
+`UniqueKeysTest.ac_vnd_25_xml_metadata_is_authoritative`,
+`UniqueKeysTest.ac_vnd_25_reads_the_boot_key_map_without_cleansing_it`, and
+`UniqueKeysTest.ac_vnd_25_keeps_one_boot_key_for_a_constraint_with_many_alias_combinations` on both lines.
+`KeyDiscoveryExecutionTest.ac_src_72_effective_keys_and_reflection_fallback` checks the extended XML natural id
+on Hibernate 7.4 and its absence on 6.6.

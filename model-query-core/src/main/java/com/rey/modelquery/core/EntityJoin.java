@@ -2,11 +2,16 @@ package com.rey.modelquery.core;
 
 import com.rey.modelquery.annotations.Incubating;
 import com.rey.modelquery.annotations.JoinKind;
+import com.rey.modelquery.annotations.KeyJoinValidation;
+import com.rey.modelquery.annotations.Uniqueness;
+import jakarta.persistence.metamodel.Attribute;
 import jakarta.persistence.metamodel.EntityType;
 import jakarta.persistence.metamodel.ManagedType;
+import jakarta.persistence.metamodel.Metamodel;
 import jakarta.persistence.metamodel.SingularAttribute;
 import jakarta.persistence.metamodel.Type;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -15,13 +20,13 @@ import java.util.Set;
 import java.util.TreeMap;
 
 /**
- * An entity joined on its full id to columns of one joined source (R-SRC-23), or to columns of the root, of an entity
- * join bound before it, and of their to-one paths (R-SRC-25), with an optional static {@link #when} term. Immutable, so
- * a constant (INV-9).
+ * An entity joined on its full id or a unique key to columns of one joined source, or to columns of the root, of an
+ * entity join bound before it, and of their to-one paths (R-SRC-25), with an optional static {@link #when} term.
+ * Immutable, so a constant (INV-9).
  *
  * @param <M> the outer model
  * @param <E> the joined entity
- * @implSpec R-SRC-23, R-SRC-24, R-SRC-25, D-193, D-197, D-215
+ * @implSpec R-SRC-23, R-SRC-24, R-SRC-25, R-SRC-26, D-193, D-197, D-215
  */
 @Incubating
 public final class EntityJoin<M, E> {
@@ -30,15 +35,27 @@ public final class EntityJoin<M, E> {
     private final Class<E> entity;
     private final JoinKind kind;
     private final List<On<M>> on;
+    @Incubating
+    private final List<KeyOn<M>> onKey;
+    @Incubating
+    private final List<? extends Pair<M>> pairs;
+    @Incubating
+    private final UniqueKey key;
+    @Incubating
+    private final KeyJoinValidation keyValidation;
     private final TableField<E, E> root;
     private final When<M> when;
 
-    private EntityJoin(String name, Class<E> entity, JoinKind kind, List<On<M>> on, When<M> when,
-            TableField<?, ?> within) {
+    private EntityJoin(String name, Class<E> entity, JoinKind kind, List<On<M>> on, List<KeyOn<M>> onKey,
+            UniqueKey key, KeyJoinValidation keyValidation, When<M> when, TableField<?, ?> within) {
         this.name = name;
         this.entity = entity;
         this.kind = kind;
         this.on = on;
+        this.onKey = onKey;
+        this.pairs = onKey.isEmpty() ? on : onKey;
+        this.key = key;
+        this.keyValidation = keyValidation;
         this.when = when;
         TableField<E, E> joined = TableField.joinedEntity(name, entity);
         this.root = within == null ? joined : joined.within(within);
@@ -65,6 +82,74 @@ public final class EntityJoin<M, E> {
             throw new ModelQueryDefinitionException(MqCode.MQ1911, toString()
                     + ": pairs must cover every basic id attribute " + ids.keySet());
         }
+    }
+
+    @Incubating
+    void checkKey(EntityType<?> target, RenderOptions options) {
+        Set<String> attributes = new LinkedHashSet<>();
+        for (var pair : onKey) {
+            String path = pair.attribute();
+            SingularAttribute<?, ?> attribute = keyAttribute(target, path);
+            if (attribute == null || !attributes.add(path)) {
+                throw new ModelQueryDefinitionException(MqCode.MQ1911, this + ": pair '" + path
+                        + "' must name a distinct basic non-id attribute via embedded attributes only; "
+                        + "associations and to-many paths cannot be key pairs");
+            }
+            if (pair.anchor().attributeType() != ColumnField.boxed(attribute.getJavaType())) {
+                throw new ModelQueryDefinitionException(MqCode.MQ1911, this + ": pair '" + path
+                        + "' has different boxed types: " + pair.anchor().attributeType().getName() + " and "
+                        + attribute.getJavaType().getName());
+            }
+        }
+        if (key != null && key.origin() == UniqueKey.Origin.ASSERTED) {
+            return;
+        }
+        Optional<List<UniqueKey>> provider = options.uniqueKeys(entity);
+        Metamodel metamodel = options.metamodel().orElse(null);
+        if (provider.isPresent()) {
+            List<UniqueKey> keys = provider.orElseThrow();
+            if (keys.stream().anyMatch(candidate -> candidate.forAttributes(attributes).isPresent())) {
+                return;
+            }
+            String refusal = EntityUniqueKeys.refusal(target, metamodel);
+            throw new ModelQueryDefinitionException(MqCode.MQ1911, this + ": provider unique keys "
+                    + keys + " do not cover " + attributes
+                    + (key == null ? "" : "; processor found " + key)
+                    + (refusal == null ? "" : "; " + refusal));
+        }
+        List<UniqueKey> reflected = EntityUniqueKeys.reflect(target, attributes);
+        if (EntityUniqueKeys.tablePerClassRefusal(target, metamodel) == null && (key != null || reflected.stream()
+                .anyMatch(candidate -> candidate.attributes().equals(attributes)))) {
+            return;
+        }
+        String refusal = EntityUniqueKeys.refusal(target, metamodel);
+        throw new ModelQueryDefinitionException(MqCode.MQ1911, this + ": pairs must cover exactly one declared "
+                + "unique key " + reflected + "; pairs " + attributes + (refusal == null ? "" : "; " + refusal));
+    }
+
+    @Incubating
+    private static SingularAttribute<?, ?> keyAttribute(ManagedType<?> type, String path) {
+        String[] segments = path.split("\\.", -1);
+        for (int i = 0; i < segments.length; i++) {
+            SingularAttribute<?, ?> attr;
+            try {
+                attr = type.getSingularAttribute(segments[i]);
+            } catch (IllegalArgumentException e) {
+                return null;
+            }
+            if (i == 0 && attr.isId()) {
+                return null;
+            }
+            if (i == segments.length - 1) {
+                return attr.getPersistentAttributeType() == Attribute.PersistentAttributeType.BASIC ? attr : null;
+            }
+            if (!(attr.getType() instanceof ManagedType<?> embedded)
+                    || attr.getPersistentAttributeType() != Attribute.PersistentAttributeType.EMBEDDED) {
+                return null;
+            }
+            type = embedded;
+        }
+        return null;
     }
 
     @Incubating
@@ -108,7 +193,47 @@ public final class EntityJoin<M, E> {
                     "entity join '" + name + "' needs a name and at least one on(...) pair");
         }
         return new EntityJoin<>(name, Objects.requireNonNull(entity, "entity"), Objects.requireNonNull(kind, "kind"),
-                pairs, null, null);
+                pairs, List.of(), null, null, null, null);
+    }
+
+    /** The join on a declared or asserted unique key, with the given validation (R-SRC-26). */
+    @Incubating
+    public static <M, E> EntityJoin<M, E> ofKey(String name, Class<E> entity, JoinKind kind, Uniqueness uniqueness,
+            KeyJoinValidation validation, List<KeyOn<M>> on) {
+        List<KeyOn<M>> pairs = List.copyOf(on);
+        UniqueKey key = Objects.requireNonNull(uniqueness, "uniqueness") == Uniqueness.ASSERTED
+                ? new UniqueKey(keyAttributes(pairs), UniqueKey.Origin.ASSERTED, true) : null;
+        return keyJoin(name, entity, kind, pairs, key, validation);
+    }
+
+    /** The generated join on a key found by the processor, with its evidence and validation (R-SRC-26). */
+    @Incubating
+    public static <M, E> EntityJoin<M, E> ofKey(String name, Class<E> entity, JoinKind kind, List<KeyOn<M>> on,
+            UniqueKey.Origin origin, boolean mutable, KeyJoinValidation validation) {
+        List<KeyOn<M>> pairs = List.copyOf(on);
+        return keyJoin(name, entity, kind, pairs, new UniqueKey(keyAttributes(pairs), origin, mutable), validation);
+    }
+
+    @Incubating
+    private static <M, E> EntityJoin<M, E> keyJoin(String name, Class<E> entity, JoinKind kind, List<KeyOn<M>> pairs,
+            UniqueKey key, KeyJoinValidation validation) {
+        if (Objects.requireNonNull(name, "name").isBlank() || pairs.isEmpty()) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1911,
+                    "entity join '" + name + "' needs a name and at least one onKey(...) pair");
+        }
+        if (validation == null) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1911,
+                    "entity join '" + name + "' requires key validation CHECK or TRUST");
+        }
+        return new EntityJoin<>(name, Objects.requireNonNull(entity, "entity"), Objects.requireNonNull(kind, "kind"),
+                List.of(), pairs, key, validation, null, null);
+    }
+
+    @Incubating
+    private static Set<String> keyAttributes(List<? extends KeyOn<?>> pairs) {
+        var attributes = new HashSet<String>();
+        pairs.forEach(pair -> attributes.add(pair.attribute()));
+        return attributes;
     }
 
     /**
@@ -146,7 +271,8 @@ public final class EntityJoin<M, E> {
         if (root.within() != null) {
             requireReadUnder(this, column, root.within());
         }
-        return new EntityJoin<>(name, entity, kind, on, new When<>(column, value), root.within());
+        return new EntityJoin<>(name, entity, kind, on, onKey, key, keyValidation, new When<>(column, value),
+                root.within());
     }
 
     /**
@@ -168,13 +294,13 @@ public final class EntityJoin<M, E> {
             throw new ModelQueryDefinitionException(MqCode.MQ1107, this + ": within(" + join.describe()
                     + "): already registered within " + root.within().describe());
         }
-        for (On<M> pair : on) {
+        for (var pair : pairs) {
             requireReadUnder(this, pair.anchor(), join);
         }
         if (when != null) {
             requireReadUnder(this, when.column(), join);
         }
-        return new EntityJoin<>(name, entity, kind, on, when, join);
+        return new EntityJoin<>(name, entity, kind, on, onKey, key, keyValidation, when, join);
     }
 
     /** {@code column}, an anchor of {@code owner}, is read at or below {@code join}, or {@code MQ1107} (D-216). */
@@ -190,6 +316,12 @@ public final class EntityJoin<M, E> {
     @Incubating
     public static <M> On<M> on(ColumnField<M, ?, ?> anchor, String idAttribute) {
         return new On<>(anchor, idAttribute);
+    }
+
+    /** A column paired with a flattened, basic target key attribute (R-SRC-26). */
+    @Incubating
+    public static <M> KeyOn<M> onKey(ColumnField<M, ?, ?> anchor, String attribute) {
+        return new KeyOn<>(anchor, attribute);
     }
 
     /** The name, unique among the query's source and entity joins (R-SRC-23). */
@@ -216,6 +348,39 @@ public final class EntityJoin<M, E> {
         return on;
     }
 
+    /** The immutable unique-key pairs, in declaration order (R-SRC-26). */
+    @Incubating
+    public List<KeyOn<M>> onKey() {
+        return onKey;
+    }
+
+    /** The uniqueness evidence recorded in this definition, when generated or asserted (R-SRC-26). */
+    @Incubating
+    public Optional<UniqueKey> uniqueKey() {
+        return Optional.ofNullable(key);
+    }
+
+    /** The validation selected for a key join, or empty for an id join (R-SRC-26). */
+    @Incubating
+    public Optional<KeyJoinValidation> keyValidation() {
+        return Optional.ofNullable(keyValidation);
+    }
+
+    @Incubating
+    boolean isKeyJoin() {
+        return !onKey.isEmpty();
+    }
+
+    @Incubating
+    List<? extends Pair<M>> pairs() {
+        return pairs;
+    }
+
+    @Incubating
+    String targetAttribute(int index) {
+        return isKeyJoin() ? onKey.get(index).attribute() : on.get(index).idAttribute();
+    }
+
     /** The static term {@link #when} added, or empty (R-SRC-25). */
     @Incubating
     public Optional<When<M>> when() {
@@ -224,7 +389,7 @@ public final class EntityJoin<M, E> {
 
     /** Whether the pairs read a joined source, rather than the root and its to-one paths (R-SRC-23, R-SRC-25). */
     boolean anchoredOnSource() {
-        return on.get(0).anchor.table().isJoinedSource();
+        return pairs.get(0).anchor().table().isJoinedSource();
     }
 
     /** The joined entity's table, keyed by its name, for columns and to-one paths (R-SRC-23). */
@@ -236,7 +401,16 @@ public final class EntityJoin<M, E> {
     @Override
     @Incubating
     public String toString() {
-        return "EntityJoin[" + name + ": " + kind + " " + entity.getSimpleName() + "]";
+        String description = "EntityJoin[" + name + ": " + kind + " " + entity.getSimpleName();
+        if (!isKeyJoin()) {
+            return description + "]";
+        }
+        boolean asserted = key != null && key.origin() == UniqueKey.Origin.ASSERTED;
+        Uniqueness uniqueness = asserted ? Uniqueness.ASSERTED : Uniqueness.DECLARED;
+        String validation = keyValidation == KeyJoinValidation.TRUST ? "TRUST (unguarded)" : keyValidation.name();
+        String origin = key == null ? ", origin resolved per persistence factory"
+                : asserted ? "" : ", origin " + key.origin();
+        return description + ", " + uniqueness + ", " + validation + origin + "]";
     }
 
     /**
@@ -253,10 +427,11 @@ public final class EntityJoin<M, E> {
         }
         boolean onSource = join.anchoredOnSource();
         JoinKey anchor = null;
-        for (On<?> pair : join.on) {
-            TableField<?, ?> table = pair.anchor.table();
-            if (pair.anchor.isConverted()) {
-                throw new ModelQueryDefinitionException(MqCode.MQ1911, where + ": anchor " + pair.anchor.name()
+        for (Pair<?> pair : join.pairs) {
+            var column = pair.anchor();
+            TableField<?, ?> table = column.table();
+            if (column.isConverted()) {
+                throw new ModelQueryDefinitionException(MqCode.MQ1911, where + ": anchor " + column.name()
                         + " is converted; the join compares database values");
             }
             if (table.isJoinedSource() != onSource) {
@@ -265,12 +440,12 @@ public final class EntityJoin<M, E> {
                         + "its to-one paths");
             }
             if (!onSource) {
-                checkColumnAnchor(where + ": anchor " + pair.anchor.name(), pair.anchor, true);
-                checkChain(where + ": anchor " + pair.anchor.name(), join, pair.anchor, joins);
+                checkColumnAnchor(where + ": anchor " + column.name(), column, true);
+                checkChain(where + ": anchor " + column.name(), join, column, joins);
                 continue;
             }
             if (!sources.contains(table.key())) {
-                throw new ModelQueryDefinitionException(MqCode.MQ1911, where + ": anchor " + pair.anchor.name()
+                throw new ModelQueryDefinitionException(MqCode.MQ1911, where + ": anchor " + column.name()
                         + " must read a joined source bound by this query; " + table.describe() + " is not bound");
             }
             if (anchor != null && !anchor.equals(table.key())) {
@@ -388,7 +563,7 @@ public final class EntityJoin<M, E> {
      * @param <M> the outer model
      */
     @Incubating
-    public static final class On<M> {
+    public static final class On<M> implements Pair<M> {
 
         private final ColumnField<M, ?, ?> anchor;
         private final String idAttribute;
@@ -409,5 +584,11 @@ public final class EntityJoin<M, E> {
         public String idAttribute() {
             return idAttribute;
         }
+    }
+
+    @Incubating
+    interface Pair<M> {
+        @Incubating
+        ColumnField<M, ?, ?> anchor();
     }
 }

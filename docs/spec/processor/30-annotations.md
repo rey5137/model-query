@@ -23,7 +23,7 @@
 | `@Aggregate(fn = SUM, attribute = "...", entityJoin = "", expression = Def.class, distinct = false, orderBy = {}, filter = Def.class, scale = -1)` | field or component | An `AggregateField` constant, mapped into this field (`api/13`); `expression` aggregates a `@Computed`-style definition instead of an attribute; `orderBy` orders `FIRST_BY`, `filter` names a `FilterDefinition<Model>` and `scale` rounds a `BigDecimal` average (R-PROC-45, D-188); the incubating `entityJoin` selects a named entity join (R-PROC-47) |
 | `@JoinSource(name = "...", source = S.class, type = LEFT, on = @On(column = "...", key = "..."))` | model type (repeatable through `@JoinSources`) | Joins a `@SourceModel` to a `@QueryModel` rooted at an entity; the generated `query(...)` takes the caller's `SourceQuery<S>` for it (R-PROC-44, D-189) |
 | `@SourceColumn(join = "...", field = "...")` | field or component | A column read from a joined source's field, through `ColumnField.over(Model.class, JOIN.root(), QSource.FIELD)` (R-PROC-44) |
-| `@JoinEntity(name = "...", entity = E.class, source = "", type = LEFT, on = @JoinEntity.On(field = "", column = "", id = ""), when = @JoinEntity.When(column = "", value = ""))` | model type (repeatable) | Incubating entity join anchored to the model's joined source named by `source`, or with `source = ""` to columns of the root or its to-one paths; `when` adds one static term (R-PROC-46) |
+| `@JoinEntity(name = "...", entity = E.class, source = "", type = LEFT, on = @JoinEntity.On(field = "", column = "", id = "", attribute = ""), uniqueness = DECLARED, keyValidation = {}, when = @JoinEntity.When(column = "", value = ""))` | model type (repeatable) | Incubating entity join anchored to the model's joined source named by `source`, or with `source = ""` to columns of the root or its to-one paths; `when` adds one static term (R-PROC-46) |
 | `@JoinEntities` | model type | Incubating container that makes `@JoinEntity` repeatable |
 | `@Computed(Def.class)` | field or component | An `ExpressionField` constant, mapped into this field (`api/10` §3a); a bound model may leave the class to its binding's `@BindExpression` (R-PROC-29) |
 | `@Window(function = ROW_NUMBER, argument = "", partitionBy = {}, orderBy = {}, frame = NONE)` | field or component of a `@SourceModel` | A `WindowField<S, T>` constant, a window function over the source's rows (`api/17` R-SRC-04, R-PROC-36) |
@@ -140,7 +140,7 @@ field that is not a `BigDecimal`, and an `AVG` field typed `BigDecimal` over an 
 (`Double`, `Float`).
 
 **R-PROC-46** *(D-193, D-197, D-215, `@Incubating`)* `@JoinEntity` (repeatable through `@JoinEntities`, on a model type)
-declares an entity join of an entity-rooted `@QueryModel` (`api/17` R-SRC-23, R-SRC-25). Its `name` is a Java
+declares an entity join of an entity-rooted `@QueryModel` (`api/17` R-SRC-23, R-SRC-25, R-SRC-26). Its `name` is a Java
 identifier unique across both kinds of join; `entity` names a JPA entity and `type` defaults to `LEFT`. The join has
 one anchor kind. With `source` naming one of the model's `@JoinSource` joins, each nested
 `@JoinEntity.On(field, id = "")` pairs an unconverted field of that joined source with a basic id attribute. With
@@ -155,15 +155,28 @@ anchor-kind column (on a source-anchored join, one over the root or a to-one pat
 boxed type that R-COL-18 binds; an enum, `Date`, `Calendar` or entity value does not bind. The value is written as a Java string and
 converted to the column's boxed type; one that does not parse is refused, and a second term is refused.
 
-The pairs cover every id attribute exactly once, including flattened `@EmbeddedId` paths such as `key.part`;
+Id pairs cover every id attribute exactly once, including flattened `@EmbeddedId` paths such as `key.part`;
 `id = ""` names the sole basic id of a single-id entity. Anchor and id types agree after boxing (`int` and `Integer`
 agree, INV-3). The annotation types, nested `On` and `When` and their members are incubating.
+
+A key join supplies `On.attribute` on every pair and leaves `On.id` empty. The same source and column anchors
+apply. `keyValidation` must contain exactly one explicit `CHECK` or `TRUST` value. Using `uniqueness` or
+`keyValidation` on an id join, mixing pairs, naming a non-basic or id-rooted attribute, or failing the pair
+matching rules in R-SRC-26 is `MQ3046`.
+
+For `DECLARED`, the processor recognises Hibernate's `@NaturalId` by qualified name and discovers
+`@Column(unique = true)`, `@Table` constraints and unique indexes following the reflection rules in R-SRC-26.
+For `TABLE_PER_CLASS` discovery the processor requires a target in the current compilation and rejects subtypes
+visible to it. First resolution re-checks leaf status on the effective mapping (R-SRC-26).
+A subclass `@Table` under `SINGLE_TABLE` cannot supply evidence. `ASSERTED` skips discovery.
+Generation uses `EntityJoin.ofKey` with `EntityJoin.onKey` pairs and the validation, recording the origin and
+mutability of discovered keys. A re-rooted join uses the evidence recorded in the nested model.
 
 The incubating `@Column.entityJoin` and `@FilterColumn.entityJoin` members default to `""`, retaining the root meaning. A
 nonempty value names an entity join and resolves the attribute or path relative to its entity, including to-one
 paths. `@FilterColumn#joinType` applies to the associations on that path, not to the named entity join, whose kind is
 `@JoinEntity#type`. A parentless entity-join column's cursor identity path is `entity(<join>).<attr...>` (R-PAG-19,
-D-196). Generation emits an `EntityJoin.of(...)` constant with
+D-196). For id joins, generation emits an `EntityJoin.of(...)` constant with
 `EntityJoin.on(<anchor>, "<id attribute>")` pairs, columns over that constant's `root()`, and to-one table fields
 below it. A field anchor is a `@SourceColumn`'s exposed constant, or an inline `ColumnField.over(...)` when the source
 field is not exposed. A column anchor reads the constant generated for the named model column or `@FilterColumn`. A

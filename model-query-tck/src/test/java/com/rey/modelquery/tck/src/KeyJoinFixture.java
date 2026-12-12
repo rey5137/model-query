@@ -1,0 +1,251 @@
+package com.rey.modelquery.tck.src;
+
+import com.rey.modelquery.tck.harness.TckDatabase;
+import com.rey.modelquery.tck.harness.TckTarget;
+import jakarta.persistence.AttributeConverter;
+import jakarta.persistence.AttributeOverride;
+import jakarta.persistence.Column;
+import jakarta.persistence.Convert;
+import jakarta.persistence.Converter;
+import jakarta.persistence.Embeddable;
+import jakarta.persistence.Embedded;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.Index;
+import jakarta.persistence.Inheritance;
+import jakarta.persistence.InheritanceType;
+import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
+import java.util.stream.Stream;
+import org.hibernate.SessionFactory;
+import org.hibernate.annotations.NaturalId;
+import org.hibernate.boot.MetadataSources;
+import org.hibernate.boot.registry.StandardServiceRegistryBuilder;
+import org.hibernate.cfg.AvailableSettings;
+
+final class KeyJoinFixture {
+
+    private KeyJoinFixture() {
+    }
+
+    static Stream<TckTarget> targets() {
+        return TckTarget.selected().stream();
+    }
+
+    static SessionFactory factory(TckDatabase database, Class<?>... entities) {
+        return factoryWithMapping(database, null, entities);
+    }
+
+    static SessionFactory factoryWithMapping(TckDatabase database, String mapping, Class<?>... entities) {
+        var settings = new StandardServiceRegistryBuilder()
+                .applySetting(AvailableSettings.JAKARTA_JDBC_URL, database.jdbcUrl())
+                .applySetting(AvailableSettings.JAKARTA_JDBC_USER, database.username())
+                .applySetting(AvailableSettings.JAKARTA_JDBC_PASSWORD, database.password())
+                .applySetting(AvailableSettings.HBM2DDL_AUTO, "create-only")
+                .applySetting("hibernate.hbm2ddl.halt_on_error", true);
+        var registry = settings.build();
+        try {
+            var sources = new MetadataSources(registry).addAnnotatedClasses(entities);
+            if (mapping != null) {
+                sources.addResource(mapping);
+            }
+            return sources.buildMetadata().buildSessionFactory();
+        } catch (RuntimeException | Error failure) {
+            StandardServiceRegistryBuilder.destroy(registry);
+            throw failure;
+        }
+    }
+
+    @Entity
+    @Table(name = "mq_sku_order_lines")
+    static class OrderLine {
+        @Id
+        Long id;
+        @Column(name = "sku_code")
+        String skuCode;
+
+        OrderLine() {
+        }
+
+        OrderLine(long id, String skuCode) {
+            this.id = id;
+            this.skuCode = skuCode;
+        }
+    }
+
+    @Entity
+    @Table(name = "mq_skus")
+    static class Sku {
+        @Id
+        Long id;
+        @Column(unique = true)
+        @Convert(converter = SkuCodeConverter.class)
+        String code;
+        String name;
+
+        Sku() {
+        }
+
+        Sku(long id, String code, String name) {
+            this.id = id;
+            this.code = code;
+            this.name = name;
+        }
+    }
+
+    @Converter
+    public static class SkuCodeConverter implements AttributeConverter<String, String> {
+        @Override
+        public String convertToDatabaseColumn(String code) {
+            return code == null ? null : "stored:" + code;
+        }
+
+        @Override
+        public String convertToEntityAttribute(String value) {
+            return value == null ? null : value.substring("stored:".length());
+        }
+    }
+
+    @Embeddable
+    static class ValueCode {
+        String text;
+    }
+
+    @Embeddable
+    static class UniqueCode {
+        @Column(unique = true)
+        String text;
+    }
+
+    @Entity
+    @Table(name = "mq_discovery_keys",
+            uniqueConstraints = {
+                @UniqueConstraint(columnNames = {"region_code", "local_code"}),
+                @UniqueConstraint(columnNames = "implicitConstraint")
+            },
+            indexes = {
+                @Index(columnList = "indexed_code", unique = true),
+                @Index(columnList = "implicitIndex", unique = true),
+                @Index(columnList = "notUnique")
+            })
+    static class DiscoveryKeys {
+        @Id
+        Long id;
+        @NaturalId(mutable = true)
+        String naturalCode;
+        @Column(name = "region_code")
+        String region;
+        @Column(name = "local_code")
+        String local;
+        @Column(name = "indexed_code")
+        String indexed;
+        String implicitConstraint;
+        String implicitIndex;
+        String notUnique;
+        @Embedded
+        @AttributeOverride(name = "text", column = @Column(name = "unique_override", unique = true))
+        ValueCode overridden;
+        @Embedded
+        @AttributeOverride(name = "text", column = @Column(name = "nonunique_override"))
+        UniqueCode suppressed;
+    }
+
+    @Entity
+    @Table(name = "mq_sku_family")
+    @Inheritance(strategy = InheritanceType.SINGLE_TABLE)
+    static class SingleTableParent {
+        @Id
+        Long id;
+    }
+
+    // Only the explicit test mappings register this subclass as an entity.
+    @Table(uniqueConstraints = @UniqueConstraint(columnNames = "ignored_code"))
+    static class SingleTableLeaf extends SingleTableParent {
+        @Column(name = "ignored_code")
+        String code;
+    }
+
+    @Entity
+    @Table(name = "mq_union_parent")
+    @Inheritance(strategy = InheritanceType.TABLE_PER_CLASS)
+    static class UnionParent {
+        @Id
+        Long id;
+        @Column(unique = true)
+        String code;
+    }
+
+    @Entity
+    @Table(name = "mq_union_leaf")
+    static class UnionLeaf extends UnionParent {
+    }
+
+    @Entity
+    @Table(name = "mq_joined_key_parent", uniqueConstraints = @UniqueConstraint(columnNames = "parent_unique_code"),
+            indexes = @Index(columnList = "parent_indexed_code", unique = true))
+    @Inheritance(strategy = InheritanceType.JOINED)
+    static class JoinedParent {
+        @Id
+        Long id;
+        @Column(name = "code")
+        String parentCode;
+        @Column(name = "parent_unique_code")
+        String inheritedUnique;
+        @Column(name = "parent_indexed_code")
+        String inheritedIndexed;
+        @Column(name = "same_name", unique = true)
+        String parentUniqueColumn;
+    }
+
+    @Entity
+    @Table(name = "mq_joined_key_child", uniqueConstraints = @UniqueConstraint(columnNames = "code"),
+            indexes = @Index(columnList = "child_only", unique = true))
+    static class JoinedChild extends JoinedParent {
+        String code;
+        @Column(name = "child_only")
+        String childCode;
+        @Column(name = "same_name")
+        String childSameName;
+    }
+
+    @Entity
+    @Table(name = "mq_key_aliases", uniqueConstraints = @UniqueConstraint(columnNames = {"region", "local_code"}))
+    static class AliasKeys {
+        @Id
+        Long id;
+        @Column(name = "code", unique = true)
+        String code;
+        @Column(name = "code", insertable = false, updatable = false)
+        String codeAlias;
+        String region;
+        @Column(name = "region", insertable = false, updatable = false)
+        String regionAlias;
+        @Column(name = "local_code")
+        String local;
+    }
+
+    @Entity
+    @Table(name = "mq_quoted_keys", uniqueConstraints = @UniqueConstraint(columnNames = "\"Region\""))
+    static class QuotedKeys {
+        @Id
+        Long id;
+        @Column(name = "\"Tag\"", unique = true)
+        String uniqueTag;
+        @Column(name = "\"tag\"")
+        String tag;
+        @Column(name = "\"Region\"")
+        String uniqueRegion;
+        @Column(name = "\"region\"")
+        String region;
+    }
+
+    @Entity
+    static class XmlKeys {
+        @Id
+        Long id;
+        String naturalCode;
+        String xmlUnique;
+        @Column(unique = true)
+        String ignoredAnnotation;
+    }
+}

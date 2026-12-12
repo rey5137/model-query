@@ -1,13 +1,17 @@
 package com.rey.modelquery.core;
 
 import com.rey.modelquery.annotations.JoinKind;
+import com.rey.modelquery.annotations.KeyJoinValidation;
+import com.rey.modelquery.annotations.Uniqueness;
 import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Predicate;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
@@ -46,6 +50,78 @@ class EntityJoinTest {
 
     private static EntityJoin<View, Profile> entity(String name, ColumnField<View, ?, Long> anchor) {
         return EntityJoin.of(name, Profile.class, JoinKind.LEFT, List.of(EntityJoin.on(anchor, "id")));
+    }
+
+    @Test
+    void ac_src_72_key_pairs_and_their_assertion_are_immutable() {
+        var pairs = new ArrayList<>(List.of(EntityJoin.onKey(V_ID, "externalId")));
+        var join = EntityJoin.ofKey("profile", Profile.class, JoinKind.LEFT, Uniqueness.ASSERTED,
+                KeyJoinValidation.CHECK, pairs);
+        var filtered = join.when(V_ID, 1L);
+        pairs.clear();
+
+        assertThat(filtered.on()).isEmpty();
+        assertThat(filtered.onKey()).hasSize(1);
+        assertThat(filtered.onKey().get(0).attribute()).isEqualTo("externalId");
+        assertThat(filtered.onKey().get(0).anchor()).isSameAs(V_ID);
+        assertThat(filtered.keyValidation()).contains(KeyJoinValidation.CHECK);
+        assertThat(filtered.toString()).contains("ASSERTED, CHECK");
+        assertThatThrownBy(() -> filtered.onKey().clear()).isInstanceOf(UnsupportedOperationException.class);
+        assertThat(filtered.uniqueKey()).hasValueSatisfying(key -> {
+            assertThat(key.origin()).isEqualTo(UniqueKey.Origin.ASSERTED);
+            assertThat(key.attributes()).containsExactly("externalId");
+            assertThatThrownBy(() -> key.attributes().clear()).isInstanceOf(UnsupportedOperationException.class);
+        });
+    }
+
+    @Test
+    void ac_src_72_key_aliases_resolve_an_immutable_exact_cover() {
+        var choices = new HashSet<>(Set.of("code", "codeAlias"));
+        var updatable = new HashSet<>(Set.of("code"));
+        var key = UniqueKey.withAliases(List.of(choices, Set.of("region")), UniqueKey.Origin.CONSTRAINT, updatable);
+        choices.clear();
+        updatable.clear();
+
+        assertThat(key.attributes()).containsExactlyInAnyOrder("code", "region");
+        assertThat(key.forAttributes(Set.of("codeAlias", "region"))).hasValueSatisfying(match -> {
+            assertThat(match.attributes()).containsExactlyInAnyOrder("codeAlias", "region");
+            assertThat(match.hasAliases()).isFalse();
+            assertThat(match.mutable()).isFalse();
+        });
+        assertThat(key.forAttributes(Set.of("code", "region"))).hasValueSatisfying(match -> {
+            assertThat(match.hasAliases()).isFalse();
+            assertThat(match.mutable()).isTrue();
+        });
+        assertThat(key.forAttributes(Set.of("code", "codeAlias"))).isEmpty();
+        assertThat(key.forAttributes(Set.of("code", "region", "extra"))).isEmpty();
+        assertThat(key.forAttributes(Set.of("code", "unknown"))).isEmpty();
+
+        assertThatThrownBy(() -> UniqueKey.withAliases(List.of(Set.of("code"), Set.of("code")),
+                UniqueKey.Origin.CONSTRAINT, Set.of())).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> UniqueKey.withAliases(List.of(Set.of("code")),
+                UniqueKey.Origin.CONSTRAINT, Set.of("unknown"))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> UniqueKey.withAliases(List.of(Set.of()),
+                UniqueKey.Origin.CONSTRAINT, Set.of())).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void ac_src_72_key_validation_is_required_and_inspected_separately_from_evidence() {
+        var pairs = List.of(EntityJoin.onKey(V_ID, "externalId"));
+        mq1911(() -> EntityJoin.ofKey("profile", Profile.class, JoinKind.LEFT, Uniqueness.DECLARED, null, pairs),
+                "requires key validation CHECK or TRUST");
+        mq1911(() -> EntityJoin.ofKey("profile", Profile.class, JoinKind.LEFT, Uniqueness.DECLARED,
+                KeyJoinValidation.CHECK, List.of()), "needs a name and at least one onKey(...) pair");
+
+        var generated = EntityJoin.ofKey("profile", Profile.class, JoinKind.LEFT, pairs,
+                UniqueKey.Origin.NATURAL_ID, true, KeyJoinValidation.TRUST);
+        assertThat(generated.toString()).contains("DECLARED, TRUST (unguarded)", "origin NATURAL_ID");
+        assertThat(generated.uniqueKey()).hasValueSatisfying(key -> assertThat(key.mutable()).isTrue());
+
+        var handwritten = EntityJoin.ofKey("profile", Profile.class, JoinKind.LEFT, Uniqueness.DECLARED,
+                KeyJoinValidation.CHECK, pairs);
+        assertThat(handwritten.uniqueKey()).isEmpty();
+        assertThat(handwritten.toString()).contains("DECLARED, CHECK", "origin resolved per persistence factory");
+        assertThat(MANAGER.keyValidation()).isEmpty();
     }
 
     private static ModelQuery.Builder<Day, Long, View> base() {
@@ -164,6 +240,9 @@ class EntityJoinTest {
         var converted = ColumnField.over(View.class, SOURCE.root(), field);
 
         mq1911(() -> base().joinEntity(entity("manager", converted)).build(), "converted");
+        var keyJoin = EntityJoin.ofKey("manager", Profile.class, JoinKind.LEFT, Uniqueness.ASSERTED,
+                KeyJoinValidation.CHECK, List.of(EntityJoin.onKey(converted, "code")));
+        mq1911(() -> base().joinEntity(keyJoin).build(), "converted");
     }
 
     @Test
