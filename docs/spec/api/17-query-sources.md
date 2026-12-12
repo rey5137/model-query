@@ -715,13 +715,18 @@ column-anchored join.
   all three phases.
 
 `EntityJoinRenderer`, exposed by `ProviderSupport#entityJoins()` (R-VND-32), receives the root, entity, join kind
-and engine predicate factory. The engine builds the full equality predicate with standard Criteria; the provider
-calls `on` exactly once per join. Hibernate resolves `JpaFrom#join(Class, SqmJoinType)` for each supported line
+and engine predicate factory. The engine builds the full predicate with standard Criteria, including id or key
+pair equalities, the target-side join filter and the `when` term when present. The provider calls `on` exactly once
+per join. Hibernate resolves `JpaFrom#join(Class, SqmJoinType)` for each supported line
 and looks up `on` once per join: Hibernate 6.6 ANDs repeated calls while 7.4 replaces the earlier predicate.
 A missing hook, or one unable to attach to the root, is `MQ4014` before any statement, after vendor `MQ4015` and
 the `SourceRenderer` `MQ4014`. `PortabilityCheck` reports the refusal separately for every declared target. A
 renderer that does not call `on` exactly once, returns a join other than the one it passed to `on` or returns one with
 no `ON` is also `MQ4014` naming the renderer class (R-VND-32, AC-VND-22).
+`EntityJoinRenderer#keyGuardBinds(Subquery<Long>)` is an `@Incubating` default SPI method that counts SQL parameter
+occurrences in a match-count guard, including provider-created parameters. The default returns an empty result.
+A repeated guard with a target-side filter or a `when` term requires this count and is refused with `MQ4014`
+if the renderer cannot supply it (R-SRC-27).
 Lock `MQ1903`, child-model `MQ3039` and the source-query write restrictions remain unchanged.
 
 **R-SRC-25** *(D-197, D-215, D-218, `@Incubating`)* **Entity joins anchored on outer columns.** An `EntityJoin` whose
@@ -816,6 +821,21 @@ returns null joined columns, while an `INNER` drops the row.
   requirements for the pairs and anchor. Inspection records the assertion. Uniqueness records evidence regardless
   of the validation chosen.
 
+**R-SRC-27** *(D-275, D-276, D-277, D-278, `@Incubating`)* **Bounded key-join row guard.** With
+`KeyJoinValidation.CHECK`, offset and keyset pages, `first`, both forms of `one`, `byKeys`, both primary-key-first
+page steps, and plain and through fetch-plan child loads carry a hidden correlated count per checked key join on
+flat statements. The count uses the key pairs, target-side `joinFilter` and `when` term of the join's `ON`. The
+executor checks each count, including lookahead rows, before mapping or deduplication. A count greater than one
+raises `MQ2213` naming the join, the anchor values and the model key where declared (R-PAG-26).
+
+The guard's hidden aliases are allocated against the final projection, including customizer selections and any
+inline total. On a `DISTINCT` projection, hidden guard values are constant on valid rows and carry diagnostics on
+violations. Each SQL occurrence of a guard parameter counts toward the bind limit, including repeated filter
+binds. The guard's statement budget includes an upper bound for provider IN-list padding on each filter occurrence,
+including the join's `ON`. Page preflight and primary-key-first step-2 sizing use that budget. If the statement
+exceeds the limit, `MQ1307` refuses it before SQL (R-FLT-09, R-PAG-07).
+`KeyJoinValidation.TRUST` renders the key `ON` without a guard.
+
 ## 10. Acceptance criteria
 
 | ID | Criterion |
@@ -890,12 +910,27 @@ returns null joined columns, while an `INNER` drops the row.
 | AC-SRC-68 | An `INNER` joined source whose outer column reads through a `joinFilter` join is `MQ1912` before any statement, root-anchored and entity-anchored, on `list` and `count` (R-SRC-21, D-195, D-218). |
 | AC-SRC-69 | A `through` child statement whose child query joins a source anchored on a column-anchored entity join attaches the source to the statement's root and renders it after the path's joins and the entity join, reading the native SQL's rows (R-SRC-24, D-218). |
 | AC-SRC-70 | A source over a `tree(...)` or `recursive(...)`, including a joined grouped source, is `MQ4018` before any statement when H2 reports a version below 2.3; supported versions read the expected rows and retain depth and cycle checks. A direct joined tree remains allowed; portability reports the refusal (R-SRC-11, D-269). |
+| AC-SRC-71 | LEFT and INNER key joins match native SQL on every R-SRC-24 statement on Tier 1 and both lines. |
 | AC-SRC-72 | Recognised keys resolve. R-SRC-26 rejects invalid evidence, pairs and validation settings. |
+| AC-SRC-73 | Bounded reads check key joins as detailed below (R-SRC-27, statement-check rows: M41.3). |
+
+AC-SRC-71 covers column and source anchors, null and unmatched anchors, and the target-side filter and `when` in
+the key join's `ON`. Content, count, offset totals, keyset pages, both primary-key-first steps, `byKeys`, `first`,
+both `one` calls, streams, offset and keyset export pages, and fetch parents and children keep the key equality.
 
 AC-SRC-72 covers each recognised key source, including the rules for effective tables and aliases, and refuses
 unrecognised and partial keys, non-leaf `TABLE_PER_CLASS`, a `SINGLE_TABLE` subclass's `@Table`, id-rooted
 attributes and mixed pairs. It also refuses `uniqueness` or `keyValidation` on an id join and missing validation
 on a key join.
+
+AC-SRC-73 covers offset and keyset pages, `first`, `one(q)`, `one(q, key)`, `byKeys`, both primary-key-first
+page steps, and plain and through fetch-plan child loads on Tier 1 and both lines. Two target matches for an
+anchor raise `MQ2213` before mapping, naming the join, the anchor values and the model key. A source anchor's
+guard accepts a row when the `ON` terms leave one match. Offset page preflight and step-2 sizing refuse an
+over-limit bind count with `MQ1307` before SQL, including provider IN-list padding. A `DISTINCT` query keeps its
+valid row count when hidden guard values differ before normalization. Guard aliases coexist with aliases from a
+customizer and an inline total.
+Run `KeyJoinExecutionTest.ac_src_73_*`.
 
 Run `EntityJoinTest.ac_src_72_*`, `EntityKeyChecksTest.ac_proc_69_*` and
 `EntityKeyChecksTest.ac_src_72_*` for the factory and processor cases. Runtime coverage includes

@@ -1,0 +1,4 @@
+select ol1_0.id,s1_0.id,s1_0.name,(select count(1) from mq_skus s2_0 where s2_0.code=ol1_0.sku_code),ol1_0.sku_code from mq_sku_order_lines ol1_0 join mq_skus s1_0 on s1_0.code=ol1_0.sku_code where ol1_0.id=? limit ?
+select ol1_0.id,s1_0.id,s1_0.name,ol1_0.parent_id,(select count(1) from mq_skus s2_0 where s2_0.code=ol1_0.sku_code),ol1_0.sku_code from mq_sku_order_lines ol1_0 join mq_skus s1_0 on s1_0.code=ol1_0.sku_code where ol1_0.parent_id in (?) order by 1
+select ol1_0.id,s1_0.id,s1_0.name,(select count(1) from mq_skus s2_0 where s2_0.code=ol1_0.sku_code),ol1_0.sku_code from mq_sku_order_lines ol1_0 join mq_skus s1_0 on s1_0.code=ol1_0.sku_code where ol1_0.id=? limit ?
+select c1_0.id,s1_0.id,s1_0.name,ol1_0.id,(select count(1) from mq_skus s2_0 where s2_0.code=c1_0.sku_code),c1_0.sku_code from mq_sku_order_lines ol1_0 join mq_sku_order_lines c1_0 on ol1_0.id=c1_0.parent_id join mq_skus s1_0 on s1_0.code=c1_0.sku_code where ol1_0.id in (?) order by 1

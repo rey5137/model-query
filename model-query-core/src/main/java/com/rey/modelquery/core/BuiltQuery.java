@@ -88,6 +88,22 @@ public final class BuiltQuery<M> {
         return joins;
     }
 
+    /** Adds the checks for a bounded flat read once its projection is final. */
+    public boolean selectKeyJoinGuards(List<? extends ScalarField<M, ?>> keys) {
+        if (joins == null || joins.keyJoinGuards().isEmpty()) {
+            return false;
+        }
+        joins.keyGuardProjection(KeyJoinGuard.select(query, joins, keys));
+        return true;
+    }
+
+    /** Checks the hidden counts before the executor maps or deduplicates the result. */
+    public void checkKeyJoinRows(Object label, List<Tuple> rows) {
+        if (joins != null && !joins.keyGuardProjection().checks().isEmpty()) {
+            rows.forEach(row -> joins.keyGuardProjection().check(label, row));
+        }
+    }
+
     /** The row view over the tuples of {@link #query()}. */
     public RowSelection selection() {
         return selection;

@@ -202,14 +202,17 @@ row's keyset value changes while it is used.
 plan's parent rows check for a duplicate primary key before returning the page or key-to-row map. A page compares
 adjacent row keys; a key-to-row map refuses a key seen twice. An identity duplicate is `MQ2213`, naming the model
 and key, including a non-id model key matching two rows. When the built statement has a filter-only to-many join
-(`filterOnlyToManyJoin(built).isPresent()`), repeats retain their existing deduplication (R-PAG-02, D-99) and never
-raise `MQ2213`; `byKeys` and `one(q, key)` instead raise `MQ2003` with the join and `Filters.exists` hint. Such a
-join is a customizer's or one a shape `engine/20` R-EXE-16 excludes keeps: a filter's own renders as a semi-join, and
-the statement takes the strict path.
-Child rows remain deduplicated per parent (R-FCH-04); only parent rows are in this rule's scope.
-`list()` and offset pages without fetch-plan work are unchecked. This partial guard misses duplicates split across
-page boundaries and non-adjacent duplicates under an order with a leading non-key column. A view or an assigned id
-can duplicate a key as a `TABLE_PER_CLASS` hierarchy can; the guard applies to every root.
+(`filterOnlyToManyJoin(built).isPresent()`), repeats retain their existing deduplication (R-PAG-02, D-99) and are
+exempt from the identity check. In that case `byKeys` and `one(q, key)` raise `MQ2003` with the join and
+`Filters.exists` hint. Such a join is a customizer's or one a shape `engine/20` R-EXE-16 excludes keeps: a filter's
+own renders as a semi-join, and the statement takes the strict path.
+Child rows remain deduplicated per parent (R-FCH-04). The identity check applies only to parent rows.
+`list()` and offset pages without fetch-plan work skip the identity check. This partial guard misses duplicates
+split across page boundaries and non-adjacent duplicates under an order with a leading non-key column. A view or
+an assigned id can duplicate a key as a `TABLE_PER_CLASS` hierarchy can. The guard applies to every root.
+
+The bounded-read row guard for a checked key join (R-SRC-27, D-275) also raises `MQ2213` when more than one
+target row matches an anchor. The diagnostic names the join, the anchor values and the model key where declared.
 
 **R-PAG-27** *(D-154)* An offset `page()` with a total over a statement with a treated node logs one `WARNING`
 `MQ2214` if it returns at least one row and more rows than `total - offset`. It returns the page unchanged. The
