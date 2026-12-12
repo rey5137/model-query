@@ -91,6 +91,11 @@ enum BuiltInProfile implements VendorProfile {
     // The driver uses a cursor only with autocommit off, so streaming outside a transaction would buffer (R-PRF-03).
     POSTGRESQL(DatabaseVendor.POSTGRESQL, 10_000, 65_535, NullOrdering.NULLS_LAST) {
         @Override
+        public Optional<KeyCatalog> keyCatalog() {
+            return Optional.of(KeyCatalogs::postgres);
+        }
+
+        @Override
         public void checkStreamingPreconditions(EntityManager em) {
             if (!em.isJoinedToTransaction()) {
                 throw new ModelQueryExecutionException(MqCode.MQ2101, "PostgreSQL streams with a cursor only inside "
@@ -170,6 +175,11 @@ enum BuiltInProfile implements VendorProfile {
      */
     MYSQL(DatabaseVendor.MYSQL, 10_000, 65_535, NullOrdering.NULLS_FIRST) {
         @Override
+        public Optional<KeyCatalog> keyCatalog() {
+            return Optional.of(KeyCatalogs::mysql);
+        }
+
+        @Override
         public int streamingFetchSize(int requested) {
             return Integer.MIN_VALUE;
         }
@@ -198,6 +208,11 @@ enum BuiltInProfile implements VendorProfile {
 
     /** {@link MysqlStreamingMode#CURSOR_FETCH}: a positive fetch size, which needs {@code useCursorFetch=true}. */
     MYSQL_CURSOR_FETCH(DatabaseVendor.MYSQL, 10_000, 65_535, NullOrdering.NULLS_FIRST) {
+        @Override
+        public Optional<KeyCatalog> keyCatalog() {
+            return Optional.of(KeyCatalogs::mysql);
+        }
+
         @Override
         public int maxValuesRows() {
             return Integer.MAX_VALUE;

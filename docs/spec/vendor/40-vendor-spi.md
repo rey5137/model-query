@@ -685,6 +685,16 @@ natural id. Boot unique-key access is pinned and tested on 6.6 and 7.4. The pin 
 signature before reading and leaves boot metadata untouched. If the pin is unavailable, the provider declines to
 answer.
 
+**R-VND-34** *(D-276, `@Incubating`)* `VendorProfile#keyCatalog()` resolves the target relation and reads
+its unique indexes using the checked read's connection. PostgreSQL and MySQL provide the hook. Other profiles
+default to empty. MySQL looks up permanent-table indexes in `information_schema.STATISTICS`, using `DATABASE()`
+at first use for an unqualified mapping. Proof requires an enforcing unique, non-partial constraint or index on
+exactly the mapped key columns, with no expressions or prefix columns. `ProviderSupport#physicalKey` maps the
+attributes to ordinary columns of one physical table, excluding formulas, read transforms and detectable type
+mismatches without a converter. `ProviderSupport#withReadSavepoint` runs the probe on the active read transaction's
+connection under a savepoint and rolls back to it on failure. Both provider hooks default to empty. Hibernate
+supplies them on 6.6 and 7.4. An unavailable or failed probe keeps runtime validation (R-SRC-27).
+
 ## 2. Detection
 
 **R-VND-04** Resolution order:
@@ -772,6 +782,7 @@ explicitly (`likeIgnoreCase`, `nullsFirst`), and the library renders it the same
 | AC-VND-21 | On both lines and every strategy, the preflight of an unanchored `count(root)` over `isNull` is `MQ4016` and of its anchored form empty, with no JDBC statement; each later keyset page shape, over every combination of NULL cursor values, is preflighted before page 1, a keyset `export`'s too, and `byKeys` with no keys and its first chunk built again; a `TABLE_PER_CLASS`, `JOINED` or formula discriminator restriction leaving out a subtype is refused; an unrecognised AST shape and a narrowing it can't attribute are `MQ4016`; a declared path `exists` root, `not` and `or` forms included, is admitted and a wider, narrower, sibling, missing, left-over or two-subtype declaration refused; an `or` reading the treated root in some branches only declares nothing; a nested `TABLE_PER_CLASS` union keeping its root's table is admitted under a null id or an exact `clazz_` restriction and refused under a `CASE`-guarded inherited column; a correlated count over its own treated root passes with no declaration; a `TABLE_PER_CLASS` treated `INNER` target retaining a concrete base or sibling branch with a real join key and no effective subtype restriction is `MQ4016` before any statement, while a NULL join key still admits the subtype-only selection; a to-one `LEFT` target keeps an empty Optional for a base, sibling or absent target and a present Optional for a subtype with NULL values, and an unguarded presence key is refused; grouped derived counts, later keyset pages, streams and unguarded reads through nested target joins are checked before any statement; admitted joins page through the entire fixture; unknown target shapes fail closed; every admitted cell passes the preflight (R-VND-26, D-157, D-161). |
 | AC-VND-22 | An `EntityJoinRenderer` that never calls `on`, calls it twice, returns a join other than the one it passed to `on` (a wrapper or proxy), or returns a join with no `ON`, or one whose `getOn` throws or cannot be invoked (no `getOn` on a public type: unverified), is `MQ4014` naming the renderer class, before any statement (R-VND-32). Tests: `ac_vnd_22_*`. |
 | AC-VND-25 | Hibernate discovers mapped keys from annotations and XML on 6.6 and 7.4 (R-VND-33). |
+| AC-VND-26 | PostgreSQL and MySQL expose a catalog probe. Other built-in profiles keep the runtime check. Hibernate 6.6 and 7.4 supply ordinary columns on one physical table and isolate a failed probe on the read connection with a savepoint (R-VND-34). |
 
 Run `UniqueKeysTest.ac_vnd_25_reads_natural_ids_basic_columns_and_whole_constraints_from_the_mapping`,
 `UniqueKeysTest.ac_vnd_25_xml_metadata_is_authoritative`,
@@ -779,3 +790,5 @@ Run `UniqueKeysTest.ac_vnd_25_reads_natural_ids_basic_columns_and_whole_constrai
 `UniqueKeysTest.ac_vnd_25_keeps_one_boot_key_for_a_constraint_with_many_alias_combinations` on both lines.
 `KeyDiscoveryExecutionTest.ac_src_72_effective_keys_and_reflection_fallback` checks the extended XML natural id
 on Hibernate 7.4 and its absence on 6.6.
+
+Run `KeyCatalogsTest.ac_vnd_26_*` and `PhysicalKeyTest.ac_vnd_26_*` on both Hibernate lines.

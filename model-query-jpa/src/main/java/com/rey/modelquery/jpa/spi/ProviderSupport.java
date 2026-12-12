@@ -14,9 +14,12 @@ import com.rey.modelquery.core.SourceRenderer;
 import com.rey.modelquery.core.SubqueryRenderer;
 import com.rey.modelquery.core.TreatRenderer;
 import com.rey.modelquery.core.UniqueKey;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.TypedQuery;
 import jakarta.persistence.criteria.CriteriaQuery;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -205,6 +208,37 @@ public interface ProviderSupport {
      */
     @Incubating
     default Optional<List<UniqueKey>> uniqueKeys(EntityManagerFactory emf, Class<?> entity) {
+        return Optional.empty();
+    }
+
+    /** The physical table expression and column identifiers read by a mapped key (R-VND-34). */
+    @Incubating
+    record PhysicalKey(String table, Set<String> columns) {
+        public PhysicalKey {
+            columns = Set.copyOf(columns);
+        }
+    }
+
+    /** The ordinary columns of a mapped key on one physical table, if known (R-VND-34). */
+    @Incubating
+    default Optional<PhysicalKey> physicalKey(EntityManagerFactory emf, Class<?> entity, Set<String> attributes) {
+        return Optional.empty();
+    }
+
+    /** A catalog read with result type {@code T}, using the connection of an active transaction (R-VND-34). */
+    @Incubating
+    @FunctionalInterface
+    interface ReadProbe<T> {
+        /** Reads the catalog through the supplied connection. */
+        T run(Connection connection) throws SQLException;
+    }
+
+    /**
+     * Runs a probe on the read transaction's connection under a savepoint (R-VND-34).
+     * Empty means the provider cannot run the probe. On probe failure, roll back to the savepoint and propagate it.
+     */
+    @Incubating
+    default <T> Optional<T> withReadSavepoint(EntityManager em, ReadProbe<T> probe) throws SQLException {
         return Optional.empty();
     }
 

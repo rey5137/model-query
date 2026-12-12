@@ -1,5 +1,8 @@
 package com.rey.modelquery.tck.src;
 
+import static com.rey.modelquery.jpa.DifferentialHooks.Reference.KEY_JOIN_PROOF;
+import static com.rey.modelquery.jpa.DifferentialHooks.reference;
+import static com.rey.modelquery.tck.src.KeyJoinFixture.seed;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -167,7 +170,8 @@ class KeyJoinExecutionTest {
                 assertThat(expected).hasSize(kind == JoinKind.LEFT ? 5 : 3);
                 var key = keyJoin(CODE, kind);
                 factory.inTransaction(session -> readEveryPath(
-                        ModelQueryExecutor.create(session, OrderLine.class, ModelQueryConfig.defaults()),
+                        reference(ModelQueryExecutor.create(session, OrderLine.class, ModelQueryConfig.defaults()),
+                                KEY_JOIN_PROOF),
                         key, expected, statements));
                 assertThat(statements).isNotEmpty().allSatisfy(sql -> assertThat(sql).containsPattern(KEY_ON));
                 SqlSnapshots.assertMatches(db, "key-join-on-reads-" + kind.name().toLowerCase(Locale.ROOT), statements);
@@ -1014,7 +1018,8 @@ class KeyJoinExecutionTest {
             duplicateTargetNames(factory);
             boolean firstBy = VendorAggregates.servesFirstBy(scratch.database());
             factory.inTransaction(session -> {
-                var executor = ModelQueryExecutor.create(session, OrderLine.class, ModelQueryConfig.defaults());
+                var executor = reference(ModelQueryExecutor.create(session, OrderLine.class,
+                        ModelQueryConfig.defaults()), KEY_JOIN_PROOF);
                 boundedReads(executor, statements);
                 statementReads(executor, -1L, firstBy, (size, read) -> assertKeyChecks(statements, size, false, read));
                 assertGroupedChildKeyChecks(executor, statements, -1L, false);
@@ -1024,7 +1029,8 @@ class KeyJoinExecutionTest {
                 session.find(Sku.class, 104L).region = 1L;
             });
             factory.inTransaction(session -> {
-                var executor = ModelQueryExecutor.create(session, OrderLine.class, ModelQueryConfig.defaults());
+                var executor = reference(ModelQueryExecutor.create(session, OrderLine.class,
+                        ModelQueryConfig.defaults()), KEY_JOIN_PROOF);
                 statementReads(executor, 104L, firstBy,
                         (size, read) -> assertKeyChecks(statements, size, false, read));
                 statementReads(executor, -1L, firstBy, (size, read) -> assertKeyChecks(statements, 1, false,
@@ -1351,20 +1357,5 @@ class KeyJoinExecutionTest {
             statements.add(SqlSnapshots.normalize(sql));
             return sql;
         }, OrderLine.class, Sku.class);
-    }
-
-    private static void seed(SessionFactory factory) {
-        factory.inTransaction(session -> {
-            session.persist(new Sku(101L, "A", "visible"));
-            session.persist(new Sku(102L, "B", "hidden"));
-            var parent = new OrderLine(1L, "stored:A");
-            session.persist(parent);
-            for (var child : List.of(new OrderLine(2L, "stored:B"), new OrderLine(3L, "orphan"),
-                    new OrderLine(4L, null))) {
-                child.parent = parent;
-                session.persist(child);
-            }
-            session.persist(new OrderLine(5L, "stored:A"));
-        });
     }
 }

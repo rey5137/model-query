@@ -3794,12 +3794,13 @@ optimisation: reference the unproven check behind an `EngineSwitches` switch, di
 statements of R-SRC-27's table, benchmark result round 4 (30 of 30 cells within 1.05× of `TRUST`, worst 1.048×;
 `KeyJoinJdbcCallsTest` equal calls). Without a proof the check costs within 1.07× through 10,000 target keys,
 1.11–1.18× at 100,000, and a row-guarded page up to 1.27×; the docs state this before the user picks a mode. The
-caller's contracts, with no introspection: each anchor and its target key column compare under the same collation
-(a key unique only under the target's collation can pass the statement check and the proof; the bounded row guard
-still raises for a duplicate it reaches); a proof follows the relation resolved at first use (an unqualified table
-under a later `search_path` or default schema reuses it; a schema-qualified mapping has no caveat); the relation keeps
-its enforcing index for the factory's lifetime. Rejected: a probe per statement keyed by the resolved relation (three
-round trips a statement, round 3 missed 8 of 30), a catalogue sweep at startup. → `api/17` R-SRC-27, AC-SRC-75;
+caller's contracts, with no introspection: each anchor and its target key column compare with the same type and
+collation, with no read transform (a key unique only under the target's collation can pass the statement check and
+the proof; the bounded row guard still raises for a duplicate it reaches); a proof follows the relation resolved at
+first use (an unqualified table under a later `search_path` or default schema reuses it; a schema-qualified mapping
+has no caveat); the relation keeps its enforcing index for the factory's lifetime. Rejected: a probe per statement
+keyed by the resolved relation (three round trips a statement, round 3 missed 8 of 30), a catalogue sweep at startup.
+→ `api/17` R-SRC-27, AC-SRC-75;
 `vendor/40` R-VND-34; `delivery/60` §2.
 
 **D-277 — Key-join integration decisions (RFC 0031, 2026-12-11/12, user decision).** The Spring starter binds

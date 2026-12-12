@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare raw fetch-plan JMH samples from two runs on the same machine."""
+"""Compare raw JMH samples from two runs on the same machine."""
 
 import argparse
 import json
@@ -30,6 +30,13 @@ INFORMATIONAL_ROUTES = frozenset((
     "full_g_jpaEntitiesJoinFetch", "full_h_jpaProjectionTwoQueries",
     "page_g_jpaEntitiesJoinFetch", "page_h_jpaProjectionTwoQueries",
 ))
+KEY_JOIN_ROUTES = {
+    f"key_join_{method}": method for method in ("page", "count", "inlineTotal", "groupedCount", "export")
+}
+KEY_JOIN_FIXTURE_ARGS = (
+    "-Dbenchmarks.vendor=", "-Dbenchmarks.db.version=", "-Dbenchmarks.keyjoin.skus=",
+    "-Dbenchmarks.keyjoin.anchorIndex=",
+)
 
 
 # The Student t quantile and Welch bounds from the RFC 0019 reducer.
@@ -102,16 +109,16 @@ def welch(a, b, confidence=CONFIDENCE):
     return diff, diff - t * se, diff + t * se
 
 
-def read_rows(path, allowed, ignored):
+def read_rows(path, allowed, ignored, *, benchmark_class="FetchPlanBenchmark"):
     rows = {}
     for row in json.loads(path.read_text()):
         qualified_name = row["benchmark"]
         if not isinstance(qualified_name, str):
             raise ValueError(f"{path}: expected a benchmark name")
         _, benchmark, route = qualified_name.rsplit(".", 2)
-        if benchmark == "FetchPlanBenchmark" and route in ignored:
+        if benchmark == benchmark_class and route in ignored:
             continue
-        if benchmark != "FetchPlanBenchmark" or route not in allowed or route in rows:
+        if benchmark != benchmark_class or route not in allowed or route in rows:
             raise ValueError(f"{path}: unexpected or repeated benchmark {qualified_name}")
         rows[route] = row
     return rows
@@ -129,8 +136,11 @@ def require_hibernate(row, hibernate):
 
 
 def read_report(path, hibernate, *, reference, time_route):
-    rows = read_rows(path, RELEASE_ROUTES, INFORMATIONAL_ROUTES)
-    missing = RELEASE_ROUTES - rows.keys()
+    method = KEY_JOIN_ROUTES.get(time_route)
+    required = {method} if method else RELEASE_ROUTES
+    rows = (read_rows(path, required, (), benchmark_class="KeyJoinBenchmark") if method
+            else read_rows(path, required, INFORMATIONAL_ROUTES))
+    missing = required - rows.keys()
     if missing:
         raise ValueError(f"{path}: missing release routes: {', '.join(sorted(missing))}")
     runs = {}
@@ -141,7 +151,11 @@ def read_report(path, hibernate, *, reference, time_route):
         if len(arguments) != 1 or bool(arguments[0].strip()) != reference:
             side = "reference" if reference else "optimised"
             raise ValueError(f"{row['benchmark']}: expected recorded {side} switches")
-        if reference:
+        if method:
+            form = "GUARDED" if reference else "PROVED"
+            if arguments != (["KEY_JOIN_PROOF"] if reference else [""]) or row.get("params", {}).get("form") != form:
+                raise ValueError(f"{row['benchmark']}: expected key-join form {form} and its reference setting")
+        if reference or method:
             preflight_routes = run_arguments(row, PREFLIGHT_ROUTE_ARG)
             if preflight_routes != [time_route]:
                 found = ", ".join(preflight_routes) or "no recorded route"
@@ -150,10 +164,25 @@ def read_report(path, hibernate, *, reference, time_route):
         settings = tuple(row[key] for key in SETTINGS)
         time = samples(row, row["primaryMetric"], "ms/op")
         alloc = samples(row, row["secondaryMetrics"]["gc.alloc.rate.norm"], "B/op")
-        runs[route] = (settings, (time, alloc))
+        fixture = key_join_fixture(row) if method else None
+        runs[time_route if method else route] = (settings, (time, alloc), fixture)
     if len(switches) != 1:
         raise ValueError(f"{path}: routes used different reference switches")
     return runs
+
+
+def key_join_fixture(row):
+    values = []
+    for arg in KEY_JOIN_FIXTURE_ARGS:
+        recorded = run_arguments(row, arg)
+        if len(recorded) != 1 or not recorded[0].strip():
+            raise ValueError(f"{row['benchmark']}: expected one key-join fixture setting {arg}")
+        values.append(recorded[0])
+    vendor, version, skus, anchor_index = values
+    if (vendor not in ("postgresql", "mysql") or not skus.isdecimal() or int(skus) <= 0
+            or anchor_index not in ("true", "false")):
+        raise ValueError(f"{row['benchmark']}: invalid key-join fixture settings {values}")
+    return vendor, version, int(skus), anchor_index
 
 
 def samples(row, metric, unit):
@@ -179,6 +208,8 @@ def compare(baseline, current, time_route, minimum_speedup):
     for route in sorted(baseline):
         before = baseline[route]
         after = current[route]
+        if route in KEY_JOIN_ROUTES and before[2] != after[2]:
+            raise ValueError(f"{route}: runs used different key-join fixtures {before[2]} and {after[2]}")
         if before[0] != after[0]:
             raise ValueError(f"{route}: runs used different JMH settings")
         for index, (metric, unit) in enumerate(METRICS):
@@ -240,7 +271,8 @@ def main():
     parser.add_argument("reference", type=Path)
     parser.add_argument("optimised", type=Path)
     parser.add_argument("--hibernate", default=HIBERNATE_VERSION)
-    parser.add_argument("--time-route", choices=sorted(RELEASE_ROUTES), default=DEFAULT_TIME_ROUTE)
+    parser.add_argument("--time-route", choices=sorted(RELEASE_ROUTES | KEY_JOIN_ROUTES.keys()),
+                        default=DEFAULT_TIME_ROUTE)
     parser.add_argument("--minimum-speedup", type=float, default=1.0)
     parser.add_argument("--informational", type=Path, help="separate JPQL results to display beside the comparison")
     args = parser.parse_args()

@@ -104,6 +104,7 @@ public final class JoinContext {
      */
     private final Map<JoinKey, JoinedSource> joinedSources;
     private final List<KeyJoinGuard> keyJoinGuards = new ArrayList<>();
+    private List<KeyJoinGuard> unprovedKeyJoinGuards;
     private KeyJoinGuard.Projection keyGuardProjection = KeyJoinGuard.Projection.EMPTY;
     /** The narrowing a treat of {@link #root} declares: a path {@code exists}'s correlated root, else none. */
     private ExpectedNarrowing.Kind declares;
@@ -631,10 +632,19 @@ public final class JoinContext {
 
     void guardKeyJoin(KeyJoinGuard guard) {
         keyJoinGuards.add(guard);
+        unprovedKeyJoinGuards = null;
     }
 
     List<KeyJoinGuard> keyJoinGuards() {
-        return keyJoinGuards;
+        if (keyJoinGuards.isEmpty()) {
+            return List.of();
+        }
+        // Building the criteria may be part of structural preflight, which cannot run a catalog statement.
+        if (unprovedKeyJoinGuards == null) {
+            unprovedKeyJoinGuards = keyJoinGuards.stream()
+                    .filter(guard -> guard.join().needsKeyCheck(renderOptions)).toList();
+        }
+        return unprovedKeyJoinGuards;
     }
 
     KeyJoinGuard.Projection keyGuardProjection() {

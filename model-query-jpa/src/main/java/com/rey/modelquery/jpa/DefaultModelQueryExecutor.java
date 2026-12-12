@@ -214,7 +214,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      * factory and vendor profile, which together set the render options the builds depend on (D-138). Weak on every
      * level, as {@link #WRITES_CHECKED} is.
      */
-    private static final Map<EntityManagerFactory, Map<VendorProfile, Set<Object>>> FETCH_BUILDS_CHECKED =
+    private static final Map<EntityManagerFactory, Map<VendorProfile, FetchBuildChecks>> FETCH_BUILDS_CHECKED =
             Collections.synchronizedMap(new WeakHashMap<>());
 
     /** The factories {@code stream} warned of setting no fetch size on, so each is warned of once (R-VND-12). */
@@ -245,7 +245,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     /** What a child load's executor is created with (R-FCH-06). */
     private final ModelQueryConfig config;
     private final EngineSwitches switches;
-    private final Set<Object> overriddenFetchBuildsChecked;
+    private final FetchBuildChecks overriddenFetchBuildsChecked;
+    private final boolean keyJoinProofAvailable;
     /** The profile and provider support of {@code em}'s factory, resolved once per factory (R-VND-02). */
     private final ResolvedVendor vendor;
     /** The profile's facts as every query build of this executor renders by (D-34). */
@@ -350,6 +351,13 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         options = vendor.providerSupport()
                 .map(support -> entityJoins(emf, support, optionsBeforeEntityJoins))
                 .orElse(options);
+        var catalog = switches.keyJoinProof() ? profile.keyCatalog() : Optional.<VendorProfile.KeyCatalog>empty();
+        var provider = vendor.providerSupport();
+        this.keyJoinProofAvailable = catalog.isPresent() && provider.isPresent();
+        if (keyJoinProofAvailable) {
+            options = options.withKeyJoinProof((entity, attributes) -> KeyJoinProofs.proves(em, emf,
+                    provider.orElseThrow(), catalog.orElseThrow(), entity, attributes));
+        }
         // Asked once, as the binder is; without a ProviderSupport no Hibernate key is read here (R-VND-28, INV-7).
         options = options.withInlinesValues(vendor.providerSupport()
                 .map(support -> support.inlinesValues(emf))
@@ -358,7 +366,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 .withAggregateGate(aggregateGate()));
         this.renderOptions = renderOptionsOverride.apply(defaults);
         // An override can change the statements (and bind counts) even on the same factory and vendor profile.
-        this.overriddenFetchBuildsChecked = renderOptions == defaults ? null : weakCheckedDefinitions();
+        this.overriddenFetchBuildsChecked = renderOptions == defaults ? null : new FetchBuildChecks();
         this.keyLimits = new Keys(profile.maxInListSize(), profile.maxBindParameters());
         this.primaryKeyFirstBatchSize = config.primaryKeyFirstBatchSize();
         this.queryTimeout = config.queryTimeout();
@@ -1768,7 +1776,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         boolean withCount = mode == CountMode.COUNT || mode == CountMode.INLINE_COUNT;
         Optional<String> clientSide = checkFirstRun(q, mode != CountMode.ONLY_COUNT,
                 mode == CountMode.ONLY_COUNT ? StatementShape.COUNT : StatementShape.CONTENT,
-                false, withCount);
+                false, withCount, true);
         int offset = page.offset();
         int size = page.pageSize();
         // A non-unique source needs every selected column to close the order; a tree's key suffices when the query
@@ -1776,12 +1784,17 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         boolean everyColumn = needsEveryColumn(q);
         LOG.log(DEBUG, () -> "page " + q + ": offset " + offset + " size " + size + ", " + mode
                 + (mode != CountMode.ONLY_COUNT && twoStep(q, offset) ? ", primary-key-first" : ""));
-        int batch = 0; // the step-2 batch of a primary-key-first page
+        BuiltQuery<M> byKeys = null;
         if (mode != CountMode.ONLY_COUNT && primaryKeyFirst(q, offset)) {
-            // Before the count too, so a refused page runs no query at all (R-PAG-13), and step 2 is sized and
-            // checked against the bind limit here, not after step 1 found keys (R-PAG-07, D-138).
-            BuiltQuery<M> byKeys = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL_BY_KEYS, renderOptions);
+            byKeys = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL_BY_KEYS, renderOptions);
             refuseToManySelection(q, byKeys, "primary-key-first paging");
+        }
+        if (mode != CountMode.ONLY_COUNT) {
+            checkFetchBuilds(q);
+        }
+        int batch = 0; // the step-2 batch of a primary-key-first page
+        if (byKeys != null) {
+            // Size the final shape before the count or step 1 (R-PAG-07, R-PAG-13, D-138).
             selectKeyJoinGuards(q, byKeys);
             batch = keyBatchSize(q, q.primaryKey().orElseThrow(), byKeys); // primaryKeyFirst(...) needs one (MQ1201)
             preflightRowsByKeys(q, byKeys);
@@ -1919,7 +1932,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         // Before any query, in R-PAG-16/R-PAG-23's order: the to-many selection, then the first-run phase check
         // (R-PAG-15) and the fetch plan's own check, so MQ2207 and MQ2204 precede MQ2206 as the design orders them.
         refuseToManySelection(q, built, "keyset paging");
-        checkFirstRun(q, true, StatementShape.CONTENT, true, false);
+        checkFirstRun(q, true, StatementShape.CONTENT, true, false, true);
         PrimaryKey<M, ?> key = q.primaryKey().orElseThrow(() -> new ModelQueryExecutionException(MqCode.MQ2203,
                 q + ": a keyset page needs a primary key to order and identify its rows"));
         Keyset<M> forward = Keyset.of(q, key, vendor.profile().defaultAscendingNullOrdering(), providerNulls,
@@ -1937,6 +1950,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         }
         Object[] cursor = keyset.hasCursor() ? forward.resolve(keyset.values(), q) : null;
         Object cursorKey = cursor == null ? null : forward.primaryKeyOf(cursor);
+        checkFetchBuilds(q);
         boolean before = keyset.direction() == KeysetSpec.Direction.BEFORE;
         // before reads the same rows from the other side, in flipped order, and reverses them below (R-PAG-20).
         Keyset<M> readKeyset = before ? forward.reversed() : forward;
@@ -2048,7 +2062,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         Objects.requireNonNull(sink, "sink");
         refuseKeyGroups(q, "export(...)");
         refuseLock(q, "export(...)");
-        checkFirstRun(q, true, StatementShape.CONTENT, q.isKeyset(), false);
+        checkFirstRun(q, true, StatementShape.CONTENT, q.isKeyset(), false, true);
         refuseNonUniqueSource(q, "export(...)");
         long limit = options.limit().maxRows().isPresent() ? options.limit().maxRows().getAsInt() : Long.MAX_VALUE;
         int pageSize = options.pageSize().orElse(exportPageSize);
@@ -2060,8 +2074,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             // the export is offset-only (R-PAG-11, R-PAG-12, R-AGG-09). A group-key tuple is unique per result row
             // even through a to-many join, so a grouped export skips the MQ2204 refusal (R-PAG-13).
             BuiltQuery<M> built = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions);
+            checkFetchBuilds(q);
             appendStableOrder(q, built);
-            return exportByOffset(q, built, null, row -> groupKeyOf(q, row), pageSize, limit, pageTransformer,
+            return exportByOffset(q, built, null, null, row -> groupKeyOf(q, row), pageSize, limit, pageTransformer,
                     sink);
         }
         // A keyset query always has a primary key (MQ1201 at build time), so only offset export can fail here.
@@ -2071,10 +2086,17 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         BuiltQuery<M> built = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions);
         refuseToManySelection(q, built, q.isKeyset() ? "keyset paging" : "offset export");
         if (q.isKeyset()) {
+            checkFetchBuilds(q);
             return exportByKeyset(q, built, key, pageSize, limit, pageTransformer, sink);
         }
+        BuiltQuery<M> byKeys = null;
+        if (q.primaryKeyFirst().map(pkFirst -> limit > pkFirst.offsetThreshold()).orElse(false)) {
+            byKeys = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL_BY_KEYS, renderOptions);
+            refuseToManySelection(q, byKeys, "primary-key-first paging");
+        }
+        checkFetchBuilds(q);
         appendStableOrder(q, built);
-        return exportByOffset(q, built, key, row -> Keys.keyOf(q, key, row), pageSize, limit, pageTransformer,
+        return exportByOffset(q, built, byKeys, key, row -> Keys.keyOf(q, key, row), pageSize, limit, pageTransformer,
                 sink);
     }
 
@@ -3369,6 +3391,11 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
 
     private <E2> Optional<String> checkFirstRun(ModelQuery<E2, ?, ?> q, boolean fetchesModels, StatementShape shape,
             boolean laterPages, boolean withCount) {
+        return checkFirstRun(q, fetchesModels, shape, laterPages, withCount, false);
+    }
+
+    private <E2> Optional<String> checkFirstRun(ModelQuery<E2, ?, ?> q, boolean fetchesModels, StatementShape shape,
+            boolean laterPages, boolean withCount, boolean deferFetchBuilds) {
         // A column-anchored entity join needs no database fact; only one off a joined source needs CTEs (D-197).
         if (q.joinsSource() && !q.entityJoins().isEmpty() && !vendor.profile().sources(SourceFeature.CTE)) {
             throw new ModelQueryConfigurationException(MqCode.MQ4015, rootEntity.getSimpleName()
@@ -3412,7 +3439,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             if (q.fetch().filter(plan -> !plan.isSelectionOnly()).isPresent()) {
                 refuseNonUniqueSource(q, "a fetch plan with a child, a join plan or an enricher");
             }
-            checkFetchBuilds(q);
+            if (!deferFetchBuilds) {
+                checkFetchBuilds(q);
+            }
         }
         if (!switches.keyGroups()) {
             checkReferenceKeyGroups(q, q.keyGroups().orElse(null));
@@ -3564,24 +3593,33 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             return;
         }
         Object definition = q.definition().definitionKey();
-        Set<Object> checked = overriddenFetchBuildsChecked == null ? defaultFetchBuildsChecked()
+        FetchBuildChecks checks = overriddenFetchBuildsChecked == null ? defaultFetchBuildsChecked()
                 : overriddenFetchBuildsChecked;
+        Set<Object> checked = keyJoinProofAvailable && em.isJoinedToTransaction()
+                ? checks.withProof() : checks.withoutProof();
         if (!checked.contains(definition)) {
             checkBuilds(q.fetch().get());
             checked.add(definition); // only once it passed, so a check that threw runs again next time
         }
     }
 
-    private Set<Object> defaultFetchBuildsChecked() {
+    private FetchBuildChecks defaultFetchBuildsChecked() {
         synchronized (FETCH_BUILDS_CHECKED) {
             return FETCH_BUILDS_CHECKED.computeIfAbsent(em.getEntityManagerFactory(),
                     factory -> new WeakHashMap<>()).computeIfAbsent(vendor.profile(),
-                    profile -> weakCheckedDefinitions());
+                    profile -> new FetchBuildChecks());
         }
     }
 
     private static Set<Object> weakCheckedDefinitions() {
         return Collections.newSetFromMap(Collections.synchronizedMap(new WeakHashMap<>()));
+    }
+
+    // Outside a transaction child preflight must also succeed with the checks present.
+    private record FetchBuildChecks(Set<Object> withProof, Set<Object> withoutProof) {
+        private FetchBuildChecks() {
+            this(weakCheckedDefinitions(), weakCheckedDefinitions());
+        }
     }
 
     /** {@link #checkFetchBuilds(ModelQuery)} over {@code plan}'s children and join plans. */
@@ -4166,19 +4204,18 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      * for which {@code key} is {@code null}. A page past the {@code primaryKeyFirst} offset reads its keys first and
      * only the fresh keys' rows (R-PAG-07).
      */
-    private <M, S> long exportByOffset(ModelQuery<E, ?, M> q, BuiltQuery<M> built, PrimaryKey<M, ?> key,
+    private <M, S> long exportByOffset(ModelQuery<E, ?, M> q, BuiltQuery<M> built, BuiltQuery<M> byKeys,
+            PrimaryKey<M, ?> key,
             Function<Row, Object> keyOfRow, int pageSize, long limit, Function<List<M>, List<S>> pageTransformer,
             Consumer<S> sink) {
         long passed = 0;
         int offset = 0;
         BuiltQuery<M> keyQuery = null;
         int batch = 0;
-        if (key != null && q.primaryKeyFirst().map(pkFirst -> limit > pkFirst.offsetThreshold()).orElse(false)) {
+        if (byKeys != null) {
             // Step 1's statement, and step 2's batch checked against the bind limit, before the first page, so a
             // refused step 2 runs no statement at all; only when the export can pass the offset threshold, so an
             // export that stays within it is not refused for binds it never runs (R-PAG-07, R-PAG-13, D-138).
-            BuiltQuery<M> byKeys = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL_BY_KEYS, renderOptions);
-            refuseToManySelection(q, byKeys, "primary-key-first paging");
             keyQuery = keyQuery(q);
             batch = preflightExportRowsByKeys(q, key, byKeys, pageSize);
             // Step 1 has this shape at any nonzero offset.

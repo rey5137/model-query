@@ -14,7 +14,7 @@ name: Reference benchmarks
         default: '7.4.14.Final'
         type: string
       time_route:
-        description: Release benchmark method for the declared time claim
+        description: Release method or key_join_page/count/inlineTotal/groupedCount/export for the time claim
         default: full_d_planWithLines
         type: string
       minimum_speedup:
@@ -54,6 +54,15 @@ jobs:
               ;;
           esac
           printf 'JAKARTA_PERSISTENCE_VERSION=%s\n' "$persistence" >> "$GITHUB_ENV"
+      - name: Select the benchmark runner
+        run: |
+          case "$TIME_ROUTE" in
+            key_join_page|key_join_count|key_join_inlineTotal|key_join_groupedCount|key_join_export)
+              runner='KeyJoinBenchmarkRunner#runKeyJoinTimings' ;;
+            *)
+              runner='FetchPlanBenchmarkRunner#runReleaseTimings' ;;
+          esac
+          printf 'BENCHMARK_RUNNER=%s\n' "$runner" >> "$GITHUB_ENV"
       - name: Reference timings
         env:
           REFERENCE: ${{ inputs.reference }}
@@ -64,14 +73,14 @@ jobs:
             exit 1
           fi
           ./mvnw -B -ntp test -pl model-query-tck -am -Pbenchmarks \
-            '-Dtest=FetchPlanBenchmarkRunner#runReleaseTimings' -Dsurefire.failIfNoSpecifiedTests=false \
+            "-Dtest=$BENCHMARK_RUNNER" -Dsurefire.failIfNoSpecifiedTests=false \
             "-Dhibernate.version=$HIBERNATE_VERSION" "-Djakarta-persistence.version=$JAKARTA_PERSISTENCE_VERSION" \
             "-Dbenchmarks.reference=$REFERENCE" "-Dbenchmarks.time.route=$TIME_ROUTE" \
             -Dbenchmarks.out.suffix=-reference
       - name: Optimised timings
         run: |
           ./mvnw -B -ntp test -pl model-query-tck -am -Pbenchmarks \
-            '-Dtest=FetchPlanBenchmarkRunner#runReleaseTimings' -Dsurefire.failIfNoSpecifiedTests=false \
+            "-Dtest=$BENCHMARK_RUNNER" -Dsurefire.failIfNoSpecifiedTests=false \
             "-Dhibernate.version=$HIBERNATE_VERSION" "-Djakarta-persistence.version=$JAKARTA_PERSISTENCE_VERSION" \
             -Dbenchmarks.reference= "-Dbenchmarks.time.route=$TIME_ROUTE" -Dbenchmarks.out.suffix=-optimised
       - name: Compare timings and allocation
@@ -94,3 +103,4 @@ jobs:
             model-query-tck/target/benchmarks/*.json
             model-query-tck/target/benchmarks/summary.md
             model-query-tck/target/benchmarks/*.log
+            model-query-tck/target/benchmarks/*-plans.txt

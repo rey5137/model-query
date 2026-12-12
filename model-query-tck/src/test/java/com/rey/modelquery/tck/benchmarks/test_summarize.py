@@ -216,6 +216,45 @@ class SummarizeTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("incomplete or unexpected ms/op samples", result.stderr)
 
+    def test_key_join_route_requires_the_matching_proof_legs(self):
+        route = "key_join_page"
+        reference = record("page")
+        reference["benchmark"] = "benchmarks.KeyJoinBenchmark.page"
+        reference["params"] = {"form": "GUARDED"}
+        self.write_release_baseline([reference], preflight_route=route)
+        baseline = json.loads(self.baseline.read_text())
+        baseline[0]["jvmArgs"][1] = summarize.REFERENCE_ARG + "KEY_JOIN_PROOF"
+        fixture = dict(zip(summarize.KEY_JOIN_FIXTURE_ARGS, ("postgresql", "17.7", "50", "false")))
+        fixture_arguments = [arg + value for arg, value in fixture.items()]
+        baseline[0]["jvmArgs"].extend(fixture_arguments)
+        self.baseline.write_text(json.dumps(baseline))
+
+        candidate = dict(reference, params={"form": "PROVED"}, jvmArgs=[
+            *reference["jvmArgs"], summarize.PREFLIGHT_ROUTE_ARG + route, *fixture_arguments,
+        ])
+        self.current.write_text(json.dumps([candidate]))
+        result = self.compare_reports("--time-route", route)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"Time claim for `{route}`", result.stdout)
+
+        self.current.write_text(json.dumps([dict(candidate, params={"form": "GUARDED"})]))
+        result = self.compare_reports("--time-route", route)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("expected key-join form PROVED", result.stderr)
+
+        for arg, different in zip(fixture, ("mysql", "17.8", "500", "true")):
+            with self.subTest(setting=arg):
+                args = [arg + different if value.startswith(arg) else value for value in candidate["jvmArgs"]]
+                self.current.write_text(json.dumps([dict(candidate, jvmArgs=args)]))
+                result = self.compare_reports("--time-route", route)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("runs used different key-join fixtures", result.stderr)
+
+        self.current.write_text(json.dumps([dict(candidate, jvmArgs=candidate["jvmArgs"][:-1])]))
+        result = self.compare_reports("--time-route", route)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("expected one key-join fixture setting -Dbenchmarks.keyjoin.anchorIndex=", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

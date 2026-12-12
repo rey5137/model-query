@@ -68,6 +68,7 @@ whole fixture and assert the multiset of visited keys.
 | Key groups | D-204–D-208 | `KEY_GROUPS` uses ungrouped rounds with a catch-all; a third leg omits groups under `verifyMissing` | MQ1708 for a to-many foreign key with `verifyMissing` | drop a tie at a grouped round's edge |
 | Primary-key-first | R-PAG-07, R-PAG-08, R-PAG-15 | `PRIMARY_KEY_FIRST` uses one-step reads | MQ2206 for a conflicting customizer, MQ1307 for missing binds | truncate a key batch at the vendor clamp |
 | Child key without the join | R-FCH-04, D-266, D-271 | `CHILD_KEY_WITHOUT_JOIN` or the same-package render hook keeps the parent join | None | invert the child key predicate |
+| Key-join proof | R-VND-34, D-276 | `KEY_JOIN_PROOF` keeps checks | MQ2213 on duplicates | drop the unproved row guard |
 
 ## 3. CI
 

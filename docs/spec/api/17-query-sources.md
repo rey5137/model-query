@@ -853,6 +853,23 @@ vendor is `MQ4015`, before SQL and reported by `PortabilityCheck`. Grouped child
 parameter mode before the parent statement. Export preflights its statement shapes before the first page
 (R-PAG-26). `KeyJoinValidation.TRUST` renders the key `ON` without either check.
 
+The catalog proof renders the same SQL as `TRUST` for a proved key (R-VND-34, D-276). The first checked read
+inside a transaction probes once per factory, entity and set of mapped key attributes, on that read's connection
+under a savepoint and outside any lock. Structural paging refusals precede the probe (R-PAG-13). Both positive
+and negative answers are cached for the factory's lifetime, so a cached answer adds no JDBC call. A failed probe
+caches a negative answer and logs once for the key.
+Reads outside a transaction keep the check and cache nothing. A reference switch keeps the unproven checks.
+
+**`CHECK` contracts.** The caller ensures the following, with no introspection:
+
+- Each anchor and its paired target key column compare with the same type and collation, with no read transform.
+  An index unique only under the target's collation can pass the proof and statement check. A bounded row guard
+  compares as the join's `ON` does and raises for a duplicate it reaches.
+- The proof follows the relation resolved at first use. An unqualified mapping uses the connection's PostgreSQL
+  `search_path` or MySQL default schema at that point. A later resolution of the same mapping reuses that answer.
+  A schema-qualified mapping resolves against its named schema.
+- The relation retains its enforcing index for the factory's lifetime.
+
 ## 10. Acceptance criteria
 
 | ID | Criterion |
@@ -930,6 +947,7 @@ parameter mode before the parent statement. Export preflights its statement shap
 | AC-SRC-71 | LEFT and INNER key joins match native SQL on every R-SRC-24 statement on Tier 1 and both lines. |
 | AC-SRC-72 | Recognised keys resolve. R-SRC-26 rejects invalid evidence, pairs and validation settings. |
 | AC-SRC-73 | Row guards and statement checks validate key joins as detailed below (R-SRC-27). |
+| AC-SRC-75 | A catalog-proved key on PostgreSQL or MySQL needs neither check (R-SRC-27, R-VND-34). |
 
 AC-SRC-71 covers column and source anchors, null and unmatched anchors, and the target-side filter and `when` in
 the key join's `ON`. Content, count, offset totals, keyset pages, both primary-key-first steps, `byKeys`, `first`,
@@ -960,6 +978,13 @@ export batches and tails are refused before SQL. Portability reports unsupported
 read with a subtype restriction and a treated NULL test returns the same rows as the bounded read.
 Run `KeyJoinExecutionTest.ac_src_73_*`, `ac_exe_03_*`, `ac_exe_04_*`, `ac_exe_18_*`, `ac_fch_02_*`,
 `ac_fch_03_*`, `ac_agg_09_*`, `ac_agg_10_*` and `TreatCellsTest.ac_src_73_*`.
+
+AC-SRC-75 compares the proved SQL and JDBC calls with `TRUST` and exercises the reference switch. A catalog probe
+of a partial, expression or prefix index, or an index over a different set of columns, keeps both check forms.
+A MySQL temporary table's unique index cannot prove the permanent table. A failed probe rolls back to its
+savepoint, logs once, and caches the negative answer. H2 and reads outside a transaction keep the check. An
+outside-transaction read leaves the next transactional read free to probe. Run
+`KeyJoinProofTest.ac_src_75_*` and `KeyJoinJdbcCallsTest.ac_src_75_*`.
 
 Run `EntityJoinTest.ac_src_72_*`, `EntityKeyChecksTest.ac_proc_69_*` and
 `EntityKeyChecksTest.ac_src_72_*` for the factory and processor cases. Runtime coverage includes

@@ -14,7 +14,8 @@ import java.util.function.UnaryOperator;
 public final class DifferentialHooks {
 
     public enum Reference {
-        INLINE_COUNT, GROUPED_COUNT, FLAT_AND_DIRECT_MAPPING, PRIMARY_KEY_FIRST, KEY_GROUPS, CHILD_KEY_WITHOUT_JOIN
+        INLINE_COUNT, GROUPED_COUNT, FLAT_AND_DIRECT_MAPPING, PRIMARY_KEY_FIRST, KEY_GROUPS, CHILD_KEY_WITHOUT_JOIN,
+        KEY_JOIN_PROOF
     }
 
     public enum Mapping {
@@ -33,7 +34,7 @@ public final class DifferentialHooks {
         return ((DefaultModelQueryExecutor<E>) executor).withSwitches(new EngineSwitches(
                 !disabled.contains(Reference.INLINE_COUNT), !disabled.contains(Reference.GROUPED_COUNT),
                 !disabled.contains(Reference.FLAT_AND_DIRECT_MAPPING), !disabled.contains(Reference.PRIMARY_KEY_FIRST),
-                !disabled.contains(Reference.KEY_GROUPS)), renderOptions);
+                !disabled.contains(Reference.KEY_GROUPS), !disabled.contains(Reference.KEY_JOIN_PROOF)), renderOptions);
     }
 
     /** Called by the row mapper itself, after the executor has entered the mapping path. */
