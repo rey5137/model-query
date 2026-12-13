@@ -12,6 +12,8 @@ import java.nio.file.Path;
 import javax.tools.JavaFileObject;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class EntityKeyChecksTest {
 
@@ -88,12 +90,20 @@ class EntityKeyChecksTest {
     void ac_proc_69_emits_validation_separately_from_key_evidence() {
         String trusted = "keyValidation = KeyJoinValidation.TRUST,";
         generated(model("", COLUMN, CODE, trusted), "Origin.COLUMN, true, KeyJoinValidation.TRUST");
-        rejected(model("", "String code;", CODE, trusted), "cover exactly one declared unique key");
         generated(model("", "String code;", CODE, "uniqueness = Uniqueness.ASSERTED, " + trusted),
                 "Uniqueness.ASSERTED, KeyJoinValidation.TRUST");
         generated(model("", COLUMN, CODE, CHECK), "Origin.COLUMN, true, KeyJoinValidation.CHECK");
         generated(model("", "String code;", CODE, "uniqueness = Uniqueness.ASSERTED, " + CHECK),
                 "Uniqueness.ASSERTED, KeyJoinValidation.CHECK");
+    }
+
+    @Test
+    void ac_src_74_trust_accepts_an_unproved_key_but_still_validates_its_pairs() {
+        String trusted = "keyValidation = KeyJoinValidation.TRUST,";
+        generated(model("", "String code;", CODE, trusted), "Uniqueness.DECLARED, KeyJoinValidation.TRUST");
+        rejected(model("", "String code;", CODE, CHECK), "cover exactly one declared unique key");
+        rejected(model("", "String code;", CODE.replace("attribute = \"code\"", "attribute = \"missing\""), trusted),
+                "'missing' must be a basic non-id attribute");
     }
 
     @Test
@@ -226,21 +236,24 @@ class EntityKeyChecksTest {
         rejected(model("", COLUMN, CODE + "), @JoinEntity.On(" + CODE, asserted), "more than once");
     }
 
-    @Test
-    void ac_proc_69_reuses_key_evidence_when_nesting_a_compiled_model(@TempDir Path classes) {
+    @ParameterizedTest
+    @CsvSource({"CHECK, true", "TRUST, true", "TRUST, false"})
+    void ac_proc_69_reuses_key_evidence_when_nesting_a_compiled_model(String validation, boolean declared,
+            @TempDir Path classes) {
+        String attribute = declared ? COLUMN : "String code;";
         compileToClasspath(classes, orderLine(), source("shop.KeyView", """
                 package shop;
                 import com.rey.modelquery.annotations.*;
                 @QueryModel(root = OrderLine.class)
-                @JoinEntity(name = "target", entity = KeyTarget.class, keyValidation = KeyJoinValidation.CHECK,
+                @JoinEntity(name = "target", entity = KeyTarget.class, keyValidation = KeyJoinValidation.%s,
                     on = @JoinEntity.On(column = "code", attribute = "code"))
                 public record KeyView(@PrimaryKey Long id, String code) {}
-                """), source("shop.KeyTarget", """
+                """.formatted(validation)), source("shop.KeyTarget", """
                 package shop;
                 import jakarta.persistence.*;
                 @Entity @Inheritance(strategy = InheritanceType.TABLE_PER_CLASS)
-                public class KeyTarget { @Id Long id; @Column(unique = true) String code; }
-                """));
+                public class KeyTarget { @Id Long id; %s }
+                """.formatted(attribute)));
         Compilation compilation = compileAgainst(classes, new ModelQueryProcessor(), source("shop.OuterView", """
                 package shop;
                 import com.rey.modelquery.annotations.*;
@@ -251,9 +264,15 @@ class EntityKeyChecksTest {
                 @Entity class OuterRow { @Id Long id; @ManyToOne OrderLine line; }
                 """));
         assertThat(compilation).succeeded();
-        org.assertj.core.api.Assertions.assertThat(generatedFlat(compilation, "shop.QOuterView"))
-                .contains("QKeyView.TARGET.uniqueKey().orElseThrow().origin()",
-                        "QKeyView.TARGET.uniqueKey().orElseThrow().mutable()");
+        var generated = org.assertj.core.api.Assertions.assertThat(generatedFlat(compilation, "shop.QOuterView"));
+        if (validation.equals("TRUST")) {
+            generated.contains("QKeyView.TARGET.uniqueKey().map(",
+                    "key.origin(), key.mutable(), KeyJoinValidation.TRUST", ".orElseGet(",
+                    "Uniqueness.DECLARED, KeyJoinValidation.TRUST");
+        } else {
+            generated.contains("QKeyView.TARGET.uniqueKey().orElseThrow().origin()",
+                    "QKeyView.TARGET.uniqueKey().orElseThrow().mutable()");
+        }
     }
 
     @Test

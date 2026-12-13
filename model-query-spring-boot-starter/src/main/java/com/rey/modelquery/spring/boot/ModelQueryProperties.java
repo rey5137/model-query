@@ -4,6 +4,7 @@ import com.rey.modelquery.annotations.Incubating;
 import com.rey.modelquery.core.PersistenceContextMode;
 import com.rey.modelquery.jpa.KeysetNullKeys;
 import com.rey.modelquery.jpa.MysqlStreamingMode;
+import com.rey.modelquery.jpa.TrustedKeyAudit;
 import java.time.Duration;
 import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -28,6 +29,8 @@ public class ModelQueryProperties {
     private final Stream stream = new Stream();
     private final Mysql mysql = new Mysql();
     private final Keyset keyset = new Keyset();
+    @Incubating
+    private final EntityJoins entityJoins = new EntityJoins();
     private final BulkWrite bulkWrite = new BulkWrite();
 
     /** The vendor name that overrides detection, matched ignoring case, {@code -} and {@code _}. */
@@ -79,6 +82,11 @@ public class ModelQueryProperties {
 
     public Keyset getKeyset() {
         return keyset;
+    }
+
+    @Incubating
+    public EntityJoins getEntityJoins() {
+        return entityJoins;
     }
 
     @Incubating
@@ -148,6 +156,23 @@ public class ModelQueryProperties {
 
         public void setNullKeys(KeysetNullKeys nullKeys) {
             this.nullKeys = nullKeys;
+        }
+    }
+
+    /** Settings for entity joins (R-SPR-08). */
+    @Incubating
+    public static class EntityJoins {
+        @Incubating
+        private TrustedKeyAudit trustedKeyAudit;
+
+        @Incubating
+        public TrustedKeyAudit getTrustedKeyAudit() {
+            return trustedKeyAudit;
+        }
+
+        @Incubating
+        public void setTrustedKeyAudit(TrustedKeyAudit trustedKeyAudit) {
+            this.trustedKeyAudit = trustedKeyAudit;
         }
     }
 

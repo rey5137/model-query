@@ -341,10 +341,11 @@ SourceQuery<CategoryNode> tree = QCategoryNode.source()
   key. A too-deep tree and a cyclic graph are refused whole rather than returned in part (INV-5). An empty result
   carries no row to read, so the checks see nothing there. Under READ COMMITTED a concurrent write can deepen a tree
   after the statement read it; REPEATABLE READ around the call is the full guarantee (`engine/21`).
-- **One check site.** Every `Tuple` read in `model-query-jpa` goes through the `BuiltQuery` overloads of `rows`,
-  `single` and `resultStream`, which read the checks off the statement's first row before any row is returned, and
-  `resultStream` reads it before it hands the stream on. A raw `getResultList`, `getSingleResult` or
-  `getResultStream` outside those three is a bug AC-SRC-25's ArchUnit rule reports (M26.1).
+- **One check site.** Every model statement's `Tuple` read in `model-query-jpa` goes through the `BuiltQuery`
+  overloads of `rows`, `single` and `resultStream`. They read the checks before returning any row or handing
+  on a stream. The typed reads without a `BuiltQuery` are value and map children and the trusted-key scan
+  (`rows(TrustedKey, TypedQuery<Tuple>)`, R-SRC-28). AC-SRC-25's ArchUnit rule reports a raw `getResultList`,
+  `getSingleResult` or `getResultStream` outside those three methods (M26.1).
 - **A plain `recursive(...)` source is non-unique.** In a tree each node is reached once; in a graph with two paths
   it is not, and the shape alone cannot tell which one the data is (R-SRC-09): `keyset()` and `primaryKeyFirst(...)` are
   `MQ1901` at the outer `build()`, and `export`, `byKeys`, `one(q, key)`, a fetch plan with a child and an enricher are
@@ -787,9 +788,9 @@ pairs may span several of them.
 **R-SRC-26** *(D-275, `@Incubating`)* **Unique non-id keys of joined entities.** Each key pair names a distinct
 basic attribute, including a basic path through embeddables. Paths rooted at an id and paths through associations
 are refused. The anchor is unconverted and has the same boxed type as the attribute. A target converter is
-allowed and equality uses the database value. A declared join's pairs cover exactly one unique key, irrespective
-of pair order. SQL equality never matches a null key or anchor. A `LEFT` preserves the unmatched outer row and
-returns null joined columns, while an `INNER` drops the row.
+allowed and equality uses the database value. A checked, declared join's pairs cover exactly one unique key,
+irrespective of pair order. A trusted join follows R-SRC-28. SQL equality never matches a null key or anchor.
+A `LEFT` preserves the unmatched outer row and returns null joined columns. An `INNER` drops the row.
 
 - `@JoinEntity.On(attribute = "...")` leaves `id` empty. A join cannot mix id and key pairs. In hand-written
   definitions, `EntityJoin.onKey(anchor, attribute)` returns a `KeyOn<M>` for
@@ -815,11 +816,11 @@ returns null joined columns, while an `INNER` drops the row.
   A `@Table` on a `SINGLE_TABLE` subclass cannot supply evidence. A refusal names the reason.
 - Generated joins record the origin found by the processor. Re-rooting a compiled model's join preserves the
   recorded origin and mutability. When the provider cannot answer at runtime, resolution accepts the recorded
-  origin subject to the leaf-status check. If the provider answers and omits the key, `MQ1911` reports the two
-  views. A hand-written declared join discovers its key at first resolution.
-- `Uniqueness.DECLARED` is the annotation default. `Uniqueness.ASSERTED` waives key discovery and retains all
-  requirements for the pairs and anchor. Inspection records the assertion. Uniqueness records evidence regardless
-  of the validation chosen.
+  origin subject to the leaf-status check. For a checked, declared join, a provider answer that omits the key
+  raises `MQ1911` and reports the two views. A hand-written declared join looks up its key at first resolution.
+- `Uniqueness.DECLARED` is the annotation default. With `CHECK`, `Uniqueness.ASSERTED` waives key discovery.
+  Both uniqueness values retain the requirements for the pairs and anchor. Inspection records the chosen
+  uniqueness value and any origin.
 
 **R-SRC-27** *(D-275, D-276, D-277, D-278, D-279, `@Incubating`)* **Key-join validation.** With
 `KeyJoinValidation.CHECK`, bounded flat read statements without an inline total carry a hidden correlated count
@@ -870,6 +871,32 @@ Reads outside a transaction keep the check and cache nothing. A reference switch
   A schema-qualified mapping resolves against its named schema.
 - The relation retains its enforcing index for the factory's lifetime.
 
+**R-SRC-28** *(D-275, D-277, `@Incubating`)* **Trusted key joins.** `KeyJoinValidation.TRUST` accepts either
+uniqueness value. Resolution looks up the key and records its origin when known. Missing evidence is allowed.
+The rules for valid pairs and anchors still apply (R-SRC-26, R-PROC-46). A statement with only trusted key joins
+has the SQL shape of an id join, apart from the paired columns. A mixed statement checks only its `CHECK` joins.
+Duplicate trusted keys can duplicate or skip rows.
+
+- **Warning and inspection.** First resolution logs one `WARN` per join definition instance, including when the
+  instance is reused across factories. The warning names the model, join and key attributes and says
+  “a duplicate key duplicates or skips rows; no key check”. Inspection shows uniqueness and validation separately,
+  for example `DECLARED, TRUST (unguarded)`.
+- **First-use audit.** `ModelQueryConfig#trustedKeyAudit(TrustedKeyAudit)` defaults to `NONE`. `FIRST_USE`
+  scans each trusted join before a model statement carrying it, after any statement-check support preflight.
+  It groups the target by the paired attributes, excluding rows with any null key part, applies the effective
+  bound target-side `joinFilter` with the join's comparison, and fetches at most one group with a count above one.
+  The scan covers the whole filtered target even when the join has a `when`. The answer is cached per persistence
+  factory, join definition instance and effective bound target filter. A duplicate raises `MQ2213` naming the
+  join, key attributes and duplicate tuple, including on later reads using the cached result. Later writes can
+  invalidate a clean result.
+- **Transaction visibility.** The scan uses its own entity manager. With resource-local transactions it reads
+  committed data outside the caller's transaction. Under JTA it joins the caller's global transaction and can
+  see the caller's changes. It takes one extra connection for one statement and adds no `jakarta.transaction`
+  dependency.
+- **Integrations.** Spring binds `modelquery.entity-joins.trusted-key-audit` (R-SPR-08). The portability dry run
+  retains the setting and answers scans as clean through the internal `jpa.vendor.TrustedKeyScans.offline` seam.
+  It executes no audit statement, creates no cache entry and reaches the call's own statement (R-INS-11).
+
 ## 10. Acceptance criteria
 
 | ID | Criterion |
@@ -898,7 +925,7 @@ Reads outside a transaction keep the check and cache nothing. A reference switch
 | AC-SRC-22 | `one(query)` and `one(q, key)` over a tree that reaches a node twice raise `MQ2703` before the single-row `MQ2003` check (R-SRC-14, R-SRC-15). |
 | AC-SRC-23 | Over a tree that reaches a node twice, an outer filter matching no row gives an empty `list`, `MQ2703` from `page`'s count, and an empty count-free page. A count over groups matching no group returns `0`; one matching a group is `MQ2703` (R-SRC-14, R-SRC-15). |
 | AC-SRC-24 | A `SourceRenderer` returning a `RecursiveCte` without a duplicate check for a tree source is `MQ4014` before any statement, and `PortabilityCheck` reports the no-check reason per declared target with no database. The same renderer still serves `recursive(...)`; a renderer returning a duplicate check for `recursive(...)` leaves its SQL snapshot unchanged (M26.2; R-SRC-14). |
-| AC-SRC-25 | In `model-query-jpa`, `getResultList`, `getSingleResult` and `getResultStream` on a `Tuple` query are called only from methods named `rows`, `single` or `resultStream` — the check-site overloads — so no `Tuple` row reaches a caller before its source's checks are read (an ArchUnit rule, M26.1; R-SRC-08). The rule is stated **by method**, the RFC's fallback, because ArchUnit sees a call's erased target types and not the statement's `Tuple` element; the other half of that fallback, no untyped read of a `BuiltQuery`'s statement, is the compiler's: the executor's `rows` and `single` without a `BuiltQuery` take only an entity and a `Long` query, so a `Tuple` query has no unchecked overload to call. `resultStream` reads the first row before it returns the stream, so a body's `count()` cannot skip it. |
+| AC-SRC-25 | In `model-query-jpa`, `getResultList`, `getSingleResult` and `getResultStream` on a `Tuple` query are called only from methods named `rows`, `single` or `resultStream` — the check-site overloads — so no `Tuple` row reaches a caller before its source's checks are read (an ArchUnit rule, M26.1; R-SRC-08). The rule is stated **by method**, the RFC's fallback, because ArchUnit sees a call's erased target types and not the statement's `Tuple` element; the other half of that fallback, no untyped read of a `BuiltQuery`'s statement, is the compiler's: the executor's reads without a `BuiltQuery` take entity or `Long` queries, typed value and map child definitions, or a `TrustedKey` for the audit. A model payload still requires its `BuiltQuery`. `resultStream` reads the first row before it returns the stream, so a body's `count()` cannot skip it. |
 | AC-SRC-26 | A source over a plain source compiles; its generated factory requires the correctly typed inner source, carries it through immutable builder copies, and rejects missing or wrong inner definitions with `MQ1907` (R-SRC-16, R-GEN-39). |
 | AC-SRC-27 | A source over a grouped source compiles and its generated `source(inner)` builds; a grouped source over a source passes its group keys and inner to the builder (R-SRC-16, R-GEN-39). |
 | AC-SRC-28 | A source over a union shape compiles and builds with the combined source or a branch of that shape; inner validation compares the shape rather than the branch model (R-SRC-16). |
@@ -947,6 +974,7 @@ Reads outside a transaction keep the check and cache nothing. A reference switch
 | AC-SRC-71 | LEFT and INNER key joins match native SQL on every R-SRC-24 statement on Tier 1 and both lines. |
 | AC-SRC-72 | Recognised keys resolve. R-SRC-26 rejects invalid evidence, pairs and validation settings. |
 | AC-SRC-73 | Row guards and statement checks validate key joins as detailed below (R-SRC-27). |
+| AC-SRC-74 | Trusted joins retain the id-join SQL shape and log once per definition, including across factories. Inspection records evidence, when available, and unguarded validation. First-use audits cache clean and duplicate outcomes per factory, definition and bound target filter. They exclude null keys, cover the whole filtered target even with a `when`, and run after support preflight. The resource-local scan sees only committed data, and the offline dry run reaches the model statement without a scan or cache entry (R-SRC-28). |
 | AC-SRC-75 | A catalog-proved key on PostgreSQL or MySQL needs neither check (R-SRC-27, R-VND-34). |
 
 AC-SRC-71 covers column and source anchors, null and unmatched anchors, and the target-side filter and `when` in

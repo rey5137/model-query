@@ -45,7 +45,8 @@ public final class ModelQueryConfig {
 
     private static final ModelQueryConfig DEFAULTS = new ModelQueryConfig(null, WHOLE_PAGE, null,
             MysqlStreamingMode.ROW_BY_ROW, KeysetNullKeys.FAIL, DEFAULT_EXPORT_PAGE_SIZE, DEFAULT_STREAM_FETCH_SIZE,
-            List.of(), PersistenceContextMode.CLEAR, DEFAULT_BULK_WRITE_CHUNK_SIZE, null, false, List.of(), null);
+            List.of(), PersistenceContextMode.CLEAR, DEFAULT_BULK_WRITE_CHUNK_SIZE, null, false, List.of(), null,
+            TrustedKeyAudit.NONE);
 
     private final DatabaseVendor vendor;
     private final int primaryKeyFirstBatchSize;
@@ -70,13 +71,15 @@ public final class ModelQueryConfig {
     private final List<WriteAssignment> writeAssignments;
     /** The declared target vendors in enum order, unmodifiable, or {@code null} when none are declared (R-VND-19). */
     private final Set<DatabaseVendor> targetVendors;
+    @Incubating
+    private final TrustedKeyAudit trustedKeyAudit;
 
     private ModelQueryConfig(DatabaseVendor vendor, int primaryKeyFirstBatchSize, Duration queryTimeout,
             MysqlStreamingMode mysqlStreamingMode, KeysetNullKeys keysetNullKeys, int exportPageSize,
             int streamFetchSize, List<VendorProfile> vendorProfiles, PersistenceContextMode persistenceContextMode,
             int bulkWriteChunkSize, ChunkTransactions chunkTransactions,
             boolean conflictUpdateWhereOnAssignedColumns, List<WriteAssignment> writeAssignments,
-            Set<DatabaseVendor> targetVendors) {
+            Set<DatabaseVendor> targetVendors, TrustedKeyAudit trustedKeyAudit) {
         this.vendor = vendor;
         this.primaryKeyFirstBatchSize = primaryKeyFirstBatchSize;
         this.queryTimeout = queryTimeout;
@@ -91,6 +94,7 @@ public final class ModelQueryConfig {
         this.conflictUpdateWhereOnAssignedColumns = conflictUpdateWhereOnAssignedColumns;
         this.writeAssignments = writeAssignments;
         this.targetVendors = targetVendors;
+        this.trustedKeyAudit = trustedKeyAudit;
     }
 
     /**
@@ -105,12 +109,31 @@ public final class ModelQueryConfig {
         return DEFAULTS;
     }
 
+    /**
+     * Returns a configuration that audits trusted key joins as specified (R-SRC-28).
+     * A first-use audit reads on a separate entity manager and uses one extra connection for one statement.
+     * Under JTA it participates in the caller's global transaction.
+     */
+    @Incubating
+    public ModelQueryConfig trustedKeyAudit(TrustedKeyAudit audit) {
+        return new ModelQueryConfig(vendor, primaryKeyFirstBatchSize, queryTimeout, mysqlStreamingMode, keysetNullKeys,
+                exportPageSize, streamFetchSize, vendorProfiles, persistenceContextMode, bulkWriteChunkSize,
+                chunkTransactions, conflictUpdateWhereOnAssignedColumns, writeAssignments, targetVendors,
+                Objects.requireNonNull(audit, "audit"));
+    }
+
+    /** Returns when trusted keys are audited, defaulting to {@link TrustedKeyAudit#NONE} (R-SRC-28). */
+    @Incubating
+    public TrustedKeyAudit trustedKeyAudit() {
+        return trustedKeyAudit;
+    }
+
     /** This configuration with the database vendor set explicitly, which skips detection entirely (R-VND-04). */
     public ModelQueryConfig vendor(DatabaseVendor vendor) {
         return new ModelQueryConfig(Objects.requireNonNull(vendor, "vendor"), primaryKeyFirstBatchSize, queryTimeout,
                 mysqlStreamingMode, keysetNullKeys, exportPageSize, streamFetchSize, vendorProfiles,
                 persistenceContextMode, bulkWriteChunkSize, chunkTransactions, conflictUpdateWhereOnAssignedColumns,
-                writeAssignments, targetVendors);
+                writeAssignments, targetVendors, trustedKeyAudit);
     }
 
     /**
@@ -185,7 +208,7 @@ public final class ModelQueryConfig {
         return new ModelQueryConfig(vendor, primaryKeyFirstBatchSize, queryTimeout, mysqlStreamingMode, keysetNullKeys,
                 exportPageSize, streamFetchSize, vendorProfiles, persistenceContextMode, bulkWriteChunkSize,
                 chunkTransactions, conflictUpdateWhereOnAssignedColumns, writeAssignments,
-                Collections.unmodifiableSet(declared));
+                Collections.unmodifiableSet(declared), trustedKeyAudit);
     }
 
     /**
@@ -246,7 +269,7 @@ public final class ModelQueryConfig {
         return new ModelQueryConfig(vendor, batchSize, queryTimeout, mysqlStreamingMode, keysetNullKeys,
                 exportPageSize, streamFetchSize, vendorProfiles,
                 persistenceContextMode, bulkWriteChunkSize, chunkTransactions, conflictUpdateWhereOnAssignedColumns,
-                writeAssignments, targetVendors);
+                writeAssignments, targetVendors, trustedKeyAudit);
     }
 
     /** The configured step-2 batch size, or empty when step 2 reads the whole page within the profile's clamp. */
@@ -268,7 +291,7 @@ public final class ModelQueryConfig {
         return new ModelQueryConfig(vendor, primaryKeyFirstBatchSize, timeout, mysqlStreamingMode, keysetNullKeys,
                 exportPageSize, streamFetchSize, vendorProfiles,
                 persistenceContextMode, bulkWriteChunkSize, chunkTransactions, conflictUpdateWhereOnAssignedColumns,
-                writeAssignments, targetVendors);
+                writeAssignments, targetVendors, trustedKeyAudit);
     }
 
     /** The configured query timeout, or empty when statements run without one. */
@@ -284,7 +307,7 @@ public final class ModelQueryConfig {
         return new ModelQueryConfig(vendor, primaryKeyFirstBatchSize, queryTimeout,
                 Objects.requireNonNull(mode, "mode"), keysetNullKeys, exportPageSize, streamFetchSize, vendorProfiles,
                 persistenceContextMode, bulkWriteChunkSize, chunkTransactions, conflictUpdateWhereOnAssignedColumns,
-                writeAssignments, targetVendors);
+                writeAssignments, targetVendors, trustedKeyAudit);
     }
 
     /** The configured MySQL streaming mode, {@link MysqlStreamingMode#ROW_BY_ROW} unless set. */
@@ -300,7 +323,7 @@ public final class ModelQueryConfig {
         return new ModelQueryConfig(vendor, primaryKeyFirstBatchSize, queryTimeout, mysqlStreamingMode,
                 Objects.requireNonNull(nullKeys, "nullKeys"), exportPageSize, streamFetchSize, vendorProfiles,
                 persistenceContextMode, bulkWriteChunkSize, chunkTransactions, conflictUpdateWhereOnAssignedColumns,
-                writeAssignments, targetVendors);
+                writeAssignments, targetVendors, trustedKeyAudit);
     }
 
     /** The configured keyset NULL handling, {@link KeysetNullKeys#FAIL} unless set. */
@@ -321,7 +344,7 @@ public final class ModelQueryConfig {
         return new ModelQueryConfig(vendor, primaryKeyFirstBatchSize, queryTimeout, mysqlStreamingMode, keysetNullKeys,
                 pageSize, streamFetchSize, vendorProfiles,
                 persistenceContextMode, bulkWriteChunkSize, chunkTransactions, conflictUpdateWhereOnAssignedColumns,
-                writeAssignments, targetVendors);
+                writeAssignments, targetVendors, trustedKeyAudit);
     }
 
     /** The page size of an export whose options leave it open, 1000 unless set. */
@@ -341,7 +364,8 @@ public final class ModelQueryConfig {
         }
         return new ModelQueryConfig(vendor, primaryKeyFirstBatchSize, queryTimeout, mysqlStreamingMode, keysetNullKeys,
                 exportPageSize, fetchSize, vendorProfiles, persistenceContextMode, bulkWriteChunkSize,
-                chunkTransactions, conflictUpdateWhereOnAssignedColumns, writeAssignments, targetVendors);
+                chunkTransactions, conflictUpdateWhereOnAssignedColumns, writeAssignments, targetVendors,
+                trustedKeyAudit);
     }
 
     /** The fetch size of {@code stream}, 500 unless set. */
@@ -369,7 +393,8 @@ public final class ModelQueryConfig {
         }
         return new ModelQueryConfig(vendor, primaryKeyFirstBatchSize, queryTimeout, mysqlStreamingMode, keysetNullKeys,
                 exportPageSize, streamFetchSize, supplied, persistenceContextMode, bulkWriteChunkSize,
-                chunkTransactions, conflictUpdateWhereOnAssignedColumns, writeAssignments, targetVendors);
+                chunkTransactions, conflictUpdateWhereOnAssignedColumns, writeAssignments, targetVendors,
+                trustedKeyAudit);
     }
 
     /** The supplied profiles, at most one per vendor, in the order given; empty unless set. */
@@ -389,7 +414,7 @@ public final class ModelQueryConfig {
         return new ModelQueryConfig(vendor, primaryKeyFirstBatchSize, queryTimeout, mysqlStreamingMode, keysetNullKeys,
                 exportPageSize, streamFetchSize, vendorProfiles, Objects.requireNonNull(mode, "mode"),
                 bulkWriteChunkSize, chunkTransactions, conflictUpdateWhereOnAssignedColumns, writeAssignments,
-                targetVendors);
+                targetVendors, trustedKeyAudit);
     }
 
     /** What a bulk write does to the persistence context, {@link PersistenceContextMode#CLEAR} unless set. */
@@ -413,7 +438,7 @@ public final class ModelQueryConfig {
         }
         return new ModelQueryConfig(vendor, primaryKeyFirstBatchSize, queryTimeout, mysqlStreamingMode, keysetNullKeys,
                 exportPageSize, streamFetchSize, vendorProfiles, persistenceContextMode, chunkSize, chunkTransactions,
-                conflictUpdateWhereOnAssignedColumns, writeAssignments, targetVendors);
+                conflictUpdateWhereOnAssignedColumns, writeAssignments, targetVendors, trustedKeyAudit);
     }
 
     /** The keys per chunk of a write whose options leave the size open, 1000 unless set. */
@@ -435,7 +460,7 @@ public final class ModelQueryConfig {
     public ModelQueryConfig conflictUpdateWhereOnAssignedColumns(boolean allowed) {
         return new ModelQueryConfig(vendor, primaryKeyFirstBatchSize, queryTimeout, mysqlStreamingMode, keysetNullKeys,
                 exportPageSize, streamFetchSize, vendorProfiles, persistenceContextMode, bulkWriteChunkSize,
-                chunkTransactions, allowed, writeAssignments, targetVendors);
+                chunkTransactions, allowed, writeAssignments, targetVendors, trustedKeyAudit);
     }
 
     /**
@@ -456,7 +481,7 @@ public final class ModelQueryConfig {
         return new ModelQueryConfig(vendor, primaryKeyFirstBatchSize, queryTimeout, mysqlStreamingMode, keysetNullKeys,
                 exportPageSize, streamFetchSize, vendorProfiles, persistenceContextMode, bulkWriteChunkSize,
                 Objects.requireNonNull(transactions, "transactions"), conflictUpdateWhereOnAssignedColumns,
-                writeAssignments, targetVendors);
+                writeAssignments, targetVendors, trustedKeyAudit);
     }
 
     /** The callback running each chunk of a {@code commitEachChunk()} write; empty unless set. */
@@ -478,7 +503,7 @@ public final class ModelQueryConfig {
         List<WriteAssignment> supplied = List.copyOf(Objects.requireNonNull(assignments, "assignments"));
         return new ModelQueryConfig(vendor, primaryKeyFirstBatchSize, queryTimeout, mysqlStreamingMode, keysetNullKeys,
                 exportPageSize, streamFetchSize, vendorProfiles, persistenceContextMode, bulkWriteChunkSize,
-                chunkTransactions, conflictUpdateWhereOnAssignedColumns, supplied, targetVendors);
+                chunkTransactions, conflictUpdateWhereOnAssignedColumns, supplied, targetVendors, trustedKeyAudit);
     }
 
     /** The write assignments, in the order given; empty unless set (R-WRT-49). */

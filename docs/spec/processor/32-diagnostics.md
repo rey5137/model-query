@@ -184,8 +184,10 @@ the generated class.
 
 AC-PROC-69 checks discovery and `MQ3046` for invalid key pairs and validation settings
 (`EntityKeyChecksTest.ac_proc_69_*`), including evidence retained when nesting a compiled model.
-First resolution re-checks `TABLE_PER_CLASS` leaf status. With a provider answer that conflicts with the
-recorded key, resolution raises `MQ1911` (`KeyDiscoveryExecutionTest.ac_src_72_effective_keys_and_reflection_fallback`).
+First resolution re-checks `TABLE_PER_CLASS` leaf status. For a checked, declared key, a provider answer that
+conflicts with the recorded key raises `MQ1911` (`KeyDiscoveryExecutionTest.ac_src_72_effective_keys_and_reflection_fallback`).
+AC-SRC-74 checks that a declared trusted key can lack evidence and still rejects invalid pairs
+(`EntityKeyChecksTest.ac_src_74_trust_accepts_an_unproved_key_but_still_validates_its_pairs`).
 
 AC-PROC-62 checks columns, `ALL` and `MAPPER`, with no public `ROOT` or `query()`, nested paths, converters and a
 matching `ChildField`. AC-PROC-63 checks `MQ3038` for a non-embeddable element root and `MQ3407` for its primary key,

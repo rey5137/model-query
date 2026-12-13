@@ -847,19 +847,28 @@ final class QModelWriter {
             initializer = CodeBlock.of("$T.ofKey($S, $T.class, $T.$L, $T.ASSERTED, $T.$L, $L)", ENTITY_JOIN,
                     name, entity, JOIN_KIND, join.kind(), UNIQUENESS, KEY_VALIDATION, join.keyValidation().get(0),
                     listOf(pairs));
-        } else if (under != null) {
-            CodeBlock key = CodeBlock.of("$T.$L.uniqueKey().orElseThrow()", generatedName(model),
-                    QueryModelReader.constantName(join.name()));
-            initializer = CodeBlock.of("$T.ofKey($S, $T.class, $T.$L, $L, $L.origin(), $L.mutable(), $T.$L)",
-                    ENTITY_JOIN, name, entity, JOIN_KIND, join.kind(), listOf(pairs), key, key,
-                    KEY_VALIDATION, join.keyValidation().get(0));
         } else {
-            Set<String> attributes = join.on().stream().map(ModelDefinition.EntityJoinOn::attribute)
-                    .collect(java.util.stream.Collectors.toSet());
-            var key = keys.match(model.entityRoot(join.name()), attributes);
-            initializer = CodeBlock.of("$T.ofKey($S, $T.class, $T.$L, $L, $T.$L, $L, $T.$L)", ENTITY_JOIN, name,
-                    entity, JOIN_KIND, join.kind(), listOf(pairs), KEY_ORIGIN, key.origin(), key.mutable(),
-                    KEY_VALIDATION, join.keyValidation().get(0));
+            String validation = join.keyValidation().get(0);
+            CodeBlock declared = CodeBlock.of("$T.ofKey($S, $T.class, $T.$L, $T.DECLARED, $T.$L, $L)", ENTITY_JOIN,
+                    name, entity, JOIN_KIND, join.kind(), UNIQUENESS, KEY_VALIDATION, validation, listOf(pairs));
+            if (under != null) {
+                CodeBlock baseKey = CodeBlock.of("$T.$L.uniqueKey()", generatedName(model),
+                        QueryModelReader.constantName(join.name()));
+                CodeBlock evidence = join.trustsKey() ? CodeBlock.of("key") : CodeBlock.of("$L.orElseThrow()", baseKey);
+                CodeBlock known = CodeBlock.of("$T.ofKey($S, $T.class, $T.$L, $L, $L.origin(), $L.mutable(), $T.$L)",
+                        ENTITY_JOIN, name, entity, JOIN_KIND, join.kind(), listOf(pairs), evidence, evidence,
+                        KEY_VALIDATION, validation);
+                initializer = join.trustsKey()
+                        ? CodeBlock.of("$L.map(key -> $L).orElseGet(() -> $L)", baseKey, known, declared) : known;
+            } else {
+                Set<String> attributes = join.on().stream().map(ModelDefinition.EntityJoinOn::attribute)
+                        .collect(java.util.stream.Collectors.toSet());
+                var key = keys.match(model.entityRoot(join.name()), attributes);
+                initializer = join.trustsKey() && key.refusal() != null ? declared
+                        : CodeBlock.of("$T.ofKey($S, $T.class, $T.$L, $L, $T.$L, $L, $T.$L)", ENTITY_JOIN, name,
+                                entity, JOIN_KIND, join.kind(), listOf(pairs), KEY_ORIGIN, key.origin(), key.mutable(),
+                                KEY_VALIDATION, validation);
+            }
         }
         for (ModelDefinition.EntityJoinWhen term : join.when()) {
             var anchor = EntityJoinAnchors.resolve(model, metamodel, builtIns, term.column()).anchor();

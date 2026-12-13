@@ -103,6 +103,9 @@ public final class JoinContext {
      * nested contexts, as {@link #parameters} is, so a sub-query reads the statement's join.
      */
     private final Map<JoinKey, JoinedSource> joinedSources;
+
+    @Incubating
+    private final List<TrustedKey> trustedKeys = new ArrayList<>();
     private final List<KeyJoinGuard> keyJoinGuards = new ArrayList<>();
     private List<KeyJoinGuard> unprovedKeyJoinGuards;
     private KeyJoinGuard.Projection keyGuardProjection = KeyJoinGuard.Projection.EMPTY;
@@ -698,6 +701,25 @@ public final class JoinContext {
         return new BuiltQuery.KeyCheck(join, flag, inner);
     }
 
+    @Incubating
+    List<TrustedKey> trustedKeys() {
+        return List.copyOf(trustedKeys);
+    }
+
+    @Incubating
+    void trustKey(String model, EntityJoin<?, ?> join, UniqueKey resolved) {
+        var key = new TrustedKey(model, join, resolved, joinFilters.getOrDefault(join.root().key(), List.of()),
+                renderOptions);
+        key.warn();
+        trustedKeys.add(key);
+    }
+
+    @Incubating
+    List<Predicate> keyAuditFilter(EntityJoin<?, ?> join, Root<?> target, List<Filter> terms) {
+        joinEntity(join.root().key(), target, target, false, null);
+        return renderJoinFilter(terms);
+    }
+
     private JoinContext keyGuardContext(EntityJoin<?, ?> join, Root<?> target, Subquery<?> subquery) {
         var inner = JoinContext.of(target, cb, subquery, renderOptions);
         inner.joinEntity(join.root().key(), target, target, false, null);
@@ -781,6 +803,7 @@ public final class JoinContext {
             }
         }
         parameters.putAll(rendered.parameters);
+        trustedKeys.addAll(rendered.trustedKeys);
     }
 
     /**
