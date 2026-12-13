@@ -6,6 +6,11 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-13
+
+0.18.0 adds entity joins on a unique non-id key and the differential tests that gate engine optimisations
+(D-282). The fetch-strategy, window-function and other Blaze-review RFCs move to 0.19.0.
+
 ### Added
 
 - Internal reference switches for engine optimisations and a TCK differential suite over generated fixtures with
