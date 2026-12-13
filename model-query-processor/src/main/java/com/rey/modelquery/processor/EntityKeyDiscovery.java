@@ -218,9 +218,16 @@ final class EntityKeyDiscovery {
     private static boolean covers(Map<String, Set<String>> paths, String[] columns, Set<String> attributes) {
         var paired = new HashSet<String>();
         for (String column : columns) {
-            var candidates = new HashSet<>(paths.getOrDefault(normalize(column), Set.of()));
-            candidates.retainAll(attributes);
-            if (candidates.size() != 1 || !paired.add(candidates.iterator().next())) {
+            String matched = null;
+            for (String candidate : paths.getOrDefault(normalize(column), Set.of())) {
+                if (attributes.contains(candidate)) {
+                    if (matched != null) {
+                        return false;
+                    }
+                    matched = candidate;
+                }
+            }
+            if (matched == null || !paired.add(matched)) {
                 return false;
             }
         }

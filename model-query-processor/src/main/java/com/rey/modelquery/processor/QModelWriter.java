@@ -810,10 +810,11 @@ final class QModelWriter {
             NestedJoins under) {
         String prefix = under == null ? "" : under.table().prefix() + "_";
         var pairs = new ArrayList<CodeBlock>();
-        String factory = join.keyJoin() ? "onKey" : "on";
+        boolean keyJoin = join.keyJoin();
+        String factory = keyJoin ? "onKey" : "on";
         for (ModelDefinition.EntityJoinOn pair : join.on()) {
             String attribute = pair.attribute();
-            if (!join.keyJoin()) {
+            if (!keyJoin) {
                 attribute = pair.id().isEmpty()
                         ? metamodel.id(model.entityRoot(join.name())).attributes().iterator().next() : pair.id();
             }
@@ -839,24 +840,25 @@ final class QModelWriter {
         }
         String name = under == null ? join.name() : under.name();
         TypeName entity = TypeName.get(join.entity());
+        CodeBlock pairList = listOf(pairs);
         CodeBlock initializer;
-        if (!join.keyJoin()) {
+        if (!keyJoin) {
             initializer = CodeBlock.of("$T.of($S, $T.class, $T.$L, $L)", ENTITY_JOIN, name, entity, JOIN_KIND,
-                    join.kind(), listOf(pairs));
+                    join.kind(), pairList);
         } else if (join.asserted()) {
             initializer = CodeBlock.of("$T.ofKey($S, $T.class, $T.$L, $T.ASSERTED, $T.$L, $L)", ENTITY_JOIN,
                     name, entity, JOIN_KIND, join.kind(), UNIQUENESS, KEY_VALIDATION, join.keyValidation().get(0),
-                    listOf(pairs));
+                    pairList);
         } else {
             String validation = join.keyValidation().get(0);
             CodeBlock declared = CodeBlock.of("$T.ofKey($S, $T.class, $T.$L, $T.DECLARED, $T.$L, $L)", ENTITY_JOIN,
-                    name, entity, JOIN_KIND, join.kind(), UNIQUENESS, KEY_VALIDATION, validation, listOf(pairs));
+                    name, entity, JOIN_KIND, join.kind(), UNIQUENESS, KEY_VALIDATION, validation, pairList);
             if (under != null) {
                 CodeBlock baseKey = CodeBlock.of("$T.$L.uniqueKey()", generatedName(model),
                         QueryModelReader.constantName(join.name()));
                 CodeBlock evidence = join.trustsKey() ? CodeBlock.of("key") : CodeBlock.of("$L.orElseThrow()", baseKey);
                 CodeBlock known = CodeBlock.of("$T.ofKey($S, $T.class, $T.$L, $L, $L.origin(), $L.mutable(), $T.$L)",
-                        ENTITY_JOIN, name, entity, JOIN_KIND, join.kind(), listOf(pairs), evidence, evidence,
+                        ENTITY_JOIN, name, entity, JOIN_KIND, join.kind(), pairList, evidence, evidence,
                         KEY_VALIDATION, validation);
                 initializer = join.trustsKey()
                         ? CodeBlock.of("$L.map(key -> $L).orElseGet(() -> $L)", baseKey, known, declared) : known;
@@ -866,7 +868,7 @@ final class QModelWriter {
                 var key = keys.match(model.entityRoot(join.name()), attributes);
                 initializer = join.trustsKey() && key.refusal() != null ? declared
                         : CodeBlock.of("$T.ofKey($S, $T.class, $T.$L, $L, $T.$L, $L, $T.$L)", ENTITY_JOIN, name,
-                                entity, JOIN_KIND, join.kind(), listOf(pairs), KEY_ORIGIN, key.origin(), key.mutable(),
+                                entity, JOIN_KIND, join.kind(), pairList, KEY_ORIGIN, key.origin(), key.mutable(),
                                 KEY_VALIDATION, validation);
             }
         }
