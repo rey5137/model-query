@@ -133,6 +133,7 @@ public final class BuiltQuery<M> {
     }
 
     /** The flag and filter context of a statement key check (R-SRC-27). */
+    @EngineFacing
     @Incubating
     public record KeyCheck(@Incubating EntityJoin<?, ?> join, @Incubating Expression<Integer> flag,
             @Incubating JoinContext joins) {

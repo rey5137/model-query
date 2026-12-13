@@ -218,10 +218,15 @@ public final class EntityJoin<M, E> {
         return keyJoin(name, entity, kind, pairs, key, validation);
     }
 
-    /** The generated join on a key found by the processor, with its evidence and validation (R-SRC-26). */
+    /** Bridge for generated processor evidence. Application code uses the {@link Uniqueness} overload (R-SRC-26). */
+    @EngineFacing
     @Incubating
     public static <M, E> EntityJoin<M, E> ofKey(String name, Class<E> entity, JoinKind kind, List<KeyOn<M>> on,
             UniqueKey.Origin origin, boolean mutable, KeyJoinValidation validation) {
+        if (origin == UniqueKey.Origin.ASSERTED) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1911,
+                    "entity join '" + name + "' must use Uniqueness.ASSERTED to assert a key");
+        }
         List<KeyOn<M>> pairs = List.copyOf(on);
         return keyJoin(name, entity, kind, pairs, new UniqueKey(keyAttributes(pairs), origin, mutable), validation);
     }

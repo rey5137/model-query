@@ -17,6 +17,7 @@ import java.math.BigInteger;
 import java.sql.Time;
 import java.sql.Timestamp;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -855,6 +856,13 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
     /** The converter's class, which two equal columns share, or {@code null} without a converter (R-COL-14). */
     Class<?> converterClass() {
         return converter == null ? null : converter.getClass();
+    }
+
+    /** The column's equality components, without the table or converter instances (R-SRC-28). */
+    @Incubating
+    List<?> filterSignature() {
+        return List.of(model, table.key(), attribute, type, Optional.ofNullable(converterClass()),
+                liftedFrom().map(ColumnField::filterSignature));
     }
 
     /** The model value of {@code raw}, a value read from this column's path; {@code null} stays {@code null}. */

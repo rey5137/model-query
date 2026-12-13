@@ -1,18 +1,36 @@
 package com.rey.modelquery.core;
 
 import com.rey.modelquery.annotations.Incubating;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Array;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.OffsetTime;
+import java.time.ZonedDateTime;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 /** Structural signature of the target predicate, with parameter references replaced by their bound operands. */
 @Incubating
 final class TrustedFilter {
+
+    @Incubating
+    private static final Set<Class<?>> SCALARS = Set.of(String.class, Boolean.class, Character.class, Byte.class,
+            Short.class, Integer.class, Long.class, Float.class, Double.class, BigInteger.class, BigDecimal.class,
+            UUID.class, Instant.class, LocalDate.class, LocalDateTime.class, LocalTime.class, OffsetDateTime.class,
+            OffsetTime.class, ZonedDateTime.class);
 
     @Incubating
     private final Map<QueryParam<?>, Object> bindings;
@@ -33,7 +51,8 @@ final class TrustedFilter {
             return List.of(condition.kind(), opaquePart(condition));
         }
         return List.of(condition.kind(), condition.column().map(this::operand), condition.right().map(this::operand),
-                condition.op(), condition.likeMode(), condition.operator(), condition.path().map(this::opaquePart),
+                condition.op(), condition.likeMode(), condition.operator().map(op -> new PartReference(op, true)),
+                condition.path().map(this::opaquePart),
                 condition.subSelect().map(this::opaquePart),
                 condition.boundValues().stream().map(TrustedFilter::value).toList(), predicates(condition.children()),
                 condition.operands().stream().map(this::operand).toList());
@@ -42,7 +61,7 @@ final class TrustedFilter {
     @Incubating
     private List<?> opaquePart(Object part) {
         // Inspection equality can omit a predicate's renderer. Reusing its identity still allows rebinding.
-        return List.of(new PartIdentity(part), bindings.entrySet().stream()
+        return List.of(new PartReference(part, true), bindings.entrySet().stream()
                 .map(binding -> operands(binding.getKey(), binding.getValue())).toList());
     }
 
@@ -97,12 +116,12 @@ final class TrustedFilter {
             return operands(n.sequence());
         }
         if (node instanceof ExpressionField.TypeOf n) {
-            return operands(n.table().key());
+            return List.of(n.table().key());
         }
         if (node instanceof ExpressionField.Case n) {
             var branches = n.branches().stream().map(branch ->
-                    operands(predicates(branch.conditions()), operand(branch.result()))).toList();
-            return operands(branches, operand(n.otherwise()), n.otherwiseNull());
+                    Stream.of(predicates(branch.conditions()), operand(branch.result())).toList()).toList();
+            return Stream.of(branches, operand(n.otherwise()), n.otherwiseNull()).toList();
         }
         throw new IllegalStateException("Unexpected join filter operand " + node.getClass().getSimpleName());
     }
@@ -117,9 +136,13 @@ final class TrustedFilter {
         if (value == null) {
             return null;
         }
-        if (value.getClass().isArray()) {
-            return List.of(value.getClass(),
-                    IntStream.range(0, Array.getLength(value)).mapToObj(i -> value(Array.get(value, i))).toList());
+        Class<?> type = value.getClass();
+        if (type.isArray()) {
+            return List.of(type, IntStream.range(0, Array.getLength(value)).mapToObj(i -> value(Array.get(value, i)))
+                    .toList());
+        }
+        if (value instanceof ColumnField<?, ?, ?> column) {
+            return column.filterSignature();
         }
         if (value instanceof Timestamp timestamp) {
             return List.of(value.getClass(), timestamp.toInstant());
@@ -127,27 +150,49 @@ final class TrustedFilter {
         if (value instanceof Date date) {
             return List.of(value.getClass(), date.getTime());
         }
-        if (value instanceof Calendar calendar) {
+        if (value instanceof Calendar calendar && type.getClassLoader() == null
+                && calendar.getTimeZone().getClass().getClassLoader() == null) {
             return new CalendarValue((Calendar) calendar.clone());
         }
-        return value;
+        if (SCALARS.contains(type) || value instanceof Enum<?> || value instanceof Class<?>
+                || value instanceof QueryParam<?>) {
+            return value;
+        }
+        // A renderer or user-defined bound value can close over a join definition.
+        return new PartReference(value, false);
     }
 
     @Incubating
     private record CalendarValue(@Incubating Calendar value) {}
 
     @Incubating
-    private record PartIdentity(@Incubating Object part) {
+    private record PartReference(@Incubating WeakReference<Object> part, @Incubating int hash,
+            @Incubating boolean identity) {
+        @Incubating
+        private PartReference(Object part, boolean identity) {
+            this(new WeakReference<>(part), identity ? System.identityHashCode(part) : part.hashCode(), identity);
+        }
+
         @Incubating
         @Override
         public boolean equals(Object other) {
-            return other instanceof PartIdentity identity && part == identity.part;
+            if (this == other) {
+                return true;
+            }
+            if (!(other instanceof PartReference reference) || identity != reference.identity
+                    || hash != reference.hash) {
+                return false;
+            }
+            Object current = part.get();
+            Object candidate = reference.part.get();
+            return current != null && candidate != null
+                    && (identity ? current == candidate : current.equals(candidate));
         }
 
         @Incubating
         @Override
         public int hashCode() {
-            return System.identityHashCode(part);
+            return hash;
         }
     }
 }

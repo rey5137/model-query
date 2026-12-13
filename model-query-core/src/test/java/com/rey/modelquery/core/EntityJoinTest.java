@@ -6,8 +6,14 @@ import com.rey.modelquery.annotations.Uniqueness;
 import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.metamodel.Attribute;
+import jakarta.persistence.metamodel.EntityType;
+import jakarta.persistence.metamodel.SingularAttribute;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -72,6 +78,70 @@ class EntityJoinTest {
             assertThat(key.attributes()).containsExactly("externalId");
             assertThatThrownBy(() -> key.attributes().clear()).isInstanceOf(UnsupportedOperationException.class);
         });
+    }
+
+    @ParameterizedTest
+    @EnumSource(KeyJoinValidation.class)
+    void ac_src_72_generated_key_evidence_cannot_assert_uniqueness(KeyJoinValidation validation) {
+        var pairs = List.of(EntityJoin.onKey(V_ID, "externalId"));
+        mq1911(() -> EntityJoin.ofKey("profile", Profile.class, JoinKind.LEFT, pairs,
+                UniqueKey.Origin.ASSERTED, true, validation), "must use Uniqueness.ASSERTED to assert a key");
+        assertThat(EntityJoin.ofKey("profile", Profile.class, JoinKind.LEFT, Uniqueness.ASSERTED, validation, pairs)
+                .uniqueKey()).hasValueSatisfying(key -> assertThat(key.origin()).isEqualTo(UniqueKey.Origin.ASSERTED));
+    }
+
+    @Test
+    void ac_src_72_provider_keys_override_compiled_checked_evidence() {
+        var target = profileKeyTarget();
+        var pairs = List.of(EntityJoin.onKey(V_ID, "externalId"));
+        var join = EntityJoin.ofKey("profile", Profile.class, JoinKind.LEFT, pairs, UniqueKey.Origin.COLUMN,
+                false, KeyJoinValidation.CHECK);
+        var differentKey = new UniqueKey(Set.of("otherId"), UniqueKey.Origin.NATURAL_ID, true);
+        var options = RenderOptions.portable();
+        mq1911(() -> join.checkKey(target, options.withUniqueKeys(entity -> Optional.of(List.of(differentKey)))),
+                "provider unique keys [NATURAL_ID [otherId]] do not cover [externalId]"
+                        + "; processor found COLUMN [externalId]");
+        mq1911(() -> join.checkKey(target, options.withUniqueKeys(entity -> Optional.of(List.of()))),
+                "provider unique keys [] do not cover [externalId]; processor found COLUMN [externalId]");
+        var matchingKey = new UniqueKey(Set.of("externalId"), UniqueKey.Origin.NATURAL_ID, true);
+        assertThat(join.checkKey(target, options.withUniqueKeys(entity -> Optional.of(List.of(matchingKey)))))
+                .isSameAs(matchingKey);
+    }
+
+    @Test
+    void ac_src_72_absent_provider_uses_compiled_evidence_after_re_rooting() {
+        var target = profileKeyTarget();
+        TableField<Day, Day> scope = TableField.join(DAY, "nested", JoinType.LEFT);
+        var anchor = ColumnField.of(View.class, scope, "managerId", Long.class);
+        var pairs = List.of(EntityJoin.onKey(anchor, "externalId"));
+        var options = RenderOptions.portable();
+        var handwritten = EntityJoin.ofKey("profile", Profile.class, JoinKind.LEFT, Uniqueness.DECLARED,
+                KeyJoinValidation.CHECK, pairs);
+        mq1911(() -> handwritten.checkKey(target, options), "pairs must cover exactly one declared unique key");
+
+        var compiled = EntityJoin.ofKey("profile", Profile.class, JoinKind.LEFT, pairs, UniqueKey.Origin.COLUMN,
+                false, KeyJoinValidation.CHECK);
+        var evidence = compiled.uniqueKey().orElseThrow();
+        assertThat(compiled.checkKey(target, options)).isSameAs(evidence);
+        assertThat(compiled.within(scope).checkKey(target, options)).isSameAs(evidence);
+    }
+
+    private static EntityType<?> profileKeyTarget() {
+        var attribute = (SingularAttribute<?, ?>) Proxy.newProxyInstance(SingularAttribute.class.getClassLoader(),
+                new Class<?>[] {SingularAttribute.class}, (proxy, method, args) -> switch (method.getName()) {
+                    case "getJavaType" -> Long.class;
+                    case "getJavaMember" -> null;
+                    case "getPersistentAttributeType" -> Attribute.PersistentAttributeType.BASIC;
+                    case "isId" -> false;
+                    default -> throw new AssertionError(method.getName());
+                });
+        return (EntityType<?>) Proxy.newProxyInstance(EntityType.class.getClassLoader(),
+                new Class<?>[] {EntityType.class}, (proxy, method, args) -> switch (method.getName()) {
+                    case "getJavaType" -> Profile.class;
+                    case "getSingularAttribute" -> attribute;
+                    case "getSingularAttributes" -> Set.of(attribute);
+                    default -> throw new AssertionError(method.getName());
+                });
     }
 
     @Test

@@ -818,10 +818,13 @@ A `LEFT` preserves the unmatched outer row and returns null joined columns. An `
 - A non-leaf `TABLE_PER_CLASS` target cannot prove a declared key by uniqueness on each table. First resolution
   checks leaf status against the effective provider mapping or, for the portable fallback, the metamodel.
   A `@Table` on a `SINGLE_TABLE` subclass cannot supply evidence. A refusal names the reason.
-- Generated joins record the origin found by the processor. Re-rooting a compiled model's join preserves the
-  recorded origin and mutability. When the provider cannot answer at runtime, resolution accepts the recorded
-  origin subject to the leaf-status check. For a checked, declared join, a provider answer that omits the key
-  raises `MQ1911` and reports the two views. A hand-written declared join looks up its key at first resolution.
+- Generated joins record the origin found by the processor through the `@EngineFacing` overload of `EntityJoin.ofKey`.
+  That overload refuses `Origin.ASSERTED` with `MQ1911` for both `CHECK` and `TRUST`. Use the application overload
+  with `Uniqueness.ASSERTED` to assert a key. Re-rooting a compiled model's join preserves the recorded origin and
+  mutability. When the provider cannot answer at runtime, resolution accepts the recorded origin subject to the
+  leaf-status check. For a checked, declared join, a provider answer that omits the key raises `MQ1911` and reports
+  the two views, even when the processor recorded a key. A hand-written declared join looks up its key at first
+  resolution.
 - `Uniqueness.DECLARED` is the annotation default. With `CHECK`, `Uniqueness.ASSERTED` waives key discovery.
   Both uniqueness values retain the requirements for the pairs and anchor. Inspection records the chosen
   uniqueness value and any origin.
@@ -890,9 +893,11 @@ Duplicate trusted keys can duplicate or skip rows.
   It groups the target by the paired attributes, excluding rows with any null key part, applies the effective
   bound target-side `joinFilter` with the join's comparison, and fetches at most one group with a count above one.
   The scan covers the whole filtered target even when the join has a `when`. The answer is cached per persistence
-  factory, join definition instance and effective bound target filter. A duplicate raises `MQ2213` naming the
-  join, key attributes and duplicate tuple, including on later reads using the cached result. Later writes can
-  invalidate a clean result.
+  factory, join definition instance and effective bound target filter. The cache holds the join definition
+  weakly and expunges collected definitions as the cache is accessed. A later request may scan again if a
+  cached signature's opaque filter operand has been collected. A failed statement leaves the audit open for
+  retry. A duplicate raises `MQ2213` naming the join, key attributes and duplicate tuple, including on later
+  reads using the cached result. Later writes can invalidate a clean result.
 - **Transaction visibility.** The scan uses its own entity manager. With resource-local transactions it reads
   committed data outside the caller's transaction. Under JTA it joins the caller's global transaction and can
   see the caller's changes. It takes one extra connection for one statement and adds no `jakarta.transaction`
@@ -988,7 +993,9 @@ both `one` calls, streams, offset and keyset export pages, and fetch parents and
 AC-SRC-72 covers each recognised key source, including the rules for effective tables and aliases, and refuses
 unrecognised and partial keys, non-leaf `TABLE_PER_CLASS`, a `SINGLE_TABLE` subclass's `@Table`, id-rooted
 attributes and mixed pairs. It also refuses `uniqueness` or `keyValidation` on an id join and missing validation
-on a key join.
+on a key join. The generated bridge refuses `Origin.ASSERTED` with either validation mode. A provider answer
+that omits the compiled key raises `MQ1911` for `CHECK`, including when the answer is empty. When the provider
+declines discovery, compiled evidence is used for the original and the re-rooted definition.
 
 AC-SRC-73 covers bounded lists and streams, offset and keyset pages, `first`, `one(q)`, `one(q, key)`, `byKeys`,
 both primary-key-first page steps, and plain and through fetch-plan child loads on Tier 1 and both lines. Two
@@ -1010,6 +1017,10 @@ export batches and tails are refused before SQL. Portability reports unsupported
 read with a subtype restriction and a treated NULL test returns the same rows as the bounded read.
 Run `KeyJoinExecutionTest.ac_src_73_*`, `ac_exe_03_*`, `ac_exe_04_*`, `ac_exe_18_*`, `ac_fch_02_*`,
 `ac_fch_03_*`, `ac_agg_09_*`, `ac_agg_10_*` and `TreatCellsTest.ac_src_73_*`.
+
+AC-SRC-74 covers collection of a short-lived join whose filter operand refers to it, while equal filters on a
+live definition continue to reuse each answer. A failed audit statement is retried and the successful answer
+is reused.
 
 AC-SRC-75 compares the proved SQL and JDBC calls with `TRUST` and exercises the reference switch. A catalog probe
 of a partial, expression or prefix index, or an index over a different set of columns, keeps both check forms.

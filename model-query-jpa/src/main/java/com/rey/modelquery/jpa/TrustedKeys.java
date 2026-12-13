@@ -27,7 +27,8 @@ final class TrustedKeys {
 
     @Incubating
     static void audit(EntityManagerFactory factory, TrustedKey key, Supplier<Optional<String>> scan) {
-        Check check = CHECKS.computeIfAbsent(factory, ignored -> new ConcurrentHashMap<>())
+        // EntityJoin is final and uses object identity. The cached signatures must also leave it collectible.
+        Check check = CHECKS.computeIfAbsent(factory, ignored -> Collections.synchronizedMap(new WeakHashMap<>()))
                 .computeIfAbsent(key.join(), ignored -> new ConcurrentHashMap<>())
                 .computeIfAbsent(key.filterSignature(), ignored -> new Check());
         check.scan(key, scan);
