@@ -11,6 +11,7 @@ import com.rey.modelquery.jpa.ChunkTransactions;
 import com.rey.modelquery.jpa.KeysetNullKeys;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.MysqlStreamingMode;
+import com.rey.modelquery.jpa.TrustedKeyAudit;
 import com.rey.modelquery.jpa.WriteAssignment;
 import com.rey.modelquery.jpa.WriteKind;
 import com.rey.modelquery.jpa.spi.DatabaseVendor;
@@ -46,6 +47,7 @@ class DryRunTest {
                 .targetVendors(DatabaseVendor.POSTGRESQL, DatabaseVendor.H2)
                 .primaryKeyFirstBatchSize(64)
                 .queryTimeout(Duration.ofSeconds(7))
+                .trustedKeyAudit(TrustedKeyAudit.FIRST_USE)
                 .mysqlStreamingMode(MysqlStreamingMode.CURSOR_FETCH)
                 .keysetNullKeys(KeysetNullKeys.HONOUR_NULL_PRECEDENCE)
                 .exportPageSize(77)
@@ -73,7 +75,7 @@ class DryRunTest {
                 compared++;
             }
         }
-        assertThat(compared).isEqualTo(12);
+        assertThat(compared).isEqualTo(13);
         // Without a callback configured, none is added: commitEachChunk() stays the application's MQ4004.
         assertThat(DryRun.harnessConfig(ModelQueryConfig.defaults()).chunkTransactions()).isEmpty();
     }

@@ -112,6 +112,12 @@ public final class BuiltQuery<M> {
         }
     }
 
+    /** The trusted joins this statement carries, including any in its source bodies (R-SRC-28). */
+    @Incubating
+    public List<TrustedKey> trustedKeys() {
+        return joins == null ? List.of() : joins.trustedKeys();
+    }
+
     /** Whether the statement reaches a checked entity key join (R-SRC-27). */
     @Incubating
     public boolean hasKeyJoinChecks() {

@@ -4,6 +4,7 @@ import static com.rey.modelquery.jpa.DifferentialHooks.Reference.KEY_JOIN_PROOF;
 import static com.rey.modelquery.jpa.DifferentialHooks.reference;
 import static com.rey.modelquery.tck.src.KeyJoinFixture.seed;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.rey.modelquery.annotations.JoinKind;
@@ -11,9 +12,11 @@ import com.rey.modelquery.annotations.KeyJoinValidation;
 import com.rey.modelquery.annotations.Uniqueness;
 import com.rey.modelquery.core.Agg;
 import com.rey.modelquery.core.ChildField;
+import com.rey.modelquery.core.ColumnConverter;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.CountMode;
 import com.rey.modelquery.core.EntityJoin;
+import com.rey.modelquery.core.Expr;
 import com.rey.modelquery.core.ExportOptions;
 import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.KeysetSpec;
@@ -23,18 +26,26 @@ import com.rey.modelquery.core.ModelQueryConfigurationException;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.ModelQueryExecutionException;
 import com.rey.modelquery.core.MqCode;
+import com.rey.modelquery.core.Op;
 import com.rey.modelquery.core.OrderedColumnField;
 import com.rey.modelquery.core.OrderField;
 import com.rey.modelquery.core.PageSpec;
 import com.rey.modelquery.core.Phase;
 import com.rey.modelquery.core.PrimaryKey;
+import com.rey.modelquery.core.QueryParam;
 import com.rey.modelquery.core.PrimaryKeyFirst;
+import com.rey.modelquery.core.RenderOptions;
 import com.rey.modelquery.core.RowMapper;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.SourceJoin;
 import com.rey.modelquery.core.SourceQuery;
+import com.rey.modelquery.core.SubSelect;
 import com.rey.modelquery.core.TableField;
+import com.rey.modelquery.core.TrustedKey;
+import com.rey.modelquery.core.UniqueKey;
 import com.rey.modelquery.jpa.ModelQueryConfig;
+import com.rey.modelquery.jpa.TrustedKeyAudit;
+import com.rey.modelquery.jpa.vendor.TrustedKeyScans;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
 import com.rey.modelquery.jpa.spi.DatabaseVendor;
 import com.rey.modelquery.portability.PortabilityCheck;
@@ -52,6 +63,8 @@ import jakarta.persistence.Tuple;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Selection;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -65,6 +78,9 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.Predicate;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -1041,6 +1057,407 @@ class KeyJoinExecutionTest {
         }
     }
 
+    @Test
+    void ac_src_74_trust_matches_the_id_join_sql_across_flat_reads_and_exports() throws SQLException {
+        var statements = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(TckTarget.h2());
+                var factory = recordingFactory(scratch.database(), statements)) {
+            seed(factory);
+            factory.inTransaction(session -> {
+                var target = new Sku(1L, "C", "matched");
+                target.region = 1L;
+                session.persist(target);
+            });
+            EntityJoin<Row, Sku> byId = EntityJoin.of("sku", Sku.class, JoinKind.LEFT,
+                    List.of(EntityJoin.on(ID, "id")));
+            var byRegion = EntityJoin.ofKey("sku", Sku.class, JoinKind.LEFT, Uniqueness.DECLARED,
+                    KeyJoinValidation.TRUST, List.of(EntityJoin.onKey(ID, "region")));
+            var expected = List.of(new Row(1L, 1L, "matched"), new Row(2L, null, null),
+                    new Row(3L, null, null), new Row(4L, null, null), new Row(5L, null, null));
+            factory.inTransaction(session -> {
+                var executor = ModelQueryExecutor.create(session, OrderLine.class, ModelQueryConfig.defaults());
+                statements.clear();
+                readEveryPath(executor, byId, expected, statements);
+                var idStatements = List.copyOf(statements);
+                statements.clear();
+                readEveryPath(executor, byRegion, expected, statements);
+                assertThat(statements).anyMatch(sql -> sql.contains(".region"));
+                assertThat(statements.stream().map(sql -> sql.replace(".region", ".id")).toList())
+                        .containsExactlyElementsOf(idStatements);
+            });
+        }
+    }
+
+    @Test
+    void ac_src_74_refused_statement_preflight_executes_no_audit_sql() throws SQLException {
+        var statements = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(TckTarget.h2())) {
+            NoSourceProviderSupport.servingRefusingKeyStatements(payload -> true, () -> {
+                try (var factory = recordingFactory(scratch.database(), statements)) {
+                    seed(factory);
+                    statements.clear();
+                    var config = ModelQueryConfig.defaults().trustedKeyAudit(TrustedKeyAudit.FIRST_USE);
+                    factory.inSession(session -> {
+                        var executor = ModelQueryExecutor.create(session, OrderLine.class, config);
+                        assertRefused(MqCode.MQ4014, () -> executor.count(validationQuery(-1L).build()));
+                        assertThat(statements).isEmpty();
+                    });
+                }
+            });
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("targets")
+    void ac_src_74_supported_count_audits_the_trusted_join_before_the_count(TckTarget target) throws SQLException {
+        var statements = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = recordingFactory(scratch.database(), statements)) {
+            seed(factory);
+            duplicateTargetNames(factory);
+            var config = ModelQueryConfig.defaults().trustedKeyAudit(TrustedKeyAudit.FIRST_USE);
+            factory.inSession(session -> {
+                var executor = ModelQueryExecutor.create(session, OrderLine.class, config);
+                statements.clear();
+                assertThatThrownBy(() -> executor.count(validationQuery(-1L).build()))
+                        .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                failure -> assertThat(failure.code()).isEqualTo(MqCode.MQ2213))
+                        .hasMessageContaining("skuByName").hasMessageContaining("duplicate trusted key");
+                assertThat(statements).singleElement().asString().contains("from mq_skus", "group by", "having")
+                        .doesNotContain("mq_sku_order_lines");
+            });
+        }
+    }
+
+    @Test
+    void ac_src_74_first_use_audits_child_joins_before_the_parent_statement() throws SQLException {
+        var statements = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(TckTarget.h2());
+                var factory = recordingFactory(scratch.database(), statements)) {
+            seed(factory);
+            duplicateTargetNames(factory);
+            var parent = queryBuilder(keyJoin(CODE, JoinKind.LEFT)).where(f -> f.eq(ID, 1L)).build();
+            var plan = FetchPlan.of(parent.select());
+            var config = ModelQueryConfig.defaults().trustedKeyAudit(TrustedKeyAudit.FIRST_USE);
+            factory.inSession(session -> {
+                var executor = ModelQueryExecutor.create(session, OrderLine.class, config);
+                for (boolean through : List.of(false, true)) {
+                    var key = byTargetName(KeyJoinValidation.TRUST);
+                    var childPlan = FetchPlan.of(queryBuilder(key).build().select());
+                    var query = parent.withFetch(plan.child(children(through, key), childPlan));
+                    statements.clear();
+                    assertThatThrownBy(() -> executor.one(query))
+                            .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                    failure -> assertThat(failure.code()).isEqualTo(MqCode.MQ2213));
+                    assertThat(statements).singleElement().asString().contains("from mq_skus", "group by", "having");
+                }
+            });
+        }
+    }
+
+    @Test
+    void ac_src_74_warns_once_per_definition_across_factories_and_inspects_trust() throws SQLException {
+        var warnings = new ArrayList<String>();
+        var logger = Logger.getLogger(EntityJoin.class.getName());
+        var handler = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                if (record.getLevel() == java.util.logging.Level.WARNING) {
+                    warnings.add(record.getMessage());
+                }
+            }
+
+            @Override
+            public void flush() { }
+
+            @Override
+            public void close() { }
+        };
+        var join = EntityJoin.ofKey("trustedSku", Sku.class, JoinKind.LEFT, Uniqueness.DECLARED,
+                KeyJoinValidation.TRUST, List.of(EntityJoin.onKey(CODE, "code")));
+        var unproved = EntityJoin.ofKey("unprovedSku", Sku.class, JoinKind.LEFT, Uniqueness.DECLARED,
+                KeyJoinValidation.TRUST, List.of(EntityJoin.onKey(CODE, "name")));
+        assertThat(join.toString()).contains("DECLARED, TRUST (unguarded)");
+        logger.addHandler(handler);
+        try {
+            for (int i = 0; i < 2; i++) {
+                try (var scratch = DifferentialDatabases.open(TckTarget.h2());
+                        var factory = recordingFactory(scratch.database(), new ArrayList<>())) {
+                    factory.inSession(session -> {
+                        var executor = ModelQueryExecutor.create(session, OrderLine.class, ModelQueryConfig.defaults());
+                        assertThat(executor.first(queryBuilder(join).build())).isEmpty();
+                        assertThat(executor.first(queryBuilder(unproved).build())).isEmpty();
+                        assertThat(executor.first(queryBuilder(byTargetName(KeyJoinValidation.TRUST).when(ID, -1L))
+                                .build())).isEmpty();
+                    });
+                }
+            }
+        } finally {
+            logger.removeHandler(handler);
+        }
+        assertThat(warnings).satisfiesExactly(
+                warning -> assertThat(warning).contains("Row", "trustedSku", "[code]", "TRUST"),
+                warning -> assertThat(warning).contains("Row", "unprovedSku", "[name]", "TRUST"),
+                warning -> assertThat(warning).contains("Row", "skuByName", "[name]", "TRUST"),
+                warning -> assertThat(warning).contains("Row", "skuByName", "[name]", "TRUST"));
+    }
+
+    @Test
+    void ac_src_74_first_use_caches_separately_for_each_factory_and_join_instance() throws SQLException {
+        var config = ModelQueryConfig.defaults().trustedKeyAudit(TrustedKeyAudit.FIRST_USE);
+        var queries = List.of(queryBuilder(byTargetName(KeyJoinValidation.TRUST)).build(),
+                queryBuilder(byTargetName(KeyJoinValidation.TRUST)).build());
+        for (int i = 0; i < 2; i++) {
+            var statements = new ArrayList<String>();
+            try (var scratch = DifferentialDatabases.open(TckTarget.h2());
+                    var factory = recordingFactory(scratch.database(), statements)) {
+                for (var query : queries) {
+                    statements.clear();
+                    factory.inSession(session -> assertThat(
+                            ModelQueryExecutor.create(session, OrderLine.class, config).first(query)).isEmpty());
+                    assertThat(statements).hasSize(2);
+                    assertThat(statements.get(0)).contains("group by", "having");
+                    statements.clear();
+                    factory.inSession(session -> assertThat(
+                            ModelQueryExecutor.create(session, OrderLine.class, config).first(query)).isEmpty());
+                    assertThat(statements).singleElement().asString().contains("mq_sku_order_lines");
+                }
+            }
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("targets")
+    void ac_src_74_first_use_reuses_equal_filters_from_separate_requests(TckTarget target) throws SQLException {
+        var statements = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = recordingFactory(scratch.database(), statements)) {
+            seed(factory);
+            duplicateTargetNames(factory);
+            var join = byTargetName(KeyJoinValidation.TRUST).when(ID, -1L);
+            var targetId = ColumnField.of(Row.class, join.root(), "id", String.class, Long.class,
+                    new ColumnConverter<String, Long>() {
+                        @Override
+                        public String toModel(Long attribute) {
+                            return attribute.toString();
+                        }
+
+                        @Override
+                        public Long toAttribute(String model) {
+                            return Long.valueOf(model);
+                        }
+                    });
+            var config = ModelQueryConfig.defaults().trustedKeyAudit(TrustedKeyAudit.FIRST_USE);
+            var bounds = List.of("102", "102", "0102");
+            for (int request = 0; request < bounds.size(); request++) {
+                String upper = bounds.get(request);
+                var query = queryBuilder(join).joinFilter(join, f -> f.lte(targetId, upper)).build();
+                statements.clear();
+                factory.inSession(session -> assertThat(ModelQueryExecutor.create(session, OrderLine.class, config)
+                        .first(query)).isPresent());
+                assertThat(statements).hasSize(request == 0 ? 2 : 1);
+                if (request == 0) {
+                    assertThat(statements.get(0)).contains("group by", "having");
+                }
+            }
+
+            var changed = queryBuilder(join).joinFilter(join, f -> f.lte(targetId, "104")).build();
+            statements.clear();
+            factory.inSession(session -> assertThatThrownBy(() ->
+                    ModelQueryExecutor.create(session, OrderLine.class, config).first(changed))
+                    .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                            failure -> assertThat(failure.code()).isEqualTo(MqCode.MQ2213)));
+            assertThat(statements).singleElement().asString().contains("group by", "having");
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("targets")
+    void ac_src_74_first_use_does_not_reuse_an_answer_for_a_different_subselect(TckTarget target) throws Exception {
+        var statements = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = recordingFactory(scratch.database(), statements);
+                var session = factory.openSession()) {
+            seed(factory);
+            duplicateTargetNames(factory);
+            var join = byTargetName(KeyJoinValidation.TRUST);
+            var outerId = ColumnField.of(Row.class, join.root(), "id", Long.class);
+            var innerId = ColumnField.of(Row.class, TableField.root(Sku.class), "id", Long.class);
+            var clean = SubSelect.of(outerId).where(f -> f.in(outerId, SubSelect.of(innerId)
+                    .where(inner -> inner.lte(innerId, 102L))));
+            var duplicate = SubSelect.of(outerId).where(f -> f.in(outerId, SubSelect.of(innerId)
+                    .where(inner -> inner.lte(innerId, 104L))));
+            var config = ModelQueryConfig.defaults().trustedKeyAudit(TrustedKeyAudit.FIRST_USE);
+            var executor = ModelQueryExecutor.create(session, OrderLine.class, config);
+            var audit = executor.getClass().getDeclaredMethod("auditTrustedKey", TrustedKey.class);
+            audit.setAccessible(true);
+            var cleanKey = trustedKey(join, clean);
+            var duplicateKey = trustedKey(join, duplicate);
+
+            statements.clear();
+            assertThatCode(() -> auditTrustedKey(audit, executor, cleanKey)).doesNotThrowAnyException();
+            assertThat(statements).singleElement().asString().contains("group by", "having")
+                    .containsPattern("\\bin \\(\\(*select\\b");
+            for (int request = 0; request < 2; request++) {
+                assertThatThrownBy(() -> auditTrustedKey(audit, executor, duplicateKey))
+                        .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                failure -> assertThat(failure.code()).isEqualTo(MqCode.MQ2213));
+                assertThat(statements).hasSize(2);
+            }
+        }
+    }
+
+    // R-COL-39 rejects sub-selects in public join filters. Pass the recorded terms to the audit seam directly.
+    private static TrustedKey trustedKey(EntityJoin<Row, Sku> join, SubSelect<Row, Long> filter) throws Exception {
+        var filters = SubSelect.class.getDeclaredMethod("filters");
+        filters.setAccessible(true);
+        var constructor = TrustedKey.class.getDeclaredConstructor(String.class, EntityJoin.class, UniqueKey.class,
+                List.class, RenderOptions.class);
+        constructor.setAccessible(true);
+        return constructor.newInstance("Row", join, null, filters.invoke(filter), RenderOptions.portable());
+    }
+
+    private static void auditTrustedKey(Method audit, ModelQueryExecutor<?> executor, TrustedKey key)
+            throws Throwable {
+        try {
+            audit.invoke(executor, key);
+        } catch (InvocationTargetException failure) {
+            throw failure.getCause();
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("targets")
+    void ac_src_74_first_use_scans_full_filtered_composite_key_and_caches_each_answer(TckTarget target)
+            throws SQLException {
+        var statements = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = recordingFactory(scratch.database(), statements)) {
+            seed(factory);
+            duplicateTargetNames(factory);
+            var join = EntityJoin.ofKey("trustedComposite", Sku.class, JoinKind.LEFT, Uniqueness.ASSERTED,
+                    KeyJoinValidation.TRUST, List.of(EntityJoin.onKey(CODE, "name"), EntityJoin.onKey(ID, "region")))
+                    .when(ID, -1L);
+            var targetId = ColumnField.of(Row.class, join.root(), "id", Long.class);
+            var all = queryBuilder(join).build();
+            var upper = QueryParam.of("upper", Long.class);
+            var filtered = queryBuilder(join).joinFilter(join, f -> f.compare(targetId, Op.LTE, Expr.param(upper)));
+            var clean = filtered.bind(upper, 103L).build();
+            var duplicate = filtered.bind(upper, 104L).build();
+            var otherUpper = QueryParam.of("otherUpper", Long.class);
+            var rebuiltDuplicate = queryBuilder(join)
+                    .joinFilter(join, f -> f.compare(targetId, Op.LTE, Expr.param(otherUpper)))
+                    .bind(otherUpper, 104L).build();
+            var config = ModelQueryConfig.defaults().trustedKeyAudit(TrustedKeyAudit.FIRST_USE);
+            assertThat(ModelQueryConfig.defaults().trustedKeyAudit()).isEqualTo(TrustedKeyAudit.NONE);
+            factory.inSession(session -> {
+                statements.clear();
+                assertThat(ModelQueryExecutor.create(session, OrderLine.class, config).first(all)).isPresent();
+                assertThat(statements).hasSize(2);
+                assertThat(statements.get(0)).contains(".name is not null", ".region is not null", "group by", "having")
+                        .doesNotContain("mq_sku_order_lines");
+            });
+            factory.inTransaction(session -> {
+                session.find(Sku.class, 103L).region = 1L;
+                session.find(Sku.class, 104L).region = 1L;
+            });
+            factory.inSession(session -> {
+                var executor = ModelQueryExecutor.create(session, OrderLine.class, config);
+                statements.clear();
+                assertThat(executor.first(all)).isPresent();
+                assertThat(statements).singleElement().asString().contains("mq_sku_order_lines");
+                statements.clear();
+                assertThat(executor.first(clean)).isPresent();
+                assertThat(statements).hasSize(2);
+                assertThat(statements.get(0)).contains(".id<", "group by", "having");
+            });
+            for (var request : List.of(duplicate, rebuiltDuplicate)) {
+                statements.clear();
+                factory.inSession(session -> assertThatThrownBy(() ->
+                        ModelQueryExecutor.create(session, OrderLine.class, config).one(request, 1L))
+                        .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                failure -> assertThat(failure.code()).isEqualTo(MqCode.MQ2213))
+                        .hasMessageContaining("trustedComposite").hasMessageContaining("key attributes [name, region]")
+                        .hasMessageContaining("stored:B, 1"));
+                if (request == duplicate) {
+                    assertThat(statements).singleElement().asString().contains("group by", "having")
+                            .doesNotContain("mq_sku_order_lines");
+                } else {
+                    assertThat(statements).isEmpty();
+                }
+            }
+        }
+    }
+
+    @Test
+    void ac_src_74_resource_local_audit_ignores_caller_uncommitted_rows() throws SQLException {
+        var statements = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(TckTarget.h2());
+                var factory = recordingFactory(scratch.database(), statements)) {
+            seed(factory);
+            var join = byTargetName(KeyJoinValidation.TRUST).when(ID, -1L);
+            var query = queryBuilder(join).build();
+            var config = ModelQueryConfig.defaults().trustedKeyAudit(TrustedKeyAudit.FIRST_USE);
+            try (var session = factory.openSession()) {
+                var transaction = session.beginTransaction();
+                try {
+                    session.persist(new Sku(103L, "C", "stored:B"));
+                    session.persist(new Sku(104L, "D", "stored:B"));
+                    session.flush();
+                    statements.clear();
+                    assertThat(ModelQueryExecutor.create(session, OrderLine.class, config).first(query)).isPresent();
+                    assertThat(statements).hasSize(2);
+                    assertThat(statements.get(0)).contains("group by", "having");
+                } finally {
+                    transaction.rollback();
+                }
+            }
+        }
+    }
+
+    @Test
+    void ac_ins_11_ac_src_74_offline_reports_the_payload_instead_of_a_scan() {
+        var query = queryBuilder(byTargetName(KeyJoinValidation.TRUST)).build();
+        var config = ModelQueryConfig.defaults().trustedKeyAudit(TrustedKeyAudit.FIRST_USE);
+        var check = PortabilityCheck.of(List.of(OrderLine.class, Sku.class), config)
+                .targets(Target.of(DatabaseVendor.H2))
+                .call("trusted", OrderLine.class, executor -> executor.list(query, Limit.unlimited()))
+                .call("report all statements", OrderLine.class, executor -> {
+                    throw new IllegalStateException("force a report");
+                });
+        assertThatThrownBy(check::assertPortable).isInstanceOfSatisfying(AssertionError.class, report ->
+                assertThat(report.getMessage().lines()).anySatisfy(line -> assertThat(line).startsWith("trusted on ")
+                        .contains(": REACHED select", "mq_sku_order_lines").doesNotContain("having")));
+    }
+
+    @Test
+    void ac_src_74_offline_answers_cache_nothing_and_restores_the_callers_setting() throws SQLException {
+        var statements = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(TckTarget.h2());
+                var factory = recordingFactory(scratch.database(), statements)) {
+            seed(factory);
+            duplicateTargetNames(factory);
+            var query = queryBuilder(byTargetName(KeyJoinValidation.TRUST).when(ID, -1L)).build();
+            var config = ModelQueryConfig.defaults().trustedKeyAudit(TrustedKeyAudit.FIRST_USE);
+            factory.inSession(session -> {
+                var executor = ModelQueryExecutor.create(session, OrderLine.class, config);
+                statements.clear();
+                var abort = new IllegalStateException("abort offline inspection");
+                assertThatThrownBy(() -> TrustedKeyScans.offline(() -> {
+                    assertThat(TrustedKeyScans.offline(() -> executor.first(query))).isPresent();
+                    assertThat(executor.first(query)).isPresent();
+                    throw abort;
+                })).isSameAs(abort);
+                assertThat(statements).hasSize(2).allSatisfy(sql -> assertThat(sql).contains("mq_sku_order_lines"));
+                statements.clear();
+                assertThatThrownBy(() -> executor.first(query))
+                        .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                failure -> assertThat(failure.code()).isEqualTo(MqCode.MQ2213));
+                assertThat(statements).singleElement().asString().contains("group by", "having");
+            });
+        }
+    }
+
     private static <K> ModelQuery.Builder<OrderLine, K, Row> withValidationJoins(
             ModelQuery.Builder<OrderLine, K, Row> builder, long excludedTarget) {
         var composite = EntityJoin.ofKey("skuByNameAndRegion", Sku.class, JoinKind.LEFT, Uniqueness.ASSERTED,
@@ -1280,7 +1697,8 @@ class KeyJoinExecutionTest {
             assertThat(rows).containsExactlyElementsOf(expected);
             assertThat(statements.subList(firstStatement, statements.size())).isNotEmpty().allSatisfy(sql ->
                     assertThat(Pattern.compile("count\\(distinct [^)]*\\.code\\)").matcher(sql).results().count())
-                            .isOne());
+                            .isEqualTo(key.keyValidation().orElse(KeyJoinValidation.TRUST)
+                                    == KeyJoinValidation.CHECK ? 1 : 0));
         }
     }
 

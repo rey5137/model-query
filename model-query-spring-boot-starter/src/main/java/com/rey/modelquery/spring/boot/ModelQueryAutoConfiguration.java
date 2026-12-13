@@ -264,6 +264,7 @@ public class ModelQueryAutoConfiguration {
                 ModelQueryConfig::primaryKeyFirstBatchSize);
         config = ifSet(config, properties.getStream().getFetchSize(), ModelQueryConfig::streamFetchSize);
         config = ifSet(config, properties.getMysql().getStreamingMode(), ModelQueryConfig::mysqlStreamingMode);
+        config = ifSet(config, properties.getEntityJoins().getTrustedKeyAudit(), ModelQueryConfig::trustedKeyAudit);
         config = ifSet(config, properties.getBulkWrite().getPersistenceContext(),
                 ModelQueryConfig::persistenceContextMode);
         config = ifSet(config, properties.getBulkWrite().getChunkSize(), ModelQueryConfig::bulkWriteChunkSize);

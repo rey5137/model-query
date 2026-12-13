@@ -127,6 +127,8 @@ public final class Condition {
     private final LikeMode likeMode;
     private final TableField<?, ?> path;
     private final List<Object> values;
+    @Incubating
+    private final List<?> boundValues;
     private final List<Condition> children;
     private final String label;
     private final SubSelect<?, ?> subSelect;
@@ -143,6 +145,13 @@ public final class Condition {
     private Condition(Kind kind, SelectField<?, ?> column, SelectField<?, ?> right, Op op, LikeMode likeMode,
             TableField<?, ?> path, List<?> values, List<Condition> children, String label, SubSelect<?, ?> subSelect,
             List<? extends ScalarField<?, ?>> operands, FilterOperator<?, ?> operator) {
+        this(kind, column, right, op, likeMode, path, values, children, label, subSelect, operands, operator, values);
+    }
+
+    @Incubating
+    private Condition(Kind kind, SelectField<?, ?> column, SelectField<?, ?> right, Op op, LikeMode likeMode,
+            TableField<?, ?> path, List<?> values, List<Condition> children, String label, SubSelect<?, ?> subSelect,
+            List<? extends ScalarField<?, ?>> operands, FilterOperator<?, ?> operator, List<?> boundValues) {
         this.kind = kind;
         this.column = column;
         this.right = right;
@@ -150,11 +159,24 @@ public final class Condition {
         this.likeMode = likeMode;
         this.path = path;
         this.values = List.copyOf(values);
+        this.boundValues = boundValues == values ? this.values : List.copyOf(boundValues);
         this.children = List.copyOf(children);
         this.label = label;
         this.subSelect = subSelect;
         this.operands = List.copyOf(operands);
         this.operator = operator;
+    }
+
+    /** Keeps the rendered operands available to the trusted-key audit (R-SRC-28). */
+    @Incubating
+    Condition withBoundValues(List<?> boundValues) {
+        return new Condition(kind, column, right, op, likeMode, path, values, children, label, subSelect, operands,
+                operator, boundValues);
+    }
+
+    @Incubating
+    List<?> boundValues() {
+        return boundValues;
     }
 
     /** A condition on {@code column} with {@code values}, as passed: a comparison, a range, a set or a null test. */
@@ -259,7 +281,8 @@ public final class Condition {
      * array value is a (shallow) copy, so the recorded one cannot be changed through it (INV-9).
      */
     public List<Object> values() {
-        return kind == Kind.OPERATOR && values.size() == 1 && values.get(0) != null && values.get(0).getClass().isArray()
+        return kind == Kind.OPERATOR && values.size() == 1 && values.get(0) != null
+                && values.get(0).getClass().isArray()
                 ? List.of(copyOfArray(values.get(0))) : values;
     }
 

@@ -161,7 +161,7 @@ aggregates, `MQ15xx` expressions (D-115), `MQ16xx` bulk writes, `MQ17xx` fetch p
 | `MQ2210` | A key column cannot be carried in a cursor, or makes it longer than 8192 characters: `<Model>: keyset column <col> of type <T> cannot be carried in a cursor` or `... makes the cursor longer than 8192 characters` | `engine/21` R-PAG-17, R-PAG-18 |
 | `MQ2211` | A lock on a read that refuses one, or on a query whose built statement has a join: `page`, keyset `page`, `count`, `stream` and `export` refuse any lock; `one(q)` refuses `SKIP_LOCKED`; `list`, `list(q, Limit)`, `first`, `one(q)`, `one(q, key)` and `byKeys` refuse a joined query, whose message suggests `Filters.exists(...)`; at method entry, before any statement | `engine/20` R-EXE-14, `engine/21`, `api/11` R-QRY-17 |
 | `MQ2212` | A read that identifies a row by its key on a query over a non-unique source: `export`, `byKeys`, `one(q, key)` and a fetch plan with a child, join plan or enricher; or an offset `page` over one whose selected column cannot be ordered, where the message names the column; at the executor call, before any statement. For a recursive source, the message suggests `tree(...)` for a checked recursive walk | `api/17` R-SRC-09, R-SRC-13, `engine/21` |
-| `MQ2213` | Duplicate identity key, including a non-id model key matching two rows: `<Model>: more than one row has primary key <key>`; a filter-only to-many join keeps deduplication, or `MQ2003` with the `Filters.exists` hint for `byKeys` and `one(q, key)` (D-160) | `engine/21` R-PAG-26 |
+| `MQ2213` | Duplicate identity key, including a non-id model key matching two rows: `<Model>: more than one row has primary key <key>`; a filter-only to-many join keeps deduplication, or `MQ2003` with the `Filters.exists` hint for `byKeys` and `one(q, key)` (D-160). A first-use trusted-key audit names the model, join, key attributes and duplicate tuple. | `engine/21` R-PAG-26, `api/17` R-SRC-28 |
 | `MQ2214` | A treated offset page contradicts its total; logged `WARNING`, never thrown | `engine/21` R-PAG-27 |
 | `MQ2215` | A query with key groups read by anything but `byKeys` or `one(q, key)`: `list`, `page`, keyset `page`, `count`, `one(q)`, `first(q)`, `export`, `stream`, or as the `returning` query of `updateReturning`, `deleteReturning`, `insertReturning` or `persist`; at the executor call, before any statement and any lock refusal, naming the call and the params the groups bind | `engine/20` R-EXE-18, D-207 |
 | `MQ2301` | A sort property resolves to no selected column or to more than one (on any tier), or asks for `ignoreCase`; a sort on an ungrouped query without a primary key; a sorted copy that fails `build()`, as the cause | `api/11` R-QRY-14, `integration/50` R-SPR-06 |
@@ -185,6 +185,9 @@ aggregates, `MQ15xx` expressions (D-115), `MQ16xx` bulk writes, `MQ17xx` fetch p
 names the model, offset, rows and total, never a bound value (D-95), and warns once per definition, which the queries one builder builds through `bind` alone share (D-201). A
 concurrent commit between count and content can cause it; REPEATABLE READ or a snapshot around `page()` rules
 that out. The page is returned unchanged.
+
+A trusted key join logs a `WARN` once per definition with the model, join and key attributes. The message ends
+with “a duplicate key duplicates or skips rows; no key check” (`api/17` R-SRC-28).
 
 `MQ2209` names the changed order: `<Model>: the keyset cursor belongs to another order (sort, treat, direction, null
 precedence, entity or deployment changed); start again with KeysetSpec.first`.

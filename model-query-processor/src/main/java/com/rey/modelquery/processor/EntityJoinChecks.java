@@ -186,7 +186,7 @@ final class EntityJoinChecks {
                 checkColumnAnchor(join, pair, anchorId, model, diagnostics);
             }
         }
-        if (key && !join.asserted()) {
+        if (key && !join.asserted() && !join.trustsKey()) {
             String refusal = keys.match(entity, paired).refusal();
             if (refusal != null) {
                 error(model, join.name(), refusal + "; pairs " + paired, diagnostics);

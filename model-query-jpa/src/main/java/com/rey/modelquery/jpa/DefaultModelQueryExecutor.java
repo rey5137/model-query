@@ -48,6 +48,7 @@ import com.rey.modelquery.core.RecursiveCte;
 import com.rey.modelquery.core.RecursiveSpec;
 import com.rey.modelquery.core.RenderOptions;
 import com.rey.modelquery.core.TreatChecks;
+import com.rey.modelquery.core.TrustedKey;
 import com.rey.modelquery.core.StatementShape;
 import com.rey.modelquery.core.UniqueKey;
 import com.rey.modelquery.core.Row;
@@ -80,6 +81,7 @@ import com.rey.modelquery.jpa.vendor.ChildStatements;
 import com.rey.modelquery.jpa.vendor.HandOffObserver;
 import com.rey.modelquery.jpa.vendor.InlineCountFallback;
 import com.rey.modelquery.jpa.vendor.ResolvedVendor;
+import com.rey.modelquery.jpa.vendor.TrustedKeyScans;
 import com.rey.modelquery.jpa.vendor.VendorResolver;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
@@ -246,6 +248,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     private final ModelQueryConfig config;
     private final EngineSwitches switches;
     private final FetchBuildChecks overriddenFetchBuildsChecked;
+    @Incubating
+    private final Map<FetchPlan<?>, List<TrustedKey>> trustedFetchAudits;
     private final boolean keyJoinProofAvailable;
     /** The profile and provider support of {@code em}'s factory, resolved once per factory (R-VND-02). */
     private final ResolvedVendor vendor;
@@ -366,7 +370,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 .withAggregateGate(aggregateGate()));
         this.renderOptions = renderOptionsOverride.apply(defaults);
         // An override can change the statements (and bind counts) even on the same factory and vendor profile.
-        this.overriddenFetchBuildsChecked = renderOptions == defaults ? null : new FetchBuildChecks();
+        boolean audit = config.trustedKeyAudit() == TrustedKeyAudit.FIRST_USE;
+        this.overriddenFetchBuildsChecked = renderOptions == defaults && !audit ? null : new FetchBuildChecks();
+        this.trustedFetchAudits = audit ? new WeakHashMap<>() : null;
         this.keyLimits = new Keys(profile.maxInListSize(), profile.maxBindParameters());
         this.primaryKeyFirstBatchSize = config.primaryKeyFirstBatchSize();
         this.queryTimeout = config.queryTimeout();
@@ -1342,6 +1348,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      */
     private <M> Stream<Tuple> resultStream(Object label, BuiltQuery<M> built, TypedQuery<Tuple> query,
             int fetchSize, CheckedKeyStatement validation) {
+        auditTrustedKeys(built, null);
         Optional<ProviderSupport> support = vendor.providerSupport();
         Stream<Tuple> tuples;
         if (support.isPresent()) {
@@ -1404,6 +1411,30 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     /** A statement of {@code built} on {@code em}, counting the binds its repeated expression nodes add back. */
     private <M> TypedQuery<Tuple> create(Object label, BuiltQuery<M> built) {
         return create(label, em, built.query(), null, null, built.joins());
+    }
+
+    @Incubating
+    private void auditTrustedKeys(BuiltQuery<?> built, ModelQuery<?, ?, ?> fetchQuery) {
+        if (trustedFetchAudits != null && !TrustedKeyScans.answeredOffline()) {
+            built.trustedKeys().forEach(this::auditTrustedKey);
+            fetchAudits(fetchQuery).forEach(this::auditTrustedKey);
+        }
+    }
+
+    @Incubating
+    private void auditTrustedKey(TrustedKey key) {
+        var factory = em.getEntityManagerFactory();
+        TrustedKeys.audit(factory, key, () -> {
+            // The result outlives this transaction, so resource-local audits use their own persistence context.
+            var scanning = factory.createEntityManager();
+            try {
+                var audit = key.audit(scanning.getCriteriaBuilder());
+                var query = create(key, scanning, audit.query(), null, null, audit.joins()).setMaxResults(1);
+                return rows(key, query).stream().findFirst().map(row -> Arrays.toString(row.toArray()));
+            } finally {
+                scanning.close();
+            }
+        });
     }
 
     private CheckedKeyStatement keyCheck(Object label, BuiltQuery<?> built, boolean perStatement, OptionalInt offset,
@@ -1595,6 +1626,19 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
 
     private <M> List<Tuple> rows(Object label, BuiltQuery<M> built, TypedQuery<Tuple> query,
             CheckedKeyStatement validation) {
+        ModelQuery<?, ?, ?> fetchQuery = null;
+        if (label instanceof ModelQuery<?, ?, ?> queryModel) {
+            fetchQuery = queryModel;
+        } else if (label instanceof ChildLoad<?, ?> load) {
+            fetchQuery = load.query();
+        }
+        return rows(label, built, query, validation, fetchQuery);
+    }
+
+    @Incubating
+    private <M> List<Tuple> rows(Object label, BuiltQuery<M> built, TypedQuery<Tuple> query,
+            CheckedKeyStatement validation, ModelQuery<?, ?, ?> fetchQuery) {
+        auditTrustedKeys(built, fetchQuery);
         long start = System.nanoTime();
         List<Tuple> rows;
         try {
@@ -1616,6 +1660,19 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             throw new ModelQueryConfigurationException(MqCode.MQ4014, label + ": the statement lost its key checks");
         }
         return validation.hasPayload(label, rows.get(0));
+    }
+
+    /** Reads the target-only trusted-key scan through the check site (R-SRC-28, AC-SRC-25). */
+    @Incubating
+    private List<Tuple> rows(TrustedKey key, TypedQuery<Tuple> query) {
+        long start = System.nanoTime();
+        try {
+            List<Tuple> rows = query.getResultList();
+            traceTimed(key, rows.size() + (rows.size() == 1 ? " row" : " rows"), start);
+            return rows;
+        } catch (PersistenceException e) {
+            throw timeoutCancellation(e);
+        }
     }
 
     /**
@@ -1640,6 +1697,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      * count and reads them here (R-SRC-07).
      */
     private <M> Tuple single(Object label, BuiltQuery<M> built, TypedQuery<Tuple> query) {
+        auditTrustedKeys(built, null);
         long start = System.nanoTime();
         Tuple row;
         try {
@@ -3597,10 +3655,21 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 : overriddenFetchBuildsChecked;
         Set<Object> checked = keyJoinProofAvailable && em.isJoinedToTransaction()
                 ? checks.withProof() : checks.withoutProof();
-        if (!checked.contains(definition)) {
-            checkBuilds(q.fetch().get());
+        var plan = q.fetch().orElseThrow();
+        if (!checked.contains(definition) || trustedFetchAudits != null && !trustedFetchAudits.containsKey(plan)) {
+            var audits = new ArrayList<TrustedKey>();
+            checkBuilds(plan, audits);
+            if (trustedFetchAudits != null) {
+                trustedFetchAudits.put(plan, List.copyOf(audits));
+            }
             checked.add(definition); // only once it passed, so a check that threw runs again next time
         }
+    }
+
+    @Incubating
+    private List<TrustedKey> fetchAudits(ModelQuery<?, ?, ?> query) {
+        return query == null ? List.of()
+                : query.fetch().map(plan -> trustedFetchAudits.getOrDefault(plan, List.of())).orElseGet(List::of);
     }
 
     private FetchBuildChecks defaultFetchBuildsChecked() {
@@ -3623,9 +3692,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     }
 
     /** {@link #checkFetchBuilds(ModelQuery)} over {@code plan}'s children and join plans. */
-    private <M> void checkBuilds(FetchPlan<M> plan) {
+    private <M> void checkBuilds(FetchPlan<M> plan, List<TrustedKey> audits) {
         for (ChildLoad<M, ?> load : plan.childLoads()) {
-            checkChildBuild(load);
+            checkChildBuild(load, audits);
         }
         for (ValueLoad<M, ?> load : plan.valueLoads()) {
             checkValueBuild(load);
@@ -3634,7 +3703,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             checkMapBuild(load);
         }
         for (JoinPlan<M, ?> join : plan.joinPlans()) {
-            checkBuilds(join.plan());
+            checkBuilds(join.plan(), audits);
         }
     }
 
@@ -3684,7 +3753,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     }
 
     /** Builds {@code load}'s statement as {@link #childrenOf} does and checks it binds one key within the limit. */
-    private <M, C> void checkChildBuild(ChildLoad<M, C> load) {
+    private <M, C> void checkChildBuild(ChildLoad<M, C> load, List<TrustedKey> audits) {
         // Built first, so a field whose isElement() disagrees with its join is refused before anything else (D-259).
         BuiltQuery<C> built = load.build(em.getCriteriaBuilder(), renderOptions);
         if (!load.field().isElement()) {
@@ -3700,6 +3769,13 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             selectKeyJoinGuards(load.query(), built);
             int ownBinds = em.createQuery(built.query()).getParameters().size() + childExtraBinds(load, built, null);
             withinBindLimit(load, ownBinds + 1, 0);
+        }
+        if (trustedFetchAudits != null) {
+            // A key group's round may supply bindings unavailable during shape preflight.
+            if (load.keyGroups().isEmpty()) {
+                audits.addAll(built.trustedKeys());
+            }
+            audits.addAll(fetchAudits(load.query()));
         }
     }
 
@@ -5404,11 +5480,13 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         BuiltQuery<M> built = counting.built();
         CheckedKeyStatement validation = counting.validation();
         if (counting.groupTotalSlot() >= 0) {
-            var totals = rows(q, built, create(q, built, validation), validation);
+            var totals = rows(q, built, create(q, built, validation), validation, null);
             return totals.isEmpty() ? 0 : inlineTotal(totals.get(0), counting.groupTotalSlot());
         }
         if (counting.groups() != null) {
-            return single(q, create(q, em, counting.groups(), null, null, built.joins()));
+            var query = create(q, em, counting.groups(), null, null, built.joins());
+            auditTrustedKeys(built, null);
+            return single(q, query);
         }
         if (counting.inMemory()) {
             if (counting.refusal().isPresent()) {
@@ -5425,11 +5503,11 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                         rootEntity.getSimpleName());
             }
             // Read through the check site: the group rows carry the checks, and no group carries none (R-SRC-08).
-            return validation == null ? rows(q, built, create(q, built)).size()
-                    : rows(q, built, create(q, built, validation), validation).size();
+            var query = validation == null ? create(q, built) : create(q, built, validation);
+            return rows(q, built, query, validation, null).size();
         }
         if (validation != null) {
-            return ((Number) rows(q, built, create(q, built, validation), validation).get(0).get(0)).longValue();
+            return ((Number) rows(q, built, create(q, built, validation), validation, null).get(0).get(0)).longValue();
         }
         return ((Number) single(q, built, create(q, built)).get(0)).longValue();
     }

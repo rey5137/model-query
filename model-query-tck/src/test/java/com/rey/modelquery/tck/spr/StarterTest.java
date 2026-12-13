@@ -20,6 +20,7 @@ import com.rey.modelquery.jpa.ChunkTransactions;
 import com.rey.modelquery.jpa.KeysetNullKeys;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.MysqlStreamingMode;
+import com.rey.modelquery.jpa.TrustedKeyAudit;
 import com.rey.modelquery.jpa.WriteAssignment;
 import com.rey.modelquery.jpa.WriteKind;
 import com.rey.modelquery.jpa.spi.DatabaseVendor;
@@ -141,6 +142,15 @@ class StarterTest {
                     assertThat(config.bulkWriteChunkSize()).isEqualTo(250);
                     assertThat(config.conflictUpdateWhereOnAssignedColumns()).isTrue();
                 });
+    }
+
+    @Test
+    void ac_spr_07_binds_the_trusted_key_audit_and_defaults_to_none() {
+        configOnly.run(context -> assertThat(context.getBean(ModelQueryConfig.class).trustedKeyAudit())
+                .isEqualTo(TrustedKeyAudit.NONE));
+        configOnly.withPropertyValues("modelquery.entity-joins.trusted-key-audit=first-use")
+                .run(context -> assertThat(context.getBean(ModelQueryConfig.class).trustedKeyAudit())
+                        .isEqualTo(TrustedKeyAudit.FIRST_USE));
     }
 
     @Test
@@ -677,7 +687,7 @@ class StarterTest {
         }
     }
 
-    /** Replaces the order repository with a {@code RootBeanDefinition} that has a target type, as Spring Data 3.x does. */
+    /** Replaces the order repository with a target-typed {@code RootBeanDefinition}, as Spring Data 3.x does. */
     @Configuration(proxyBeanMethods = false)
     static class RootDefinitions {
 

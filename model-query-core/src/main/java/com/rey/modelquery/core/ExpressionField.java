@@ -282,6 +282,11 @@ public final class ExpressionField<M, C> implements ScalarField<M, C> {
         return node instanceof Param read ? read.param() : null;
     }
 
+    @Incubating
+    Node node() {
+        return node;
+    }
+
     /** A correlated value at any depth of this expression (R-COL-33). */
     boolean correlated() {
         return containsCorrelated(this);

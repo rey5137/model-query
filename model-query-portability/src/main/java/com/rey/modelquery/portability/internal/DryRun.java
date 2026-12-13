@@ -14,6 +14,7 @@ import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
 import com.rey.modelquery.jpa.spi.VendorProfile;
 import com.rey.modelquery.jpa.vendor.ChildStatements;
+import com.rey.modelquery.jpa.vendor.TrustedKeyScans;
 import com.rey.modelquery.jpa.vendor.VendorResolver;
 import com.rey.modelquery.portability.Target;
 import jakarta.persistence.EntityManager;
@@ -79,7 +80,8 @@ public final class DryRun {
         List<List<CallResult>> results = new ArrayList<>();
         for (DryCall call : calls) {
             List<CallResult> each = new ArrayList<>();
-            factories.forEach((target, emf) -> each.addAll(run(emf, target, harness, call)));
+            factories.forEach((target, emf) -> each.addAll(TrustedKeyScans.offline(() ->
+                    run(emf, target, harness, call))));
             results.add(each);
         }
         return results;
@@ -101,6 +103,7 @@ public final class DryRun {
         kept = copy(kept, config, ModelQueryConfig::queryTimeout, (to, timeout) -> to.queryTimeout(timeout.get()));
         kept = copy(kept, config, ModelQueryConfig::mysqlStreamingMode, ModelQueryConfig::mysqlStreamingMode);
         kept = copy(kept, config, ModelQueryConfig::keysetNullKeys, ModelQueryConfig::keysetNullKeys);
+        kept = copy(kept, config, ModelQueryConfig::trustedKeyAudit, ModelQueryConfig::trustedKeyAudit);
         kept = copy(kept, config, ModelQueryConfig::exportPageSize, ModelQueryConfig::exportPageSize);
         kept = copy(kept, config, ModelQueryConfig::streamFetchSize, ModelQueryConfig::streamFetchSize);
         kept = copy(kept, config, ModelQueryConfig::persistenceContextMode, ModelQueryConfig::persistenceContextMode);

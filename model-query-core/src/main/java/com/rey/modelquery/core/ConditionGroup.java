@@ -159,7 +159,7 @@ abstract class ConditionGroup<M, G> {
 
     final <C> G eq(SelectField<M, C> column, C value) {
         C v = bound(column, required(column, "eq", value));
-        return record(Condition.of(Kind.EQ, column, List.of(value)),
+        return record(Condition.of(Kind.EQ, column, List.of(value)).withBoundValues(List.of(v)),
                 ctx -> {
                     Expression<C> expression = column.expression(ctx);
                     return Optional.of(inlines(ctx)
@@ -174,7 +174,7 @@ abstract class ConditionGroup<M, G> {
 
     final <C> G ne(SelectField<M, C> column, C value) {
         C v = bound(column, required(column, "ne", value));
-        return record(Condition.of(Kind.NE, column, List.of(value)), ctx -> {
+        return record(Condition.of(Kind.NE, column, List.of(value)).withBoundValues(List.of(v)), ctx -> {
             CriteriaBuilder cb = ctx.cb();
             Expression<C> expression = column.expression(ctx);
             // Plain SQL <> would drop NULL rows, which a report's "not X" means to keep (R-FLT-04). Rendered for
@@ -191,7 +191,7 @@ abstract class ConditionGroup<M, G> {
 
     final <C extends Comparable<? super C>> G gt(SelectField<M, C> column, C value) {
         C v = bound(column, required(column, "gt", value), Comparable.class, "gt");
-        return record(Condition.of(Kind.GT, column, List.of(value)),
+        return record(Condition.of(Kind.GT, column, List.of(value)).withBoundValues(List.of(v)),
                 ctx -> {
                     Expression<C> expression = column.expression(ctx);
                     return Optional.of(inlines(ctx)
@@ -206,7 +206,7 @@ abstract class ConditionGroup<M, G> {
 
     final <C extends Comparable<? super C>> G gte(SelectField<M, C> column, C value) {
         C v = bound(column, required(column, "gte", value), Comparable.class, "gte");
-        return record(Condition.of(Kind.GTE, column, List.of(value)),
+        return record(Condition.of(Kind.GTE, column, List.of(value)).withBoundValues(List.of(v)),
                 ctx -> {
                     Expression<C> expression = column.expression(ctx);
                     return Optional.of(inlines(ctx)
@@ -221,7 +221,7 @@ abstract class ConditionGroup<M, G> {
 
     final <C extends Comparable<? super C>> G lt(SelectField<M, C> column, C value) {
         C v = bound(column, required(column, "lt", value), Comparable.class, "lt");
-        return record(Condition.of(Kind.LT, column, List.of(value)),
+        return record(Condition.of(Kind.LT, column, List.of(value)).withBoundValues(List.of(v)),
                 ctx -> {
                     Expression<C> expression = column.expression(ctx);
                     return Optional.of(inlines(ctx)
@@ -236,7 +236,7 @@ abstract class ConditionGroup<M, G> {
 
     final <C extends Comparable<? super C>> G lte(SelectField<M, C> column, C value) {
         C v = bound(column, required(column, "lte", value), Comparable.class, "lte");
-        return record(Condition.of(Kind.LTE, column, List.of(value)),
+        return record(Condition.of(Kind.LTE, column, List.of(value)).withBoundValues(List.of(v)),
                 ctx -> {
                     Expression<C> expression = column.expression(ctx);
                     return Optional.of(inlines(ctx)
@@ -257,7 +257,9 @@ abstract class ConditionGroup<M, G> {
     final <C extends Comparable<? super C>> G between(SelectField<M, C> column, C fromInclusive, C toInclusive) {
         C from = bound(column, required(column, "between", fromInclusive), Comparable.class, "between");
         C to = bound(column, required(column, "between", toInclusive), Comparable.class, "between");
-        return record(Condition.of(Kind.BETWEEN, column, List.of(fromInclusive, toInclusive)),
+        Condition condition = Condition.of(Kind.BETWEEN, column, List.of(fromInclusive, toInclusive))
+                .withBoundValues(List.of(from, to));
+        return record(condition,
                 ctx -> {
                     Expression<C> expression = column.expression(ctx);
                     return Optional.of(inlines(ctx)
@@ -293,9 +295,11 @@ abstract class ConditionGroup<M, G> {
         // between never get here.
         Condition condition = lower == null
                 ? Condition.of(toInclusive ? Kind.LTE : Kind.LT, column, List.of(upperValue))
+                        .withBoundValues(List.of(upper))
                 : upper == null
-                        ? Condition.of(Kind.GTE, column, List.of(lowerValue))
-                        : Condition.of(Kind.RANGE, column, List.of(lowerValue, upperValue));
+                        ? Condition.of(Kind.GTE, column, List.of(lowerValue)).withBoundValues(List.of(lower))
+                        : Condition.of(Kind.RANGE, column, List.of(lowerValue, upperValue))
+                                .withBoundValues(List.of(lower, upper));
         return record(condition, ctx -> {
             CriteriaBuilder cb = ctx.cb();
             Expression<C> expression = column.expression(ctx);
@@ -330,7 +334,7 @@ abstract class ConditionGroup<M, G> {
 
     final <C> G in(SelectField<M, C> column, Collection<? extends C> values) {
         List<C> copy = elements(column, "in", values);
-        Condition condition = Condition.of(Kind.IN, column, List.copyOf(values));
+        Condition condition = Condition.of(Kind.IN, column, List.copyOf(values)).withBoundValues(copy);
         if (copy.isEmpty()) {
             // An empty selection means "none of these" (R-FLT-02).
             return none(condition);
@@ -347,7 +351,7 @@ abstract class ConditionGroup<M, G> {
 
     final <C> G notIn(SelectField<M, C> column, Collection<? extends C> values) {
         List<C> copy = elements(column, "notIn", values);
-        Condition condition = Condition.of(Kind.NOT_IN, column, List.copyOf(values));
+        Condition condition = Condition.of(Kind.NOT_IN, column, List.copyOf(values)).withBoundValues(copy);
         if (copy.isEmpty()) {
             // Holds for every row rather than being skipped: it still counts as a filter inside a group.
             return record(condition, ctx -> Optional.empty());
@@ -419,7 +423,7 @@ abstract class ConditionGroup<M, G> {
     final G like(SelectField<M, String> column, String value, LikeMode mode) {
         String pattern = Objects.requireNonNull(mode, "mode")
                 .pattern(bound(column, required(column, "like", value), String.class, "like"));
-        return record(Condition.like(Kind.LIKE, column, value, mode),
+        return record(Condition.like(Kind.LIKE, column, value, mode).withBoundValues(List.of(pattern)),
                 ctx -> {
                     Expression<String> expression = column.expression(ctx);
                     return Optional.of(inlines(ctx)
@@ -451,7 +455,9 @@ abstract class ConditionGroup<M, G> {
         String pattern = mode.pattern(
                 bound(column, required(column, "likeIgnoreCase", value), String.class, "likeIgnoreCase"));
         String lowered = lower(pattern);
-        return record(Condition.like(Kind.LIKE_IGNORE_CASE, column, value, mode), ctx -> {
+        Condition condition = Condition.like(Kind.LIKE_IGNORE_CASE, column, value, mode)
+                .withBoundValues(List.of(pattern));
+        return record(condition, ctx -> {
             CriteriaBuilder cb = ctx.cb();
             Expression<String> expression = column.expression(ctx);
             Expression<String> folded = cb.lower(expression);
@@ -471,7 +477,7 @@ abstract class ConditionGroup<M, G> {
     final G eqIgnoreCase(SelectField<M, String> column, String value) {
         String v = bound(column, required(column, "eqIgnoreCase", value), String.class, "eqIgnoreCase");
         String lowered = lower(v);
-        return record(Condition.of(Kind.EQ_IGNORE_CASE, column, List.of(value)), ctx -> {
+        return record(Condition.of(Kind.EQ_IGNORE_CASE, column, List.of(value)).withBoundValues(List.of(v)), ctx -> {
             CriteriaBuilder cb = ctx.cb();
             Expression<String> expression = column.expression(ctx);
             Expression<String> folded = cb.lower(expression);
@@ -539,7 +545,7 @@ abstract class ConditionGroup<M, G> {
             });
         }
         C v = bound(column, required(column, operator, value));
-        return record(Condition.of(kind, column, List.of(value)), ctx -> {
+        return record(Condition.of(kind, column, List.of(value)).withBoundValues(List.of(v)), ctx -> {
             CriteriaBuilder cb = ctx.cb();
             Expression<C> expression = column.expression(ctx);
             Object operand = inlines(ctx) ? parameter(column, operator, ctx, expression, v) : v;
@@ -664,11 +670,11 @@ abstract class ConditionGroup<M, G> {
             bound = prepared(operator, column,
                     uncheckedColumnValue(Condition.copyOfArray(bound(column, uncheckedColumnValue(given)))));
         } else {
-            // prepare gets its own copy: one that sorts in place must not change the value recorded before it (R-INS-13).
+            // prepare gets its own copy: sorting in place must preserve the value recorded before it (R-INS-13).
             bound = prepared(operator, column, uncheckedColumnValue(Condition.copyOfArray(given)));
         }
         Class<?> type = operator.valueType() != null ? operator.valueType() : ColumnField.boxed(attributeType(column));
-        return record(Condition.operator(operator, column, given), ctx -> {
+        return record(Condition.operator(operator, column, given).withBoundValues(List.of(bound)), ctx -> {
             requireGate(operator, column, ctx);
             Expression<C> left = column.expression(ctx);
             @SuppressWarnings("unchecked")

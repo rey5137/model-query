@@ -213,6 +213,7 @@ naming every failing recorded factory; an eager factory's `MQ4012` ends startup 
 | `modelquery.stream.fetch-size` | 500 | Ignored by MySQL in row-by-row mode |
 | `modelquery.mysql.streaming-mode` | `row-by-row` | or `cursor-fetch` (`vendor/41` R-PRF-07) |
 | `modelquery.query-timeout` | none | Default per-query timeout |
+| `modelquery.entity-joins.trusted-key-audit` | `none` | `first-use` enables the trusted-key audit via `ModelQueryConfig#trustedKeyAudit` (R-SRC-28, incubating). |
 | `modelquery.keyset.null-keys` | `fail` | `fail` or `honour-null-precedence` (`engine/21` R-PAG-05) |
 | `modelquery.bulk-write.persistence-context` | `clear` | `clear` or `keep` after a bulk write (`api/14` R-WRT-15) |
 | `modelquery.bulk-write.chunk-size` | 1000 | default size for `chunked(...)`, clamped per vendor (`api/14` R-WRT-17) |
@@ -248,7 +249,7 @@ configurer that sets either keeps the shared entries only by passing them along.
 | AC-SPR-04 | `Sort` by a selected column's property path (`customer.name`) and by its attribute path both work (D-55); `nullsFirst`/`nullsLast`/`nullsNative` map correctly (R-SPR-04, R-SPR-05). |
 | AC-SPR-05 | An unresolvable or ambiguous sort property, one naming different columns on two tiers, `ignoreCase`, and a sort on an ungrouped query without a primary key throw `MQ2301` naming the property or the reason (R-SPR-06). |
 | AC-SPR-06 | Under `NO_COUNT` the result's `getTotalElements()` and `getTotalPages()` are `null` and `hasNext()` is right; under `COUNT` they are exact (R-SPR-07). |
-| AC-SPR-07 | Every property in §3 is settable on `ModelQueryConfig` without Spring (R-SPR-08). |
+| AC-SPR-07 | Every property in §3 is settable on `ModelQueryConfig` without Spring. The trusted-key audit binds `first-use` and defaults to `none` (R-SPR-08, R-SRC-28). |
 | AC-SPR-08 | `modelquery.keyset.null-keys=honour-null-precedence` logs one startup warning (R-SPR-09). |
 | AC-SPR-10 | `modelquery.vendor` with two factories and no `ModelQueryConfigurer` fails startup with `MQ4005` (R-SPR-13). |
 | AC-SPR-11 | A `ModelQueryConfig` bean of the application with a `modelquery.*` property set, or without a `VendorProfile` bean among its profiles or a `WriteAssignment` bean among its assignments, fails startup with `MQ4006`; one holding every profile and assignment bean starts (R-SPR-13). |

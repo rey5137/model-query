@@ -776,7 +776,7 @@ public final class ModelQuery<E, K, M> {
             try {
                 EntityType<?> target = metamodel.entity(join.entity());
                 if (join.isKeyJoin()) {
-                    join.checkKey(target, options);
+                    resolveKey(join, target, joins);
                 } else {
                     join.checkIds(target);
                 }
@@ -805,6 +805,14 @@ public final class ModelQuery<E, K, M> {
             }
         }
         return walk;
+    }
+
+    @Incubating
+    private void resolveKey(EntityJoin<M, ?> join, EntityType<?> target, JoinContext joins) {
+        UniqueKey resolved = join.checkKey(target, joins.renderOptions());
+        if (join.keyValidation().orElseThrow() == KeyJoinValidation.TRUST) {
+            joins.trustKey(modelName(), join, resolved);
+        }
     }
 
     /**
@@ -922,7 +930,7 @@ public final class ModelQuery<E, K, M> {
             if (!join.isKeyJoin()) {
                 join.checkIds(type);
             } else if (joins.renderOptions().metamodel().isEmpty()) {
-                join.checkKey(type, joins.renderOptions());
+                resolveKey(join, type, joins);
             }
             CriteriaBuilder cb = joins.cb();
             var equal = entityJoinMatches(join, paths, entity, joins);

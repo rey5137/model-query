@@ -1,6 +1,7 @@
 package com.rey.modelquery.processor;
 
 import com.rey.modelquery.annotations.Incubating;
+import com.rey.modelquery.annotations.KeyJoinValidation;
 import com.rey.modelquery.annotations.Uniqueness;
 import java.util.ArrayList;
 import java.util.List;
@@ -381,6 +382,11 @@ record ModelDefinition(
         @Incubating
         boolean asserted() {
             return Uniqueness.ASSERTED.name().equals(uniqueness);
+        }
+
+        @Incubating
+        boolean trustsKey() {
+            return keyValidation.contains(KeyJoinValidation.TRUST.name());
         }
     }
 

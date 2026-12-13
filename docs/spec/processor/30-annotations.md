@@ -166,9 +166,11 @@ matching rules in R-SRC-26 is `MQ3046`.
 
 For `DECLARED`, the processor recognises Hibernate's `@NaturalId` by qualified name and discovers
 `@Column(unique = true)`, `@Table` constraints and unique indexes following the reflection rules in R-SRC-26.
-For `TABLE_PER_CLASS` discovery the processor requires a target in the current compilation and rejects subtypes
+For `TABLE_PER_CLASS` discovery the processor requires a target in the current compilation and checks for subtypes
 visible to it. First resolution re-checks leaf status on the effective mapping (R-SRC-26).
-A subclass `@Table` under `SINGLE_TABLE` cannot supply evidence. `ASSERTED` skips discovery.
+A subclass `@Table` under `SINGLE_TABLE` cannot supply evidence. `ASSERTED` skips compile-time discovery.
+A missing key is refused for `DECLARED, CHECK`. With `TRUST`, valid pairs are accepted even without evidence
+(R-SRC-28).
 Generation uses `EntityJoin.ofKey` with `EntityJoin.onKey` pairs and the validation, recording the origin and
 mutability of discovered keys. A re-rooted join uses the evidence recorded in the nested model.
 

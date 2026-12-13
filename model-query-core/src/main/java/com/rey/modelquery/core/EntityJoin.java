@@ -87,7 +87,7 @@ public final class EntityJoin<M, E> {
     }
 
     @Incubating
-    void checkKey(EntityType<?> target, RenderOptions options) {
+    UniqueKey checkKey(EntityType<?> target, RenderOptions options) {
         Set<String> attributes = new LinkedHashSet<>();
         for (var pair : onKey) {
             String path = pair.attribute();
@@ -103,15 +103,17 @@ public final class EntityJoin<M, E> {
                         + attribute.getJavaType().getName());
             }
         }
-        if (key != null && key.origin() == UniqueKey.Origin.ASSERTED) {
-            return;
+        boolean trust = keyValidation == KeyJoinValidation.TRUST;
+        if (!trust && key != null && key.origin() == UniqueKey.Origin.ASSERTED) {
+            return key;
         }
         Optional<List<UniqueKey>> provider = options.uniqueKeys(entity);
         Metamodel metamodel = options.metamodel().orElse(null);
         if (provider.isPresent()) {
             List<UniqueKey> keys = provider.orElseThrow();
-            if (keys.stream().anyMatch(candidate -> candidate.forAttributes(attributes).isPresent())) {
-                return;
+            var match = keys.stream().flatMap(candidate -> candidate.forAttributes(attributes).stream()).findFirst();
+            if (match.isPresent() || trust) {
+                return match.orElse(null);
             }
             String refusal = EntityUniqueKeys.refusal(target, metamodel);
             throw new ModelQueryDefinitionException(MqCode.MQ1911, this + ": provider unique keys "
@@ -120,9 +122,17 @@ public final class EntityJoin<M, E> {
                     + (refusal == null ? "" : "; " + refusal));
         }
         List<UniqueKey> reflected = EntityUniqueKeys.reflect(target, attributes);
-        if (EntityUniqueKeys.tablePerClassRefusal(target, metamodel) == null && (key != null || reflected.stream()
-                .anyMatch(candidate -> candidate.attributes().equals(attributes)))) {
-            return;
+        if (EntityUniqueKeys.tablePerClassRefusal(target, metamodel) == null) {
+            if (key != null && key.origin() != UniqueKey.Origin.ASSERTED) {
+                return key;
+            }
+            var match = reflected.stream().filter(candidate -> candidate.attributes().equals(attributes)).findFirst();
+            if (match.isPresent()) {
+                return match.orElseThrow();
+            }
+        }
+        if (trust) {
+            return null;
         }
         String refusal = EntityUniqueKeys.refusal(target, metamodel);
         throw new ModelQueryDefinitionException(MqCode.MQ1911, this + ": pairs must cover exactly one declared "
@@ -407,6 +417,11 @@ public final class EntityJoin<M, E> {
     @Override
     @Incubating
     public String toString() {
+        return describe(key, false);
+    }
+
+    @Incubating
+    String describe(UniqueKey resolved, boolean resolvedAtRuntime) {
         String description = "EntityJoin[" + name + ": " + kind + " " + entity.getSimpleName();
         if (!isKeyJoin()) {
             return description + "]";
@@ -414,8 +429,9 @@ public final class EntityJoin<M, E> {
         boolean asserted = key != null && key.origin() == UniqueKey.Origin.ASSERTED;
         Uniqueness uniqueness = asserted ? Uniqueness.ASSERTED : Uniqueness.DECLARED;
         String validation = keyValidation == KeyJoinValidation.TRUST ? "TRUST (unguarded)" : keyValidation.name();
-        String origin = key == null ? ", origin resolved per persistence factory"
-                : asserted ? "" : ", origin " + key.origin();
+        String origin = resolved == null
+                ? resolvedAtRuntime ? ", no declared origin" : ", origin resolved per persistence factory"
+                : resolved.origin() == UniqueKey.Origin.ASSERTED ? "" : ", origin " + resolved.origin();
         return description + ", " + uniqueness + ", " + validation + origin + "]";
     }
 
