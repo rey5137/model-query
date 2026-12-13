@@ -8,7 +8,7 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Marks a public type or method that only an executor uses. It is not API: it may change in any release, and
+ * Marks a public type or method for engine integrations or generated code. It may change in any release, and
  * {@code japicmp} excludes it (D-72, D-86).
  */
 @Incubating

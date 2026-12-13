@@ -289,14 +289,15 @@ through the `rey5137` GitHub account. The Java package `com.rey.modelquery` inte
 
 **R-REL-10** Sub-packages follow the modules: `.core`, `.test`, `.jpa`, `.hibernate`, `.processor`, `.spring.data`,
 `.spring.boot`, `.portability`. `com.rey.modelquery.jpa.vendor` (the built-in profiles, `VendorResolver`,
-`ResolvedVendor`, `InlineCountFallback`, `ChildStatements`) and `com.rey.modelquery.portability.internal` (the dry
-run's factory, stub and recording) are not API, whatever the visibility of their types: they may change in any
+`ResolvedVendor`, `InlineCountFallback`, `ChildStatements`, `TrustedKeyScans`) and
+`com.rey.modelquery.portability.internal` (the dry run's factory, stub and recording) are not API, whatever the
+visibility of their types: they may change in any
 release, and extensions go through `jpa.spi`. The one exception in use is `model-query-portability`, which calls
 `VendorResolver.productNameOf`, `resolve` and `withSupplied`, `ResolvedVendor.profile()`,
-`InlineCountFallback.observe` (D-222) and `ChildStatements.run` (D-224) and so must be resolved at
-`model-query-jpa`'s exact version (D-139). A
-type or method marked `@EngineFacing` (`core`; only an executor uses it) is not API either, and may change in any
-release: the types `BuiltQuery`, `RowSelection`, `RenderOptions`, `ChildLoad` and `JoinPlan`, the methods
+`InlineCountFallback.observe` (D-222), `ChildStatements.run` (D-224) and `TrustedKeyScans.offline` (D-277)
+and so must be resolved at `model-query-jpa`'s exact version (D-139). A type or method marked `@EngineFacing`
+(`core`; engine integrations or generated code) is not API and may change in any release: the types
+`BuiltQuery`, `RowSelection`, `RenderOptions`, `ChildLoad` and `JoinPlan`, the methods
 `JoinContext.of`, `OrderField.toOrders`, `FetchPlan.childLoads`, `joinPlans`, `enrichers` and `isSelectionOnly`,
 `Enricher.enrich`, `ModelQuery.checkFetch` and those D-72 lists (D-72, D-86).
 
