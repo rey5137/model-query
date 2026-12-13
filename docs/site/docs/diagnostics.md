@@ -144,6 +144,11 @@ to-many path or reading a to-one by its id; an entity class the render options' 
 metamodel, the provider decides: Hibernate may throw its own exception). A column over an entity join the query does not
 bind is `MQ1003`. See [Entity joins](source-models.md#joining-an-entity).
 
+For a [key join](source-models.md#joining-on-a-unique-non-id-key), `MQ1911` also covers a missing mode in
+`ofKey(...)`, invalid key pairs and declared `CHECK` pairs that fail to match one complete key at resolution.
+If the provider's answer lacks a complete matching key and processor evidence exists, the message names both
+the processor and provider views.
+
 `MQ1912` rejects a root or INNER join, a filter on an entity join the query does not bind, another table or descendant path, `exists`, an aggregate, window or
 correlated value, or a sub-query crossing the join at build. At first resolution before SQL it rejects id-form
 access, a join key whose filter is never applied, another key resolving to the same join, or filter columns
@@ -197,6 +202,7 @@ See [Running queries](queries.md), [Filters](filters.md), [Grouped queries](grou
 | `MQ2206` | A `QueryCustomizer` narrows the phases of a primary-key-first query differently. |
 | `MQ2211` | A lock on a read that refuses one: `page`, `count`, `stream` and `export` refuse any lock, `one(q)` refuses `SKIP_LOCKED`, and a locked query whose statement has a join, such as a to-one id read, is refused. Filter the related rows with `Filters.exists(...)` instead of joining. |
 | `MQ2212` | A read that identifies a row by its key on a query over a non-unique source: `export`, `byKeys`, `one(q, key)`, a fetch plan with a child, a join plan or an enricher, or an offset `page` whose selected column cannot be ordered. |
+| `MQ2213` | More than one row has the model's key, or key-join validation found a duplicate target key. |
 | `MQ2215` | A query with key groups read by anything but `byKeys` or `one(q, key)`: `list`, `page`, `count`, `one(q)`, `first(q)`, `export`, `stream`, or as the `returning` query of a write; before any statement, naming the call and the params the groups bind. See [Key groups](reading-keys.md#key-groups-on-a-partitioned-table). |
 | `MQ2301` | A sort property resolves to no column or to several, asks for `ignoreCase`, or names a sort on a query without a primary key. |
 | `MQ2501` | A bulk write ran without an active transaction. |
@@ -213,6 +219,10 @@ See [Running queries](queries.md), [Filters](filters.md), [Grouped queries](grou
 | `MQ2701` | A recursive source's tree is deeper than its `maxDepth`. The message names the model, the limit and the key of the first row past it. |
 | `MQ2702` | A recursive source's graph closed a cycle. The message names the model and the first key the cycle clause marked. |
 | `MQ2703` | A [tree](source-models.md#trees) reached a key twice; narrow the seeds or use `recursive(...)`. The message names the model and the first column of the smallest duplicated key. |
+
+For `MQ2213` on a [key join](source-models.md#joining-on-a-unique-non-id-key), a bounded row guard names the join,
+anchor values and model key if declared. A statement check names the join and key attributes. A first-use audit
+of a `TRUST` join names the model, join, key attributes and duplicate tuple, including from a cached audit result.
 
 See [Paging and export](paging-export.md) and [Bulk writes](bulk-writes.md).
 
@@ -306,6 +316,9 @@ second `when`, to-many path below the entity, nested `@Join`, joined-column `@Pr
 `@SourceModel`, `treat` combined with `entityJoin`, or a nonempty `@Aggregate.entityJoin` combined with `expression`
 (including `@BindExpression`), for any function.
 
+For [key joins](source-models.md#joining-on-a-unique-non-id-key), `MQ3046` also covers invalid or mixed key pairs,
+missing or multiple validation modes, and either `uniqueness` or `keyValidation` written on an id join.
+
 See [Models and QModels](models.md).
 
 ## `MQ4xxx`: configuration
@@ -337,6 +350,10 @@ The message names the feature, vendor, operator and column. For sources it names
 `maxDepth + 2` must fit `VendorProfile#maxRecursionDepth()` (R-VND-23).
 
 See [Spring Data and the starter](spring.md) and [Vendor notes](vendors.md).
+
+For a [checked key join](source-models.md#choose-a-validation-mode), `MQ4014` covers a missing statement check
+renderer or a provider that cannot attach the check to the query's payload. `MQ4015` means the vendor cannot attach
+the check to its payload. Both refusals occur before SQL.
 
 ## Logging
 

@@ -46,10 +46,18 @@ shapes, because a query selects column sets of it rather than declaring a new vi
 | Custom operators | Native SQL functions / operators | Native queries or provider extensions | Template expressions | Custom JPQL functions | Typed `FilterOperator` with feature gates; unsupported vendors refused before execution ([Custom operators](custom-operators.md), `@Incubating`) |
 | Correlated columns | Correlated scalar subquery in SELECT | Criteria / JPQL subquery | Expressions with subquery | Correlated expressions / subviews | `Correlated` scalar sub-queries as `ExpressionField`s you select, filter and order by ([Sub-queries and expressions](subqueries-expressions.md#correlated-columns), `@Incubating`) |
 | Trees and recursion | Recursive CTEs (`WITH RECURSIVE`) | — | — | Recursive CTEs | Recursive source models with `tree(...)` and `@Depth` ([Source models](source-models.md#trees), `@Incubating`) |
-| Joins beyond mapped relationships | Any `JOIN` on any condition | Entity joins on an arbitrary condition (JPA 3.2 or Hibernate); a subquery or derived table in `FROM` only through the provider | Entity joins with `on(...)`; no derived tables in JPQL | Entity joins and joins on subqueries or CTEs | Joined sources and entity joins, `LEFT` or `INNER`, anchored on a joined source's key or on the root's columns with a static `when`; request-bound `joinFilter` values ([Source models](source-models.md#joining-an-entity), `@Incubating`) |
+| Joins beyond mapped relationships | Any | Entity | Entity | Entity, subquery, CTE | [Sources and key joins] |
 | Insert generation | `INSERT INTO ...` statements | Entity `persist()` only | Querydsl SQL `insert(...)` | Updatable entity view / CTE DML | `generateInserts` on `@QueryModel` adds generated `QModel.insert(rows)` and `persist(row)` ([One model for reading and creating](models.md#one-model-for-reading-and-creating), `@Incubating`) |
 | What you add to the project | Nothing, or a template helper | Nothing | An annotation processor and a runtime | A runtime, integrations and view definitions | An annotation processor and a runtime |
 | Reach | Everything your database supports | Any JPA query | Most of JPQL | Beyond JPQL: CTEs, window functions, set operations | What Criteria expresses, plus CTEs, window functions, set operations and recursive queries through [source models](source-models.md), including sources over sources (`@Incubating`); [correlated columns](subqueries-expressions.md#correlated-columns) (`@Incubating`); inheritance roots via treat ([Inheritance roots](inheritance-roots.md), `@Incubating`); report aggregates (filtered, `firstBy`, exact averages, null-safe equality) in [grouped queries](grouped-queries.md) (`@Incubating`); `QueryCustomizer` for the rest |
+
+JPA 3.2 and Hibernate support entity joins on arbitrary conditions. Subqueries or derived tables in JPA's `FROM`
+need provider support. Querydsl expresses entity joins with `on(...)`, and JPQL has no derived tables. Model Query
+supports joined sources and `LEFT` or `INNER` entity joins to an id or unique non-id key. It can anchor an entity
+join on a joined source or root columns and apply a static `when` (`@Incubating`). A request-bound `joinFilter`
+requires a `LEFT` join.
+
+[Sources and key joins]: source-models.md#joining-on-a-unique-non-id-key
 
 ## Plain SQL
 

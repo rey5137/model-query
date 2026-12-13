@@ -109,8 +109,8 @@ snapshot only when you hold a transaction.
 ## Properties
 
 Every property has a plain-JPA equivalent on `ModelQueryConfig`; the starter only reads properties into it. The
-property keys are planned to freeze at 1.0; the `modelquery.bulk-write.*` properties stay `@Incubating`, as bulk
-writes do.
+property keys are planned to freeze at 1.0. The `modelquery.bulk-write.*` and
+`modelquery.entity-joins.trusted-key-audit` properties stay `@Incubating` with their APIs.
 
 | Property | Default | `ModelQueryConfig` method | Meaning |
 |---|---|---|---|
@@ -122,11 +122,15 @@ writes do.
 | `modelquery.mysql.streaming-mode` | `row-by-row` | `mysqlStreamingMode(...)` | `row-by-row` or `cursor-fetch`; see [Vendor notes](vendors.md). |
 | `modelquery.query-timeout` | none | `queryTimeout(Duration)` | Default per-query timeout. |
 | `modelquery.keyset.null-keys` | `fail` | `keysetNullKeys(...)` | `fail` or `honour-null-precedence`; see below. |
+| `modelquery.entity-joins.trusted-key-audit` | `none` | `trustedKeyAudit(...)` | `first-use` enables the audit. |
 | `modelquery.bulk-write.persistence-context` | `clear` | `persistenceContextMode(...)` | `clear` or `keep` after a bulk write. |
 | `modelquery.bulk-write.chunk-size` | `1000` | `bulkWriteChunkSize(int)` | Default size for `chunked(...)`, clamped per vendor. |
 | `modelquery.bulk-write.conflict-update-where-on-assigned-columns` | `false` | `conflictUpdateWhereOnAssignedColumns(boolean)` | Lets a conflict update's `where` read two or more assigned columns where the vendor reads the stored row; otherwise `MQ1804`. See [Inserts](inserts.md#conflictupdatewhereonassignedcolumns). |
 
 A value outside its allowed range fails with `MQ4003`.
+
+The [trusted-key audit](source-models.md#choose-a-validation-mode) scans the filtered target before first use and
+caches the result for that factory, join definition and bound target filter.
 
 !!! warning "`modelquery.keyset.null-keys=honour-null-precedence` is a migration aid"
     By default, keyset paging over a nullable column without explicit `nullsFirst()`/`nullsLast()` fails with
