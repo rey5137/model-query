@@ -63,6 +63,35 @@ class TrustedKeysTest {
     }
 
     @Test
+    void ac_src_74_releases_collected_filter_operands_under_a_live_join() throws Exception {
+        var factory = factory();
+        var live = join();
+        var queue = new ReferenceQueue<OpaqueValue>();
+        var scans = new AtomicInteger();
+        Supplier<Optional<String>> scan = () -> {
+            scans.incrementAndGet();
+            return Optional.empty();
+        };
+        var unreachable = cacheOpaqueFilter(factory, live, queue, scan);
+        assertThat(entries(factory).get(live)).hasSize(1);
+        assertThat(scans.get()).isEqualTo(1);
+
+        Reference<?> cleared = null;
+        for (int attempt = 0; attempt < 30 && cleared == null; attempt++) {
+            System.gc();
+            cleared = queue.remove(50);
+        }
+        assertThat(cleared).isSameAs(unreachable);
+
+        var fresh = new OpaqueValue(live);
+        TrustedKeys.audit(factory, opaqueKey(live, fresh), scan);
+        TrustedKeys.audit(factory, opaqueKey(live, new OpaqueValue(live)), scan);
+        Reference.reachabilityFence(fresh);
+        assertThat(entries(factory).get(live)).hasSize(1);
+        assertThat(scans.get()).isEqualTo(2);
+    }
+
+    @Test
     void ac_src_74_retries_a_failed_scan_and_caches_the_result() throws Exception {
         var factory = factory();
         var key = key(join(), 1);
@@ -82,11 +111,17 @@ class TrustedKeysTest {
     private static WeakReference<EntityJoin<?, ?>> cacheJoinWithCapturingFilter(EntityManagerFactory factory,
             ReferenceQueue<EntityJoin<?, ?>> queue, Supplier<Optional<String>> scan) throws Exception {
         var join = join();
-        var column = ColumnField.of(Row.class, join.root(), "value", OpaqueValue.class);
-        var filter = SubSelect.of(column).where(f -> f.compare(column, Op.EQ, Expr.value(new OpaqueValue(join))));
-        TrustedKeys.audit(factory, key(join, filter), scan);
+        TrustedKeys.audit(factory, opaqueKey(join, new OpaqueValue(join)), scan);
         assertThat(entries(factory)).hasSize(2);
         return new WeakReference<>(join, queue);
+    }
+
+    private static WeakReference<OpaqueValue> cacheOpaqueFilter(EntityManagerFactory factory,
+            EntityJoin<Row, Target> join, ReferenceQueue<OpaqueValue> queue, Supplier<Optional<String>> scan)
+            throws Exception {
+        var operand = new OpaqueValue(join);
+        TrustedKeys.audit(factory, opaqueKey(join, operand), scan);
+        return new WeakReference<>(operand, queue);
     }
 
     private static EntityJoin<Row, Target> join() {
@@ -99,6 +134,11 @@ class TrustedKeysTest {
         return key(join, SubSelect.of(column).where(f -> f.lte(column, upper)));
     }
 
+    private static TrustedKey opaqueKey(EntityJoin<Row, Target> join, OpaqueValue operand) throws Exception {
+        var column = ColumnField.of(Row.class, join.root(), "value", OpaqueValue.class);
+        return key(join, SubSelect.of(column).where(f -> f.compare(column, Op.EQ, Expr.value(operand))));
+    }
+
     private static TrustedKey key(EntityJoin<Row, Target> join, SubSelect<Row, ?> filter) throws Exception {
         var filters = SubSelect.class.getDeclaredMethod("filters");
         filters.setAccessible(true);
@@ -109,10 +149,10 @@ class TrustedKeysTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static Map<EntityJoin<?, ?>, ?> entries(EntityManagerFactory factory) throws Exception {
+    private static Map<EntityJoin<?, ?>, Map<List<?>, ?>> entries(EntityManagerFactory factory) throws Exception {
         var cache = TrustedKeys.class.getDeclaredField("CHECKS");
         cache.setAccessible(true);
-        return ((Map<EntityManagerFactory, Map<EntityJoin<?, ?>, ?>>) cache.get(null)).get(factory);
+        return ((Map<EntityManagerFactory, Map<EntityJoin<?, ?>, Map<List<?>, ?>>>) cache.get(null)).get(factory);
     }
 
     private static EntityManagerFactory factory() {
