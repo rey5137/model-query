@@ -127,9 +127,13 @@ public final class BuiltQuery<M> {
     /** Builds one target-only flag per checked join in registration order (R-SRC-27). */
     @Incubating
     public List<KeyCheck> statementKeyChecks(CriteriaQuery<Tuple> checks) {
-        return hasKeyJoinChecks()
-                ? joins.keyJoinGuards().stream().map(guard -> joins.statementKeyGuard(checks, guard)).toList()
-                : List.of();
+        if (joins == null) {
+            return List.of();
+        }
+        List<KeyJoinGuard> guards = joins.keyJoinGuards();
+        return guards.isEmpty()
+                ? List.of()
+                : guards.stream().map(guard -> joins.statementKeyGuard(checks, guard)).toList();
     }
 
     /** The flag and filter context of a statement key check (R-SRC-27). */

@@ -1939,14 +1939,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             Counting<M> counting, int totalSlot, CheckedKeyStatement validation) {
         int offset = page.offset();
         int size = page.pageSize();
-        TypedQuery<Tuple> query;
-        if (validation == null) {
-            query = create(q, first);
-            query.setFirstResult(offset);
-            query.setMaxResults(size);
-        } else {
-            query = create(q, first, validation);
-        }
+        TypedQuery<Tuple> query = window(q, first, validation, offset, size);
         List<Tuple> tuples = rows(q, first, query, validation);
         long total;
         if (!tuples.isEmpty()) {
