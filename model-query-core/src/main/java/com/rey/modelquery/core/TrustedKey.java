@@ -50,7 +50,7 @@ public final class TrustedKey {
         return join;
     }
 
-    /** The effective target predicate, including its bound operands, that scopes a first-use audit (R-SRC-28). */
+    /** The effective target predicate for a first-use audit, with weak references to opaque operands (R-SRC-28). */
     @Incubating
     public List<?> filterSignature() {
         return new TrustedFilter(options.bindings()).predicates(ConditionGroup.conditions(filters));

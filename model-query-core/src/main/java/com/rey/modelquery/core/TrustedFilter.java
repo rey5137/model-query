@@ -166,11 +166,17 @@ final class TrustedFilter {
     private record CalendarValue(@Incubating Calendar value) {}
 
     @Incubating
-    private record PartReference(@Incubating WeakReference<Object> part, @Incubating int hash,
-            @Incubating boolean identity) {
+    private static final class PartReference extends WeakReference<Object> {
+        @Incubating
+        private final int hash;
+        @Incubating
+        private final boolean identity;
+
         @Incubating
         private PartReference(Object part, boolean identity) {
-            this(new WeakReference<>(part), identity ? System.identityHashCode(part) : part.hashCode(), identity);
+            super(part);
+            this.hash = identity ? System.identityHashCode(part) : part.hashCode();
+            this.identity = identity;
         }
 
         @Incubating
@@ -183,8 +189,8 @@ final class TrustedFilter {
                     || hash != reference.hash) {
                 return false;
             }
-            Object current = part.get();
-            Object candidate = reference.part.get();
+            Object current = get();
+            Object candidate = reference.get();
             return current != null && candidate != null
                     && (identity ? current == candidate : current.equals(candidate));
         }

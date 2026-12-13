@@ -13,8 +13,6 @@ import com.rey.modelquery.core.EntityJoin;
 import com.rey.modelquery.core.ExportOptions;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelQuery;
-import com.rey.modelquery.core.ModelQueryExecutionException;
-import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.OrderedColumnField;
 import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.SelectSet;
@@ -203,7 +201,7 @@ class KeyJoinProofTest {
                             () -> assertThatThrownBy(() -> executor.export(CHECKED, ExportOptions.of(1),
                                     Function.identity(), exported::add))
                                     .satisfies(KeyJoinProofTest::assertShadowedReadFailure),
-                            () -> assertThat(exported).extracting(Row::id).doesNotHaveDuplicates(),
+                            () -> assertThat(exported).isEmpty(),
                             () -> assertThat(jdbc.preparedSql).filteredOn(sql -> sql.contains(catalog)).hasSize(1));
                 } finally {
                     session.doWork(connection -> {
@@ -218,12 +216,11 @@ class KeyJoinProofTest {
 
     private static void assertShadowedReadFailure(Throwable failure) {
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-            if ((cause instanceof SQLException sql && sql.getErrorCode() == MYSQL_CANT_REOPEN_TABLE)
-                    || (cause instanceof ModelQueryExecutionException execution && execution.code() == MqCode.MQ2213)) {
+            if (cause instanceof SQLException sql && sql.getErrorCode() == MYSQL_CANT_REOPEN_TABLE) {
                 return;
             }
         }
-        throw new AssertionError("Expected MySQL error " + MYSQL_CANT_REOPEN_TABLE + " or " + MqCode.MQ2213, failure);
+        throw new AssertionError("Expected MySQL error " + MYSQL_CANT_REOPEN_TABLE + ": Can't reopen table", failure);
     }
 
     private static void assertChecks(List<String> sql) {
