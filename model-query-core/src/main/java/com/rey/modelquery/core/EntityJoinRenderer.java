@@ -33,10 +33,13 @@ public interface EntityJoinRenderer {
         return OptionalInt.empty();
     }
 
-    /** Bounds the extra bind slots provider padding can add to filters in a guarded statement (R-SRC-27). */
+    /**
+     * Bounds the extra bind slots provider padding can add to filters in a checked statement (R-SRC-27).
+     * An empty result refuses the statement with {@code MQ4014}.
+     */
     @Incubating
-    default int keyGuardPaddingBinds(CriteriaQuery<?> query) {
-        return 0;
+    default OptionalInt keyGuardPaddingBinds(CriteriaQuery<?> query) {
+        return OptionalInt.empty();
     }
 
     /**

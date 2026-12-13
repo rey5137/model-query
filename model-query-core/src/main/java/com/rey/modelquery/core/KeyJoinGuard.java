@@ -81,7 +81,9 @@ record KeyJoinGuard(EntityJoin<?, ?> join, List<Path<?>> anchors, Function<From<
             }
         }
         query.multiselect(selected);
-        int padding = joins.renderOptions().entityJoinRenderer().orElseThrow().keyGuardPaddingBinds(query);
+        int padding = joins.renderOptions().entityJoinRenderer().orElseThrow().keyGuardPaddingBinds(query)
+                .orElseThrow(() -> new ModelQueryConfigurationException(MqCode.MQ4014,
+                        checks.get(0).join() + ": the provider cannot bound bind padding for this key guard"));
         return new Projection(checks, keySlots, extraBinds + padding);
     }
 

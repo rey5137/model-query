@@ -1,6 +1,8 @@
 package com.rey.modelquery.tck.src;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.rey.modelquery.annotations.JoinKind;
@@ -8,8 +10,11 @@ import com.rey.modelquery.annotations.KeyJoinValidation;
 import com.rey.modelquery.annotations.Uniqueness;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.EntityJoin;
+import com.rey.modelquery.core.ExportOptions;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelQuery;
+import com.rey.modelquery.core.ModelQueryExecutionException;
+import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.OrderedColumnField;
 import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.SelectSet;
@@ -34,6 +39,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Stream;
 import javax.sql.DataSource;
 import org.hibernate.SessionFactory;
@@ -45,6 +51,7 @@ class KeyJoinProofTest {
 
     record Row(Long id, Long skuId) {}
 
+    private static final int MYSQL_CANT_REOPEN_TABLE = 1137;
     private static final TableField<OrderLine, OrderLine> LINES = TableField.root(OrderLine.class);
     private static final ColumnField<Row, OrderLine, String> CODE =
             ColumnField.of(Row.class, LINES, "skuCode", String.class);
@@ -132,6 +139,91 @@ class KeyJoinProofTest {
                 ddl.executeUpdate("drop temporary table mq_skus");
             }
         }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("targets")
+    void ac_src_75_mysql_shadow_blocks_a_permanent_proof_for_both_mapping_names(TckTarget target)
+            throws SQLException {
+        assumeTrue(KeyJoinDatabases.supportsTemporaryTableShadowingTest(target));
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = KeyJoinFixture.factory(scratch.database(), OrderLine.class, Sku.class);
+                var connection = scratch.database().getConnection(); var ddl = connection.createStatement()) {
+            var vendor = VendorResolver.resolve(factory, Optional.empty(), MysqlStreamingMode.ROW_BY_ROW);
+            var catalog = vendor.profile().keyCatalog().orElseThrow();
+            String qualified = "`" + connection.getCatalog().replace("`", "``") + "`.`mq_skus`";
+            var keys = List.of(new PhysicalKey("mq_skus", Set.of("code")), new PhysicalKey(qualified, Set.of("code")));
+            for (var key : keys) {
+                var relation = catalog.resolve(connection, key).orElseThrow();
+                assertThat(relation.hasUniqueIndex(connection)).as(key.table()).isTrue();
+            }
+            ddl.executeUpdate("create temporary table mq_skus (id bigint primary key, code varchar(255) unique)");
+            try {
+                for (var key : keys) {
+                    var relation = catalog.resolve(connection, key).orElseThrow();
+                    assertThat(relation.hasUniqueIndex(connection)).as(key.table()).isFalse();
+                }
+            } finally {
+                ddl.executeUpdate("drop temporary table mq_skus");
+            }
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("targets")
+    void ac_src_75_mysql_shadow_keeps_count_and_export_checks(TckTarget target) throws SQLException {
+        assumeTrue(KeyJoinDatabases.supportsTemporaryTableShadowingTest(target));
+        var jdbc = new KeyJoinJdbcCallsTest.JdbcCalls();
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = KeyJoinFixture.factory(jdbc.track(JoinTestSupport.dataSource(scratch.database())),
+                        null, OrderLine.class, Sku.class)) {
+            seed(factory);
+            factory.inTransaction(session -> {
+                session.doWork(connection -> {
+                    try (var ddl = connection.createStatement()) {
+                        ddl.executeUpdate("create temporary table mq_skus (id bigint primary key, code varchar(255),"
+                                + " name varchar(255), region bigint)");
+                    }
+                });
+                try {
+                    session.doWork(connection -> {
+                        try (var ddl = connection.createStatement()) {
+                            ddl.executeUpdate("insert into mq_skus (id, code) values (10,'stored:A'), (20,'stored:B'),"
+                                    + " (30,'stored:A')");
+                        }
+                    });
+                    var executor = ModelQueryExecutor.create(session, OrderLine.class, ModelQueryConfig.defaults());
+                    assertThat(executor.count(TRUSTED)).isEqualTo(3);
+                    var exported = new ArrayList<Row>();
+                    String catalog = KeyJoinDatabases.uniqueIndexCatalog(target);
+                    jdbc.clear();
+                    assertAll(
+                            () -> assertThatThrownBy(() -> executor.count(CHECKED))
+                                    .satisfies(KeyJoinProofTest::assertShadowedReadFailure),
+                            () -> assertThatThrownBy(() -> executor.export(CHECKED, ExportOptions.of(1),
+                                    Function.identity(), exported::add))
+                                    .satisfies(KeyJoinProofTest::assertShadowedReadFailure),
+                            () -> assertThat(exported).extracting(Row::id).doesNotHaveDuplicates(),
+                            () -> assertThat(jdbc.preparedSql).filteredOn(sql -> sql.contains(catalog)).hasSize(1));
+                } finally {
+                    session.doWork(connection -> {
+                        try (var ddl = connection.createStatement()) {
+                            ddl.executeUpdate("drop temporary table mq_skus");
+                        }
+                    });
+                }
+            });
+        }
+    }
+
+    private static void assertShadowedReadFailure(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if ((cause instanceof SQLException sql && sql.getErrorCode() == MYSQL_CANT_REOPEN_TABLE)
+                    || (cause instanceof ModelQueryExecutionException execution && execution.code() == MqCode.MQ2213)) {
+                return;
+            }
+        }
+        throw new AssertionError("Expected MySQL error " + MYSQL_CANT_REOPEN_TABLE + " or " + MqCode.MQ2213, failure);
     }
 
     private static void assertChecks(List<String> sql) {

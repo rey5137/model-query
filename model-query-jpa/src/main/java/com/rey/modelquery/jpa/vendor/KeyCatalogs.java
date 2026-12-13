@@ -144,7 +144,6 @@ final class KeyCatalogs {
         @Override
         public boolean hasUniqueIndex(Connection connection) throws SQLException {
             var indexes = new HashMap<String, List<String>>();
-            // STATISTICS excludes temporary tables, so a shadow table's index cannot prove the mapped relation.
             try (var statement = connection.prepareStatement(MYSQL_UNIQUE_KEY)) {
                 statement.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
                 statement.setString(1, schema);
@@ -159,8 +158,24 @@ final class KeyCatalogs {
                 }
             }
             return indexes.values().stream()
-                    .anyMatch(index -> index.size() == columns.size() && new HashSet<>(index).equals(columns));
+                    .anyMatch(index -> index.size() == columns.size() && new HashSet<>(index).equals(columns))
+                    && resolvesToPermanentTable(connection);
         }
+
+        private boolean resolvesToPermanentTable(Connection connection) throws SQLException {
+            // STATISTICS sees the permanent index even when the session resolves the name to a temporary table.
+            String name = schema == null ? quoteMysql(table) : quoteMysql(schema) + "." + quoteMysql(table);
+            try (var statement = connection.prepareStatement("show create table " + name)) {
+                statement.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
+                try (var rows = statement.executeQuery()) {
+                    return rows.next() && rows.getString(2).startsWith("CREATE TABLE ");
+                }
+            }
+        }
+    }
+
+    private static String quoteMysql(String identifier) {
+        return "`" + identifier.replace("`", "``") + "`";
     }
 
     private static String unquote(String identifier, char quote) {

@@ -68,13 +68,13 @@ final class HibernateEntityJoinRenderer implements EntityJoinRenderer {
 
     @Override
     @Incubating
-    public int keyGuardPaddingBinds(CriteriaQuery<?> query) {
+    public OptionalInt keyGuardPaddingBinds(CriteriaQuery<?> query) {
         if (!(query instanceof SqmSelectStatement<?> sqm)) {
-            return 0;
+            return OptionalInt.empty();
         }
         var factory = sqm.nodeBuilder().getTypeConfiguration().getSessionFactory();
         if (!factory.getSessionFactoryOptions().inClauseParameterPaddingEnabled()) {
-            return 0;
+            return OptionalInt.of(0);
         }
         int inLimit = factory.getJdbcServices().getDialect().getInExpressionCountLimit();
         var padding = new BaseSemanticQueryWalker() {
@@ -98,7 +98,7 @@ final class HibernateEntityJoinRenderer implements EntityJoinRenderer {
         };
         // Walk the final projection as well as ON and WHERE so each repeated guard is charged.
         sqm.accept(padding);
-        return padding.binds;
+        return OptionalInt.of(padding.binds);
     }
 
     /** Cache the per-line signatures together: 6.6 ANDs repeated on calls, while 7.4 replaces them. */

@@ -145,6 +145,10 @@ public class NoSourceProviderSupport implements ProviderSupport {
         }
     }
 
+    public static void servingKeyStatementsWithoutPaddingBound(Runnable work) {
+        serving(RefusingKeyStatementProvider.class, work);
+    }
+
     public static class RefusingKeyStatementProvider extends NoSourceProviderSupport {
         @Override
         public Optional<EntityJoinRenderer> entityJoins() {
@@ -157,9 +161,16 @@ public class NoSourceProviderSupport implements ProviderSupport {
                 }
 
                 @Override
+                public OptionalInt keyGuardPaddingBinds(CriteriaQuery<?> query) {
+                    return REFUSED_PAYLOAD.get() == null ? EntityJoinRenderer.super.keyGuardPaddingBinds(query)
+                            : delegate.keyGuardPaddingBinds(query);
+                }
+
+                @Override
                 public Optional<CriteriaQuery<Tuple>> checkedKeyStatement(CriteriaQuery<Tuple> payload,
                         CriteriaQuery<Tuple> checks, OptionalInt offset, int maxRows) {
-                    return REFUSED_PAYLOAD.get().test(payload) ? Optional.empty()
+                    var refused = REFUSED_PAYLOAD.get();
+                    return refused != null && refused.test(payload) ? Optional.empty()
                             : delegate.checkedKeyStatement(payload, checks, offset, maxRows);
                 }
             });

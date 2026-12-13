@@ -3824,6 +3824,17 @@ requires them. Probe primary-key-first export row batches and tails with the sam
 grouped children with their load's key parameter mode. When Hibernate wraps a read, attribute subtype declarations
 to its payload query spec. → `api/17` R-SRC-27 and AC-SRC-73, `api/15` AC-FCH-03, `engine/21` R-PAG-26.
 
+**D-280 — MySQL catalog proof follows session name resolution (M41 gate).** Clarifies D-276. For a candidate
+permanent unique index, confirm on the read connection that the mapped name resolves to the permanent table.
+A session temporary table shadowing a qualified or unqualified mapping at first use keeps `CHECK`, including when
+it has its own unique index. MySQL fails the checked statement with `Can't reopen table` (1137) before returning
+any rows. → `api/17` AC-SRC-75, `vendor/40` R-VND-34.
+
+**D-281 — Checked key reads require a padding bound (M41 gate).** `EntityJoinRenderer#keyGuardPaddingBinds` returns
+an `OptionalInt`. An empty answer raises `MQ4014` before checked SQL for both row guards and statement checks, and
+`PortabilityCheck` reports the refusal. Hibernate supplies an explicit zero with IN-list padding disabled.
+→ `api/17` R-SRC-27 and AC-SRC-73.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.
