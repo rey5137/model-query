@@ -3835,6 +3835,12 @@ an `OptionalInt`. An empty answer raises `MQ4014` before checked SQL for both ro
 `PortabilityCheck` reports the refusal. Hibernate supplies an explicit zero with IN-list padding disabled.
 → `api/17` R-SRC-27 and AC-SRC-73.
 
+**D-282 — 0.18.0 ships with M40 and M41; the remaining Blaze-review RFCs move to 0.19.0 (2026-12-13, user decision).**
+0.18.0 releases the differential tests (M40, D-270), the H2 `MQ4018` fix and key joins (M41, D-275 to D-281).
+RFCs 0032 to 0038 (`docs/plan/candidates.md` #2, #4, #5, #7 to #14) keep their order and go to 0.19.0, each through
+its own RFC and milestone before the freeze, which stays the last milestone (now M42).
+→ `docs/plan/mvp-plan.md`, `CHANGELOG.md`.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.
