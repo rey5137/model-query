@@ -728,6 +728,10 @@ no `ON` is also `MQ4014` naming the renderer class (R-VND-32, AC-VND-22).
 occurrences in a match-count guard, including provider-created parameters. The default returns an empty result.
 A repeated guard with a target-side filter or a `when` term requires this count and is refused with `MQ4014`
 if the renderer cannot supply it (R-SRC-27).
+`EntityJoinRenderer#keyGuardPaddingBinds(CriteriaQuery<?>)` returns an `OptionalInt` bound on the extra bind slots
+added by provider padding to a row-guarded or statement-checked read. The default is empty. An empty bound raises
+`MQ4014` before the checked SQL and is reported by `PortabilityCheck`. Hibernate reports zero when padding is disabled
+(R-SRC-27, D-281).
 Lock `MQ1903`, child-model `MQ3039` and the source-query write restrictions remain unchanged.
 
 **R-SRC-25** *(D-197, D-215, D-218, `@Incubating`)* **Entity joins anchored on outer columns.** An `EntityJoin` whose
@@ -1009,8 +1013,10 @@ Run `KeyJoinExecutionTest.ac_src_73_*`, `ac_exe_03_*`, `ac_exe_04_*`, `ac_exe_18
 
 AC-SRC-75 compares the proved SQL and JDBC calls with `TRUST` and exercises the reference switch. A catalog probe
 of a partial, expression or prefix index, or an index over a different set of columns, keeps both check forms.
-A MySQL temporary table's unique index cannot prove the permanent table. A failed probe rolls back to its
-savepoint, logs once, and caches the negative answer. H2 and reads outside a transaction keep the check. An
+A MySQL temporary table's unique index cannot prove the permanent table. A MySQL session temporary table shadowing
+the mapped name at first use keeps `CHECK` (D-280). MySQL fails the checked statement with `Can't reopen table`
+(1137) before returning any rows. A failed probe rolls back to its savepoint, logs once, and caches the negative
+answer. H2 and reads outside a transaction keep the check. An
 outside-transaction read leaves the next transactional read free to probe. Run
 `KeyJoinProofTest.ac_src_75_*` and `KeyJoinJdbcCallsTest.ac_src_75_*`.
 

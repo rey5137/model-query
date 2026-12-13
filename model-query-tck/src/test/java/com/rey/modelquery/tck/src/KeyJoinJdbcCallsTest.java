@@ -9,16 +9,22 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import com.rey.modelquery.annotations.KeyJoinValidation;
 import com.rey.modelquery.core.CountMode;
 import com.rey.modelquery.core.Limit;
+import com.rey.modelquery.core.ModelQueryConfigurationException;
 import com.rey.modelquery.core.ModelQueryExecutionException;
 import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.PageSpec;
 import com.rey.modelquery.core.PrimaryKeyFirst;
+import com.rey.modelquery.hibernate.HibernateProviderSupport;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
+import com.rey.modelquery.jpa.spi.DatabaseVendor;
+import com.rey.modelquery.portability.PortabilityCheck;
+import com.rey.modelquery.portability.Target;
 import com.rey.modelquery.tck.col.JoinTestSupport;
 import com.rey.modelquery.tck.harness.DifferentialDatabases;
 import com.rey.modelquery.tck.harness.KeyJoinDatabases;
 import com.rey.modelquery.tck.harness.TckTarget;
+import com.rey.modelquery.tck.portability.NoSourceProviderSupport;
 import com.rey.modelquery.tck.src.KeyJoinFixture.OrderLine;
 import com.rey.modelquery.tck.src.KeyJoinFixture.Sku;
 import java.sql.Connection;
@@ -162,6 +168,56 @@ class KeyJoinJdbcCallsTest {
         }
     }
 
+    @Test
+    void ac_src_73_unknown_padding_bound_refuses_both_checks_before_jdbc() throws SQLException {
+        var jdbc = new JdbcCalls();
+        try (var scratch = DifferentialDatabases.open(TckTarget.h2()); var factory = factory(scratch, jdbc)) {
+            KeyJoinProofTest.seed(factory);
+            NoSourceProviderSupport.servingKeyStatementsWithoutPaddingBound(() -> factory.inSession(session -> {
+                var executor = ModelQueryExecutor.create(session, OrderLine.class, ModelQueryConfig.defaults());
+                jdbc.clear();
+                assertThatThrownBy(() -> executor.list(CHECKED, Limit.of(2)))
+                        .isInstanceOfSatisfying(ModelQueryConfigurationException.class,
+                                failure -> assertThat(failure.code()).isEqualTo(MqCode.MQ4014))
+                        .hasMessageContaining("cannot bound bind padding for this key guard");
+                assertThat(jdbc.totalCalls).isZero();
+                assertThatThrownBy(() -> executor.count(CHECKED))
+                        .isInstanceOfSatisfying(ModelQueryConfigurationException.class,
+                                failure -> assertThat(failure.code()).isEqualTo(MqCode.MQ4014))
+                        .hasMessageContaining("cannot bound bind padding for this statement key check");
+                assertThat(jdbc.totalCalls).isZero();
+            }));
+        }
+    }
+
+    @Test
+    void ac_src_73_portability_refuses_both_checks_without_a_padding_bound() {
+        var target = Target.of(DatabaseVendor.H2);
+        var check = PortabilityCheck.of(List.of(OrderLine.class, Sku.class), ModelQueryConfig.defaults())
+                .targets(target)
+                .call("bounded list", OrderLine.class, executor -> executor.list(CHECKED, Limit.of(2)))
+                .call("count", OrderLine.class, executor -> executor.count(CHECKED));
+        NoSourceProviderSupport.servingKeyStatementsWithoutPaddingBound(() -> assertThatThrownBy(check::assertPortable)
+                .isInstanceOf(AssertionError.class)
+                .hasMessageContaining("bounded list on " + target + ": REFUSED " + MqCode.MQ4014)
+                .hasMessageContaining("count on " + target + ": REFUSED " + MqCode.MQ4014));
+    }
+
+    @Test
+    void ac_src_73_hibernate_reports_zero_and_runs_both_checks_with_padding_disabled() throws SQLException {
+        var jdbc = new JdbcCalls();
+        try (var scratch = DifferentialDatabases.open(TckTarget.h2()); var factory = factory(scratch, jdbc)) {
+            KeyJoinProofTest.seed(factory);
+            factory.inSession(session -> {
+                var renderer = new HibernateProviderSupport().entityJoins().orElseThrow();
+                assertThat(renderer.keyGuardPaddingBinds(session.getCriteriaBuilder().createTupleQuery())).hasValue(0);
+                var executor = ModelQueryExecutor.create(session, OrderLine.class, ModelQueryConfig.defaults());
+                assertThat(executor.list(CHECKED, Limit.of(2))).hasSize(2);
+                assertThat(executor.count(CHECKED)).isEqualTo(2);
+            });
+        }
+    }
+
     private static SessionFactory factory(DifferentialDatabases scratch, JdbcCalls jdbc) {
         var source = jdbc.track(JoinTestSupport.dataSource(scratch.database()));
         return KeyJoinFixture.factory(source, null, OrderLine.class, Sku.class);
@@ -170,6 +226,7 @@ class KeyJoinJdbcCallsTest {
     static final class JdbcCalls implements MethodExecutionListener {
         final List<String> calls = new ArrayList<>();
         final List<String> preparedSql = new ArrayList<>();
+        int totalCalls;
         boolean failProbe;
 
         DataSource track(DataSource source) {
@@ -179,10 +236,12 @@ class KeyJoinJdbcCallsTest {
         void clear() {
             calls.clear();
             preparedSql.clear();
+            totalCalls = 0;
         }
 
         @Override
         public void beforeMethod(MethodExecutionContext context) {
+            totalCalls++;
             String name = context.getMethod().getName();
             if (context.getTarget() instanceof Connection && CONNECTION_CALLS.contains(name)) {
                 calls.add(name);

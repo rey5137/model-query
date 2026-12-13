@@ -1461,10 +1461,13 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         CriteriaQuery<Tuple> query = renderer.checkedKeyStatement(built.query(), source, offset, maxRows)
                 .orElseThrow(() -> new ModelQueryConfigurationException(MqCode.MQ4014,
                         label + ": the provider cannot join a statement key check to this payload"));
+        int padding = renderer.keyGuardPaddingBinds(query)
+                .orElseThrow(() -> new ModelQueryConfigurationException(MqCode.MQ4014,
+                        label + ": the provider cannot bound bind padding for this statement key check"));
         Selection<?> selection = built.query().getSelection();
         int marker = selection.isCompoundSelection() ? selection.getCompoundSelectionItems().size() : 1;
         int repeatedBinds = checks.stream().mapToInt(check -> check.joins().repeatedExpressionBinds()).sum()
-                + renderer.keyGuardPaddingBinds(query) + built.joins().repeatedExpressionBinds();
+                + padding + built.joins().repeatedExpressionBinds();
         return new CheckedKeyStatement(query, checks, marker, repeatedBinds);
     }
 

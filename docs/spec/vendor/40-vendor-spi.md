@@ -688,7 +688,9 @@ answer.
 **R-VND-34** *(D-276, `@Incubating`)* `VendorProfile#keyCatalog()` resolves the target relation and reads
 its unique indexes using the checked read's connection. PostgreSQL and MySQL provide the hook. Other profiles
 default to empty. MySQL looks up permanent-table indexes in `information_schema.STATISTICS`, using `DATABASE()`
-at first use for an unqualified mapping. Proof requires an enforcing unique, non-partial constraint or index on
+at first use for an unqualified mapping. A MySQL session temporary table shadowing the mapped name at first use
+keeps `CHECK` (D-280). MySQL fails the checked statement with `Can't reopen table` (1137) before returning any rows.
+Proof requires an enforcing unique, non-partial constraint or index on
 exactly the mapped key columns, with no expressions or prefix columns. `ProviderSupport#physicalKey` maps the
 attributes to ordinary columns of one physical table, excluding formulas, read transforms and detectable type
 mismatches without a converter. `ProviderSupport#withReadSavepoint` runs the probe on the active read transaction's
