@@ -49,14 +49,13 @@ final class KeyCatalogs {
     private static final String MYSQL_UNIQUE_KEY = """
             select index_name, column_name, sub_part, expression
             from information_schema.statistics
-            cross join (select coalesce(?, database()) as mapped_schema, ? as mapped_table) mapped
-            where table_schema = mapped_schema and table_name = mapped_table and non_unique = 0
+            where non_unique = 0
               and case when @@lower_case_table_names = 0 then
-                  cast(table_schema as binary) = cast(mapped_schema as binary)
-                  and cast(table_name as binary) = cast(mapped_table as binary)
+                  cast(table_schema as binary) = cast(coalesce(?, database()) as binary)
+                  and cast(table_name as binary) = cast(? as binary)
               else
-                  cast(lower(table_schema) as binary) = cast(lower(mapped_schema) as binary)
-                  and cast(lower(table_name) as binary) = cast(lower(mapped_table) as binary)
+                  cast(lower(table_schema) as binary) = cast(lower(coalesce(?, database())) as binary)
+                  and cast(lower(table_name) as binary) = cast(lower(?) as binary)
               end
             """;
 
@@ -146,8 +145,11 @@ final class KeyCatalogs {
             var indexes = new HashMap<String, List<String>>();
             try (var statement = connection.prepareStatement(MYSQL_UNIQUE_KEY)) {
                 statement.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
-                statement.setString(1, schema);
-                statement.setString(2, table);
+                // Bound in the WHERE clause: MySQL 8.0 truncates a derived-table column built from a parameter.
+                for (int offset = 0; offset <= 2; offset += 2) {
+                    statement.setString(offset + 1, schema);
+                    statement.setString(offset + 2, table);
+                }
                 try (var rows = statement.executeQuery()) {
                     while (rows.next()) {
                         String name = rows.getString(2);
