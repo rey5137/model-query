@@ -13,6 +13,11 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
   and optimised paths on the same runner. The optimised path may allocate at most 2% more per operation than
   the reference. The public API is unchanged.
 
+- Entity joins can pair anchors with a unique non-id target key in generated models and hand-written queries
+  (0.18.0, D-275, D-276, D-277, D-278). Choose `CHECK` to detect duplicate keys, with a catalog proof on
+  PostgreSQL and MySQL where available, or `TRUST` to use the key as supplied. Plain JPA and the Spring starter
+  can opt in to an audit of trusted keys on first use.
+
 ### Fixed
 
 - A fetch-plan child keyed on a to-one join's id skipped the join (0.17.0, D-266) even when the parent's key came

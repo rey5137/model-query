@@ -640,11 +640,11 @@ var query = ModelQuery.builder(ORDERS, row -> new Row(row.get(ID), row.get(name)
   explicitly. An unmatched source, anchor or entity leaves the outer row with null joined values. `JoinKind.INNER`
   drops either kind of unmatched row, including one whose column anchor is NULL because its own LEFT to-one path was
   unmatched. Separate names joining the same entity remain independent.
-- **One anchor kind per join.** Each `@JoinEntity.On` pairs a field of the joined source named by `@JoinEntity#source`
-  with an entity id attribute, or names a `column` over the root or a to-one path from it when `source = ""`. Every
-  pair of one join uses the same kind, never a mix. Its `id` defaults to the sole basic id; composite ids need explicit
-  pairs for every attribute, including flattened embedded paths such as `id = "key.part"`. Hand-written
-  `EntityJoin.on(anchor, "id")` names the id explicitly.
+- **One anchor kind per join.** Each `@JoinEntity.On` names a `field` of the joined source named by
+  `@JoinEntity#source`, or a `column` over the root or a to-one path from it when `source = ""`. All pairs use the same
+  anchor kind. For id joins, `id` defaults to the sole basic id. Composite ids need explicit pairs for every attribute,
+  including flattened embedded paths such as `id = "key.part"`. Hand-written `EntityJoin.on(anchor, "id")` names
+  the id explicitly. Use `attribute` to [join on a unique non-id key](#joining-on-a-unique-non-id-key).
   Converted anchors, partial or extra ids, association ids and differing boxed types are refused. `int` and `Integer`
   agree. Names must be unique across source and entity joins.
 - **What an anchor may read.** A column anchor is the root or a to-one path from it (`customer.legacyRepCode`), or an
@@ -711,11 +711,172 @@ var query = ModelQuery.builder(ORDERS, row -> new Row(row.get(ID), row.get(name)
   INNER entity join counts `count(*)`, a LEFT one counts its first basic id attribute, so an unmatched or
   filter-blanked entity counts zero, including with composite ids. A filtered `COUNT` over no rows is 0 on both
   provider lines.
-- **No CTE gate.** `MQ4015` for an entity join on a vendor without CTEs (`OTHER`) applies only to a join anchored on
-  a joined source; a column-anchored join renders on `OTHER`.
+- **CTE support for source anchors.** A join anchored on a joined source needs vendor CTE support (`MQ4015` on
+  `OTHER`). Column anchors can render on `OTHER`. A key join's statement check has its own support requirement.
 
 Use a [join filter](models.md#join-filters) to blank a LEFT-joined entity's columns for one request while keeping
 its outer row. A `where` on a blanked column can still filter that row out.
+
+### Joining on a unique non-id key
+
+A key join pairs anchor columns or joined-source fields with one unique non-id key of the target entity, such as an
+order line's `skuCode` and a SKU's `code`. In a generated model, set `@JoinEntity.On(attribute = "code")` and leave
+`id` empty. In a hand-written definition, `EntityJoin.onKey(anchor, "code")` returns a `KeyOn` pair for
+`EntityJoin.ofKey(...)`. All pairs in a join must be key pairs or all must be id pairs.
+
+Pair each distinct basic key attribute once, in any order. Basic paths through embeddables are allowed. Paths
+through associations or rooted at the id are refused. Each anchor is unconverted and has the same boxed type as
+its target attribute. A target converter is allowed and equality uses the stored value. SQL equality leaves NULL
+keys and anchors unmatched. A `LEFT` join keeps the outer row with null joined values, and an `INNER` join drops it.
+
+`Uniqueness` describes the evidence for the key (R-SRC-26, R-VND-33):
+
+- **`DECLARED`** is the annotation default. The provider's mapping is authoritative when it answers, including
+  when it finds zero keys. The answer is read once per persistence factory and entity. Hibernate on 6.6 and 7.4
+  can see basic natural ids and unique columns, constraints or indexes from annotations or XML, including columns
+  named by the provider. When the provider cannot answer, reflection uses `@Column(unique = true)` or `@Table`
+  unique constraints and indexes over explicitly named `@Column`s. It honours overrides and matches aliases on
+  the same effective table. Quoted names match case-sensitively, and unquoted names match case-insensitively.
+  Under `JOINED`, an ancestor's declaration covers the columns on its own table. A `SINGLE_TABLE` subclass's
+  `@Table` supplies no evidence, and uniqueness on each table of a non-leaf `TABLE_PER_CLASS` hierarchy cannot
+  prove a key across the hierarchy.
+- **`ASSERTED`** lets you supply the pairs when the mapping cannot show the key, for example when a migration
+  creates the unique index. The basic-attribute and anchor requirements still apply.
+
+Generated joins retain the processor's evidence when the provider cannot answer, subject to the inheritance rules.
+For a declared `CHECK` join, the pairs must cover exactly one discovered key. A provider answer without a complete
+matching key raises `MQ1911` before SQL and reports both views when processor evidence exists. Hand-written
+declared joins look up the key at first resolution. Inspection shows the uniqueness choice and the key's origin
+when known.
+
+**Cost.** With a catalog proof, `CHECK` costs the same as `TRUST` after the first probe because it renders the same
+SQL. Without a proof, bounded flat statements without an inline total that use a row guard add one probe per
+returned row. Counts, separate and inline totals, grouped reads, unbounded reads and export pages read the
+filtered target keys once per checked join, even when the payload is empty. Their cost grows with the size of
+the target table (RFC 0031, Part C).
+
+#### Choose a validation mode
+
+Every key join must explicitly set `keyValidation` to `KeyJoinValidation.CHECK` or `KeyJoinValidation.TRUST` in
+`@JoinEntity` or supply the mode to `ofKey(...)`. There is no default. The annotation accepts exactly one mode for
+a key join. An id join omits both `keyValidation` and `uniqueness`. Invalid annotation forms raise `MQ3046`, and
+`ofKey(...)` raises `MQ1911` for missing validation.
+
+**`CHECK`** validates declared and asserted keys (R-SRC-27). Without a catalog proof, the statement shape determines
+the check:
+
+- **Bounded flat reads without an inline total** carry a hidden correlated count per returned row and checked join.
+  This covers bounded lists and streams, offset and keyset page content, `first`, both forms of `one`, `byKeys`, both
+  primary-key-first page steps and plain and through fetch-plan child loads. The row step still gets a guard when
+  the key step carries an inline total. The count uses the join's key equality, target-side `joinFilter` and `when`
+  term. The executor reads it before mapping or deduplication, including on lookahead rows. A count above one raises
+  `MQ2213` with the join, anchor values and model key if declared. The guard's binds, repeated filter binds and an
+  allowance for provider IN-list padding count against the statement budget in offset page preflight and
+  primary-key-first row-batch sizing. `MQ1307` refuses an over-limit statement before SQL. Hidden aliases account
+  for customizer selections, and valid rows retain their `DISTINCT` semantics.
+- **Counts, separate and inline totals, unbounded lists and streams, grouped reads and every export statement**
+  carry one duplicate flag per checked join. Grouped reads include `Agg.*`, `firstBy` and grouped child loads. The
+  check uses the target-side `joinFilter` and excludes keys with a NULL part. It compares the distinct and total
+  key counts for a single column, or looks for a duplicate group for a composite key. It checks the whole filtered
+  target, even if an anchor can never reach a duplicate or `when` disables every match. The flag travels in the
+  same SQL as the payload. The check left-joins the payload with paging bounds inside it. A presence marker
+  distinguishes an empty result, including a group removed by `HAVING`, from a row with all NULL selections.
+  Hibernate uses a top-level CTE for a source-backed payload and preserves its generated CTE keys. Subtype
+  restrictions still apply to the payload. The executor raises `MQ2213` with the join and key attributes before
+  mapping, deduplication or delivery.
+
+An unsupported provider rendering or payload shape raises `MQ4014`, and an unsupported vendor raises `MQ4015`.
+Both are refused before SQL and reported by [PortabilityCheck](portability.md). Grouped child loads preflight before
+the parent statement, and exports preflight their statement shapes before the first page.
+
+PostgreSQL and MySQL can prove a key from an enforcing unique index or constraint on exactly the mapped columns
+(R-VND-34). The provider must resolve ordinary columns of one physical table. Partial, expression and prefix
+indexes do not qualify. PostgreSQL requires an immediately enforcing index with the default operator class and
+the mapped column's collation for each key column. MySQL checks the permanent table's indexes. The first checked
+read in a transaction probes on its connection under a savepoint after structural paging preflight. Positive and
+negative results are cached per persistence factory, entity and set of key attributes. A failed probe rolls back
+to the savepoint, logs once for the key and keeps validation. Reads outside a transaction keep the check and cache
+nothing. A proved key skips both check forms.
+
+For `CHECK`, the caller ensures these contracts:
+
+- Each anchor and target column compare with the same type and collation, with no read transform. Uniqueness under
+  the target's collation alone may pass the catalog and statement checks even when two keys compare equal in the
+  join. A bounded guard uses the join's comparison and catches a duplicate it reaches.
+- An unqualified mapping keeps resolving to the relation seen on first use. The proof uses that connection's
+  PostgreSQL `search_path` or MySQL default schema and reuses the result on later connections. A qualified mapping
+  resolves against its named schema.
+- The relation keeps its enforcing index for the life of the persistence factory.
+
+**`TRUST`** accepts either uniqueness value even when evidence is absent, records any evidence it finds, and
+still requires valid pairs and anchors (R-SRC-28). It renders the same SQL shape as an id join with the paired
+columns in the `ON`, omitting both the row guard and the statement check. A statement with both modes validates
+only its `CHECK` joins. First resolution logs one `WARN` per join definition instance, even when shared across
+factories, with the model, join and key attributes.
+Duplicate target keys can duplicate or skip rows. Inspection records the mode and evidence separately, for example
+`DECLARED, TRUST (unguarded)`.
+
+To audit trusted joins, set `ModelQueryConfig#trustedKeyAudit(TrustedKeyAudit.FIRST_USE)` in plain JPA or
+[`modelquery.entity-joins.trusted-key-audit=first-use` in the Spring starter](spring.md#properties). The default is
+`NONE`. Before the first statement carrying a trusted join, after support preflight, the audit scans the entire
+target with the bound target-side filter, ignoring `when` and rows with NULL key parts. The audit caches clean or
+duplicate results per factory, definition instance and bound target filter. A duplicate raises `MQ2213` with the
+join, key attributes and duplicate tuple, including when a later read uses the cached result. Later writes can
+invalidate a clean result. The scan uses a separate entity manager and one extra connection for its statement.
+With resource-local transactions it sees committed data outside the caller's transaction. Under JTA it joins the
+caller's global transaction and can see the caller's changes. The portability dry run skips audit SQL and leaves
+the audit cache empty.
+
+#### Generated and hand-written key joins
+
+This generated declaration is adapted from `EntityKeyChecksTest` and `KeyDiscoveryExecutionTest`. In this example,
+`OrderLine.skuCode` is the anchor and `Sku.code` is mapped with `@Column(unique = true)` on the entity.
+
+```java
+@QueryModel(root = OrderLine.class)
+@FilterColumn(name = "skuCode", path = "skuCode")
+@JoinEntity(name = "sku", entity = Sku.class,
+        on = @JoinEntity.On(column = "skuCode", attribute = "code"),
+        keyValidation = KeyJoinValidation.CHECK)
+public record SkuLine(@PrimaryKey Long id, @Column(entityJoin = "sku", attribute = "name") String skuName) {}
+```
+
+This hand-written definition and read are adapted from `KeyJoinExecutionTest`:
+
+```java
+record SkuLine(Long id, String skuName) {}
+
+var lines = TableField.root(OrderLine.class);
+var id = ColumnField.of(SkuLine.class, lines, "id", Long.class);
+var code = ColumnField.of(SkuLine.class, lines, "skuCode", String.class);
+var sku = EntityJoin.ofKey("sku", Sku.class, JoinKind.LEFT, Uniqueness.DECLARED, KeyJoinValidation.CHECK,
+        List.of(EntityJoin.onKey(code, "code")));
+var name = ColumnField.of(SkuLine.class, sku.root(), "name", String.class);
+var query = ModelQuery.builder(lines, row -> new SkuLine(row.get(id), row.get(name)))
+        .joinEntity(sku).select(SelectSet.of(id, name)).primaryKey(PrimaryKey.of(id)).orderBy(id.asc()).build();
+```
+
+=== "Plain JPA"
+
+    ```java
+    var executor = ModelQueryExecutor.create(entityManager, OrderLine.class, ModelQueryConfig.defaults());
+    List<SkuLine> rows = executor.list(query, Limit.unlimited());
+    ```
+
+=== "Spring repository"
+
+    ```java
+    List<SkuLine> rows = orderLines.findAll(query, Limit.unlimited());
+    ```
+
+#### When to use a mapped association
+
+If your entity already maps a reusable to-one relationship with `@JoinColumn(referencedColumnName = "code")`, use
+[`@Join` on the nested model](models.md#joins). It follows the mapped column for selection, filtering, sorting and
+fetch plans (AC-COL-15, `NonKeyJoinTest`). Duplicate keys can repeat rows in a mapped association or a `TRUST` join.
+Use a key entity join when the anchor comes from a joined source, the entity mapping cannot be changed, or the
+relationship belongs only to the query. Choose `CHECK` to have the library detect duplicate target keys. A nested
+model can use the named key join via `@Join(entityJoin = "sku")`.
 
 ### Nested models over entity joins
 

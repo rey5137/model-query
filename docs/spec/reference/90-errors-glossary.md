@@ -139,6 +139,15 @@ aggregates, `MQ15xx` expressions (D-115), `MQ16xx` bulk writes, `MQ17xx` fetch p
 | `MQ1911` | Invalid entity join (key cases in R-SRC-26): at build, a converted anchor, pairs over two joined sources or an unbound source, pairs mixing a joined source's columns with the root's, a column anchor or `when` column over an entity join bound after it, not bound, its own, anchored on a source, or an `INNER` join anchored on a `LEFT` one (chains, D-215), a treated node, a source or an `Outer` lift, a query rooted at a source, a name registered twice, or a bad `when(...)` term (a second one, a converted column, a column off the root, earlier entity joins and their to-one paths, an entity join's column on a source-anchored join, or a value that is null, not of the column's boxed type or not bindable per R-COL-18); at first resolution before SQL, partial, extra, repeated, non-id or association-id pairs, boxed-type mismatch, a to-many path below the entity, a column anchor through a to-many path or reading a to-one by its id (R-COL-29), or an entity class the render options' metamodel rejects as unmapped (without a metamodel, the renderer or provider decides: Hibernate may throw its own `IllegalArgumentException`, and a joined `From` whose model is no `EntityType` is `MQ4014`). `int` and `Integer` agree. A column over an entity join the query does not bind is `MQ1003`; source-binding errors stay `MQ1910` | `api/17` R-SRC-23, R-SRC-25, R-SRC-26, D-191, D-193, D-196, D-197, D-215 |
 | `MQ1912` | Invalid join filter: at build, another table or any descendant path regardless of cardinality, `exists`, an aggregate, window or correlated value, a sub-query crossing the filtered join, a root or INNER join, or a filter on an entity join the query does not bind; at first resolution before any statement, an id-form column reading the join (map the foreign key as a basic column instead), a join key whose filter the content statement never applies, another join key resolving to the filtered join, or a filter column reading a path below the filtered join; at statement build, on the first statement that resolves it in any phase, a join that renders `INNER` (declared, not turned `LEFT`) with a `joinFilter` ancestor, root or entity join (a declared `INNER` that `or(...)`, `not` or an aggregate filter renders `LEFT` is allowed; declare it `LEFT`), an `INNER` entity join whose column anchor or `when` column reads through a `joinFilter` join, and an `INNER` joined source whose outer column does, root-anchored or entity-anchored (D-218). Each message names the join (`join 'referrer' (LEFT)`, `joined entity 'c'`), not its internal key | `api/10` R-COL-39, AC-COL-58, `api/17` R-SRC-21, R-SRC-25, D-193, D-194, D-195, D-197, D-215, D-218 |
 
+For a checked key join, `MQ1307` counts every SQL occurrence of row-guard binds, including repeated filters and
+an upper bound for provider IN-list padding. The budget is used in page preflight and primary-key-first step 2
+sizing (`api/17` R-SRC-27).
+
+For a hand-written key join, `MQ1911` at construction names the join and says it “requires key validation CHECK
+or TRUST” when the mode is missing. At first resolution it covers repeated or invalid target paths, incompatible
+boxed types and a checked declared key whose pairs fail to cover a discovered key. If the provider's answer lacks
+a complete matching key and processor evidence exists, the message names both views (`api/17` R-SRC-26).
+
 ## 3. `MQ2xxx` — execution
 
 | Code | Meaning | Owner |
@@ -161,7 +170,7 @@ aggregates, `MQ15xx` expressions (D-115), `MQ16xx` bulk writes, `MQ17xx` fetch p
 | `MQ2210` | A key column cannot be carried in a cursor, or makes it longer than 8192 characters: `<Model>: keyset column <col> of type <T> cannot be carried in a cursor` or `... makes the cursor longer than 8192 characters` | `engine/21` R-PAG-17, R-PAG-18 |
 | `MQ2211` | A lock on a read that refuses one, or on a query whose built statement has a join: `page`, keyset `page`, `count`, `stream` and `export` refuse any lock; `one(q)` refuses `SKIP_LOCKED`; `list`, `list(q, Limit)`, `first`, `one(q)`, `one(q, key)` and `byKeys` refuse a joined query, whose message suggests `Filters.exists(...)`; at method entry, before any statement | `engine/20` R-EXE-14, `engine/21`, `api/11` R-QRY-17 |
 | `MQ2212` | A read that identifies a row by its key on a query over a non-unique source: `export`, `byKeys`, `one(q, key)` and a fetch plan with a child, join plan or enricher; or an offset `page` over one whose selected column cannot be ordered, where the message names the column; at the executor call, before any statement. For a recursive source, the message suggests `tree(...)` for a checked recursive walk | `api/17` R-SRC-09, R-SRC-13, `engine/21` |
-| `MQ2213` | Duplicate identity key, including a non-id model key matching two rows: `<Model>: more than one row has primary key <key>`; a filter-only to-many join keeps deduplication, or `MQ2003` with the `Filters.exists` hint for `byKeys` and `one(q, key)` (D-160). A first-use trusted-key audit names the model, join, key attributes and duplicate tuple. | `engine/21` R-PAG-26, `api/17` R-SRC-28 |
+| `MQ2213` | Duplicate identity key or joined target key (details below). | `engine/21` R-PAG-26, `api/17` |
 | `MQ2214` | A treated offset page contradicts its total; logged `WARNING`, never thrown | `engine/21` R-PAG-27 |
 | `MQ2215` | A query with key groups read by anything but `byKeys` or `one(q, key)`: `list`, `page`, keyset `page`, `count`, `one(q)`, `first(q)`, `export`, `stream`, or as the `returning` query of `updateReturning`, `deleteReturning`, `insertReturning` or `persist`; at the executor call, before any statement and any lock refusal, naming the call and the params the groups bind | `engine/20` R-EXE-18, D-207 |
 | `MQ2301` | A sort property resolves to no selected column or to more than one (on any tier), or asks for `ignoreCase`; a sort on an ungrouped query without a primary key; a sorted copy that fails `build()`, as the cause | `api/11` R-QRY-14, `integration/50` R-SPR-06 |
@@ -186,6 +195,15 @@ names the model, offset, rows and total, never a bound value (D-95), and warns o
 concurrent commit between count and content can cause it; REPEATABLE READ or a snapshot around `page()` rules
 that out. The page is returned unchanged.
 
+`MQ2213` for a duplicate model key reads `<Model>: more than one row has primary key <key>`, including for a non-id
+model key. A filter-only to-many join keeps deduplication, or raises `MQ2003` with the `Filters.exists` hint for
+`byKeys` and `one(q, key)` (D-160).
+
+For `CHECK`, `MQ2213` from the bounded row guard names the join, anchor values and the model key where declared.
+The statement check reports that it “found a duplicate for” the join and names the key attributes
+(`api/17` R-SRC-27). A first-use audit reports “duplicate trusted key” with the model, join, key attributes and
+duplicate tuple (`api/17` R-SRC-28).
+
 A trusted key join logs a `WARN` once per definition with the model, join and key attributes. The message ends
 with “a duplicate key duplicates or skips rows; no key check” (`api/17` R-SRC-28).
 
@@ -200,8 +218,11 @@ precedence, entity or deployment changed); start again with KeysetSpec.first`.
 Catalogued with messages in `processor/32` §1: `MQ3001`–`MQ3047` for structural checks, options, bound models and
 query sources and inheritance declarations (D-134, D-143, D-145, D-154, D-188, D-189, D-193, D-213). For joined-entity
 aggregates, `MQ3046` includes an unknown join and a nonempty `entityJoin` combined with an explicit or bound
-expression, for any function (R-PROC-47, D-202). For key joins, `MQ3046` covers mixed, malformed, or unrecognised
-pairs, missing or multiple validation choices, and `uniqueness` or `keyValidation` on an id join (R-PROC-46).
+expression, for any function (R-PROC-47, D-202). For key joins, `MQ3046` covers mixed, malformed, repeated or
+unrecognised pairs, converted anchors, unequal boxed types, and a checked declared key with missing or incomplete
+uniqueness evidence. For missing or multiple modes the message is “keyValidation must name exactly one of CHECK
+or TRUST”. The messages “uniqueness requires key pairs” and “keyValidation requires key pairs” cover settings
+on id joins, including an explicitly empty `keyValidation` (R-PROC-46).
 The remaining families are
 `MQ3201`–`MQ3208` for aggregate models,
 `MQ3301`–`MQ3307` for update models,
@@ -231,6 +252,11 @@ models and `generateInserts` (D-116, D-117, D-123). Codes are not repeated here 
 | `MQ4015` | A vendor fact only: the target's vendor lacks a source, operator or aggregate feature. `VendorProfile#sources(SourceFeature)` answers false for a source feature the query uses (a joined source's included: `CTE` on `OTHER`, `RECURSIVE_COMPOSITE_KEY` for a joined walk on H2; an entity join anchored on a joined source needs `CTE`, one anchored on the root's columns needs none, R-SRC-25), `VendorProfile#operators(OperatorFeature)` answers false for the feature an `op` requires (checked before the provider's `MQ4014`), `VendorProfile#aggregates(AggregateFeature)` answers false for `FIRST_BY` under an `Agg.firstBy` (checked before the provider's `MQ4014`), or a recursive source's `maxDepth + 2`, a joined walk's included, exceeds `VendorProfile#maxRecursionDepth()`. The message names the feature or the depth, the vendor and the query (for an `op`, the operator and the column); before any statement. Missing provider renderers, including `SourceRenderer` defaults, are MQ4014 | `api/17` R-SRC-08, R-SRC-11, R-SRC-21, R-SRC-25, `vendor/40` R-VND-21, R-VND-22, R-VND-23, D-143, D-150, D-167, D-197 |
 | `MQ4016` | The provider's `TreatRenderer` refuses a treated site for its shape, anchoring and uses on this line and strategy, or the engine refuses it whatever the renderer says: a `CHILD` statement, a treated bulk write `where` or returning model, a treated group key, aggregate argument or window argument, a `typeOf` read (select, order or group key) over a LEFT-joined node; a `typeOf` order on a `JOINED` root without a discriminator (Hibernate's table); a mapping variant or a composite id gates it; a `distinct()` query or a non-ALL set operation, nested ones included, would need the hidden id anchor, or a set operation needs it with a grouped, recursive or source-over-source branch, which can't select it, or with branches whose root ids differ in type; or the preflight finds the statement's translation narrowed or unrecognised. The message names the model, the attribute, the shape, the uses, the root's strategy and the reason; before any statement | `api/10` R-COL-35, R-COL-36, `engine/20` R-EXE-05, `vendor/40` R-VND-26, D-154 |
 | `MQ4018` | The database version cannot read a recursive source through another source: `RECURSIVE_DERIVED_READ` is false. Before any statement; portability reports it per target. | `api/17` R-SRC-11, D-269 |
+
+When a key join needs a statement check, `MQ4014` means the provider has no statement key check renderer or
+cannot join the check to the payload. `MQ4015` means the vendor cannot join the check to its payload
+(`VendorProfile#statementKeyChecks()` is false). Preflight raises these refusals before SQL and `PortabilityCheck`
+reports them per target (`api/17` R-SRC-27, `vendor/40` R-VND-34).
 
 ## 6. Glossary
 

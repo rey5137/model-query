@@ -204,6 +204,16 @@ annotation, `ColumnField.element` and, in `model-query-test`, `QueryAssert#value
 `ValueChildAssert` and `MapChildAssert`. The
 executor-facing `ValueLoad` and `MapLoad` are `@EngineFacing`. See [Values and maps](fetch-plans.md#values-and-maps).
 
+The key-join members are new in 0.18.0 and `@Incubating` (D-275 to D-278). The model API includes `KeyOn`,
+the factories `EntityJoin.onKey(...)` and `EntityJoin.ofKey(...)`, and the `EntityJoin` accessors `onKey()`,
+`uniqueKey()` and `keyValidation()`. It also includes `@JoinEntity.On#attribute`, `@JoinEntity#uniqueness`,
+`@JoinEntity#keyValidation`, `Uniqueness`, `KeyJoinValidation`, `UniqueKey`, `TrustedKeyAudit` and
+`ModelQueryConfig#trustedKeyAudit`. The provider SPI includes `ProviderSupport#uniqueKeys`, `#physicalKey`,
+`#withReadSavepoint`, `ProviderSupport.PhysicalKey` and `ProviderSupport.ReadProbe`. The vendor SPI includes
+`VendorProfile#keyCatalog`, `#statementKeyChecks`, `VendorProfile.KeyCatalog` and `VendorProfile.KeyCatalog.Target`.
+`EntityJoinRenderer#keyGuardBinds`, `#keyGuardPaddingBinds` and `#checkedKeyStatement` are `@EngineFacing`. See
+[Joining on a unique non-id key](source-models.md#joining-on-a-unique-non-id-key).
+
 The fetch-plan types are new in 0.2.0, `@Incubating`, and not yet placed in the 1.0 freeze list above:
 `FetchPlan`, `ChildField`, `JoinField`, `ChildQuery`, `Enricher` and the `@Child` annotation. The executor-facing
 `ChildLoad` and `JoinPlan` are `@EngineFacing`. See [Fetch plans](fetch-plans.md).
