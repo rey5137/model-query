@@ -6,6 +6,11 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ## [Unreleased]
 
+### Fixed
+
+- Equal fields over joins of one key whose `on(...)` conditions are different instances (including capturing lambdas
+  built per call) now raise `MQ1101` instead of silently sharing one rendering or being dropped.
+
 ## [0.18.0] - 2026-12-13
 
 0.18.0 adds entity joins on a unique non-id key and the differential tests that gate engine optimisations

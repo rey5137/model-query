@@ -452,6 +452,11 @@ public final class TableField<P, T> {
         return condition != null;
     }
 
+    /** The {@link #on} condition instance, compared by identity because a lambda cannot be compared (R-COL-04). */
+    Object onCondition() {
+        return condition;
+    }
+
     /**
      * This joined root read under {@code join}, the {@code @Join} a nested model's own join was registered under:
      * presence keys and {@link #isReadUnder} continue from it (D-216). Only {@link EntityJoin#within} and

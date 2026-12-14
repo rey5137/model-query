@@ -129,7 +129,7 @@ public final class ExpressionField<M, C> implements ScalarField<M, C> {
 
     void checkJoinFilters(JoinFilterChecks checks) {
         columns().forEach(checks::field);
-        typeReads(this).forEach(table -> checks.table(table.key()));
+        typeReads(this).forEach(checks::table);
         containsNode(this, node -> {
             if (node instanceof CorrelatedValue value) {
                 checks.correlated(value);
