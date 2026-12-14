@@ -23,9 +23,11 @@ import com.rey.modelquery.jpa.ModelQueryExecutor;
 import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckTest;
 import com.rey.modelquery.tck.sql.SqlSnapshots;
+import jakarta.persistence.criteria.JoinType;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import org.junit.jupiter.api.Test;
 
 /** First-resolution refusals use the real metamodel, before executing a statement (R-COL-33). */
 class CorrelatedResolutionTest {
@@ -118,6 +120,89 @@ class CorrelatedResolutionTest {
         }
     }
 
+    private static final TableField<OrderItemEntity, OrderItemEntity> ITEM_ROOT =
+            TableField.root(OrderItemEntity.class);
+    private static final TableField<OrderItemEntity, OrderEntity> ACTIVE = TableField
+            .<OrderItemEntity, OrderEntity>join(ITEM_ROOT, "order", JoinType.LEFT).as("o")
+            .on((o, cb) -> cb.greaterThan(o.<BigDecimal>get("total"), BigDecimal.ZERO));
+    private static final TableField<OrderItemEntity, OrderEntity> RETIRED = TableField
+            .<OrderItemEntity, OrderEntity>join(ITEM_ROOT, "order", JoinType.LEFT).as("o")
+            .on((o, cb) -> cb.greaterThan(o.<BigDecimal>get("total"), new BigDecimal("1000000000")));
+
+    // AC-COL-73
+    @Test
+    void ac_col_73_correlated_values_over_joins_with_different_on_conditions_throw_mq1101_when_equal() {
+        var itemId = ColumnField.of(Model.class, ITEM_ROOT, "id", Long.class);
+        var itemCode = ColumnField.of(Model.class, ITEM_ROOT, "productCode", String.class);
+        var innerCode = ColumnField.of(Inner.class, ITEM_ROOT, "productCode", String.class);
+        // Two scalar sub-selects, each with its own context: the second never resolves its join.
+        var activeCount = Correlated.count(Model.class,
+                SubSelect.of(ColumnField.of(Inner.class, ACTIVE, "id", Long.class)),
+                (f, outer) -> f.compare(innerCode, Op.EQ, outer.column(itemCode)));
+        var retiredCount = Correlated.count(Model.class,
+                SubSelect.of(ColumnField.of(Inner.class, RETIRED, "id", Long.class)),
+                (f, outer) -> f.compare(innerCode, Op.EQ, outer.column(itemCode)));
+        // The select set keeps one of two equal fields, so the second join would never resolve.
+        assertMq1101(() -> SelectSet.of(itemId, activeCount, retiredCount));
+    }
+
+    // AC-COL-73
+    @Test
+    void ac_col_73_equal_expressions_over_joins_with_different_on_conditions_throw_mq1101_in_one_scope() {
+        var plusActive = Expr.plus(ColumnField.of(Model.class, ACTIVE, "id", Long.class), 1L);
+        var plusRetired = Expr.plus(ColumnField.of(Model.class, RETIRED, "id", Long.class), 1L);
+        assertMq1101(() -> SelectSet.of(plusActive, plusRetired));
+    }
+
+    // AC-COL-73
+    @TckTest
+    void ac_col_73_an_equal_expression_in_the_order_reuses_no_rendering_over_another_on_condition(TckDatabase db) {
+        var plusActive = Expr.plus(ColumnField.of(Model.class, ACTIVE, "id", Long.class), 1L);
+        var plusRetired = Expr.plus(ColumnField.of(Model.class, RETIRED, "id", Long.class), 1L);
+        var query = ModelQuery.builder(ITEM_ROOT, row -> new Model(row.get(plusActive)))
+                .select(SelectSet.of(plusActive)).orderBy(plusRetired.asc()).build();
+        assertRefusedOn(db, OrderItemEntity.class, query, MqCode.MQ1101, "different on(...) conditions");
+    }
+
+    // AC-COL-73
+    @Test
+    void ac_col_73_a_join_without_on_conditions_differs_from_the_same_join_with_one() {
+        var plain = TableField.<OrderItemEntity, OrderEntity>join(ITEM_ROOT, "order", JoinType.LEFT).as("o");
+        var filtered = plain.on((o, cb) -> cb.greaterThan(o.<BigDecimal>get("total"), BigDecimal.ZERO));
+        var plusPlain = Expr.plus(ColumnField.of(Model.class, plain, "id", Long.class), 1L);
+        var plusFiltered = Expr.plus(ColumnField.of(Model.class, filtered, "id", Long.class), 1L);
+        assertMq1101(() -> SelectSet.of(plusPlain, plusFiltered));
+        assertMq1101(() -> SelectSet.of(plusFiltered, plusPlain));
+        // The same join twice, with or without on(...), is no conflict.
+        assertThat(SelectSet.of(plusPlain, Expr.plus(ColumnField.of(Model.class, plain, "id", Long.class), 1L)))
+                .isNotNull();
+    }
+
+    // AC-COL-73
+    @Test
+    void ac_col_73_type_reads_over_joins_with_different_on_conditions_throw_mq1101_when_equal() {
+        var typeActive = Expr.typeOf(String.class, ACTIVE);
+        var typeRetired = Expr.typeOf(String.class, RETIRED);
+        assertMq1101(() -> SelectSet.of(typeActive, typeRetired));
+    }
+
+    // AC-COL-73
+    @TckTest
+    void ac_col_73_an_order_over_a_join_without_on_conditions_reuses_no_rendering_of_one_with(TckDatabase db) {
+        var plain = TableField.<OrderItemEntity, OrderEntity>join(ITEM_ROOT, "order", JoinType.LEFT).as("o");
+        var plusPlain = Expr.plus(ColumnField.of(Model.class, plain, "id", Long.class), 1L);
+        var plusActive = Expr.plus(ColumnField.of(Model.class, ACTIVE, "id", Long.class), 1L);
+        var query = ModelQuery.builder(ITEM_ROOT, row -> new Model(row.get(plusPlain)))
+                .select(SelectSet.of(plusPlain)).orderBy(plusActive.asc()).build();
+        assertRefusedOn(db, OrderItemEntity.class, query, MqCode.MQ1101, "different on(...) conditions");
+    }
+
+    private static void assertMq1101(Runnable definition) {
+        assertThat(catchThrowable(definition::run)).isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                error -> assertThat(error.code()).isEqualTo(MqCode.MQ1101))
+                .hasMessageContaining("different on(...) conditions");
+    }
+
     private static <C> ExpressionField<Model, C> wrapped(ExpressionField<Model, C> value) {
         return Expr.coalesce(value, value);
     }
@@ -128,11 +213,16 @@ class CorrelatedResolutionTest {
 
     private static void assertRefused(TckDatabase db, ModelQuery<OrderEntity, ?, Model> query, MqCode code,
             String message) {
+        assertRefusedOn(db, OrderEntity.class, query, code, message);
+    }
+
+    private static <R> void assertRefusedOn(TckDatabase db, Class<R> root, ModelQuery<R, ?, Model> query,
+            MqCode code, String message) {
         var errors = new ArrayList<Throwable>();
         List<String> sql = SqlSnapshots.capture(db, ds -> {
             try (var sf = JoinTestSupport.sessionFactory(ds)) {
                 sf.inSession(em -> errors.add(catchThrowable(() -> ModelQueryExecutor
-                        .create(em, OrderEntity.class, ModelQueryConfig.defaults()).list(query, Limit.unlimited()))));
+                        .create(em, root, ModelQueryConfig.defaults()).list(query, Limit.unlimited()))));
             }
         });
         assertThat(sql).as("no statement ran").isEmpty();

@@ -140,6 +140,9 @@ public final class SelectSet<M> {
         for (SelectField<M, ?> column : extra) {
             if (!into.add(column)) {
                 for (SelectField<M, ?> present : into) {
+                    if (present.equals(column)) {
+                        JoinFilterChecks.sameOnConditions(present, column);
+                    }
                     if (AggregateField.conflict(present, column)) {
                         throw AggregateField.redefined("SelectSet", column);
                     }

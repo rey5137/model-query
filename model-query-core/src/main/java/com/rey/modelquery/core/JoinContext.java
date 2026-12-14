@@ -46,6 +46,9 @@ public final class JoinContext {
 
     private record Resolved(From<?, ?> from, Object condition) {}
 
+    /** A cached rendering with the field that produced it, whose joins a later equal field must agree with. */
+    private record RenderedExpression(Expression<?> node, ExpressionField<?, ?> field) {}
+
     /**
      * The memo key of {@link #expression}: the expression and whether the context was left-joining when it rendered.
      */
@@ -72,7 +75,7 @@ public final class JoinContext {
      * (R-COL-19), while an expression first rendered inside {@code or}/{@code not} is not reused outside it, where its
      * columns join as plain columns would instead of as LEFT (R-COL-19, R-FLT-10).
      */
-    private final Map<ExpressionKey, Expression<?>> expressions = new HashMap<>();
+    private final Map<ExpressionKey, RenderedExpression> expressions = new HashMap<>();
     /**
      * The bind values a repeated expression node adds: each extra rendering of a memoised node repeats its values in
      * the statement, which JPA reports once, so the bind-limit check adds them back (R-COL-19, D-80). The one-element
@@ -481,14 +484,16 @@ public final class JoinContext {
         // Not computeIfAbsent: render() renders the field's nested expressions through this same map, and HashMap
         // forbids a mapping function that modifies the map (R-COL-19).
         ExpressionKey key = new ExpressionKey(field, leftJoining > 0);
-        Expression<?> existing = expressions.get(key);
+        RenderedExpression existing = expressions.get(key);
         if (existing != null) {
+            // An equal field may sit on a join of the same key but another on(...) condition, which never resolves here.
+            JoinFilterChecks.sameOnConditions(existing.field(), field);
             // The node repeats in the statement, so its values bind once more each; JPA reports the shared node once.
             repeatedExpressionBinds[0] += field.binds();
-            return existing;
+            return existing.node();
         }
         Expression<?> rendered = java.util.Objects.requireNonNull(render.get(), "rendered");
-        expressions.put(key, rendered);
+        expressions.put(key, new RenderedExpression(rendered, field));
         return rendered;
     }
 

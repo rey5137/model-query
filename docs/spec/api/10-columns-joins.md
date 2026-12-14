@@ -266,7 +266,9 @@ can multiply the counted or summed rows or make `first`'s id tie-breaker non-uni
 These checks also apply through nested expressions.
 
 **R-COL-04** A `TableField` carrying an `on(...)` condition must have an alias, because a lambda cannot be compared.
-Two `TableField`s with the same join key and different condition instances throw `MQ1101` when the query is built.
+Two `TableField`s with the same join key and different condition instances throw `MQ1101` when the query is built,
+also when an expression equal to an earlier one reuses its cached rendering (R-COL-19) or a correlated value renders
+in its own sub-query context, so that its joins never resolve beside the first's.
 
 **R-COL-05** *(was R13)* **One path, one join.** Selecting, filtering and ordering on the same path uses exactly one
 join. A second join to the same path requires `as(...)`.
@@ -834,6 +836,7 @@ the planner must see as a literal (a partial index's predicate, a selective enum
 | AC-COL-68 | `row.scoped(JoinScope)` reads each nested entity and source join through the outer join mapped for it, a to-one path below it and an entity join anchored on a source join included; two `@Join` fields of one nested type each read their own joins, matching native SQL on H2, PostgreSQL and MySQL; a joined root the scope does not map is `MQ1107` when read; scopes compose two levels deep (R-COL-41, D-216). Tests: `JoinScopeTest#ac_col_68_*`, TCK `NestedJoinScopeExecutionTest#ac_col_68_*`. |
 | AC-COL-69 | Building a `JoinScope` refuses with `MQ1107` a swapped prefix, two joins of one entity in one field swapped, another entity or kind, an outer join without `within` or `within` an equal-keyed copy of the field's table without its `presentBy` key, a join mapped twice, another id attribute or source key field, another `when` term, and a join anchored on a nested join mapped before it; `within`, and `when` after it, refuse an anchor or `when` column not read at or below the field, and `within` a second link; `within` and `named` keep the join key and the link, and equal scopes are equal and hash alike (R-COL-41, D-216). Tests: `JoinScopeTest#ac_col_69_*`, TCK `NestedJoinScopeExecutionTest#ac_col_69_*`. |
 | AC-COL-70 | A column set holding only nested joined columns registered `within` a `@Join` field selects that field's key and the keys above it, two levels deep too, and maps each nested model present where native SQL has a row; a join without `within` adds no key; a grouped query selecting such a column needs every key on the walk in `groupBy` or throws `MQ1409`, also when the column was built from the root before `within` (R-COL-15, D-38, D-216, D-220). also for a joined source's root (`SourceJoin`, D-220). Tests: `JoinScopeTest#ac_col_70_*` (incl. `ac_col_70_source_join_column_built_before_within_still_selects_the_field_key`), TCK `NestedJoinScopeExecutionTest#ac_col_70_*`. |
+| AC-COL-73 | Two equal expressions, or two correlated values with their own sub-query contexts, that read joins of one key and different `on(...)` instances throw `MQ1101` even when the second reuses the first's cached rendering (R-COL-04, R-COL-19). |
 
 AC-COL-36..39, 41 and 42 run on every Tier-1 vendor and both Hibernate lines. Each scalar terminal selects,
 filters and orders. AC-COL-41 covers all R-COL-33 refusals, including generated annotations and

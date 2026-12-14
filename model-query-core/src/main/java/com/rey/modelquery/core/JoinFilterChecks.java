@@ -5,6 +5,7 @@ import jakarta.persistence.criteria.JoinType;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 /** Definition-time checks of request-bound ON terms and the sub-queries that could bypass them (R-COL-39, D-194). */
@@ -14,9 +15,11 @@ final class JoinFilterChecks {
 
     private final Set<JoinKey> keys;
     private final TableField<?, ?> filtered;
+    private final Consumer<TableField<?, ?>> reads;
     private boolean subquery;
 
     JoinFilterChecks(Map<TableField<?, ?>, Binding> filters, List<? extends EntityJoin<?, ?>> entities) {
+        reads = null;
         keys = filters.keySet().stream().map(TableField::key).collect(Collectors.toUnmodifiableSet());
         filtered = null;
         filters.forEach((table, binding) -> {
@@ -40,12 +43,25 @@ final class JoinFilterChecks {
     }
 
     private JoinFilterChecks(Set<JoinKey> keys, TableField<?, ?> filtered) {
+        this(keys, filtered, null);
+    }
+
+    private JoinFilterChecks(Set<JoinKey> keys, TableField<?, ?> filtered, Consumer<TableField<?, ?>> reads) {
         this.keys = keys;
         this.filtered = filtered;
+        this.reads = reads;
+    }
+
+    /** A walk that refuses nothing and reports each table a field reads, sub-queries included (R-COL-04). */
+    static JoinFilterChecks reading(Consumer<TableField<?, ?>> reads) {
+        return new JoinFilterChecks(Set.of(), null, reads);
     }
 
     void field(SelectField<?, ?> field) {
         if (field instanceof ColumnField<?, ?, ?> column) {
+            if (reads != null) {
+                reads.accept(column.liftedFrom().orElse(column).table());
+            }
             table(column.liftedFrom().orElse(column).table().key(), column.liftedFrom().isPresent());
         } else if (field instanceof ExpressionField<?, ?> expression) {
             expression.checkJoinFilters(this);
@@ -60,6 +76,42 @@ final class JoinFilterChecks {
             }
             window.readFields().forEach(this::field);
         }
+    }
+
+    /**
+     * {@code MQ1101} when {@code later}, equal to {@code first} and so taking its place or its rendering, reads a join
+     * of {@code first}'s key with another {@code on(...)} instance: that join would otherwise never resolve (R-COL-04).
+     */
+    static void sameOnConditions(SelectField<?, ?> first, SelectField<?, ?> later) {
+        if (first == later) {
+            return;
+        }
+        Map<JoinKey, TableField<?, ?>> read = new java.util.HashMap<>();
+        walk(first, table -> read.putIfAbsent(table.key(), table));
+        walk(later, table -> {
+            TableField<?, ?> other = read.get(table.key());
+            if (other != null && other.onCondition() != table.onCondition()) {
+                throw new ModelQueryDefinitionException(MqCode.MQ1101,
+                        table.describe() + " is defined twice with different on(...) conditions");
+            }
+        });
+    }
+
+    /** Reports each table that {@code field} reads, parents included, so a missing {@code on(...)} counts too. */
+    private static void walk(SelectField<?, ?> field, Consumer<TableField<?, ?>> sink) {
+        reading(table -> {
+            for (TableField<?, ?> node = table; node != null; node = node.parent()) {
+                sink.accept(node);
+            }
+        }).field(field);
+    }
+
+    /** A table read by a TYPE expression, reported to the walk before its key is checked. */
+    void table(TableField<?, ?> table) {
+        if (reads != null) {
+            reads.accept(table);
+        }
+        table(table.key(), false);
     }
 
     void table(JoinKey key) {
@@ -92,7 +144,12 @@ final class JoinFilterChecks {
         condition.operands().forEach(this::field);
         if (condition.path().isPresent() || condition.subSelect().isPresent()) {
             subquery(() -> {
-                condition.path().ifPresent(path -> table(path.key()));
+                condition.path().ifPresent(path -> {
+                    if (reads != null) {
+                        reads.accept(path);
+                    }
+                    table(path.key());
+                });
                 condition.subSelect().ifPresent(this::subSelect);
                 condition.children().forEach(this::condition);
             });
