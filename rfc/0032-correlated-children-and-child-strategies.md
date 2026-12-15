@@ -1,10 +1,9 @@
 # RFC 0032 — Correlated children (`MULTISET` loads and batched correlated values not adopted)
 
-- **Status:** draft (2026-12-13), revised after two architect reviews and the acceptance spike
-  ([results](0032-spike-results.md)). D-283 (2026-12-15, user decision): Part B (correlated children) is adopted
-  subject to its equivalence matrix; Parts C (`MULTISET`) and D (batched correlated values) are not adopted, their
-  hard claims missed by 2–3×; Part A ships only what Part B needs. Part B's equivalence matrix passed (2026-12-15);
-  awaiting acceptance.
+- **Status:** accepted for Part B as D-283 and D-284 (2026-12-15), after two architect reviews, the acceptance spike
+  ([Spike results](0032-spike-results.md)) and Part B's equivalence matrix; Parts C (`MULTISET`) and D (batched
+  correlated values) not adopted, their hard claims missed by 2–3×, and Part A's strategy surface not shipped (D-283);
+  built as M42 in 0.19.0 (D-284)
 - **Affects:**
   - **`api/15`:** R-FCH-03 (a correlated `@Child`), R-FCH-04 (its refusals and the load contract below), R-FCH-11
     (the bound a correlated child must declare), R-FCH-18 (key groups need a keyed child); new R-FCH-25 (correlated
