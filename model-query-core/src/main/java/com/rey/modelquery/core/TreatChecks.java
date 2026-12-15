@@ -322,6 +322,10 @@ public final class TreatChecks {
     }
 
     void definition(Object definition) {
+        if (definition instanceof ChildLoad<?, ?> child) {
+            childLoad(child);
+            return;
+        }
         // A detecting scan has its answer once it found a node; the rest of the tree changes nothing.
         if (found || !seen.add(definition)) {
             return;
@@ -733,13 +737,7 @@ public final class TreatChecks {
         }
         statement(StatementShape.CHILD, false, () -> {
             plan.needed().forEach(this::field);
-            plan.childLoads().forEach(child -> {
-                child.field().through().ifPresent(path -> {
-                    register(path);
-                    table(path.key());
-                });
-                definition(child.query());
-            });
+            plan.childLoads().forEach(this::childLoad);
             // A value child's statement joins its owner path as a through child's does (R-FCH-19).
             plan.valueLoads().forEach(value -> {
                 register(value.field().owner());
@@ -758,6 +756,33 @@ public final class TreatChecks {
                 fetch(join.plan());
             });
         });
+    }
+
+    /**
+     * {@code child}'s statement: its {@code through} path, a correlated child's correlation, which renders in the
+     * child's statement over both roots (R-FCH-25), and its query.
+     */
+    private void childLoad(ChildLoad<?, ?> child) {
+        if (found || !seen.add(child)) {
+            return;
+        }
+        String previousOwner = owner;
+        owner = child.toString();
+        try {
+            statement(StatementShape.CHILD, false, () -> {
+                child.field().through().ifPresent(path -> {
+                    register(path);
+                    table(path.key());
+                });
+                if (childLift == null) {
+                    // A lift scan leaves a nested child's correlation alone: its load checked its own lifts.
+                    child.correlation().forEach(this::condition);
+                }
+                definition(child.query());
+            });
+        } finally {
+            owner = previousOwner;
+        }
     }
 
     void source(SourceQuery<?> source) {

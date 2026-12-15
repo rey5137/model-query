@@ -180,6 +180,27 @@ public final class FetchPlan<M> {
         });
     }
 
+    /**
+     * This plan with each correlated child, here or below a join plan, given the parent query's join filters on the
+     * joins its lifts cross, {@code filters} keyed by join; {@code scope} is where this plan's models sit, or
+     * {@code null} at the query's root. The plan itself when nothing changes (R-FCH-25).
+     */
+    FetchPlan<M> withCorrelationJoinFilters(Map<JoinKey, List<Filter>> filters, TableField<?, ?> scope) {
+        List<ChildLoad<M, ?>> bound = children.stream()
+                .<ChildLoad<M, ?>>map(child -> child.withCorrelationJoinFilters(filters, scope)).toList();
+        List<JoinPlan<M, ?>> nested = joins.stream()
+                .<JoinPlan<M, ?>>map(join -> withCorrelationJoinFilters(join, filters, scope)).toList();
+        return bound.equals(children) && nested.equals(joins)
+                ? this : new FetchPlan<>(select, bound, values, maps, nested, enrichers);
+    }
+
+    private static <M, N> JoinPlan<M, N> withCorrelationJoinFilters(JoinPlan<M, N> join,
+            Map<JoinKey, List<Filter>> filters, TableField<?, ?> scope) {
+        TableField<?, ?> table = join.field().table();
+        FetchPlan<N> plan = join.plan().withCorrelationJoinFilters(filters, scope == null ? table : table.under(scope));
+        return plan == join.plan() ? join : new JoinPlan<>(join.field(), plan);
+    }
+
     /** The entity {@code plan} selects from, from its first column; {@code null} when it selects only aggregates. */
     private static Class<?> childRootEntity(FetchPlan<?> plan) {
         for (SelectField<?, ?> field : plan.select().fields()) {

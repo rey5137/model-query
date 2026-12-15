@@ -5,8 +5,8 @@ import jakarta.persistence.Tuple;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Predicate;
-import jakarta.persistence.metamodel.ManagedType;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -42,6 +42,18 @@ public final class ChildLoad<M, C> {
     private final List<Filter> correlation;
     /** The parent columns the correlation lifts, in order; empty for a keyed or {@code through} child. */
     private final List<ColumnField<?, ?, ?>> correlationLifts;
+    /** The {@link Outer} the correlation lifted with, or {@code null} for a keyed or {@code through} child. */
+    private final Outer<?, ?> correlationOwner;
+    /**
+     * Where the parent models sit in the parent query, for the {@link #correlationJoinFilters} keys: {@code null} at
+     * its root, else the join plan's table the parents are nested under.
+     */
+    private final TableField<?, ?> correlationScope;
+    /**
+     * The parent query's non-parameterized {@code joinFilter} terms on the joins the correlation's lifts cross, by
+     * join, replayed on those joins in the child's statement (R-FCH-25); empty when none.
+     */
+    private final Map<JoinKey, List<Filter>> correlationJoinFilters;
     /**
      * Whether the parent statement reads the parent's key at its root, as declared; not when the parent models are
      * nested under a join plan or are a {@code through} child's rows, whose key is read through a join (D-271).
@@ -59,6 +71,9 @@ public final class ChildLoad<M, C> {
         this.field = field;
         this.correlation = List.of();
         this.correlationLifts = List.of();
+        this.correlationOwner = null;
+        this.correlationScope = null;
+        this.correlationJoinFilters = Map.of();
         this.foreignKey = Objects.requireNonNull(field.foreignKey(), "foreignKey").orElse(null);
         this.through = Objects.requireNonNull(field.through(), "through").orElse(null);
         if ((foreignKey == null) == (through == null)) {
@@ -113,6 +128,9 @@ public final class ChildLoad<M, C> {
         this.foreignKey = null;
         this.through = null;
         this.correlation = correlation;
+        this.correlationOwner = outer;
+        this.correlationScope = null;
+        this.correlationJoinFilters = Map.of();
         this.keyGroups = load.groups();
         this.keyReadAtRoot = true;
         this.maxPerParent = load.bound();
@@ -133,17 +151,47 @@ public final class ChildLoad<M, C> {
         correlationLifts.forEach(this::checkLiftPath);
     }
 
-    /** {@code from}, for parents whose key the parent statement reads through a join (D-271). */
-    private ChildLoad(ChildLoad<M, C> from) {
+    /** {@code from} with the parent statement's key source and the join filters its lifted paths replay. */
+    private ChildLoad(ChildLoad<M, C> from, boolean keyReadAtRoot, TableField<?, ?> correlationScope,
+            Map<JoinKey, List<Filter>> correlationJoinFilters) {
         this.field = from.field;
         this.correlation = from.correlation;
         this.correlationLifts = from.correlationLifts;
+        this.correlationOwner = from.correlationOwner;
+        this.correlationScope = correlationScope;
+        this.correlationJoinFilters = correlationJoinFilters;
         this.foreignKey = from.foreignKey;
         this.through = from.through;
         this.query = from.query;
         this.maxPerParent = from.maxPerParent;
         this.keyGroups = from.keyGroups;
-        this.keyReadAtRoot = false;
+        this.keyReadAtRoot = keyReadAtRoot;
+    }
+
+    /**
+     * This load with the parent query's {@code joinFilter} terms, by join, that sit on a join its correlation's lifts
+     * cross, the parents nested under {@code scope}, or at the parent query's root for {@code null}. The child's
+     * statement replays them on its lifted joins, so a correlation never sees a parent row's association the parent
+     * query filtered out of its join (R-FCH-25). A parameterized filter there was refused at the plan build (D-198).
+     */
+    ChildLoad<M, C> withCorrelationJoinFilters(Map<JoinKey, List<Filter>> filters, TableField<?, ?> scope) {
+        if (correlationLifts.isEmpty()) {
+            return this;
+        }
+        var relevant = new LinkedHashMap<JoinKey, List<Filter>>();
+        for (ColumnField<?, ?, ?> column : correlationLifts) {
+            for (TableField<?, ?> node = column.table(); node.parent() != null; node = node.parent()) {
+                JoinKey path = scope == null ? node.key() : node.key().replaceRoot(scope.key());
+                List<Filter> terms = filters.get(path);
+                if (terms != null) {
+                    relevant.put(path, terms);
+                }
+            }
+        }
+        if (relevant.isEmpty()) {
+            return correlationJoinFilters.isEmpty() ? this : new ChildLoad<>(this, keyReadAtRoot, null, Map.of());
+        }
+        return new ChildLoad<>(this, keyReadAtRoot, scope, Map.copyOf(relevant));
     }
 
     /**
@@ -185,7 +233,7 @@ public final class ChildLoad<M, C> {
 
     /** This load for parents whose key the parent statement reads through a join, not at its root (D-271). */
     ChildLoad<M, C> underJoin() {
-        return keyReadAtRoot ? new ChildLoad<>(this) : this;
+        return keyReadAtRoot ? new ChildLoad<>(this, false, correlationScope, correlationJoinFilters) : this;
     }
 
     /**
@@ -237,10 +285,14 @@ public final class ChildLoad<M, C> {
 
     /**
      * The {@code MODEL} statement of the child query, without the key match: rooted at the child's entity, or, for a
-     * {@code through} child, at the parent's, joined along the path and selecting the parent's key last (D-100).
+     * {@code through} child, at the parent's, joined along the path and selecting the parent's key last (D-100). A
+     * correlated child's statement has two roots, the child's and the parent's, with the correlation's lifts read on
+     * the parent's root through {@code LEFT} joins, the correlation ANDed after the child's filters, and the parent's
+     * raw key selected last (R-FCH-25).
      *
      * @throws ModelQueryDefinitionException {@code MQ1205} when the child's customizer changed the ordering or the
-     *     grouping
+     *     grouping; for a correlated child, {@code MQ1311} for a lift crossing a collection and {@code MQ1711} for one
+     *     off an association or read in the child's own statement or customizer
      */
     public BuiltQuery<C> build(CriteriaBuilder cb, RenderOptions options) {
         return build(cb, options, Map.of());
@@ -255,8 +307,13 @@ public final class ChildLoad<M, C> {
         Objects.requireNonNull(cb, "cb");
         Objects.requireNonNull(options, "options");
         Objects.requireNonNull(values, "values");
-        if (!correlationLifts.isEmpty()) {
-            checkCorrelatedBuild(cb, options, values);
+        if (correlated()) {
+            try {
+                return query.buildCorrelatedChildQuery(cb, options, field.key(), correlationOwner, correlation,
+                        correlationLifts, correlationScope, correlationJoinFilters);
+            } catch (JoinContext.ChildLiftOutsideCorrelation e) {
+                throw e.childRefusal();
+            }
         }
         return through == null
                 ? query.buildQuery(cb, Phase.MODEL, options, values, foreignKey, keyReadAtRoot ? field.key() : null)
@@ -265,21 +322,41 @@ public final class ChildLoad<M, C> {
     }
 
     /**
-     * The checks of a correlated child that need the provider's mapping or the child's customizer, before the parent's
-     * statement (D-138): {@code MQ1311} for a lift crossing a collection, {@code MQ1711} for one off an association or
-     * read in the child's own statement. The two-root statement isn't built yet, so a child that passes is refused.
+     * A correlated child's reference statement for the one parent {@code key}, the parent key's raw value: rooted at
+     * the child's entity alone, matched by {@code EXISTS} over the parent's entity with the correlation and its own
+     * parent-key bind, through the correlated sub-query lift (R-FLT-17). It selects no parent key. An engine checks
+     * the two-root rounds of {@link #build} against it (R-FCH-25).
+     *
+     * @throws IllegalStateException for a keyed or {@code through} child
+     * @throws ModelQueryDefinitionException as {@link #build(CriteriaBuilder, RenderOptions)} does
      */
-    private void checkCorrelatedBuild(CriteriaBuilder cb, RenderOptions options, Map<QueryParam<?>, Object> values) {
-        ManagedType<?> parent = cb.createTupleQuery().from(field.key().table().pathRoot()).getModel();
-        for (ColumnField<?, ?, ?> column : correlationLifts) {
-            column.table().checkToOneLift(parent, column);
+    public BuiltQuery<C> buildReference(CriteriaBuilder cb, RenderOptions options, Object key) {
+        Objects.requireNonNull(cb, "cb");
+        Objects.requireNonNull(options, "options");
+        if (!correlated()) {
+            throw new IllegalStateException(this + ": a per-parent reference needs a correlated child");
         }
         try {
-            query.buildQuery(cb, Phase.MODEL, options, values);
+            return query.buildCorrelatedChildReference(cb, options, field.key(), Objects.requireNonNull(key, "key"),
+                    correlationOwner, correlation, correlationLifts, correlationScope, correlationJoinFilters);
         } catch (JoinContext.ChildLiftOutsideCorrelation e) {
             throw e.childRefusal();
         }
-        throw new UnsupportedOperationException(this + ": a correlated child's statement is not built yet");
+    }
+
+    /** Whether the load matches each child to its parents by a correlation, not a key (R-FCH-25). */
+    public boolean correlated() {
+        return correlationOwner != null;
+    }
+
+    /** The parent query's root entity, whose single {@code @Id} is the parent key (R-FCH-06, R-FCH-25). */
+    public Class<?> parentEntity() {
+        return field.key().table().pathRoot();
+    }
+
+    /** The recorded correlation's conditions, an implicit AND; empty for a keyed or {@code through} child. */
+    public List<Condition> correlation() {
+        return ConditionGroup.conditions(correlation);
     }
 
     /**
@@ -317,12 +394,15 @@ public final class ChildLoad<M, C> {
 
     /** The expression of {@code built} the parent keys are matched against. */
     private Expression<?> keyExpression(BuiltQuery<C> built) {
-        return through == null ? foreignKey.path(built.joins()) : built.parentKey();
+        return foreignKey == null ? built.parentKey() : foreignKey.path(built.joins());
     }
 
-    /** The column whose attribute values the parent keys are: the foreign key, or the parent's key column. */
+    /**
+     * The column whose attribute values the parent keys are: the foreign key, or the parent's key column for a
+     * {@code through} or correlated child.
+     */
     private ColumnField<?, ?, ?> keyColumn() {
-        return through == null ? foreignKey : field.key();
+        return foreignKey == null ? field.key() : foreignKey;
     }
 
     /** {@code column} as {@code MQ1502} names the fetch key. */
@@ -335,7 +415,7 @@ public final class ChildLoad<M, C> {
      * any converter (R-FCH-05).
      */
     public Object key(BuiltQuery<C> built, Tuple tuple, Row row) {
-        return through == null ? row.raw(foreignKey) : built.parentKey(tuple);
+        return foreignKey == null ? built.parentKey(tuple) : row.raw(foreignKey);
     }
 
     /** The most children per parent, or 0 for no bound (R-FCH-11). */

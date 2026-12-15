@@ -4,6 +4,7 @@ import com.rey.modelquery.annotations.Incubating;
 import com.rey.modelquery.annotations.JoinKind;
 import com.rey.modelquery.annotations.KeyJoinValidation;
 import jakarta.persistence.Tuple;
+import jakarta.persistence.criteria.CommonAbstractCriteria;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Expression;
@@ -36,6 +37,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
@@ -151,7 +153,6 @@ public final class ModelQuery<E, K, M> {
         this.root = b.root;
         this.mapper = b.mapper;
         this.columns = columns;
-        this.fetch = b.fetch;
         this.needed = needed;
         // A group has no row identity, so a grouped query runs without its key (R-AGG-09).
         this.primaryKey = grouped ? null : b.primaryKey;
@@ -172,6 +173,13 @@ public final class ModelQuery<E, K, M> {
             }
         });
         this.joinFilters = Collections.unmodifiableMap(recorded);
+        if (b.fetch == null) {
+            this.fetch = null;
+        } else {
+            var byKey = new LinkedHashMap<JoinKey, List<Filter>>();
+            recorded.forEach((table, terms) -> byKey.put(table.key(), terms));
+            this.fetch = b.fetch.withCorrelationJoinFilters(byKey, null);
+        }
         // An orderedBy copy differs in its order alone, which the view leaves out, so it shares the view (R-INS-04).
         this.conditions = definition != null ? definition.conditions
                 : new QueryConditions(ConditionGroup.conditions(where), ConditionGroup.conditions(having),
@@ -715,6 +723,88 @@ public final class ModelQuery<E, K, M> {
         return built;
     }
 
+    /**
+     * The {@code MODEL} statement of a correlated child: this query's root and a second root of {@code parentKey}'s
+     * entity, its own join cache, with {@code correlation}'s lifts of {@code owner} read on the parent root through
+     * {@code LEFT} joins that replay {@code parentFilters}, the parent query's join filters on them, keyed under
+     * {@code scope}. The child's filters, or what the customizer made of them, come first, then the correlation, ANDed
+     * once; the parent's raw key is selected last for the engine's key match. A correlation through a to-many join
+     * of the child renders in a semi-join, so a child row comes once per parent (R-FCH-25, R-EXE-16).
+     *
+     * @throws ModelQueryDefinitionException {@code MQ1311} for a lift through a collection, {@code MQ1711} for one
+     *     through an embedded step, and {@code MQ1205} as {@link #buildQuery} throws it
+     */
+    BuiltQuery<M> buildCorrelatedChildQuery(CriteriaBuilder cb, RenderOptions options, ColumnField<?, ?, ?> parentKey,
+            Outer<?, ?> owner, List<Filter> correlation,
+            List<ColumnField<?, ?, ?>> lifts, TableField<?, ?> scope, Map<JoinKey, List<Filter>> parentFilters) {
+        CriteriaQuery<Tuple> query = cb.createTupleQuery();
+        Root<E> childRoot = query.from(root.rootEntity());
+        Class<?> parentEntity = parentKey.table().pathRoot();
+        Root<?> parentRoot = query.from(parentEntity);
+        for (ColumnField<?, ?, ?> column : lifts) {
+            column.table().checkToOneLift(parentRoot.getModel(), column);
+        }
+        JoinContext child = JoinContext.readOf(childRoot, cb, query, bound(options, Map.of()));
+        JoinContext parent = child.correlationParent(parentRoot, query, scope, parentFilters);
+        Expression<?> key = parentKey.path(parent);
+        Function<JoinContext, List<Predicate>> render = joins -> joins.childCorrelation(owner, parent, correlation);
+        return assembleCorrelatedChild(query, child, childRoot, key,
+                (joins, toMany) -> toMany ? List.of(semiJoin(query, joins, render)) : render.apply(joins),
+                (scratch, joins) -> {
+                    JoinContext probeParent = joins.correlationParent(scratch.from(parentEntity), scratch,
+                            scope, parentFilters);
+                    joins.childCorrelation(owner, probeParent, correlation);
+                });
+    }
+
+    /**
+     * The engine's per-parent reference for a correlated child: this query alone, matched by {@code EXISTS} over a
+     * sub-select of the parent's entity with the correlation and its own bind of the raw parent {@code key}, through
+     * R-FLT-17's correlated sub-query lift. It selects no parent key; the engine knows the one it asked for (R-FCH-25).
+     */
+    BuiltQuery<M> buildCorrelatedChildReference(CriteriaBuilder cb, RenderOptions options,
+            ColumnField<?, ?, ?> parentKey, Object key, Outer<?, ?> owner, List<Filter> correlation,
+            List<ColumnField<?, ?, ?>> lifts, TableField<?, ?> scope, Map<JoinKey, List<Filter>> parentFilters) {
+        CriteriaQuery<Tuple> query = cb.createTupleQuery();
+        Root<E> childRoot = query.from(root.rootEntity());
+        JoinContext child = JoinContext.readOf(childRoot, cb, query, bound(options, Map.of()));
+        BiFunction<JoinContext, Boolean, List<Predicate>> reference = (joins, toMany) -> List.of(
+                joins.referenceChildExists(parentKey, key, lifts, scope, parentFilters, parent -> {
+                    if (toMany) {
+                        return List.of(semiJoin(parent.statement(), joins,
+                                inner -> inner.referenceCorrelation(owner, parent, correlation)));
+                    }
+                    return parent.renderReferenceCorrelation(owner, correlation);
+                }));
+        return assembleCorrelatedChild(query, child, childRoot, null, reference,
+                (scratch, joins) -> reference.apply(joins, false));
+    }
+
+    /**
+     * The common tail of a correlated child's statements: the child's selection, joins, filters and order on
+     * {@code child}, the customizer, then {@code render}'s correlation terms ANDed once after the restriction it left,
+     * told whether {@code probe}, the correlation rendered over a throwaway root, joins a collection of the child.
+     */
+    private BuiltQuery<M> assembleCorrelatedChild(CriteriaQuery<Tuple> query, JoinContext child, Root<E> childRoot,
+            Expression<?> key, BiFunction<JoinContext, Boolean, List<Predicate>> render,
+            BiConsumer<Subquery<Integer>, JoinContext> probe) {
+        Walk walk = joinSources(query, child, childRoot, childRoot);
+        BuiltQuery<M> built = assemble(query, child, Phase.MODEL, key, List.of(), walk, true);
+        if (customizer != null) {
+            customize(built, child.cb(), Phase.MODEL);
+        }
+        // The customizer can replace the child's filters. A collection correlation matches its own element.
+        var restrictions = new ArrayList<Predicate>();
+        if (query.getRestriction() != null) {
+            restrictions.add(query.getRestriction());
+        }
+        boolean toMany = hasToManyJoin(scratch(child, probe).root());
+        restrictions.addAll(render.apply(child, toMany));
+        query.where(restrictions.toArray(Predicate[]::new));
+        child.checkJoinFilters();
+        return built;
+    }
+
     boolean hasCustomizer() {
         return customizer != null;
     }
@@ -1156,6 +1246,16 @@ public final class ModelQuery<E, K, M> {
      */
     private BuiltQuery<M> assemble(CriteriaQuery<Tuple> query, JoinContext joins, Phase phase,
             Expression<?> parentKey, List<Predicate> guards, Walk walk) {
+        return assemble(query, joins, phase, parentKey, guards, walk, false);
+    }
+
+    /**
+     * As above; a {@code correlatedChild} statement selects {@code parentKey} after every other column, splits its
+     * {@code where} as a root statement does, and leaves the join filter check to its caller, which adds the
+     * correlation's joins first (R-FCH-25).
+     */
+    private BuiltQuery<M> assemble(CriteriaQuery<Tuple> query, JoinContext joins, Phase phase,
+            Expression<?> parentKey, List<Predicate> guards, Walk walk, boolean correlatedChild) {
         joins.joinFilters(joinFilters);
         List<Selection<?>> checks = walk.checks();
         CriteriaBuilder cb = joins.cb();
@@ -1173,11 +1273,14 @@ public final class ModelQuery<E, K, M> {
             selection = modelSelection;
         }
         List<Selection<?>> selections = new ArrayList<>(selection.selections(joins));
-        if (parentKey != null) {
+        if (parentKey != null && !correlatedChild) {
             selections.add(parentKey.alias(BuiltQuery.PARENT_KEY));
         }
         selections.addAll(checks);
         rootIdAnchor(joins, selection).ifPresent(selections::add);
+        if (parentKey != null && correlatedChild) {
+            selections.add(parentKey.alias(BuiltQuery.PARENT_KEY));
+        }
         query.multiselect(selections);
         List<Order> orders = new ArrayList<>();
         for (OrderField<M, ?> order : orderBy) {
@@ -1197,7 +1300,9 @@ public final class ModelQuery<E, K, M> {
             query.groupBy(groupBy.stream()
                     .<Expression<?>>map(key -> joins.withoutSequences(() -> key.expression(joins))).toList());
         }
-        WhereSplit split = parentKey == null ? splitWhere(joins) : new WhereSplit(where, List.of());
+        WhereSplit split = parentKey == null || correlatedChild
+                ? splitWhere(joins)
+                : new WhereSplit(where, List.of());
         // WHERE and HAVING render together (D-26); the terms a semi-join takes render after them, in its sub-query.
         List<List<Predicate>> predicates = ConditionGroup.clausePredicates(List.of(split.root(), having), joins);
         var restrictions = new ArrayList<>(predicates.get(0));
@@ -1211,7 +1316,9 @@ public final class ModelQuery<E, K, M> {
         if (!predicates.get(1).isEmpty()) {
             query.having(predicates.get(1).toArray(Predicate[]::new));
         }
-        joins.checkJoinFilters();
+        if (!correlatedChild) {
+            joins.checkJoinFilters();
+        }
         return built(query, joins, selection, parentKey, walk);
     }
 
@@ -1245,8 +1352,7 @@ public final class ModelQuery<E, K, M> {
      */
     private WhereSplit splitWhere(JoinContext joins) {
         WhereSplit unsplit = new WhereSplit(where, List.of());
-        if (where.isEmpty() || source != null || !(joins.root() instanceof Root<?> from) || hasToManyJoin(from)
-                || TreatChecks.treated(this)) {
+        if (where.isEmpty() || !canSplitWhere(joins)) {
             return unsplit;
         }
         var onRoot = new ArrayList<Filter>();
@@ -1264,6 +1370,12 @@ public final class ModelQuery<E, K, M> {
         return new WhereSplit(List.copyOf(onRoot), List.copyOf(semiJoined));
     }
 
+    /** Whether {@link #splitWhere} may move to-many terms into a semi-join of {@code joins}' root. */
+    private boolean canSplitWhere(JoinContext joins) {
+        return source == null && joins.root() instanceof Root<?> from && !hasToManyJoin(from)
+                && !TreatChecks.treated(this);
+    }
+
     /**
      * {@code terms} rendered as one {@code EXISTS} over a second root of the entity correlated by entity equality,
      * so a root comes once however many children match (R-EXE-16, R-WRT-10). The root's other terms stay on the
@@ -1271,6 +1383,12 @@ public final class ModelQuery<E, K, M> {
      * does (D-181). The statement binds what the sub-query rendered, once.
      */
     private Predicate semiJoin(List<Filter> terms, CriteriaQuery<Tuple> query, JoinContext joins) {
+        return semiJoin(query, joins, inner -> ConditionGroup.toPredicates(terms, inner));
+    }
+
+    /** As {@link #semiJoin(List, CriteriaQuery, JoinContext)}, with {@code render} giving the sub-query's terms. */
+    private Predicate semiJoin(CommonAbstractCriteria query, JoinContext joins,
+            Function<JoinContext, List<Predicate>> render) {
         CriteriaBuilder cb = joins.cb();
         Subquery<Integer> sub = query.subquery(Integer.class);
         Root<E> inner = sub.from(root.rootEntity());
@@ -1280,7 +1398,7 @@ public final class ModelQuery<E, K, M> {
         var restrictions = new ArrayList<Predicate>();
         // Entity equality, not key columns: a read need not declare a primary key, and an embedded id compares whole.
         restrictions.add(cb.equal(inner, joins.root()));
-        restrictions.addAll(ConditionGroup.toPredicates(terms, innerJoins));
+        restrictions.addAll(render.apply(innerJoins));
         sub.select(cb.literal(1)).where(restrictions.toArray(Predicate[]::new));
         joins.adoptForeignKeyReads(innerJoins);
         joins.adoptJoinFilters(innerJoins);
@@ -1290,11 +1408,16 @@ public final class ModelQuery<E, K, M> {
 
     /** {@code clause} rendered over a second root, as {@link #semiJoin} renders it, in a throwaway statement. */
     private JoinContext scratch(List<Filter> clause, JoinContext joins) {
+        return scratch(joins, (query, probe) -> ConditionGroup.toPredicates(clause, probe));
+    }
+
+    /** As {@link #scratch(List, JoinContext)}, with {@code render} rendering on the throwaway root. */
+    private JoinContext scratch(JoinContext joins, BiConsumer<Subquery<Integer>, JoinContext> render) {
         CriteriaBuilder cb = joins.cb();
         Subquery<Integer> scratch = cb.createQuery().subquery(Integer.class);
         JoinContext probe = JoinContext.readOf(scratch.from(root.rootEntity()), cb, scratch, joins.renderOptions());
         probe.adoptJoinedSources(joins);
-        ConditionGroup.toPredicates(clause, probe);
+        render.accept(scratch, probe);
         return probe;
     }
 
