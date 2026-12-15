@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiConsumer;
 
 /**
  * One child a {@link FetchPlan} loads: its field, the child query it runs and its bound. The child query is built
@@ -118,8 +119,9 @@ public final class ChildLoad<M, C> {
      * (R-FCH-25). Checked here, before the parent's statement (D-138).
      *
      * @throws ModelQueryDefinitionException as {@link ModelQuery.Builder#build()} does for the child query;
-     *     {@code MQ1711} for no bound written, key groups, a lift the child's own query reads, or a lift off the
-     *     parent root's plain associations; {@code MQ1309} when the correlation lifts nothing; {@code MQ1310} for a
+     *     {@code MQ1711} for no bound written, key groups, a param read in the correlation, a grouped child query or
+     *     one with no primary key, a lift the child's own query reads, or a lift off the parent root's plain
+     *     associations; {@code MQ1309} when the correlation lifts nothing; {@code MQ1310} for a
      *     lift in a sub-select of the correlation
      */
     ChildLoad(CorrelatedChildField<M, C> field, FetchPlan<C> plan, ChildQuery<C> load, List<Filter> correlation,
@@ -141,7 +143,19 @@ public final class ChildLoad<M, C> {
         if (keyGroups != null) {
             refuseCorrelation("a correlated child cannot group its keys");
         }
+        var reads = new ParamReads(toString());
+        ConditionGroup.conditions(correlation).forEach(reads::condition);
+        if (reads.readsAny()) {
+            // A parent call's bindings don't reach the child's statement; a param there is not a supported shape (D-288).
+            refuseCorrelation("its correlation reads a QueryParam, which a correlation does not support");
+        }
         this.query = field.query().forChildren(plan, load.filters(), load.order()).build();
+        if (query.isGrouped() || query.primaryKey().isEmpty()) {
+            // The processor checks this for a generated field (MQ3409); the per-parent dedupe keys rows by the
+            // primary key, and the two-root statement groups by the child's keys alone (D-288).
+            refuseCorrelation("its child query must be ungrouped and have a primary key, found "
+                    + (query.isGrouped() ? "a grouped one" : "none"));
+        }
         TreatChecks.checkNoChildLifts(query);
         this.correlationLifts = TreatChecks.childCorrelationLifts(correlation, outer);
         if (correlationLifts.isEmpty()) {
@@ -179,15 +193,12 @@ public final class ChildLoad<M, C> {
             return this;
         }
         var relevant = new LinkedHashMap<JoinKey, List<Filter>>();
-        for (ColumnField<?, ?, ?> column : correlationLifts) {
-            for (TableField<?, ?> node = column.table(); node.parent() != null; node = node.parent()) {
-                JoinKey path = scope == null ? node.key() : node.key().replaceRoot(scope.key());
-                List<Filter> terms = filters.get(path);
-                if (terms != null) {
-                    relevant.put(path, terms);
-                }
+        forEachLiftedJoin(scope == null ? null : scope.key(), (column, path) -> {
+            List<Filter> terms = filters.get(path);
+            if (terms != null) {
+                relevant.put(path, terms);
             }
-        }
+        });
         if (relevant.isEmpty()) {
             return correlationJoinFilters.isEmpty() ? this : new ChildLoad<>(this, keyReadAtRoot, null, Map.of());
         }
@@ -217,12 +228,22 @@ public final class ChildLoad<M, C> {
      * {@code null} at the parent's root (R-FCH-25, D-198).
      */
     void checkCorrelationJoinFilters(Set<JoinKey> parameterized, JoinKey parent) {
+        forEachLiftedJoin(parent, (column, path) -> {
+            if (parameterized.contains(path)) {
+                refuseCorrelation(column + " crosses a join whose joinFilter reads a QueryParam, which the "
+                        + "child's statement can't bind");
+            }
+        });
+    }
+
+    /**
+     * Each join a lift of the correlation crosses, innermost first, keyed with the parents under {@code scope}, or at
+     * the parent query's root for {@code null}.
+     */
+    private void forEachLiftedJoin(JoinKey scope, BiConsumer<ColumnField<?, ?, ?>, JoinKey> action) {
         for (ColumnField<?, ?, ?> column : correlationLifts) {
             for (TableField<?, ?> node = column.table(); node.parent() != null; node = node.parent()) {
-                if (parameterized.contains(parent == null ? node.key() : node.key().replaceRoot(parent))) {
-                    refuseCorrelation(column + " crosses a join whose joinFilter reads a QueryParam, which the "
-                            + "child's statement can't bind");
-                }
+                action.accept(column, scope == null ? node.key() : node.key().replaceRoot(scope));
             }
         }
     }
@@ -269,7 +290,10 @@ public final class ChildLoad<M, C> {
         return through == null || field.isToMany();
     }
 
-    /** The child field the load fills. */
+    /**
+     * The child field the load fills. For a correlated child's load ({@link #correlated()}) it is an adapter with
+     * neither {@link ChildField#foreignKey()} nor {@link ChildField#through()}: read {@link #correlated()} first.
+     */
     public ChildField<M, C> field() {
         return field;
     }

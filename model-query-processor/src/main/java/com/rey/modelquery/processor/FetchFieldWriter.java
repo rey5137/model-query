@@ -122,12 +122,7 @@ final class FetchFieldWriter {
                         .initializer(column(childName, ChildKey.of(metamodel, types, child, definition.foreignKey()),
                                 CodeBlock.of("$T.root($T.class)", TABLE_FIELD, ClassName.get(child.root()))))
                         .build();
-        TypeName children = ParameterizedTypeName.get(LIST, childName);
-        MethodSpec.Builder with = method("with", modelName)
-                .addParameter(modelName, "parent")
-                .addParameter(children, "children");
-        copy(model, field, definition.toMany() ? CodeBlock.of("$T.copyOf(children)", LIST)
-                : CodeBlock.of("children.isEmpty() ? $T.empty() : $T.of(children.get(0))", OPTIONAL, OPTIONAL), with);
+        MethodSpec.Builder with = childrenWith(model, field, childName);
         TypeSpec.Builder body = TypeSpec.anonymousClassBuilder("")
                 .addSuperinterface(type)
                 .addField(FieldSpec.builder(ParameterizedTypeName.get(COLUMN_FIELD, modelName, ANY, ANY), "key",
@@ -185,11 +180,7 @@ final class FetchFieldWriter {
         TypeName keyType = ParameterizedTypeName.get(COLUMN_FIELD, modelName, ANY, ANY);
         String id = metamodel.id(model.root()).attributes().iterator().next();
         ChildKey key = ChildKey.of(metamodel, types, model.root(), id);
-        MethodSpec.Builder with = method("with", modelName)
-                .addParameter(modelName, "parent")
-                .addParameter(ParameterizedTypeName.get(LIST, childName), "children");
-        copy(model, field, field.child().toMany() ? CodeBlock.of("$T.copyOf(children)", LIST)
-                : CodeBlock.of("children.isEmpty() ? $T.empty() : $T.of(children.get(0))", OPTIONAL, OPTIONAL), with);
+        MethodSpec.Builder with = childrenWith(model, field, childName);
         TypeSpec body = TypeSpec.anonymousClassBuilder("")
                 .addSuperinterface(type)
                 .addField(FieldSpec.builder(keyType, "key", Modifier.PRIVATE, Modifier.FINAL)
@@ -371,6 +362,17 @@ final class FetchFieldWriter {
                     ClassName.get(join.parent()), ClassName.get(join.entity()), table, join.attribute(), JOIN_TYPE);
         }
         return table;
+    }
+
+    /** A child field's {@code with(parent, children)}: the list, or its first child as an {@code Optional}. */
+    private static MethodSpec.Builder childrenWith(ModelDefinition model, ModelField field, ClassName childName) {
+        ClassName modelName = ClassName.get(model.type());
+        MethodSpec.Builder with = method("with", modelName)
+                .addParameter(modelName, "parent")
+                .addParameter(ParameterizedTypeName.get(LIST, childName), "children");
+        copy(model, field, field.child().toMany() ? CodeBlock.of("$T.copyOf(children)", LIST)
+                : CodeBlock.of("children.isEmpty() ? $T.empty() : $T.of(children.get(0))", OPTIONAL, OPTIONAL), with);
+        return with;
     }
 
     /**

@@ -77,7 +77,10 @@ A parent deleted between reads gets no children. Even in a snapshot, a function 
 can change between reads. Supply a fixed value when both predicates need the same time.
 
 Each round has two roots with separate aliases and joins. The child customizer can replace the child's
-filters. The engine then adds the correlation and the parent key restriction once each. Every lifted join
+filters. The engine then adds the correlation and the parent key restriction once each. The customizer sees
+the parent's entity in `query.getRoots()` as well, so it must resolve the child's paths through its
+`JoinContext`, as for a `through` child. A predicate put on the parent's root filters parents and silently
+drops children, and under a self-correlation both roots have the same Java type. Every lifted join
 uses `LEFT`, preserving its `ON` and replaying the parent's non-parameterized `joinFilter`. That keeps a
 missing association visible to `isNull` and `or`. A correlation through a child collection uses a semi-join
 so the child's own filters can match a different element.
@@ -99,7 +102,10 @@ customizer run when building the child statement.
 - `MQ1311` covers a path starting at another root or crossing a to-many association.
 - `MQ1711` rejects key groups and a missing bound. Lift only from the parent root or its plain to-one
   associations. Embedded steps, entity joins, source joins, treated parent nodes and joins whose bound
-  `joinFilter` reads a `QueryParam` all fail this check.
+  `joinFilter` reads a `QueryParam` all fail this check; the last fails when the parent query is built.
+- `MQ1711` also rejects a correlation that reads a `QueryParam`, even inside a sub-select: a parent
+  call's bindings don't reach the child's statement, and a parameter in the correlation is not a supported shape. Write the value as a literal instead.
+  A hand-written field whose child query is grouped or has no primary key fails too.
 - `MQ1711` also rejects another correlation's lift and reuse of a lift in the child's own `where`, order,
   selection, join filters, customizer or nested plans at any depth. A correlated grandchild may define
   its own correlation with its own lifts.

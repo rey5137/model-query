@@ -3894,6 +3894,19 @@ refuses whatever the renderer answers (R-COL-35's child statements), so it is `M
 on every provider; nothing about it is measured per minor.
 → `api/15` R-FCH-25, AC-FCH-56; `api/16` R-INS-06, AC-INS-07, AC-INS-20.
 
+**D-288 — A correlated child's correlation reads no `QueryParam`, and its child is keyed and ungrouped at runtime
+(RFC 0032, M42 gate).** Amends R-FCH-25. `FetchPlan#child` refuses, with `MQ1711` at the plan build (D-138): (1) a
+correlation that reads a `QueryParam` anywhere, its sub-selects included, because the correlation reads no
+`QueryParam`: a parent call's bindings don't reach the child's statement (as D-198 already rules for a lifted
+`joinFilter`) and a parameter in the correlation is not a supported shape. A param the child
+query's own builder binds is refused too: the correlation is the parent's side of the match, and a child-bound param
+there is not a supported shape. (2) A child query with no primary key, or a grouped one, whatever the processor
+checked (`MQ3409`), because the per-parent dedupe keys rows by the primary key and the two-root statement groups by
+the child's keys alone; a hand-written `CorrelatedChildField` reaches this. The `MQ1711` for a lift crossing a join
+whose bound `joinFilter` reads a `QueryParam` is raised at the parent query's `build()` (or `withFetch`), still before
+its statement, and it covers any join with a bound `joinFilter`, not only a `@Join`.
+→ `api/15` R-FCH-25, AC-FCH-56; `reference/90` `MQ1711`.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

@@ -27,13 +27,17 @@ public interface ChildField<M, C> {
      */
     ColumnField<M, ?, ?> key();
 
-    /** The child's column matched against the parent's {@link #key()}; empty when {@link #through()} is present. */
+    /**
+     * The child's column matched against the parent's {@link #key()}; empty when {@link #through()} is present, and
+     * for the field of a correlated child's load, where both are empty (see {@link ChildLoad#correlated()}).
+     */
     Optional<ColumnField<C, ?, ?>> foreignKey();
 
     /**
      * The association path from the parent's root entity to the child's, joined {@code INNER}, when the child query is
      * rooted at the parent's entity and the child model resolves under that path's last join (R-FCH-14, D-100); empty
-     * when {@link #foreignKey()} is present. A {@code QueryCustomizer} of the child model then sees the parent's
+     * when {@link #foreignKey()} is present, and for the field of a correlated child's load, where both are empty (see
+     * {@link ChildLoad#correlated()}). A {@code QueryCustomizer} of the child model then sees the parent's
      * entity in {@code query.getRoots()}, and must resolve the child's paths through its {@code JoinContext}.
      */
     Optional<TableField<?, ?>> through();

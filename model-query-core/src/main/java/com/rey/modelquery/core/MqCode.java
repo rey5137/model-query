@@ -310,10 +310,11 @@ public enum MqCode {
 
     /**
      * A correlated child whose correlation lifts a parent column off the parent root's plain to-one associations (an
-     * entity or source join, a treated node, a {@code @Join} whose bound {@code joinFilter} reads a
-     * {@code QueryParam}), a correlated child's lift read outside its correlation but in the child's own query, or a
-     * correlated child with no bound written or with key groups; at the plan build, before the parent's statement
-     * (R-FCH-25, D-138).
+     * entity or source join, a treated node), a correlated child's lift read outside its correlation but in the
+     * child's own query, a correlation that reads a {@code QueryParam}, a correlated child with no bound written, with
+     * key groups, or whose child query is grouped or has no primary key; at the plan build, before the parent's
+     * statement (R-FCH-25, D-138, D-288). A lift crossing a join whose bound {@code joinFilter} reads a
+     * {@code QueryParam} is refused at the parent query's {@code build()}, still before its statement (D-198).
      */
     @Incubating
     MQ1711("A correlated child's lift, bound or key groups don't fit its correlation"),

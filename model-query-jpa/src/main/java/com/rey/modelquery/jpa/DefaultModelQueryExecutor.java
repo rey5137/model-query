@@ -249,7 +249,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     private final EngineSwitches switches;
     private final FetchBuildChecks overriddenFetchBuildsChecked;
     @Incubating
-    private final Map<FetchPlan<?>, List<TrustedKey>> trustedFetchAudits;
+    private final Map<Object, List<TrustedKey>> trustedFetchAudits;
     private final boolean keyJoinProofAvailable;
     /** The profile and provider support of {@code em}'s factory, resolved once per factory (R-VND-02). */
     private final ResolvedVendor vendor;
@@ -3658,11 +3658,13 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         Set<Object> checked = keyJoinProofAvailable && em.isJoinedToTransaction()
                 ? checks.withProof() : checks.withoutProof();
         var plan = q.fetch().orElseThrow();
-        if (!checked.contains(definition) || trustedFetchAudits != null && !trustedFetchAudits.containsKey(plan)) {
+        // Keyed by the definition, not the plan: a correlated child's plan is rebound per bind() build (R-FCH-25).
+        if (!checked.contains(definition)
+                || trustedFetchAudits != null && !trustedFetchAudits.containsKey(definition)) {
             var audits = new ArrayList<TrustedKey>();
             checkBuilds(plan, audits);
             if (trustedFetchAudits != null) {
-                trustedFetchAudits.put(plan, List.copyOf(audits));
+                trustedFetchAudits.put(definition, List.copyOf(audits));
             }
             checked.add(definition); // only once it passed, so a check that threw runs again next time
         }
@@ -3671,7 +3673,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     @Incubating
     private List<TrustedKey> fetchAudits(ModelQuery<?, ?, ?> query) {
         return query == null ? List.of()
-                : query.fetch().map(plan -> trustedFetchAudits.getOrDefault(plan, List.of())).orElseGet(List::of);
+                : query.fetch().isEmpty() ? List.of()
+                : trustedFetchAudits.getOrDefault(query.definition().definitionKey(), List.of());
     }
 
     private FetchBuildChecks defaultFetchBuildsChecked() {
@@ -5433,13 +5436,13 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      */
     private <C> BuiltQuery<C> childRound(ChildLoad<?, C> load, CriteriaBuilder cb,
             List<Object> roundKeys, Map<QueryParam<?>, Object> values, boolean reference) {
-        BuiltQuery<C> built = reference ? load.buildReference(cb, renderOptions, roundKeys.get(0))
-                : load.build(cb, renderOptions, values);
         if (reference) {
+            BuiltQuery<C> built = load.buildReference(cb, renderOptions, roundKeys.get(0));
             finishChildRound(load, built);
-        } else {
-            restrictChildRound(load, built, cb, roundKeys);
+            return built;
         }
+        BuiltQuery<C> built = load.build(cb, renderOptions, values);
+        restrictChildRound(load, built, cb, roundKeys);
         return built;
     }
 

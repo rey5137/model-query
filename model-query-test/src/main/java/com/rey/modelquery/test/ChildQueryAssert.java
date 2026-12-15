@@ -92,7 +92,10 @@ public final class ChildQueryAssert<C> extends AbstractAssert<ChildQueryAssert<C
         return this;
     }
 
-    /** At most {@code expected} children are loaded per parent (R-FCH-11). */
+    /**
+     * At most {@code expected} children are loaded per parent (R-FCH-11). On a correlated child, {@code 0} reads as
+     * {@code unbounded()} written.
+     */
     public ChildQueryAssert<C> hasMaxPerParent(int expected) {
         if (maxPerParent != expected) {
             failWithMessage("Expecting %s to load at most %s children per parent, but %s", subject(), expected,
