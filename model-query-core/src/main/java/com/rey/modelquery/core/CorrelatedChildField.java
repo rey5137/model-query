@@ -11,6 +11,13 @@ import java.util.List;
  * and it stays out of the model's keyed child index. Its methods read the child's generated class lazily, so a
  * correlated child and a back-{@code @Join} between two models initialise in either order.
  *
+ *
+ * <p>The child's {@code QueryCustomizer} runs on the statement that holds both roots, so its {@code query.getRoots()}
+ * lists the parent's entity too, and under a self-correlation both have the child's Java type. It must resolve the
+ * child's paths through its {@code JoinContext}, never take a root from {@code getRoots()} or match one by type, as
+ * for a {@code through} child ({@link ChildField#through()}); a predicate put on the parent's root filters parents,
+ * not children, and drops children silently (R-FCH-25).
+ *
  * @param <M> the parent model
  * @param <C> the child model
  * @implSpec R-FCH-25

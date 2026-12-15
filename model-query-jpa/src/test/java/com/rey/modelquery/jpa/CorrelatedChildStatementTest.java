@@ -9,6 +9,7 @@ import com.rey.modelquery.core.ChildQuery;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.CountMode;
 import com.rey.modelquery.core.CorrelatedChildField;
+import com.rey.modelquery.core.Expr;
 import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.Filters;
 import com.rey.modelquery.core.JoinField;
@@ -22,6 +23,7 @@ import com.rey.modelquery.core.Op;
 import com.rey.modelquery.core.Outer;
 import com.rey.modelquery.core.PageSpec;
 import com.rey.modelquery.core.PrimaryKey;
+import com.rey.modelquery.core.QueryParam;
 import com.rey.modelquery.core.RenderOptions;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.TableField;
@@ -41,7 +43,9 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -244,6 +248,89 @@ class CorrelatedChildStatementTest {
             assertThat(executor.list(unfiltered, Limit.unlimited()))
                     .containsExactly(new LiftedParent(2L, 1L, List.of(new Row(1L, 10))));
         });
+    }
+
+    @Test
+    void ac_fch_57_a_child_customizer_sees_both_roots_and_its_predicate_through_the_join_context_lands_on_the_child() {
+        var roots = new ArrayList<Integer>();
+        var query = parents().where(f -> f.lte(PARENT_ID, 2L)).orderBy(PARENT_ID.asc())
+                .fetch(correlatedRows(() -> childRows().customize((spec, joins, criteria, cb, phase) -> {
+                            roots.add(criteria.getRoots().size());
+                            criteria.where(cb.lt(ID.path(joins), 2L));
+                        }),
+                        (f, outer) -> f.compare(ID, Op.GTE, outer.column(PARENT_ID)),
+                        ChildQuery::unbounded))
+                .build();
+        withExecutor(executor -> assertThat(executor.list(query, Limit.unlimited())).containsExactly(
+                new Parent(1L, List.of(new Row(1L, 10))), new Parent(2L, List.of())));
+        assertThat(roots).contains(2);
+        assertThat(SQL.get(1)).containsPattern("where (\\w+)\\.id<\\? and \\1\\.id>=(\\w+)\\.id and \\2\\.id in ");
+    }
+
+    /** A filtered-join parent whose plan is rebound per build, bound per request: one definition, many builds. */
+    private static ModelQuery.Builder<TaggedRowEntity, Long, LiftedParent> reboundParent() {
+        var related = TableField.<TaggedRowEntity, TaggedRowEntity>join(TAGGED_ROOT, "parent", JoinType.LEFT)
+                .as("related").on((join, cb) -> cb.gt(join.<Long>get("id"), 0L));
+        var parentId = ColumnField.of(LiftedParent.class, TAGGED_ROOT, "id", Long.class);
+        var relatedId = ColumnField.of(LiftedParent.class, related, "id", Long.class);
+        var counted = correlatedField(parentId, () -> childRows(), true,
+                (parent, rows) -> new LiftedParent(parent.id(), parent.relatedId(), rows));
+        var plan = FetchPlan.of(SelectSet.of(parentId, relatedId)).child(counted, FetchPlan.of(SelectSet.of(ID, B)),
+                (f, outer) -> f.compare(ID, Op.EQ, outer.column(relatedId)), ChildQuery::unbounded);
+        return ModelQuery.builder(TAGGED_ROOT,
+                        row -> new LiftedParent(row.get(parentId), row.get(relatedId), List.of()))
+                .primaryKey(PrimaryKey.of(parentId)).where(f -> f.compare(parentId, Op.EQ, Expr.param(BOUND_ID)))
+                .joinFilter(related, f -> f.gt(relatedId, 0L)).fetch(plan);
+    }
+
+    private static final QueryParam<Long> BOUND_ID = QueryParam.of("boundId", Long.class);
+
+    @Test
+    void ac_fch_57_two_bound_builds_of_one_definition_share_one_first_use_fetch_build_check() {
+        var base = reboundParent();
+        var first = base.bind(BOUND_ID, 1L).build();
+        var second = base.bind(BOUND_ID, 2L).build();
+        assertThat(second.definitionKey()).isSameAs(first.definitionKey());
+        assertThat(second.fetch()).isNotSameAs(first.fetch());
+        var config = ModelQueryConfig.defaults().trustedKeyAudit(TrustedKeyAudit.FIRST_USE);
+        withTaggedExecutor(config, executor -> {
+            executor.list(first, Limit.unlimited());
+            int checked = auditEntries(executor).size();
+            assertThat(checked).isPositive();
+            executor.list(second, Limit.unlimited());
+            // The rebound plan of the second build is the same definition: no second fetch-build check.
+            assertThat(auditEntries(executor)).hasSize(checked);
+        });
+    }
+
+    @Test
+    // Guards the key split of withFetch (a separate definition key), not the shared first-use check (F5).
+    void ac_fch_57_a_with_fetch_copy_of_a_bound_definition_is_checked_on_its_own_first_use() {
+        var bound = reboundParent().bind(BOUND_ID, 2L).build();
+        var swapped = bound.withFetch(reboundParent().bind(BOUND_ID, 2L).build().fetch()
+                .orElseThrow());
+        assertThat(swapped.definitionKey()).isNotSameAs(bound.definitionKey());
+        var config = ModelQueryConfig.defaults().trustedKeyAudit(TrustedKeyAudit.FIRST_USE);
+        withTaggedExecutor(config, executor -> {
+            executor.list(bound, Limit.unlimited());
+            int checked = auditEntries(executor).size();
+            executor.list(swapped, Limit.unlimited());
+            int both = auditEntries(executor).size();
+            assertThat(both).isGreaterThan(checked);
+            executor.list(swapped, Limit.unlimited());
+            assertThat(auditEntries(executor)).hasSize(both);
+        });
+    }
+
+    /** The fetch plans' audited definitions the executor holds: one entry per fetch-build check it has run. */
+    private static Map<?, ?> auditEntries(ModelQueryExecutor<?> executor) {
+        try {
+            var field = DefaultModelQueryExecutor.class.getDeclaredField("trustedFetchAudits");
+            field.setAccessible(true);
+            return (Map<?, ?>) field.get(executor);
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError(failure);
+        }
     }
 
     @Test
@@ -700,8 +787,13 @@ class CorrelatedChildStatementTest {
     }
 
     private static void withTaggedExecutor(Consumer<ModelQueryExecutor<TaggedRowEntity>> work) {
+        withTaggedExecutor(ModelQueryConfig.defaults(), work);
+    }
+
+    private static void withTaggedExecutor(ModelQueryConfig config,
+            Consumer<ModelQueryExecutor<TaggedRowEntity>> work) {
         try (EntityManager em = sessions.createEntityManager()) {
-            work.accept(ModelQueryExecutor.create(em, TaggedRowEntity.class, ModelQueryConfig.defaults()));
+            work.accept(ModelQueryExecutor.create(em, TaggedRowEntity.class, config));
         }
     }
 

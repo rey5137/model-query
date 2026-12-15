@@ -294,7 +294,9 @@ final class CorrelatedChildCatalogue implements AutoCloseable {
                 var rows = ModelQuery.builder(PROMOTIONS, row -> new PromotionView(row.get(QPromotionView.ID),
                         row.get(QPromotionView.STORE_ID), row.get(QPromotionView.STARTS),
                         row.get(QPromotionView.ENDS), List.of()));
-                return fault == Fault.NO_DEDUPE ? rows : rows.primaryKey(PrimaryKey.of(QPromotionView.STORE_ID));
+                // NO_DEDUPE keys on the unique id so nothing collapses: a keyless child is refused (MQ1711, D-288)
+                return rows.primaryKey(PrimaryKey.of(
+                        fault == Fault.NO_DEDUPE ? QPromotionView.ID : QPromotionView.STORE_ID));
             });
             default -> QCorrelatedSale.PROMOTIONS;
         };

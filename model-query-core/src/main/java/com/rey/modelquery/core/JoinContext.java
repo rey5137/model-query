@@ -301,10 +301,15 @@ public final class JoinContext {
                 scope == null ? null : scope.key(), Set.of(), renderOptions, existsJoined, null,
                 repeatedExpressionBinds, parameters, foreignKeyReads, narrowings, new HashMap<>());
         ctx.readsToOneLeft = true;
-        ctx.leftJoinsOnly = true;
-        ctx.correlationScope = scope;
-        ctx.joinFilters = filters;
+        ctx.asCorrelationParent(scope, filters);
         return ctx;
+    }
+
+    /** A correlated child's parent context: {@code LEFT} joins, under {@code scope}, replaying {@code filters}. */
+    private void asCorrelationParent(TableField<?, ?> scope, Map<JoinKey, List<Filter>> filters) {
+        leftJoinsOnly = true;
+        correlationScope = scope;
+        joinFilters = filters;
     }
 
     /**
@@ -336,9 +341,7 @@ public final class JoinContext {
                     for (ColumnField<?, ?, ?> column : lifts) {
                         column.table().checkToOneLift(parentRoot.getModel(), column);
                     }
-                    parent.leftJoinsOnly = true;
-                    parent.correlationScope = scope;
-                    parent.joinFilters = filters;
+                    parent.asCorrelationParent(scope, filters);
                     Path<?> id = parentKey.path(parent);
                     var terms = new ArrayList<>(correlation.apply(parent));
                     terms.add(renderOptions.inlinesValues()

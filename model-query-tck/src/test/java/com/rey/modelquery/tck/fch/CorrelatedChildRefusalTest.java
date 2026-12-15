@@ -230,6 +230,58 @@ class CorrelatedChildRefusalTest {
     }
 
     @Test
+    void ac_fch_56_a_correlation_reading_a_query_param_is_mq1711() {
+        var param = QueryParam.of("floor", Long.class);
+        String message = "OrderPeers.later: its correlation reads a QueryParam, which a correlation does not "
+                + "support";
+
+        refused(() -> PEERS.child(QOrderPeers.LATER, REF, (f, outer) -> f.compare(QOrderRef.ID, Op.GT,
+                outer.column(QOrderPeers.ID)).compare(QOrderRef.ID, Op.GTE, Expr.param(param)),
+                ChildQuery::unbounded), MqCode.MQ1711, message);
+        refused(() -> PEERS.child(QOrderPeers.LATER, REF, (f, outer) -> f.compare(QOrderRef.ID, Op.GT,
+                outer.column(QOrderPeers.ID)).exists(SubSelect.of(QOrderRef.ID),
+                        (g, inner) -> g.compare(QOrderRef.ID, Op.EQ, inner.column(QOrderRef.ID))
+                                .compare(QOrderRef.ID, Op.GTE, Expr.param(param))),
+                ChildQuery::unbounded), MqCode.MQ1711, message);
+        refused(() -> PEERS.child(QOrderPeers.LATER, REF, (f, outer) -> f.compare(QOrderRef.ID, Op.GT,
+                outer.column(QOrderPeers.ID)).compare(QOrderRef.ID, Op.GTE, Expr.plus(Expr.param(param), 1L)),
+                ChildQuery::unbounded), MqCode.MQ1711, message);
+        refused(() -> PEERS.child(QOrderPeers.LATER, REF, (f, outer) -> f.compare(QOrderRef.ID, Op.GT,
+                outer.column(QOrderPeers.ID)).gt(Correlated.count(OrderRef.class, SubSelect.of(QOrderRef.ID),
+                        (g, inner) -> g.compare(QOrderRef.ID, Op.EQ, inner.column(QOrderRef.ID))
+                                .compare(QOrderRef.ID, Op.GTE, Expr.param(param))), 0L),
+                ChildQuery::unbounded), MqCode.MQ1711, message);
+        // A param the child query binds is still the correlation's read, which the parent's contract can't carry.
+        var bound = customized(QOrderPeers.LATER, QOrderRef.query().bind(param, 1L));
+        refused(() -> PEERS.child(bound, REF, (f, outer) -> f.compare(QOrderRef.ID, Op.GT,
+                outer.column(QOrderPeers.ID)).compare(QOrderRef.ID, Op.GTE, Expr.param(param)),
+                ChildQuery::unbounded), MqCode.MQ1711, message);
+        assertThat(PEERS.child(QOrderPeers.LATER, REF, (f, outer) -> f.compare(QOrderRef.ID, Op.GT,
+                outer.column(QOrderPeers.ID)).exists(SubSelect.of(QOrderRef.ID),
+                        (g, inner) -> g.compare(QOrderRef.ID, Op.EQ, inner.column(QOrderRef.ID))
+                                .gte(QOrderRef.ID, 1L)), ChildQuery::unbounded).childLoads())
+                .as("the same correlation with a literal for the param").hasSize(1);
+    }
+
+    @Test
+    void ac_fch_56_a_hand_written_child_query_with_no_primary_key_is_mq1711() {
+        var keyless = customized(QOrderPeers.LATER,
+                ModelQuery.builder(QOrderRef.ROOT, row -> new OrderRef(row.get(QOrderRef.ID), List.of())));
+
+        refused(() -> PEERS.child(keyless, REF, after(QOrderPeers.ID), ChildQuery::unbounded), MqCode.MQ1711,
+                "OrderPeers.later: its child query must be ungrouped and have a primary key, found none");
+    }
+
+    @Test
+    void ac_fch_56_a_hand_written_grouped_child_query_is_mq1711() {
+        var grouped = customized(QOrderPeers.LATER, ModelQuery.builder(QOrderRef.ROOT,
+                row -> new OrderRef(row.get(QOrderRef.ID), List.of())).groupBy(QOrderRef.ID));
+
+        refused(() -> PEERS.child(grouped, REF, after(QOrderPeers.ID), ChildQuery::unbounded), MqCode.MQ1711,
+                "OrderPeers.later: its child query must be ungrouped and have a primary key, found a grouped one");
+    }
+
+    @Test
     void ac_fch_56_a_lift_read_in_the_child_where_is_mq1711() {
         var lift = new AtomicReference<ColumnField<OrderRef, OrderEntity, Long>>();
         refused(() -> PEERS.child(QOrderPeers.LATER, REF, (f, outer) -> {
