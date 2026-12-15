@@ -109,8 +109,12 @@ public enum MqCode {
      */
     MQ1308("A value cannot be converted to its column's attribute type"),
 
-    /** {@code exists} or {@code notExists} over a sub-select whose correlation lifts no outer column. */
-    MQ1309("exists(...) or notExists(...) over a sub-select needs a correlation that lifts an outer column"),
+    /**
+     * {@code exists} or {@code notExists} over a sub-select, or a correlated child, whose correlation lifts no outer
+     * column (R-FLT-17, R-FCH-25).
+     */
+    MQ1309("exists(...) or notExists(...) over a sub-select, or a correlated child, needs a correlation that lifts an "
+            + "outer column"),
 
     /** An {@code Outer.column} resolved outside the correlation it was made in, or lifted through two levels. */
     MQ1310("An Outer.column was resolved outside the correlation it was made in, or lifted through two levels"),
@@ -303,6 +307,16 @@ public enum MqCode {
     @Incubating
     MQ1708("A key-group definition doesn't match its child or query, a group param is read as it can't be, or two "
             + "catch-alls are unequal"),
+
+    /**
+     * A correlated child whose correlation lifts a parent column off the parent root's plain to-one associations (an
+     * entity or source join, a treated node, a {@code @Join} whose bound {@code joinFilter} reads a
+     * {@code QueryParam}), a correlated child's lift read outside its correlation but in the child's own query, or a
+     * correlated child with no bound written or with key groups; at the plan build, before the parent's statement
+     * (R-FCH-25, D-138).
+     */
+    @Incubating
+    MQ1711("A correlated child's lift, bound or key groups don't fit its correlation"),
 
     /**
      * A value, map or element child's statement that joins a collection besides its element collection, which would

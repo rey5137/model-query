@@ -442,6 +442,7 @@ record ModelDefinition(
      * @param key the paths written for {@code key}; empty for the model's {@code @PrimaryKey} attribute
      * @param foreignKey the paths written for {@code foreignKey}; empty for the child's {@code @PrimaryKey} attribute
      * @param through the association path written for {@code through}; {@code ""} for none
+     * @param correlated whether {@code correlated = true} was written: the fetch plan supplies the match (R-FCH-25)
      * @param toMany whether the field is a {@code List} or a {@code Set}, rather than an {@code Optional}
      * @param set whether the field is a {@code Set}, which only a value child may be (R-FCH-19)
      * @param map whether the field is a {@code Map}, which only a map child may be (R-FCH-20)
@@ -449,8 +450,8 @@ record ModelDefinition(
      * @param model {@code X} of a field declared {@code List<X>}, {@code Set<X>}, {@code Optional<X>} or
      *     {@code Map<K, X>}, or {@code null} for any other type
      */
-    record ChildDefinition(List<String> key, List<String> foreignKey, String through, boolean toMany, boolean set,
-            boolean map, TypeMirror keyType, TypeMirror model) {
+    record ChildDefinition(List<String> key, List<String> foreignKey, String through, boolean correlated,
+            boolean toMany, boolean set, boolean map, TypeMirror keyType, TypeMirror model) {
 
         ChildDefinition {
             key = List.copyOf(key);

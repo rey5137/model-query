@@ -24,21 +24,31 @@ public final class Outer<M, S> {
 
     /** The root entity of the enclosing query, or {@code null} when the group building this Outer has no root. */
     private final Class<?> rootEntity;
+    /** Whether this is a correlated child's correlation, whose lifts the child load checks (R-FCH-25). */
+    private final boolean childCorrelation;
 
     Outer(Class<?> rootEntity) {
+        this(rootEntity, false);
+    }
+
+    Outer(Class<?> rootEntity, boolean childCorrelation) {
         this.rootEntity = rootEntity;
+        this.childCorrelation = childCorrelation;
     }
 
     /**
      * {@code outerColumn} read from the enclosing query, as a column of the sub-select's vocabulary.
+     *
+     * In a correlated child's correlation the child load checks the path instead, when the plan names the child:
+     * {@code MQ1711} for a path off the parent root's plain to-one associations (R-FCH-25).
      *
      * @throws ModelQueryDefinitionException {@code MQ1311} when {@code outerColumn}'s path starts at another root
      * @throws ModelQueryDefinitionException {@code MQ1310} when {@code outerColumn} is itself a lift
      */
     public <T, C> ColumnField<S, T, C> column(ColumnField<M, T, C> outerColumn) {
         Objects.requireNonNull(outerColumn, "outerColumn");
-        checkLiftable(outerColumn, rootEntity);
-        return ColumnField.lifted(outerColumn);
+        checkLiftable(outerColumn, childCorrelation ? null : rootEntity);
+        return ColumnField.lifted(outerColumn, childCorrelation ? this : null);
     }
 
     /**

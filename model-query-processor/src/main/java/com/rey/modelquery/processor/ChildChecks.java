@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
 
@@ -59,6 +60,10 @@ final class ChildChecks {
         // rooted at a source is legal: its @Child's parent-side key names one of the source's fields, which its
         // parent rows read over the CTE (api/17 R-SRC-10).
         ModelDefinition child = nestedModels.child(field);
+        if (field.child().correlated()) {
+            checkCorrelated(model, field, child, where, diagnostics);
+            return;
+        }
         if (child != null && child.readsSource()) {
             diagnostics.error(field.element(), DiagnosticCode.MQ3039, where + child.name() + ".root is "
                     + child.source().name() + ", a @SourceModel; a fetch plan has no source to pass it");
@@ -189,6 +194,71 @@ final class ChildChecks {
             diagnostics.error(field.element(), DiagnosticCode.MQ3406, where + child.name() + " is grouped, and a "
                     + "through child can't be: its rows would have to be grouped by the parent's key too");
         }
+    }
+
+    /**
+     * The checks of a correlated child, made instead of the keyed ones, which would infer a key or a through path
+     * (R-FCH-25): {@code MQ3409} for {@code key}, {@code foreignKey} or {@code through} beside {@code correlated}, a
+     * child model without a {@code @PrimaryKey} or grouped, or a parent rooted at a {@code @SourceModel} or without one
+     * plain {@code @Id}; {@code MQ3401} for a field that is not a {@code List} or {@code Optional} of a query model;
+     * {@code MQ3039} for a child that reads a source; {@code MQ3026} for an unbound child of a bound model.
+     */
+    private void checkCorrelated(ModelDefinition model, ModelField field, ModelDefinition child, String where,
+            Diagnostics diagnostics) {
+        ChildDefinition definition = field.child();
+        if (!definition.key().isEmpty() || !definition.foreignKey().isEmpty() || !definition.through().isEmpty()) {
+            diagnostics.error(field.element(), DiagnosticCode.MQ3409, where + "@Child(correlated = true) takes no "
+                    + "key, foreignKey or through; the fetch plan's correlation matches the children");
+        } else if (child == null && model.origin() != model.type() && definition.model() != null
+                && definition.model().getKind() == TypeKind.DECLARED
+                && !nestedModels.isModel((TypeElement) ((DeclaredType) definition.model()).asElement())) {
+            diagnostics.error(field.element(), DiagnosticCode.MQ3026,
+                    where + ModelValidator.unbound(model, definition.model()));
+        } else if (child == null || child.elementModel() || definition.set() || definition.map()) {
+            diagnostics.error(field.element(), DiagnosticCode.MQ3401, where + "@Child(correlated = true) needs a List "
+                    + "or Optional of a model annotated @QueryModel or bound by @BindQueryModel in this compilation, "
+                    + "found " + ModelValidator.display(field.type()));
+        } else if (child.keys().isEmpty() || child.grouped()) {
+            diagnostics.error(field.element(), DiagnosticCode.MQ3409, where + child.name() + (child.grouped()
+                    ? " is grouped, and a correlated child can't be: its rows are deduplicated per parent"
+                    : " has no @PrimaryKey, which a correlated child's rows are deduplicated and ordered by"));
+        } else if (model.readsSource()) {
+            diagnostics.error(field.element(), DiagnosticCode.MQ3409, where + model.name() + " is rooted at "
+                    + model.source().name() + ", a @SourceModel; a correlated child needs the parent's entity root "
+                    + "to correlate on");
+        } else if (correlatedParentKey(model, field, where, diagnostics)) {
+            if (child.readsSource()) {
+                diagnostics.error(field.element(), DiagnosticCode.MQ3039, where + child.name() + ".root is "
+                        + child.source().name() + ", a @SourceModel; a fetch plan has no source to pass it");
+            } else {
+                checkChildJoins(field, child, where, new HashSet<>(), diagnostics);
+            }
+        }
+    }
+
+    /**
+     * Whether {@code model}'s root has the single plain {@code @Id} a correlated child's rows are grouped by, read raw
+     * (D-100); else {@code MQ3409}: a composite or embedded id, or a derived (association-valued) one, has no raw
+     * value to bind.
+     */
+    private boolean correlatedParentKey(ModelDefinition model, ModelField field, String where,
+            Diagnostics diagnostics) {
+        EntityMetamodel.Id id = metamodel.id(model.root());
+        String entity = model.root().getSimpleName().toString();
+        if (id.attributes().size() != 1 || !id.components().isEmpty()) {
+            diagnostics.error(field.element(), DiagnosticCode.MQ3409, where + entity + " has "
+                    + (id.attributes().isEmpty() ? "no @Id" : "the composite id " + id.label()) + ", and a correlated "
+                    + "child needs the parent's single @Id");
+            return false;
+        }
+        String attribute = id.attributes().iterator().next();
+        if (ChildKey.of(metamodel, types, model.root(), attribute).code() != null) {
+            diagnostics.error(field.element(), DiagnosticCode.MQ3409, where + entity + "'s @Id '" + attribute
+                    + "' is not a basic attribute (a derived id is an association), and a correlated child needs "
+                    + "one it can read raw");
+            return false;
+        }
+        return true;
     }
 
     /** {@code MQ3406} for a {@code through} child of {@code model}, rooted at a source: no entity to join along. */

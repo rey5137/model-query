@@ -83,17 +83,22 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
      * matcher that names the other do not match (R-INS-08).
      */
     private final ColumnField<?, ?, ?> liftedFrom;
+    /**
+     * The correlated child's {@link Outer} that made this lift, or {@code null} for a column of the query's own
+     * vocabulary or an {@code exists} lift: the child load reads it only in that correlation (R-FCH-25).
+     */
+    private final Outer<?, ?> childCorrelation;
     /** Cached: a row looks every column up by it, once per row (R-COL-10). */
     private final int hash;
 
     ColumnField(Class<M> model, TableField<?, T> table, String attribute, Class<C> type,
             Class<?> attributeType, ColumnConverter<C, Object> converter, String property) {
-        this(model, table, attribute, type, attributeType, converter, property, null);
+        this(model, table, attribute, type, attributeType, converter, property, null, null);
     }
 
     private ColumnField(Class<M> model, TableField<?, T> table, String attribute, Class<C> type,
             Class<?> attributeType, ColumnConverter<C, Object> converter, String property,
-            ColumnField<?, ?, ?> liftedFrom) {
+            ColumnField<?, ?, ?> liftedFrom, Outer<?, ?> childCorrelation) {
         this.model = model;
         this.table = table;
         this.attribute = attribute;
@@ -102,6 +107,7 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
         this.converter = converter;
         this.property = property;
         this.liftedFrom = liftedFrom;
+        this.childCorrelation = childCorrelation;
         this.hash = Objects.hash(model, table.key(), attribute, type, converterClass(), liftedFrom);
     }
 
@@ -111,10 +117,20 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
      * but is not {@link #equals} {@code outer}: two lifts are equal only when the outer columns they read are equal.
      * Its {@link #path} resolves through the correlation's outer context (R-FLT-17, R-INS-08).
      */
-    @SuppressWarnings("unchecked")
     static <S, T, C> ColumnField<S, T, C> lifted(ColumnField<?, T, C> outer) {
+        return lifted(outer, null);
+    }
+
+    /** As {@link #lifted(ColumnField)}, made by {@code childCorrelation}, a correlated child's {@link Outer}. */
+    @SuppressWarnings("unchecked")
+    static <S, T, C> ColumnField<S, T, C> lifted(ColumnField<?, T, C> outer, Outer<?, ?> childCorrelation) {
         return new ColumnField<>((Class<S>) outer.model, outer.table, outer.attribute, outer.type,
-                outer.attributeType, outer.converter, outer.property, outer);
+                outer.attributeType, outer.converter, outer.property, outer, childCorrelation);
+    }
+
+    /** The correlated child's {@link Outer} that made this lift, or {@code null} (R-FCH-25). */
+    Outer<?, ?> childCorrelation() {
+        return childCorrelation;
     }
 
     /** The outer column this lift reads, or empty for a column of the query's own vocabulary. */

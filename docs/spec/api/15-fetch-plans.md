@@ -275,6 +275,31 @@ defaults (D-255).
 - **Seams.** `ChildStatements.run`, portability dry runs, treat checks and model-property walks include the load.
   Its models pass through the select-audit hand-off as other child models do, counting getter reads.
 
+**R-FCH-25** *(D-283, D-284; RFC 0032 Part B)* **Correlated children.** `@Child(correlated = true)` on a `List<C>` or
+`Optional<C>` field names no `key`, `foreignKey` or `through` (`MQ3409`, processor/32); the processor generates a
+`CorrelatedChildField<M, C>`, a sibling of `ChildField` kept out of the keyed child index. The children's match is
+part of the call that loads them: `FetchPlan#child(CorrelatedChildField<M, C>, FetchPlan<C>, BiFunction<Filters<C>,
+Outer<M, C>, Filters<C>>, UnaryOperator<ChildQuery<C>>)`, with no form that leaves the child query out (D-285), so the
+bound is written in the call. The correlation runs once,
+when the plan names the child, and the immutable plan records what it adds (INV-9); `outer.column(...)` lifts a parent
+model column as R-COL-31 and R-FLT-17 do. A correlated child writes its bound: `maxPerParent(n)` or
+`ChildQuery#unbounded()`, which also replaces an earlier `maxPerParent` on a keyed child, whose default stays no bound.
+Refused at the plan build, before the parent's statement (D-138):
+
+- `MQ1309` when the correlation lifts no parent column (its existing meaning, widened from `exists`).
+- `MQ1310` for a sub-select `exists`, or an R-COL-31 scalar sub-query (`Correlated.count`, `exists`, `min`, ...),
+  inside the correlation that lifts a parent column, as two levels are in R-FLT-17; a path `exists` inside it may read
+  the lift. A lift resolved outside any correlation keeps `MQ1310`.
+- `MQ1311` for a lift whose path crosses a to-many association, found from the provider's mapping when the child is
+  built and checked, still before the parent's statement.
+- `MQ1711` for a lift off the parent root's plain to-one associations (an entity join, a source join, a treated node,
+  or a join whose bound `joinFilter` reads a `QueryParam`, D-198, which the child's statement can't bind; a
+  `TableField#on` condition is Criteria code and reads none); a lift read in the child's own `where`, order,
+  selection, join filters or nested children (their queries and join plans, at any depth), or another correlated
+  child's lift in this correlation; neither `maxPerParent(n)` nor `unbounded()` written; key groups. A lift through an
+  embedded step, and one read in the child's customizer, are `MQ1711` found as `MQ1311` is: from the provider's
+  mapping or the customizer when the child is built, still before the parent's statement.
+
 ## 3. Joins
 
 **R-FCH-07** `join(JoinField<M, N>, FetchPlan<N>)` applies a nested plan to the models a `@Join` produced. The nested
@@ -426,6 +451,7 @@ so.
 | AC-FCH-48 | A non-empty filter on a basic-valued map fails with `MQ1714` naming the field at plan build; an empty filter is allowed. An element-model filter with an unbound parameter is `MQ1512` at plan build (R-FCH-20, D-263). |
 | AC-FCH-49 | `MapChildQuery` keeps its original filters and bound when copied, and `where` replaces earlier filters (R-FCH-20, INV-9). |
 | AC-FCH-50 | Without observers, fetch-plan list reads and nested child rounds retain mapped models and captured raw/scoped keys instead of a `Row`/`Loaded` per row, with alias-based `Tuple` access. Models, child order, dedupe (including filter-only to-many joins), key groups with `verifyMissing`, bounds, nested/value/map children and diagnostics match retained-row execution; observer calls and parent paging keep retained rows and cursor values (R-COL-10, INV-9, D-184, D-241; `HandOffTest`, `FetchPlanDirectTest`). |
+| AC-FCH-56 | A correlated child's correlation runs once into a new plan; `unbounded()` replaces a bound; `MQ1703` when named twice. Refused at the plan build: `MQ1711` for no bound written, key groups, a lift through an entity join, a source join or a treated node, a lift crossing a join whose `joinFilter` reads a `QueryParam`, a lift read in the child's `where`, order, selection, join filter or a nested child's `where`, and another child's lift; `MQ1309` for a correlation lifting nothing; `MQ1310` for a sub-select or a scalar sub-query lifting the parent column, while a path `exists` may. Before the parent's statement: `MQ1311` for a lift crossing a to-many join, `MQ1711` for one through an embedded step and for one read in the child's customizer; a lift read outside any correlation keeps `MQ1310` (R-FCH-25, D-138). Run `CorrelatedChildRefusalTest.ac_fch_56_*`. |
 
 **AC-FCH-02.** A plain or through child with a duplicate checked key fails before child mapping and deduplication.
 A grouped child fails even when `HAVING` eliminates the group (R-SRC-27).

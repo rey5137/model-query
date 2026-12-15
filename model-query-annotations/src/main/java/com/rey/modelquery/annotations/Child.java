@@ -42,4 +42,16 @@ public @interface Child {
      * @return the path, or {@code ""} for a child matched on its {@code foreignKey}
      */
     String through() default "";
+
+    /**
+     * Whether the fetch plan supplies the match as a correlation, a filter comparing the child's columns with the
+     * parent's, instead of a {@code key}, {@code foreignKey} or {@code through} path. The field's generated constant is
+     * then a {@code CorrelatedChildField}, loaded through the {@code FetchPlan#child} overload that takes the
+     * correlation. The child model needs a {@code @PrimaryKey}, single or composite, and is not grouped; this model's
+     * root is an entity, not a {@code @SourceModel}, with a single basic {@code @Id}.
+     *
+     * @return {@code true} for a child matched by a correlation
+     */
+    @Incubating
+    boolean correlated() default false;
 }

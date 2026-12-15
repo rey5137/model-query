@@ -31,6 +31,7 @@ final class FetchFieldWriter {
 
     private static final String CORE = "com.rey.modelquery.core";
     private static final ClassName CHILD_FIELD = ClassName.get(CORE, "ChildField");
+    private static final ClassName CORRELATED_CHILD_FIELD = ClassName.get(CORE, "CorrelatedChildField");
     private static final ClassName VALUE_CHILD_FIELD = ClassName.get(CORE, "ValueChildField");
     private static final ClassName MAP_CHILD_FIELD = ClassName.get(CORE, "MapChildField");
     private static final ClassName JOIN_FIELD = ClassName.get(CORE, "JoinField");
@@ -168,6 +169,50 @@ final class FetchFieldWriter {
         return FieldSpec.builder(type, field.constant(), CONSTANT)
                 .addAnnotation(INCUBATING)
                 .initializer("$L", body.build())
+                .build();
+    }
+
+    /**
+     * The {@code CorrelatedChildField} of the {@code @Child(correlated = true)} {@code field}: its key is the parent
+     * root's single {@code @Id}, read as the attribute value without converter (D-100), and the match is the
+     * correlation the fetch plan supplies (R-FCH-25). The child's QModel is named in {@code query()} alone.
+     */
+    FieldSpec correlatedChildField(ModelDefinition model, ModelField field) {
+        ModelDefinition child = nestedModels.child(field);
+        ClassName modelName = ClassName.get(model.type());
+        ClassName childName = ClassName.get(child.type());
+        TypeName type = ParameterizedTypeName.get(CORRELATED_CHILD_FIELD, modelName, childName);
+        TypeName keyType = ParameterizedTypeName.get(COLUMN_FIELD, modelName, ANY, ANY);
+        String id = metamodel.id(model.root()).attributes().iterator().next();
+        ChildKey key = ChildKey.of(metamodel, types, model.root(), id);
+        MethodSpec.Builder with = method("with", modelName)
+                .addParameter(modelName, "parent")
+                .addParameter(ParameterizedTypeName.get(LIST, childName), "children");
+        copy(model, field, field.child().toMany() ? CodeBlock.of("$T.copyOf(children)", LIST)
+                : CodeBlock.of("children.isEmpty() ? $T.empty() : $T.of(children.get(0))", OPTIONAL, OPTIONAL), with);
+        TypeSpec body = TypeSpec.anonymousClassBuilder("")
+                .addSuperinterface(type)
+                .addField(FieldSpec.builder(keyType, "key", Modifier.PRIVATE, Modifier.FINAL)
+                        .initializer(keyColumn(model, key))
+                        .build())
+                .addMethod(method("name", ClassName.get(String.class))
+                        .addStatement("return $S", field.name())
+                        .build())
+                .addMethod(method("key", keyType)
+                        .addStatement("return key")
+                        .build())
+                .addMethod(method("isToMany", TypeName.BOOLEAN)
+                        .addStatement("return $L", field.child().toMany())
+                        .build())
+                .addMethod(method("query", ParameterizedTypeName.get(MODEL_QUERY.nestedClass("Builder"), ANY, ANY,
+                                childName))
+                        .addStatement("return $T.query()", QModelWriter.generatedName(child))
+                        .build())
+                .addMethod(nullness.unmarked(with).build())
+                .build();
+        return FieldSpec.builder(type, field.constant(), CONSTANT)
+                .addAnnotation(INCUBATING)
+                .initializer("$L", body)
                 .build();
     }
 

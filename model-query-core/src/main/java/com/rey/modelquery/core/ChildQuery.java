@@ -11,13 +11,13 @@ import java.util.function.UnaryOperator;
  * an empty one: no filter, the child's primary-key order and no bound.
  *
  * @param <C> the child model
- * @implSpec R-FCH-04, R-FCH-11, R-FCH-18
+ * @implSpec R-FCH-04, R-FCH-11, R-FCH-18, R-FCH-25
  */
 @CheckReturnValue
 @Incubating
 public final class ChildQuery<C> {
 
-    private static final ChildQuery<?> EMPTY = new ChildQuery<>(List.of(), List.of(), 0, null, null);
+    private static final ChildQuery<?> EMPTY = new ChildQuery<>(List.of(), List.of(), 0, null, null, false);
 
     private final List<Filter> where;
     private final List<OrderField<C, ?>> orderBy;
@@ -27,14 +27,17 @@ public final class ChildQuery<C> {
     private final Class<?> rootEntity;
     /** How the load groups its keys and binds each group's values, or {@code null} for no grouping (R-FCH-18). */
     private final KeyGroups<?, ?> keyGroups;
+    /** Whether {@link #unbounded()} wrote "no bound", which a correlated child needs (R-FCH-25). */
+    private final boolean unbounded;
 
     private ChildQuery(List<Filter> where, List<OrderField<C, ?>> orderBy, int maxPerParent, Class<?> rootEntity,
-            KeyGroups<?, ?> keyGroups) {
+            KeyGroups<?, ?> keyGroups, boolean unbounded) {
         this.where = where;
         this.orderBy = orderBy;
         this.maxPerParent = maxPerParent;
         this.rootEntity = rootEntity;
         this.keyGroups = keyGroups;
+        this.unbounded = unbounded;
     }
 
     /** A child load with no filter, the default order and no bound. */
@@ -45,7 +48,7 @@ public final class ChildQuery<C> {
 
     /** As {@link #empty()}, with {@code rootEntity} as the child model's root entity (R-FLT-17). */
     static <C> ChildQuery<C> empty(Class<?> rootEntity) {
-        return new ChildQuery<>(List.of(), List.of(), 0, rootEntity, null);
+        return new ChildQuery<>(List.of(), List.of(), 0, rootEntity, null, false);
     }
 
     /**
@@ -54,7 +57,7 @@ public final class ChildQuery<C> {
      */
     public ChildQuery<C> where(UnaryOperator<Filters<C>> filters) {
         return new ChildQuery<>(FilterGroup.collect(rootEntity, Objects.requireNonNull(filters, "filters")), orderBy,
-                maxPerParent, rootEntity, keyGroups);
+                maxPerParent, rootEntity, keyGroups, unbounded);
     }
 
     /** The child order, replacing any set before; a load closes it with the child's primary key (R-FCH-04). */
@@ -64,7 +67,7 @@ public final class ChildQuery<C> {
         for (OrderField<C, ?> order : Objects.requireNonNull(orderBy, "orderBy")) {
             copy.add(Objects.requireNonNull(order, "orderBy element"));
         }
-        return new ChildQuery<>(where, List.copyOf(copy), maxPerParent, rootEntity, keyGroups);
+        return new ChildQuery<>(where, List.copyOf(copy), maxPerParent, rootEntity, keyGroups, unbounded);
     }
 
     /**
@@ -76,7 +79,22 @@ public final class ChildQuery<C> {
         if (n < 1) {
             throw new ModelQueryExecutionException(MqCode.MQ2001, "maxPerParent(" + n + ") must be positive");
         }
-        return new ChildQuery<>(where, orderBy, n, rootEntity, keyGroups);
+        return new ChildQuery<>(where, orderBy, n, rootEntity, keyGroups, false);
+    }
+
+    /**
+     * Allows any number of children per parent, replacing an earlier {@link #maxPerParent}. A keyed child is unbounded
+     * without it; a correlated child must choose one of the two, since a range correlation can match every child to
+     * every parent ({@code MQ1711}, R-FCH-25).
+     */
+    @Incubating
+    public ChildQuery<C> unbounded() {
+        return new ChildQuery<>(where, orderBy, 0, rootEntity, keyGroups, true);
+    }
+
+    /** Whether {@link #unbounded()} was the last bound written. */
+    boolean explicitlyUnbounded() {
+        return unbounded;
     }
 
     /**
@@ -89,7 +107,7 @@ public final class ChildQuery<C> {
     @Incubating
     public ChildQuery<C> keyGroups(KeyGroups<?, ?> keyGroups) {
         return new ChildQuery<>(where, orderBy, maxPerParent, rootEntity,
-                Objects.requireNonNull(keyGroups, "keyGroups"));
+                Objects.requireNonNull(keyGroups, "keyGroups"), unbounded);
     }
 
     /** The key groups, or {@code null} for no grouping. */

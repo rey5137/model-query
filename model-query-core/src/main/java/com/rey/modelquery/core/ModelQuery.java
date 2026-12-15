@@ -2419,6 +2419,9 @@ public final class ModelQuery<E, K, M> {
             checkOrder(model, grouped);
             checkAggregates(selection, model);
             checkKeyGroups(model, grouped);
+            if (fetch != null) {
+                checkCorrelationJoinFilters(model);
+            }
             checkParams(model, selection, needed);
             ModelQuery<E, K, M> built = new ModelQuery<>(this, selection, needed, grouped, definition);
             if (fetch != null) {
@@ -2555,6 +2558,24 @@ public final class ModelQuery<E, K, M> {
             return new Builder<>(root, mapper, columns, primaryKey, orderBy, keyset, primaryKeyFirst, afterMap,
                     finisher, customizer, where, groupBy, having, fetch, lock, source, joinedSources, entityJoins,
                     joinFilters, perRound(bindings, groups), null, null);
+        }
+
+        /**
+         * {@code MQ1711} for a correlated child of the plan whose lift crosses a join whose bound {@code joinFilter}
+         * reads a {@code QueryParam}: the child's statement can't bind the parent call's values (R-FCH-25, D-198).
+         */
+        private void checkCorrelationJoinFilters(String model) {
+            var parameterized = new HashSet<JoinKey>();
+            joinFilters.forEach((table, binding) -> {
+                var reads = new ParamReads(model);
+                ConditionGroup.conditions(binding.terms()).forEach(reads::condition);
+                if (reads.readsAny()) {
+                    parameterized.add(table.key());
+                }
+            });
+            if (!parameterized.isEmpty()) {
+                fetch.checkChildCorrelationJoinFilters(parameterized, null);
+            }
         }
 
         /** The params an expression this query renders reads, as {@link #checkParams} checks them. */

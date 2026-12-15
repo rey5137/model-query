@@ -249,6 +249,12 @@ enum DiagnosticCode {
     MQ3407("Value child field that is not a List or Set of basic elements"),
     /** An entity or embeddable map key, or a {@code Map} association (R-FCH-20, D-248). */
     MQ3408("@Child on a map with an entity or embeddable key, or on a Map association"),
+    /**
+     * A {@code @Child(correlated = true)} that also names {@code key}, {@code foreignKey} or {@code through}, whose
+     * child model has no {@code @PrimaryKey} or is grouped, or whose parent model is rooted at a {@code @SourceModel},
+     * at an entity without a single {@code @Id}, or at one whose {@code @Id} is derived (R-FCH-25).
+     */
+    MQ3409("Correlated @Child with a key, a grouped or keyless child model, or a parent without one plain @Id"),
 
     /**
      * An insert model that names its root's generated id, or does not name with {@code @PrimaryKey} an id that has

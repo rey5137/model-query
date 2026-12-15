@@ -146,7 +146,8 @@ public final class ExpressionField<M, C> implements ScalarField<M, C> {
             return;
         }
         if (node instanceof CorrelatedValue value) {
-            checks.using(TreatUse.SUBQUERY, () -> {
+            // A scalar sub-query is a sub-select: a correlated child's lift read in it is two levels deep (R-FCH-25).
+            checks.insideSubSelect(() -> checks.using(TreatUse.SUBQUERY, () -> {
                 if (value.terminal() == Correlated.Terminal.COUNT && checks.ownTreatedRoot(value.rows())) {
                     // The count reads its own treated root, counting subtype rows: R-COL-31 admits that count site
                     // anchored (R-VND-26), while the rest of the sub-select still reads no anchored root.
@@ -169,7 +170,7 @@ public final class ExpressionField<M, C> implements ScalarField<M, C> {
                     checks.using(TreatUse.ORDER,
                             () -> value.orders().forEach(order -> checks.field(order.column())));
                 });
-            });
+            }));
             return;
         }
         checks.using(TreatUse.EXPRESSION, () -> {

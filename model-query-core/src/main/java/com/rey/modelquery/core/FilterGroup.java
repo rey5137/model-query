@@ -55,6 +55,16 @@ final class FilterGroup<M> extends ConditionGroup<M, Filters<M>> implements Filt
         return collect(new FilterGroup<>(null, null, false, rootEntity), operator);
     }
 
+    /**
+     * Collects a correlated child's {@code correlation} over the child's root, with {@code outer} lifting the parent's
+     * columns; called once, when the plan names the child (R-FCH-25, INV-9).
+     */
+    static <M, C> List<Filter> collectChildCorrelation(Class<?> childRoot,
+            BiFunction<Filters<C>, Outer<M, C>, Filters<C>> correlation, Outer<M, C> outer) {
+        TableField<?, ?> scope = childRoot == null ? null : TableField.root(childRoot);
+        return ConditionGroup.collect(new FilterGroup<C>(scope, MqCode.MQ1003, true, childRoot), correlation, outer);
+    }
+
     /** Collects a {@link SubSelect#where} over {@code root}: every filter column must start there (R-FLT-15). */
     static <S> List<Filter> collectWhere(TableField<?, ?> root, UnaryOperator<Filters<S>> filters) {
         TableField<?, ?> checked = Objects.requireNonNull(root, "root");
@@ -108,8 +118,9 @@ final class FilterGroup<M> extends ConditionGroup<M, Filters<M>> implements Filt
             return;
         }
         if (column.isLifted()) {
-            if (allowLifted) {
-                return; // the correlation's lifted outer column (R-FLT-17)
+            if (allowLifted || column.childCorrelation() != null) {
+                // The correlation's lifted outer column (R-FLT-17); the child load places a correlated child's lift.
+                return;
             }
             // A sub-select's own where has its own root, not the enclosing query's: lifting there would read the
             // wrong row, so reject it at definition rather than render it against the sub-select's context.
