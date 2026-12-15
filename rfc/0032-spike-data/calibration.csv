@@ -1,0 +1,8 @@
+database,injector,setting_us,try,executions_per_condition,baseline_median_ns,delayed_median_ns,added_ms,delayed_p90_ns,added_p90_ms,gate,notes
+postgres17,toxiproxy_downstream,1000,1,200,1157812.5,3092583.5,1.934771,,,fail,recorded departure (Toxiproxy 2.12.0 on Docker Desktop)
+postgres17,netem_egress,1000,1,200,285812.5,2038375.0,1.752563,,,fail,uncalibrated 1ms setting on Docker Desktop
+postgres17,netem_egress,300,1,200,480312.0,1010708.5,0.530397,1895812.0,1.415500,fail,binary-search calibration; VM timer quantizes to 1ms tick
+postgres17,netem_egress,500,2,200,276916.5,1022375.0,0.745459,2035104.0,1.758188,fail,binary-search calibration; 1ms tick median / 2ms tick p90
+postgres17,netem_egress,700,3,200,348812.5,2045729.0,1.696917,3047437.5,2.698625,fail,binary-search calibration; jumps to 2ms VM tick
+postgres17,netem_egress,600,4,200,289354.5,2014729.0,1.725375,2330500.0,2.041146,fail,binary-search calibration; stays on 2ms VM tick
+postgres17,netem_egress,550,5,200,294312.5,1987958.0,1.693646,2214395.5,1.920083,fail,binary-search calibration; 0.95ms step between 500us and 550us skips 0.8-1.2ms gate

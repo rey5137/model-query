@@ -1,0 +1,16 @@
+# JMH version: 1.37
+# VM version: JDK 21.0.8, OpenJDK 64-Bit Server VM, 21.0.8+9-LTS
+# VM invoker: $JAVA_HOME/bin/java
+# VM options: -Dbenchmarks.pg.url=jdbc:h2:mem:strategy;DB_CLOSE_DELAY=-1 -Duser.timezone=UTC -Dbenchmarks.hibernate.version=7.4.14.Final -Dbenchmarks.strategy=true -Dbenchmarks.smoke=false
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 5 s each
+# Measurement: 5 iterations, 5 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: com.rey.modelquery.tck.benchmarks.FetchPlanBenchmark.full_k_totals
+# Parameters: (values = SCALAR)
+
+# Run progress: 0.00% complete, ETA 00:06:40
+# Fork: 1 of 2
+# Warmup Iteration   1: 
