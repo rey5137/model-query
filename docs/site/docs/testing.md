@@ -94,6 +94,23 @@ assertThatQuery(q).child(QCustomerOrders.ORDERS)
 
 A child the plan doesn't load fails the assertion, and the message lists the children the plan does load.
 
+### Correlated children
+
+`QueryAssert#child(CorrelatedChildField)` checks the child query with the same assertions.
+Use `ChildQueryAssert#hasCorrelation(ConditionMatcher...)` to check the match against the parent separately
+from `hasFilters`. Both methods are `@Incubating`.
+
+For the [later orders example](correlated-children.md#match-orders-and-choose-a-bound), use
+`FilterMatchers.outer` for each lifted parent column. The conditions must match exactly, including duplicates,
+in any order.
+
+```java
+assertThatQuery(query).child(QOrderPeers.LATER)
+        .hasMaxPerParent(4)
+        .hasCorrelation(compare(childCustomer, Op.EQ, outer(parentCustomer)),
+                compare(QOrderRef.ID, Op.GT, outer(QOrderPeers.ID)));
+```
+
 ### Value and map children
 
 `values(field)` and `map(field)` (incubating, 0.16.0) assert that the fetch plan loads a

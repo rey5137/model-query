@@ -68,6 +68,9 @@ throws when it affects no rows (see [Bulk writes](bulk-writes.md)).
 | `MQ1306` | One `in` or `notIn` filter has more values than `maxBindParameters()`. |
 | `MQ1307` | A statement binds more values than `maxBindParameters()` together; narrow its filters. A keyset page, export page or write round is refused before it runs when its own binds plus the worst cursor would pass the limit; the message says how many binds each side has. |
 | `MQ1308` | A value cannot be converted to its column's attribute type, for example an `Instant` beyond the range of `Timestamp`; `persist` setting a primitive attribute to `null`. |
+| `MQ1309` | A sub-select `exists` or `notExists` lifts no outer column, or a correlated child lifts no parent column when the plan is built. |
+| `MQ1310` | An `Outer.column` is resolved outside its correlation or lifted through two sub-select levels. |
+| `MQ1311` | A lifted path starts at another root at definition time or crosses a to-many join at first resolution. |
 | `MQ1313` | A custom operator renderer or preparation returned null or threw; see below. |
 | `MQ1315` | Invalid full-text configuration identifier at the factory call; see below. |
 | `MQ1401` | Grouped query: selected non-aggregate column is not in the group-by. |
@@ -93,6 +96,7 @@ throws when it affects no rows (see [Bulk writes](bulk-writes.md)).
 | `MQ1704` | A fetch plan with a child, at any join depth, on a grouped query. |
 | `MQ1705` | A join plan selects an aggregate, which cannot be re-rooted under the join. |
 | `MQ1708` | A key-group definition that does not fit its child or query, at the plan build for a child and at `build()` for a query, before any statement: a key type unequal to the key's attribute type, a group param nothing reads or that the model also binds, `verifyMissing` with no `bind` or on a to-many child, or a group param read in a way the child or query does not allow. See [Child loads over partitioned tables](fetch-plans.md#child-loads-over-partitioned-tables) and [Key groups](reading-keys.md#key-groups-on-a-partitioned-table). |
+| `MQ1711` | A [correlated child](correlated-children.md#limits-checked-before-the-parent-runs) omits both `maxPerParent(n)` and `unbounded()`, uses key groups, lifts through an entity join, source join, treated node or join whose `joinFilter` reads a `QueryParam`, or uses a lift in another correlation or the child's own filters, order, selection, join filters or nested plans. Embedded steps and lifts in the customizer are detected when building the child statement, still before the parent runs. |
 | `MQ1713` | A value, map or element child's statement joins a collection besides its element collection, which would repeat its values; an element child whose `isElement()` disagrees with its join, or a map child whose `isElementModel()` and `elementQuery()` disagree; at the plan build, before the parent's statement. |
 | `MQ1714` | A map child's non-empty filter needs an `@ElementModel` value; the map has basic values. Refused when the fetch plan is built, before any statement. |
 | `MQ1601` | Bulk write: no predicate left after skipping rows, or a conflict arbiter's `where(...)` whose filters were all skipped. |
@@ -210,7 +214,7 @@ See [Running queries](queries.md), [Filters](filters.md), [Grouped queries](grou
 | `MQ2503` | An entity-mode update loaded a proxy your persistence context held for a row, and no `ProviderSupport` can unwrap it; add `model-query-hibernate` for Hibernate, or write under `CLEAR`. Nothing in the chunk was changed. |
 | `MQ2601` | A to-one `@Child` found two distinct rows for one key. |
 | `MQ2602` | An `Enricher.of` returned `null`, or a page of another size than it was given. |
-| `MQ2603` | A parent has more children than `maxPerParent`, or one statement of a child load read its row cap. |
+| `MQ2603` | A parent has more children than `maxPerParent`, or a round reaches its row cap. Value children count rows before a `Set` collapses equal values. |
 | `MQ2604` | A child row's key equals none of the keys it was matched to: the column's collation is case-insensitive or ignores trailing spaces. |
 | `MQ2605` | `stream` with a fetch plan that loads children, join plans or enrichers; use `export`. |
 | `MQ2607` | A key-group function returned `null`; the message names the key. After the parent's statement and before the child's first round; for `byKeys` and `one(q, key)`, before any statement. |
@@ -295,10 +299,11 @@ The processor reports these as compiler errors (a few as warnings) pointing at t
 | `MQ3402` | `@Child` `key` or `foreignKey` names no attribute of its root, names an association rather than one of its attributes, or crosses a collection in `key`. A `foreignKey` may cross one, for a many-to-many child. |
 | `MQ3403` | `@Child` `key` and `foreignKey` attributes have different types. |
 | `MQ3404` | `@Child` key of several attributes, an embedded value or an array: it takes one attribute each side. |
-| `MQ3405` | A `List` `@Child` without `foreignKey` (unless it has `through`), or whose model has no `@PrimaryKey`; or an `Optional` `@Child` whose `through` crosses a collection, on a model with no `@PrimaryKey`. |
+| `MQ3405` | A keyed `List` `@Child` without `foreignKey` (unless it has `through`), or whose model has no `@PrimaryKey`; or an `Optional` `@Child` whose `through` crosses a collection, on a model with no `@PrimaryKey`. |
 | `MQ3406` | `@Child(through)` whose path is blank, crosses something other than an association, or ends at another type than the child model's root; whose `key` is not the parent root's single `@Id`; whose child model is grouped; or whose parent is rooted at a source, which has no entity to join along. Use `foreignKey`. |
 | `MQ3407` | A value child that is not a `List` or `Set` of the element type (an `Optional` or a `Collection` included), a `Map` field over a collection that is not a map or the other way round, or a field over embeddable elements that is not a `List` of their `@ElementModel`. |
 | `MQ3408` | `@Child` on a `Map` element collection whose key is an entity or an embeddable, or on a `Map<K, Entity>` association; read the association as `@Child(through = "...") List<...>`. |
+| `MQ3409` | A correlated `@Child` names `key`, `foreignKey` or `through`, its model is grouped or lacks a `@PrimaryKey`, or its parent is rooted at a `@SourceModel` or lacks a single plain entity `@Id` (composite, embedded and derived ids are unsupported). |
 | `MQ3501` | Insert model: names a generated id, or does not name all of an id that has no generator with `@PrimaryKey`. On a `generateInserts` query model, an assigned id that no written column covers, including one an `@ExcludeFromInserts` field is. |
 | `MQ3502` | Insert model: `@Join`, `@FilterColumn`, `@Aggregate`, `@GroupBy`, `@Computed`, `@Child`, `@Selected` or `@Transient` field. |
 | `MQ3503` | A type carries more than one of `@QueryModel`, `@UpdateModel` and `@InsertModel`. To read and create one row shape with one model, use [`@QueryModel(generateInserts = true)`](models.md#one-model-for-reading-and-creating). |

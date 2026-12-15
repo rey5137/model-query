@@ -68,6 +68,7 @@ nav:
       - Sub-queries and expressions: subqueries-expressions.md
       - Grouped queries: grouped-queries.md
       - Fetch plans: fetch-plans.md
+      - Correlated children: correlated-children.md
       - Paging and export: paging-export.md
       - Hot paths: performance.md
   - Writing data:
