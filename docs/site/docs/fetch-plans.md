@@ -853,6 +853,12 @@ columns of their own (`ColumnField.of(OrderTag.class, STOPS, "city", String.clas
 column can't go through an element collection (`MQ3003`, `MQ3044`): a value repeated per parent row belongs in a
 value child.
 
+## Correlated children
+
+To load orders from the same customer with a higher order id, declare `@Child(correlated = true)` and supply
+both comparisons in the fetch plan. See [Correlated children](correlated-children.md) for the required choice
+between `maxPerParent(n)` and `unbounded()` and how the second statement reads the parent again.
+
 ## Diagnostics
 
 The fetch-plan codes are `MQ1701` to `MQ1705` (checked when the query is built or first run), `MQ2601` to `MQ2605`

@@ -6,10 +6,20 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ## [Unreleased]
 
+### Added
+
+- Correlated children (R-FCH-25, `@Incubating`). Declare `@Child(correlated = true)` and supply a predicate over
+  child and parent columns plus `maxPerParent(n)` or `unbounded()` in `FetchPlan#child`. New diagnostics cover
+  invalid declarations (`MQ3409`) and unsupported plans (`MQ1711`). `MQ1309` also covers a missing parent lift.
+  The test API adds `QueryAssert#child(CorrelatedChildField)` and `ChildQueryAssert#hasCorrelation`.
+  The `CORRELATED_CHILD` differential catalogue compares batched rounds with per-parent loads.
+
 ### Fixed
 
 - Equal fields over joins of one key whose `on(...)` conditions are different instances (including capturing lambdas
   built per call) now raise `MQ1101` instead of silently sharing one rendering or being dropped.
+- The select audit now skips a type when it cannot read a supertype's class file. This avoids a
+  "Select-audit hook failed" warning for each affected class, such as Groovy call-site classes (#124).
 
 ## [0.18.0] - 2026-12-13
 

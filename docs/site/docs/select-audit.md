@@ -162,9 +162,11 @@ UnselectedColumnRead: OrderView.customerEmail was not selected
 ```
 
 - **`@Join` and `@Child` properties.** A `@Join` property is selected when its presence key is selected; a present
-  `Optional` tags the nested model from the scoped row, and an empty `Optional` tags nothing. A `@Child` property is
-  selected only when the query's fetch plan loads it; reading an unloaded `@Child` fails at the read, and loaded child
-  models are tagged from the child query's rows and reported under the parent call site as `child <name> select <set>`.
+  `Optional` tags the nested model from the scoped row, and an empty `Optional` tags nothing.
+  A keyed or [correlated](correlated-children.md) `@Child` counts as selected only when the fetch plan loads it.
+  This also applies to children of a `@Join` model.
+  Reading an unloaded child fails at the read. The audit tags loaded models from the child query's rows and reports
+  them under the parent call site as `child <name> select <set>`.
 - **Engine and `Object` reads do not count.** Reads made by the mapper, generated `with` methods, fetch plans,
   enrichers, `@Selected` accessors, or inside a model's own `equals`, `hashCode` and `toString` (including Lombok's)
   neither fail nor count as application reads.
