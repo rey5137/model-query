@@ -61,8 +61,12 @@ public final class JoinContext {
      */
     private final Class<?> rootType;
     private final CriteriaBuilder cb;
-    /** Where an {@code exists} sub-query is created; {@code null} for a context made with {@link #of}. */
-    private final CommonAbstractCriteria query;
+    /**
+     * Where an {@code exists} sub-query is created; {@code null} for a context made with {@link #of}. Not final: a
+     * correlated child's reference points its child context at the parent sub-select while the correlation renders
+     * there (R-FCH-25).
+     */
+    private CommonAbstractCriteria query;
     /** In a nested {@code exists}, the key of the enclosing path that {@link #root} stands for; else {@code null}. */
     private final JoinKey rootKey;
     /** In an {@code exists}, its path and the path's parents up to {@link #root}: always INNER there. */
@@ -145,6 +149,24 @@ public final class JoinContext {
      * everywhere else (R-FLT-27).
      */
     private final JoinContext outer;
+    /**
+     * While a correlated child's correlation renders in its two-root statement, the {@link Outer} it lifted with and
+     * the parent root's context its lifts resolve on; {@code null} everywhere else (R-FCH-25).
+     */
+    private ChildCorrelation childCorrelation;
+    /** As {@link #childCorrelation}, while the correlation renders in the engine's per-parent reference. */
+    private ChildCorrelation referenceCorrelation;
+    /**
+     * In a correlated child's parent context: every join renders {@code LEFT}, keyed by its declared join so the
+     * parent query's join filter on it replays, and a correlation never changes which parents there are (R-FCH-25).
+     */
+    private boolean leftJoinsOnly;
+    /** In a correlated child's parent context, the join plan table its parents sit under; else {@code null}. */
+    private TableField<?, ?> correlationScope;
+
+    /** A correlation's {@link Outer} and the parent context its lifts resolve on (R-FCH-25). */
+    private record ChildCorrelation(Outer<?, ?> owner, JoinContext parent) {}
+
     private boolean readsToOneLeft;
     /** The child load's foreign key that reads by its association's id, or {@code null} (D-266). */
     private ColumnField<?, ?, ?> associationKey;
@@ -265,6 +287,98 @@ public final class JoinContext {
         ctx.customized = customized;
         ctx.rootedIn = this;
         return ctx;
+    }
+
+    /**
+     * The context of a correlated child's parent root, {@code parent}, a second root of {@code statement}: it shares
+     * this context's bindings but keeps its own join cache, so a self-correlation never resolves a child column on the
+     * parent's root. Its joins render {@code LEFT} and replay {@code filters}, the parent query's join filters on the
+     * lifted paths; {@code scope} is where the parents sit in the parent query, or {@code null} at its root (R-FCH-25).
+     */
+    JoinContext correlationParent(Root<?> parent, CommonAbstractCriteria statement, TableField<?, ?> scope,
+            Map<JoinKey, List<Filter>> filters) {
+        JoinContext ctx = new JoinContext(parent, parent.getJavaType(), cb, statement,
+                scope == null ? null : scope.key(), Set.of(), renderOptions, existsJoined, null,
+                repeatedExpressionBinds, parameters, foreignKeyReads, narrowings, new HashMap<>());
+        ctx.readsToOneLeft = true;
+        ctx.leftJoinsOnly = true;
+        ctx.correlationScope = scope;
+        ctx.joinFilters = filters;
+        return ctx;
+    }
+
+    /**
+     * {@code filters}, a correlated child's correlation, rendered on this child context, with the lifts {@code owner}
+     * made resolved on {@code parent}, the parent root's context from {@link #correlationParent} (R-FCH-25).
+     */
+    List<Predicate> childCorrelation(Outer<?, ?> owner, JoinContext parent, List<Filter> filters) {
+        childCorrelation = new ChildCorrelation(owner, parent);
+        try {
+            return ConditionGroup.toPredicates(filters, this);
+        } finally {
+            childCorrelation = null;
+        }
+    }
+
+    /**
+     * The per-parent reference of a correlated child: {@code EXISTS} over a sub-select of {@code parentKey}'s root
+     * entity, correlated as R-FLT-17's sub-query lift is, with {@code correlation}'s terms and its own bind of the
+     * raw parent {@code key}. The sub-select's joins render {@code LEFT} and replay {@code filters}, as
+     * {@link #correlationParent}'s do; {@code MQ1311} or {@code MQ1711} for a lift {@code lifts} names that the
+     * provider's mapping refuses (R-FCH-25).
+     */
+    Predicate referenceChildExists(ColumnField<?, ?, ?> parentKey, Object key, List<ColumnField<?, ?, ?>> lifts,
+            TableField<?, ?> scope, Map<JoinKey, List<Filter>> filters,
+            Function<JoinContext, List<Predicate>> correlation) {
+        Subquery<Integer> reference = correlatedSubSelect(SubSelect.of(parentKey), Integer.class,
+                parent -> cb.literal(1), false, scope == null ? null : scope.key(), parent -> {
+                    Root<?> parentRoot = (Root<?>) parent.root;
+                    for (ColumnField<?, ?, ?> column : lifts) {
+                        column.table().checkToOneLift(parentRoot.getModel(), column);
+                    }
+                    parent.leftJoinsOnly = true;
+                    parent.correlationScope = scope;
+                    parent.joinFilters = filters;
+                    Path<?> id = parentKey.path(parent);
+                    var terms = new ArrayList<>(correlation.apply(parent));
+                    terms.add(renderOptions.inlinesValues()
+                            ? cb.equal(id, ValueOperands.attributeOperand(parent, parentKey, id, key,
+                                    parentKey.toString()))
+                            : cb.equal(id, key));
+                    return terms;
+                });
+        return cb.exists(reference);
+    }
+
+    /** The statement or sub-query this context's paths and sub-queries belong to. */
+    CommonAbstractCriteria statement() {
+        return query;
+    }
+
+    /**
+     * In the reference's parent sub-select, {@code filters} rendered on the child context it is correlated to, with
+     * {@code owner}'s lifts resolved on this parent context. While they render, the child context creates its
+     * sub-queries here, so a path {@code exists} in the correlation nests under the parent sub-select (R-FCH-25).
+     */
+    List<Predicate> renderReferenceCorrelation(Outer<?, ?> owner, List<Filter> filters) {
+        // The child's paths still resolve on the enclosing query while nested EXISTS renders under the parent.
+        CommonAbstractCriteria statement = outer.query;
+        outer.query = query;
+        try {
+            return outer.referenceCorrelation(owner, this, filters);
+        } finally {
+            outer.query = statement;
+        }
+    }
+
+    /** As {@link #childCorrelation}, for the per-parent reference. */
+    List<Predicate> referenceCorrelation(Outer<?, ?> owner, JoinContext parent, List<Filter> filters) {
+        referenceCorrelation = new ChildCorrelation(owner, parent);
+        try {
+            return ConditionGroup.toPredicates(filters, this);
+        } finally {
+            referenceCorrelation = null;
+        }
     }
 
     boolean readsToOneLeft() {
@@ -1011,6 +1125,8 @@ public final class JoinContext {
             ctx.customized = customized;
         }
         ctx.enclosingLeftJoining = enclosingLeftJoining || leftJoining > 0;
+        ctx.childCorrelation = childCorrelation;
+        ctx.referenceCorrelation = referenceCorrelation;
         ctx.existsPath = path;
         ctx.existsFrom = path.resolve(ctx);
         sub.select(cb.literal(1));
@@ -1025,22 +1141,49 @@ public final class JoinContext {
     /**
      * The outer path a lifted column reads, resolved through this context's correlation. {@code lift} is the
      * column an {@link Outer#column} built; resolving it here rather than outside any correlation is {@code MQ1310}
-     * (R-FLT-17).
+     * (R-FLT-17). A correlated child's lift resolves on the parent root's context while its correlation renders, in
+     * the same statement or the reference's sub-select (R-FCH-25).
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     <T, C> Path<C> liftedColumn(ColumnField<?, T, C> lift) {
+        ColumnField<?, T, C> source = (ColumnField<?, T, C>) lift.liftedFrom().orElseThrow();
         if (lift.childCorrelation() != null) {
-            // Only the correlated child's own statement may read it, through its correlation (R-FCH-25).
-            throw new ChildLiftOutsideCorrelation(lift.toString());
+            ChildCorrelation correlation = referenceCorrelation != null
+                    && referenceCorrelation.owner() == lift.childCorrelation()
+                    ? referenceCorrelation : childCorrelation;
+            if (correlation == null || correlation.owner() != lift.childCorrelation()) {
+                // Only the correlated child's own statement may read it, through its correlation (R-FCH-25).
+                throw new ChildLiftOutsideCorrelation(lift.toString());
+            }
+            // On the parent's root in the same statement, or correlated into a sub-query of it; LEFT either way.
+            JoinContext parent = correlation.parent();
+            ColumnField<?, T, C> column = parent.scopedLift(source);
+            return query == parent.query ? parent.leftJoining(() -> column.path(parent))
+                    : liftedSubqueryColumn(column, parent, true);
         }
         if (outer == null) {
             throw new ModelQueryDefinitionException(MqCode.MQ1310, lift
                     + " was resolved outside the correlation it was made in; lift it again inside exists(...)");
         }
-        ColumnField<?, T, C> column = (ColumnField<?, T, C>) lift.liftedFrom().orElseThrow();
-        From<?, ?> from = enclosingLeftJoining || leftJoining > 0
-                ? outer.leftJoining(() -> column.table().resolve(outer)) : column.table().resolve(outer);
-        for (From<?, ?> node = from; node != outer.root && node instanceof Join<?, ?> join;
+        return liftedSubqueryColumn(source, outer, enclosingLeftJoining || leftJoining > 0);
+    }
+
+    /** {@code source}, a lifted parent column, under this context's {@link #correlationScope}. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private <T, C> ColumnField<?, T, C> scopedLift(ColumnField<?, T, C> source) {
+        return correlationScope == null ? source
+                : (ColumnField<?, T, C>) source.under(source.model(), correlationScope);
+    }
+
+    /**
+     * {@code column} resolved on {@code origin}, the enclosing context, and correlated into this context's sub-query,
+     * its joins {@code LEFT} when {@code left}: {@code MQ1311} for a path crossing a collection (R-FLT-17, R-FLT-27).
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private <T, C> Path<C> liftedSubqueryColumn(ColumnField<?, T, C> column, JoinContext origin, boolean left) {
+        From<?, ?> from = left
+                ? origin.leftJoining(() -> column.table().resolve(origin)) : column.table().resolve(origin);
+        for (From<?, ?> node = from; node != origin.root && node instanceof Join<?, ?> join;
                 node = join.getParent()) {
             if (join.getAttribute() instanceof PluralAttribute<?, ?, ?>) {
                 throw new ModelQueryDefinitionException(MqCode.MQ1311, column
@@ -1049,11 +1192,11 @@ public final class JoinContext {
         }
         Subquery<?> sq = (Subquery<?>) query;
         From<?, ?> correlated = from instanceof Root<?> ? sq.correlate((Root) from) : sq.correlate((Join) from);
-        JoinContext ctx = new JoinContext(correlated, outer.rootType, cb, sq, column.table().key(), Set.of(),
+        JoinContext ctx = new JoinContext(correlated, origin.rootType, cb, sq, column.table().key(), Set.of(),
                 renderOptions, existsJoined, null, repeatedExpressionBinds, parameters, foreignKeyReads, narrowings,
                 joinedSources);
-        ctx.readsToOneLeft = outer.readsToOneLeft;
-        ctx.customized = outer.customized;
+        ctx.readsToOneLeft = origin.readsToOneLeft;
+        ctx.customized = origin.customized;
         return column.path(ctx);
     }
 
@@ -1161,22 +1304,28 @@ public final class JoinContext {
     }
 
     /** A fresh statement-local sub-query over the inner root and its correlated outer root (R-FLT-17, INV-9). */
-    @SuppressWarnings({"unchecked", "rawtypes"})
     private <C> Subquery<C> correlatedSubSelect(SubSelect<?, ?> sub, List<Filter> correlation, Class<C> type,
             Function<JoinContext, Expression<C>> selection, boolean refuseToMany) {
+        return correlatedSubSelect(sub, type, selection, refuseToMany, null,
+                ctx -> ConditionGroup.toPredicates(correlation, ctx));
+    }
+
+    private <C> Subquery<C> correlatedSubSelect(SubSelect<?, ?> sub, Class<C> type,
+            Function<JoinContext, Expression<C>> selection, boolean refuseToMany,
+            JoinKey innerRootKey, Function<JoinContext, List<Predicate>> restrictions) {
         checkSubSelectRoot(sub);
         if (query == null) {
             throw new IllegalStateException("a correlated sub-select needs the JoinContext of a ModelQuery build");
         }
         Subquery<C> sq = query.subquery(type);
         Root<?> inner = sq.from(sub.rootEntity());
-        JoinContext ctx = new JoinContext(inner, sub.rootEntity(), cb, sq, null, Set.of(), renderOptions,
+        JoinContext ctx = new JoinContext(inner, sub.rootEntity(), cb, sq, innerRootKey, Set.of(), renderOptions,
                 existsJoined, this, repeatedExpressionBinds, parameters, foreignKeyReads, narrowings, joinedSources);
         ctx.readsToOneLeft = readsToOneLeft;
         ctx.customized = customized;
         sq.select(selection.apply(ctx));
         var where = new ArrayList<>(ConditionGroup.toPredicates(sub.filters(), ctx));
-        where.addAll(ConditionGroup.toPredicates(correlation, ctx));
+        where.addAll(restrictions.apply(ctx));
         if (refuseToMany && !ctx.toManyJoins.isEmpty()) {
             throw new ModelQueryDefinitionException(MqCode.MQ1511, sub
                     + ": correlated count/sum/first crosses a to-many join, which can multiply the inner rows; "
@@ -1233,7 +1382,8 @@ public final class JoinContext {
         // The parent's own cache key, so a join below a join whose type changed is keyed under it.
         JoinKey parentKey = keys.getOrDefault(parent, key.parent());
         JoinType resolvedType = resolvedType(key, parentKey, type);
-        JoinKey cacheKey = new JoinKey(parentKey, attribute, resolvedType, key.alias());
+        // A lifted path's ON belongs to its declared join, even if its SQL join type changes.
+        JoinKey cacheKey = leftJoinsOnly ? key : new JoinKey(parentKey, attribute, resolvedType, key.alias());
         if (!key.equals(cacheKey) && joinFilters.containsKey(cacheKey)) {
             // Another join key resolves to the filtered join: it would read it, or cache it before the filter (D-194).
             throw JoinFilterChecks.refused(description + ": resolves to the join of a joinFilter(...) as "
@@ -1351,6 +1501,9 @@ public final class JoinContext {
     }
 
     private JoinType resolvedType(JoinKey key, JoinKey parentKey, JoinType type) {
+        if (leftJoinsOnly) {
+            return JoinType.LEFT;
+        }
         if (required.contains(key)) {
             return JoinType.INNER; // a LEFT join would make every row "exist"
         }

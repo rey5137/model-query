@@ -23,6 +23,7 @@ public final class ChildStatements {
      * groups, the run binds the catch-all's values where one exists, else those of the first key's group, asked with
      * {@code load} as the owner, so the keys are never split by group. The child's own children are not loaded. It
      * returns nothing: a key bound to another group's values reads rows no page would, so they are never handed back.
+     * A correlated load renders the production round rooted at its parent.
      *
      * @param executor an executor {@link ModelQueryExecutor#create} returned
      * @param load a child load of any fetch plan, at any depth

@@ -297,6 +297,12 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      */
     private final Set<Object> inlineCountFallbacksLogged =
             Collections.newSetFromMap(Collections.synchronizedMap(new WeakHashMap<>()));
+    /**
+     * The executors, by parent entity, that run this executor's correlated children whose parents aren't its root
+     * entity: built on first use and kept, so their render options and first-run checks are not redone every page
+     * (R-FCH-25). Per executor, never on a query (INV-9).
+     */
+    private final Map<Class<?>, DefaultModelQueryExecutor<?>> correlatedChildExecutors = new ConcurrentHashMap<>();
 
     DefaultModelQueryExecutor(EntityManager em, Class<E> rootEntity, ModelQueryConfig config) {
         this(em, rootEntity, config, EngineSwitches.defaults(), UnaryOperator.identity());
@@ -3690,7 +3696,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     /** {@link #checkFetchBuilds(ModelQuery)} over {@code plan}'s children and join plans. */
     private <M> void checkBuilds(FetchPlan<M> plan, List<TrustedKey> audits) {
         for (ChildLoad<M, ?> load : plan.childLoads()) {
-            checkChildBuild(load, audits);
+            childExecutor(load).checkChildBuild(load, audits);
         }
         for (ValueLoad<M, ?> load : plan.valueLoads()) {
             checkValueBuild(load);
@@ -4196,8 +4202,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     }
 
     private <M, C> void capturedChild(ChildLoad<M, C> load, FetchRows<?> rows, List<M> models) {
-        fillCaptured(load, load.field().key(), rows, models, "child", keys -> childrenOf(load, load.query(), keys),
-                load.field()::with);
+        var executor = childExecutor(load);
+        fillCaptured(load, load.field().key(), rows, models, "child",
+                keys -> executor.childrenOf(load, load.query(), keys), load.field()::with);
     }
 
     private <M, V> void capturedValues(ValueLoad<M, V> load, FetchRows<?> rows, List<M> models) {
@@ -4748,7 +4755,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             LOG.log(DEBUG, () -> "child " + load + ": no key on the page, so no child query");
             return;
         }
-        Map<Object, List<C>> children = childrenOf(load, load.query(), List.copyOf(distinct));
+        Map<Object, List<C>> children = childExecutor(load).childrenOf(load, load.query(), List.copyOf(distinct));
         for (int i = 0; i < keys.length; i++) {
             List<C> found = keys[i] == null ? null : children.get(keys[i]);
             if (found != null) {
@@ -5055,7 +5062,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         // catch-all run, which an ungrouped call reads, sizes it, and a call left grouped drops that one statement.
         KeyRun ungrouped = groups == null || (groups.rule().isEmpty() && switches.keyGroups()) ? null
                 : new KeyRun(keys, groups.catchAll().orElseThrow()); // groupWhen and the reference require one
-        var rounds = new ChildRounds<>(load, q, em.getCriteriaBuilder());
+        boolean reference = load.correlated() && !switches.correlatedChildRounds();
+        var rounds = new ChildRounds<>(load, q, em.getCriteriaBuilder(), reference);
         int size = rounds.size(ungrouped != null && (byGroup.size() > 1 || !switches.keyGroups())
                 ? ungrouped : byGroup.get(0));
         boolean grouped = groups != null && grouped(groups, byGroup, keys.size(), size) && switches.keyGroups();
@@ -5095,7 +5103,22 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      */
     @Override
     public <C> void runChildLoad(ChildLoad<?, C> load, List<Object> keys) {
-        childRun(load, load.query(), keys);
+        childExecutor(load).childRun(load, load.query(), keys);
+    }
+
+    /**
+     * The executor that runs {@code load}: this one, or for a correlated child whose parents aren't this executor's
+     * root entity, one rooted at the parents' entity, since its statement's second root is the parent's, built once
+     * per entity (R-FCH-06, R-FCH-25). Package-private for tests.
+     */
+    DefaultModelQueryExecutor<?> childExecutor(ChildLoad<?, ?> load) {
+        if (!load.correlated()) {
+            return this;
+        }
+        Class<?> parent = load.parentEntity();
+        return parent != rootEntity ? correlatedChildExecutors.computeIfAbsent(parent,
+                entity -> new DefaultModelQueryExecutor<>(em, entity, config, switches, ignored -> renderOptions))
+                : this;
     }
 
     private <E2, C> void childRun(ChildLoad<?, C> load, ModelQuery<E2, ?, C> q, List<Object> keys) {
@@ -5104,6 +5127,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     + keys);
         }
         checkElementFlag(load);
+        if (load.correlated()) {
+            checkTreats(load);
+        }
         if (!load.field().isElement()) {
             checkFirstRun(q);
         }
@@ -5114,7 +5140,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         Map<QueryParam<?>, Object> values = groups == null ? Map.of() : groups.catchAll().orElseGet(() -> groups
                 .values(groups.groupOf(keys.get(0), load), load + ", the group of key " + keys.get(0)));
         var run = new KeyRun(keys, values);
-        var rounds = new ChildRounds<>(load, q, em.getCriteriaBuilder());
+        var rounds = new ChildRounds<>(load, q, em.getCriteriaBuilder(), false);
         int size = rounds.size(run);
         LOG.log(DEBUG, () -> "child " + load + ": a child run of " + keys.size() + " key(s) in "
                 + chunks(keys.size(), size) + " round(s)");
@@ -5186,6 +5212,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         private final ModelQuery<?, ?, C> q;
         private final CriteriaBuilder cb;
         private final PrimaryKey<C, ?> childKey;
+        private final boolean reference;
         /**
          * With no fetch work in the child's plan and no observer, the children by key as read, and no row is kept;
          * otherwise {@code null}, and each child is kept with its row and its key in {@link #loaded} and
@@ -5206,10 +5233,11 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         private CheckedKeyStatement probeValidation;
         private ParameterExpression<?> probeKeyParameter;
 
-        ChildRounds(ChildLoad<?, C> load, ModelQuery<?, ?, C> q, CriteriaBuilder cb) {
+        ChildRounds(ChildLoad<?, C> load, ModelQuery<?, ?, C> q, CriteriaBuilder cb, boolean reference) {
             this.load = load;
             this.q = q;
             this.cb = cb;
+            this.reference = reference;
             this.childKey = q.primaryKey().orElse(null);
             boolean retainRows = !directMapping();
             this.byParent = q.fetch().filter(DefaultModelQueryExecutor::hasFetchWork).isEmpty() && !retainRows
@@ -5223,9 +5251,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
          * that round is kept to read when it fits, and built again smaller when it doesn't.
          */
         int size(KeyRun first) {
-            List<Object> roundKeys = first.keys().subList(0, Math.min(first.keys().size(),
-                    keyLimits.clamp(0, 1, OptionalInt.empty())));
-            BuiltQuery<C> built = childRound(load, cb, roundKeys, first.values());
+            int maxKeys = reference ? 1 : keyLimits.clamp(0, 1, OptionalInt.empty());
+            List<Object> roundKeys = first.keys().subList(0, Math.min(first.keys().size(), maxKeys));
+            BuiltQuery<C> built = childRound(load, cb, roundKeys, first.values(), reference);
             var validation = childKeyCheck(load, built, roundKeys.size());
             TypedQuery<Tuple> query;
             if (validation == null) {
@@ -5237,6 +5265,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             int ownBinds = Math.max(0, query.getParameters().size() + childExtraBinds(load, built, validation)
                     - roundKeys.size());
             size = keyLimits.clamp(ownBinds, 1, OptionalInt.empty());
+            if (reference) {
+                size = 1;
+            }
             if (roundKeys.size() <= size) {
                 probed = first;
                 probeBuilt = built;
@@ -5267,7 +5298,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     keyParameter = probeKeyParameter;
                     probed = null;
                 } else {
-                    built = childRound(load, cb, roundKeys, run.values());
+                    built = childRound(load, cb, roundKeys, run.values(), reference);
                     validation = childKeyCheck(load, built, roundKeys.size());
                     query = validation == null ? create(load, built) : create(load, built, validation);
                     keyParameter = keyParameter(built, roundKeys);
@@ -5306,7 +5337,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             Map<Object, Integer> read = load.maxPerParent() > 0 ? new HashMap<>() : null;
             for (Tuple tuple : tuples) {
                 Row row = built.selection().row(tuple);
-                Object parent = load.key(built, tuple, row);
+                // The reference's parent key is inside EXISTS. The caller read it raw from the parent statement.
+                Object parent = reference ? roundKeys.get(0) : load.key(built, tuple, row);
                 Set<Object> children = kept.get(parent);
                 if (children == null) {
                     throw new ModelQueryExecutionException(MqCode.MQ2604, load + ": a child row's "
@@ -5400,15 +5432,24 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      * {@code values}, a key group's, bound (R-FCH-04, R-FCH-18).
      */
     private <C> BuiltQuery<C> childRound(ChildLoad<?, C> load, CriteriaBuilder cb,
-            List<Object> roundKeys, Map<QueryParam<?>, Object> values) {
-        BuiltQuery<C> built = load.build(cb, renderOptions, values);
-        restrictChildRound(load, built, cb, roundKeys);
+            List<Object> roundKeys, Map<QueryParam<?>, Object> values, boolean reference) {
+        BuiltQuery<C> built = reference ? load.buildReference(cb, renderOptions, roundKeys.get(0))
+                : load.build(cb, renderOptions, values);
+        if (reference) {
+            finishChildRound(load, built);
+        } else {
+            restrictChildRound(load, built, cb, roundKeys);
+        }
         return built;
     }
 
     private <C> void restrictChildRound(ChildLoad<?, C> load, BuiltQuery<C> built, CriteriaBuilder cb,
             List<Object> roundKeys) {
         restrictToKeys(built, cb, load.keyIn(built, roundKeys));
+        finishChildRound(load, built);
+    }
+
+    private <C> void finishChildRound(ChildLoad<?, C> load, BuiltQuery<C> built) {
         appendStableOrder(load.query(), built);
         selectKeyJoinGuards(load.query(), built);
     }

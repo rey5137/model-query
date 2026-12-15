@@ -300,6 +300,30 @@ Refused at the plan build, before the parent's statement (D-138):
   embedded step, and one read in the child's customizer, are `MQ1711` found as `MQ1311` is: from the provider's
   mapping or the customizer when the child is built, still before the parent's statement.
 
+A lift scan of the child's own query leaves a nested correlated child's correlation alone: each correlated load
+checked its own lifts when its plan named it, so a correlated grandchild is not `MQ1711` (D-286).
+
+*Execution.* Per round the child's statement has two roots, the child's entity and the parent's, in plain Criteria:
+`from Child c, Parent p where <child filters> and <correlation> and p.id in (:keys)`, selecting the parent's raw key
+last (D-100). The child root is passed by reference, never found by root order. The child's selection, joins,
+filters, order and customizer resolve on `c`; the correlation's lifts resolve on `p` in the same statement, with
+their own join cache, so a self-correlation never reads a child column on `p`. Every join a lift crosses renders
+`LEFT`, keeps its `ON` and replays the parent query's non-parameterized `joinFilter` on that join, so a correlation
+never changes the parent's rows and `isNull` or `or` on a lifted column matches as written (R-FLT-27). A customizer
+replaces only the child's own filters; the correlation, then the key match, are ANDed once after what it left. A
+correlation through a to-many join of the child renders in a semi-join on the child's root, so it matches an element
+independently of the child's filters through the same path and a child row comes once per parent (D-286). A
+correlated child's executor is rooted at the parent's entity (R-FCH-06). Rounds are R-FCH-05's: the correlation's
+binds count in R-FCH-02's one-key bind check and in each round's size. Rows are grouped by the parent key, deduplicated
+on the child's primary key per parent, ordered per parent by the child order closed by that key, and bounded as
+R-FCH-11 bounds a keyed child (`keys × n + 1` rows a round; a to-many order's repeats count before dedupe; `MQ2603`).
+A to-one correlated child with two distinct rows is `MQ2601`; a parent key read back equal to no requested key is
+`MQ2604`. A child matched to many parents gets its children set on each instance. The engine's reference,
+`EngineSwitches#correlatedChildRounds` off, loads each parent alone: `from Child c where exists (select 1 from Parent p
+where <correlation> and p.id = :key)`, through R-FLT-17's correlated sub-query lift with its own key bind, the
+lifted joins `LEFT` with the same join filters. The rendered shapes are unit-tested over H2 in the JPA module, where
+a Criteria provider exists; the vendor runs are TCK (AC-FCH-57).
+
 ## 3. Joins
 
 **R-FCH-07** `join(JoinField<M, N>, FetchPlan<N>)` applies a nested plan to the models a `@Join` produced. The nested
@@ -452,6 +476,7 @@ so.
 | AC-FCH-49 | `MapChildQuery` keeps its original filters and bound when copied, and `where` replaces earlier filters (R-FCH-20, INV-9). |
 | AC-FCH-50 | Without observers, fetch-plan list reads and nested child rounds retain mapped models and captured raw/scoped keys instead of a `Row`/`Loaded` per row, with alias-based `Tuple` access. Models, child order, dedupe (including filter-only to-many joins), key groups with `verifyMissing`, bounds, nested/value/map children and diagnostics match retained-row execution; observer calls and parent paging keep retained rows and cursor values (R-COL-10, INV-9, D-184, D-241; `HandOffTest`, `FetchPlanDirectTest`). |
 | AC-FCH-56 | A correlated child's correlation runs once into a new plan; `unbounded()` replaces a bound; `MQ1703` when named twice. Refused at the plan build: `MQ1711` for no bound written, key groups, a lift through an entity join, a source join or a treated node, a lift crossing a join whose `joinFilter` reads a `QueryParam`, a lift read in the child's `where`, order, selection, join filter or a nested child's `where`, and another child's lift; `MQ1309` for a correlation lifting nothing; `MQ1310` for a sub-select or a scalar sub-query lifting the parent column, while a path `exists` may. Before the parent's statement: `MQ1311` for a lift crossing a to-many join, `MQ1711` for one through an embedded step and for one read in the child's customizer; a lift read outside any correlation keeps `MQ1310` (R-FCH-25, D-138). Run `CorrelatedChildRefusalTest.ac_fch_56_*`. |
+| AC-FCH-57 | A correlated child loads in two-root rounds: the parent's raw key selected last; the child's filters (or what its customizer left), then the correlation, then the key match, ANDed once; a self-correlation on two aliases; every lifted join `LEFT` with its `ON` and the parent query's join filter, so a parent with no associated row keeps its children by `isNull`; a correlation through a child collection in a semi-join. The correlation's binds count in the one-key check (`MQ1307` before any statement) and split the rounds. Children are kept per parent, in the child order, on each parent a child matches; `maxPerParent` caps a round at `keys × n + 1` rows with a to-many order's repeats counted before dedupe (`MQ2603`), `unbounded()` reads every row; `MQ2601` for a to-one child with two rows, `MQ2604` for a key read back equal to none requested. With `correlatedChildRounds` off, each parent loads through a correlated sub-select with its own key bind and gives the same rows. On every Tier 1 vendor a page and a list give the children an independent SQL join finds, in rounds or one key a round, switch on or off (R-FCH-25, R-FCH-11, D-286). Run `CorrelatedChildStatementTest.ac_fch_57_*` and `CorrelatedChildExecutionTest.ac_fch_57_*`. |
 
 **AC-FCH-02.** A plain or through child with a duplicate checked key fails before child mapping and deduplication.
 A grouped child fails even when `HAVING` eliminates the group (R-SRC-27).

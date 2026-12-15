@@ -3872,6 +3872,16 @@ R-FCH-25 / RFC 0032 Part B: the correlated overload without a customizer,
 `child(field, plan, correlation, UnaryOperator<ChildQuery<C>>)` ships, so the bound is written in the call.
 → `api/15` R-FCH-25.
 
+**D-286 — Correlated-child execution details settled at the build (RFC 0032, M42.2).** Adds to R-FCH-25. (1) The scan
+for a correlated child's lift in the child's own query, its join filters and its nested plans leaves a nested
+correlated child's correlation alone: every correlated load checks its own correlation's lifts when its plan names
+it, so a correlated grandchild is not refused with `MQ1711`. The treat scan still reads every correlation. (2) A
+correlation that reads a to-many join of the child renders inside a semi-join on the child's root, in the rounds and
+in the reference alike, so it matches an element independently of the child's filters through the same path and
+never repeats a child row per parent. (3) The statement-shape rows of AC-FCH-57 are unit tests over H2 in the JPA
+module, since `core` has no Criteria provider (INV-7); the TCK runs the Tier 1 vendor rows.
+→ `api/15` R-FCH-25, AC-FCH-57.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.
