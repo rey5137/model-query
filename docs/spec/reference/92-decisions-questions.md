@@ -3841,6 +3841,23 @@ RFCs 0032 to 0038 (`docs/plan/candidates.md` #2, #4, #5, #7 to #14) keep their o
 its own RFC and milestone before the freeze, which stays the last milestone (now M42).
 → `docs/plan/mvp-plan.md`, `CHANGELOG.md`.
 
+**D-283 — Correlated children adopted; `MULTISET` loads and batched correlated values not adopted (RFC 0032,
+2026-12-15, user decision).** The acceptance spike (`rfc/0032-spike-results.md`, Hibernate 7.4, PostgreSQL 17,
+per-fork means) missed both optimisation claims set before the run. `MULTISET` (a child read as one JSON aggregate in
+the parent statement) ran `page_d-local` 2.11× slower than keyed rounds (1.86 → 3.92 ms, allocation +52%) where it
+had to be 1.25× faster on the latency leg and at most 1.10× slower locally; PostgreSQL evaluated the aggregate for
+every `OFFSET`-skipped row. Batched correlated values ran `full_k` at 0.33× the scalar sub-query (448 → 1,342 ms,
+allocation 6.08×) where they had to be 1.3× faster; `page_k` 2.06× slower, MySQL 8.4 0.62×/0.68×. Neither ships, and
+with one strategy left the `ChildStrategy` surface (`ChildQuery#strategy`, `MQ1709`, fallbacks) doesn't ship either.
+Correlated children (`@Child(correlated = true)`, a generated `CorrelatedChildField` loaded by
+`FetchPlan#child(field, plan, correlation[, query])` in two-root keyed rounds on the parent's plain `@Id`, lifted joins
+`LEFT`, a required `maxPerParent(n)` or `unbounded()`) are adopted subject to the `CORRELATED_CHILD` equivalence matrix
+(50 `S` and 3 `M` seeds on both lines × H2 2.2/2.5, PostgreSQL 14/17, MySQL 8.0.31/8.4). A narrower `MULTISET` RFC
+may follow for routes with several sibling or nested collections, with its own claim set before the run and a
+native-Linux latency leg at 1 ms and 5 ms. Ids R-FCH-22/23/24, R-COL-42, R-VND-35, R-PRF-12, `MQ1709`, `MQ1710` and
+`MQ2610` stay unassigned.
+→ `rfc/0032-correlated-children-and-child-strategies.md`; `api/15` R-FCH-25 at acceptance.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

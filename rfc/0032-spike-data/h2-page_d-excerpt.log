@@ -1,0 +1,128 @@
+# JMH version: 1.37
+# VM version: JDK 21.0.8, OpenJDK 64-Bit Server VM, 21.0.8+9-LTS
+# VM invoker: $JAVA_HOME/bin/java
+# VM options: -Dbenchmarks.pg.url=jdbc:h2:mem:strategy;DB_CLOSE_DELAY=-1 -Duser.timezone=UTC -Dbenchmarks.hibernate.version=7.4.14.Final -Dbenchmarks.strategy=true -Dbenchmarks.smoke=false
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 5 s each
+# Measurement: 5 iterations, 5 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: com.rey.modelquery.tck.benchmarks.FetchPlanBenchmark.page_d_planWithLines
+# Parameters: (strategy = KEYS)
+
+# Run progress: 0.00% complete, ETA 00:02:40
+# Fork: 1 of 2
+# Warmup Iteration   1: 0.456 ms/op
+# Warmup Iteration   2: 0.291 ms/op
+# Warmup Iteration   3: 0.286 ms/op
+Iteration   1: 0.272 ms/op
+                 gc.alloc.rate:      1243.715 MB/sec
+                 gc.alloc.rate.norm: 355000.430 B/op
+                 gc.count:           17.000 counts
+                 gc.time:            9.000 ms
+
+Iteration   2: 0.302 ms/op
+                 gc.alloc.rate:      1119.433 MB/sec
+                 gc.alloc.rate.norm: 355000.430 B/op
+                 gc.count:           16.000 counts
+                 gc.time:            9.000 ms
+
+Iteration   3: 0.301 ms/op
+                 gc.alloc.rate:      1125.814 MB/sec
+                 gc.alloc.rate.norm: 355000.432 B/op
+                 gc.count:           15.000 counts
+                 gc.time:            9.000 ms
+
+Iteration   4: 0.274 ms/op
+                 gc.alloc.rate:      1233.462 MB/sec
+                 gc.alloc.rate.norm: 355000.395 B/op
+                 gc.count:           17.000 counts
+                 gc.time:            8.000 ms
+
+Iteration   5: 0.293 ms/op
+                 gc.alloc.rate:      1155.264 MB/sec
+                 gc.alloc.rate.norm: 355001.888 B/op
+                 gc.count:           16.000 counts
+                 gc.time:            9.000 ms
+
+
+# Run progress: 25.00% complete, ETA 00:02:08
+# Fork: 2 of 2
+# Warmup Iteration   1: 0.567 ms/op
+# Warmup Iteration   2: 0.337 ms/op
+# Warmup Iteration   3: 0.289 ms/op
+Iteration   1: 0.286 ms/op
+                 gc.alloc.rate:      1221.627 MB/sec
+                 gc.alloc.rate.norm: 365872.406 B/op
+                 gc.count:           17.000 counts
+                 gc.time:            9.000 ms
+
+Iteration   2: 0.290 ms/op
+                 gc.alloc.rate:      1201.411 MB/sec
+                 gc.alloc.rate.norm: 365872.412 B/op
+                 gc.count:           16.000 counts
+                 gc.time:            8.000 ms
+
+Iteration   3: 0.293 ms/op
+                 gc.alloc.rate:      1190.240 MB/sec
+                 gc.alloc.rate.norm: 365872.421 B/op
+                 gc.count:           16.000 counts
+                 gc.time:            9.000 ms
+
+Iteration   4: 0.283 ms/op
+                 gc.alloc.rate:      1230.866 MB/sec
+                 gc.alloc.rate.norm: 365872.408 B/op
+                 gc.count:           16.000 counts
+                 gc.time:            8.000 ms
+
+Iteration   5: 0.290 ms/op
+                 gc.alloc.rate:      1204.137 MB/sec
+                 gc.alloc.rate.norm: 365873.916 B/op
+                 gc.count:           17.000 counts
+                 gc.time:            8.000 ms
+
+
+
+Result "com.rey.modelquery.tck.benchmarks.FetchPlanBenchmark.page_d_planWithLines":
+  0.288 ±(99.9%) 0.015 ms/op [Average]
+  (min, avg, max) = (0.272, 0.288, 0.302), stdev = 0.010
+  CI (99.9%): [0.274, 0.303] (assumes normal distribution)
+
+Secondary result "com.rey.modelquery.tck.benchmarks.FetchPlanBenchmark.page_d_planWithLines:gc.alloc.rate":
+  1192.597 ±(99.9%) 67.638 MB/sec [Average]
+  (min, avg, max) = (1119.433, 1192.597, 1243.715), stdev = 44.738
+  CI (99.9%): [1124.959, 1260.235] (assumes normal distribution)
+
+Secondary result "com.rey.modelquery.tck.benchmarks.FetchPlanBenchmark.page_d_planWithLines:gc.alloc.rate.norm":
+  360436.714 ±(99.9%) 8663.012 B/op [Average]
+  (min, avg, max) = (355000.395, 360436.714, 365873.916), stdev = 5730.046
+  CI (99.9%): [351773.702, 369099.726] (assumes normal distribution)
+
+Secondary result "com.rey.modelquery.tck.benchmarks.FetchPlanBenchmark.page_d_planWithLines:gc.count":
+  163.000 ±(99.9%) 0.001 counts [Sum]
+  (min, avg, max) = (15.000, 16.300, 17.000), stdev = 0.675
+  CI (99.9%): [163.000, 163.000] (assumes normal distribution)
+
+Secondary result "com.rey.modelquery.tck.benchmarks.FetchPlanBenchmark.page_d_planWithLines:gc.time":
+  86.000 ±(99.9%) 0.001 ms [Sum]
+  (min, avg, max) = (8.000, 8.600, 9.000), stdev = 0.516
+  CI (99.9%): [86.000, 86.000] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 21.0.8, OpenJDK 64-Bit Server VM, 21.0.8+9-LTS
+# VM invoker: $JAVA_HOME/bin/java
+# VM options: -Dbenchmarks.pg.url=jdbc:h2:mem:strategy;DB_CLOSE_DELAY=-1 -Duser.timezone=UTC -Dbenchmarks.hibernate.version=7.4.14.Final -Dbenchmarks.strategy=true -Dbenchmarks.smoke=false
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 5 s each
+# Measurement: 5 iterations, 5 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: com.rey.modelquery.tck.benchmarks.FetchPlanBenchmark.page_d_planWithLines
+# Parameters: (strategy = MULTISET)
+
+# Run progress: 50.00% complete, ETA 00:01:25
+# Fork: 1 of 2
+# Warmup Iteration   1: 
