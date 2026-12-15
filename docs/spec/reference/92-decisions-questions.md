@@ -3858,6 +3858,13 @@ native-Linux latency leg at 1 ms and 5 ms. Ids R-FCH-22/23/24, R-COL-42, R-VND-3
 `MQ2610` stay unassigned.
 → `rfc/0032-correlated-children-and-child-strategies.md`; `api/15` R-FCH-25 at acceptance.
 
+**D-284 — Correlated children are M42 in 0.19.0; the freeze moves to M43 (RFC 0032, 2026-12-15, user decision).**
+RFC 0032 is accepted for Part B: its equivalence matrix passed (`CORRELATED_CHILD`, 50 `S` and 3 `M` seeds on
+Hibernate 6.6 and 7.4 × H2 2.2/2.5, PostgreSQL 14–17, MySQL 8.0.31/8.4; 880 seed runs of 80 cases, no mismatch).
+M42 ships in 0.19.0 with RFC 0033's milestone, slices M42.0 to M42.4 (M42.1 to M42.3 at `opus` / `high`, docs at
+`sonnet` / `medium`); the freeze, M43, stays last.
+→ `docs/plan/mvp-plan.md` §42, `delivery/62`.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.
