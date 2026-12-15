@@ -13,6 +13,7 @@ import com.rey.modelquery.jpa.DifferentialHooks.Reference;
 import com.rey.modelquery.tck.benchmarks.BenchmarkReferenceCheck.Observation;
 import com.rey.modelquery.tck.benchmarks.BenchmarkDatabase.StatementCapture;
 import com.rey.modelquery.tck.benchmarks.FetchPlanBenchmark.FpState;
+import com.rey.modelquery.tck.benchmarks.PromotionQueries.SaleOffers;
 import jakarta.persistence.metamodel.EntityType;
 import java.lang.reflect.Method;
 import java.sql.Connection;
@@ -22,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.LongStream;
 import java.util.stream.Stream;
 import org.apache.commons.logging.LogFactory;
 import org.h2.jdbcx.JdbcDataSource;
@@ -30,6 +32,7 @@ import org.openjdk.jmh.annotations.Benchmark;
 import org.springframework.beans.BeansException;
 import org.springframework.core.SpringVersion;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
 
 /** Run explicitly with {@code -Pbenchmarks -Dtest=BenchmarkHarnessChecks}. */
@@ -210,10 +213,71 @@ class BenchmarkHarnessChecks {
                 .asMatchPredicate()).toList();
         var informational = methods.stream().filter(Pattern.compile(FetchPlanBenchmarkRunner.INFORMATIONAL_ROUTES)
                 .asMatchPredicate()).toList();
-        assertThat(methods).hasSize(15);
-        assertThat(release).hasSize(11).doesNotContainAnyElementsOf(informational);
-        assertThat(informational).hasSize(4).allSatisfy(name ->
+        var correlated = methods.stream().filter(Pattern.compile(FetchPlanBenchmarkRunner.CORRELATED_ROUTES)
+                .asMatchPredicate()).toList();
+        assertThat(methods).hasSize(16);
+        assertThat(release).hasSize(11).doesNotContainAnyElementsOf(informational)
+                .doesNotContainAnyElementsOf(correlated);
+        assertThat(informational).hasSize(4).doesNotContainAnyElementsOf(correlated).allSatisfy(name ->
                 assertThat(name).containsAnyOf("jpaEntitiesJoinFetch", "jpaProjectionTwoQueries"));
+        assertThat(correlated).containsExactly(FetchPlanBenchmark.class.getName() + "."
+                + FetchPlanBenchmarkRunner.CORRELATED_ROUTE);
+    }
+
+    @Test
+    void ac_qa_09_page_p_is_timed_only_by_the_correlated_runner() {
+        // The release and informational runners time under any switch their time route accepts; page_p accepts none.
+        String route = FetchPlanBenchmark.class.getName() + "." + FetchPlanBenchmarkRunner.CORRELATED_ROUTE;
+        assertThat(route).matches(FetchPlanBenchmarkRunner.CORRELATED_ROUTES)
+                .doesNotMatch(FetchPlanBenchmarkRunner.RELEASE_ROUTES)
+                .doesNotMatch(FetchPlanBenchmarkRunner.INFORMATIONAL_ROUTES);
+    }
+
+    @Test
+    void ac_qa_09_page_p_rejects_every_reference_switch() {
+        for (Reference reference : Reference.values()) {
+            assertThatIllegalArgumentException().isThrownBy(() -> BenchmarkReferenceCheck.requireSupported(
+                            FetchPlanBenchmarkRunner.CORRELATED_ROUTE, new Reference[]{reference}))
+                    .withMessage("Unsupported benchmark route/switch pair: "
+                            + FetchPlanBenchmarkRunner.CORRELATED_ROUTE + " / " + reference);
+        }
+        BenchmarkReferenceCheck.requireSupported(FetchPlanBenchmarkRunner.CORRELATED_ROUTE, new Reference[0]);
+    }
+
+    @Test
+    void pageReadsTheFirstHundredSalesWithTheirBoundedCorrelatedPromotions() throws Exception {
+        var source = new JdbcDataSource();
+        source.setURL("jdbc:h2:mem:fetch-plan-promotions");
+        try (var connection = source.getConnection()) {
+            BenchmarkDatabase.createTables(connection);
+            PosDataset.seed(connection, 1);
+            connection.setAutoCommit(true);
+            try (var factory = BenchmarkDatabase.createSessionFactory(source, null)) {
+                var state = new FpState(new Reference[0]);
+                state.sessions = factory;
+                state.jdbc = JdbcClient.create(source);
+                state.verifyPromotions();
+                var sales = new FetchPlanBenchmark().page_p_salesWithPromotions(state);
+                assertThat(sales).hasSize(100).extracting(SaleOffers::id)
+                        .containsExactlyElementsOf(LongStream.rangeClosed(1, 100).boxed().toList());
+                assertThat(sales).anySatisfy(sale -> assertThat(sale.promotions()).isNotEmpty())
+                        .allSatisfy(sale -> assertThat(sale.promotions()).isSorted()
+                                .hasSizeLessThanOrEqualTo(PromotionQueries.MAX_PER_SALE));
+                // A sale its store's three overlapping promotions all cover gets all three, up to the bound.
+                var covered = state.jdbc.sql("select s.id from sale s join promotion p on p.store_id = s.store_id "
+                                + "and p.starts_at <= s.sale_time and p.ends_at > s.sale_time where s.id <= 100 "
+                                + "group by s.id having count(*) = 3 order by s.id")
+                        .query(Long.class).list();
+                assertThat(covered).isNotEmpty();
+                assertThat(sales).filteredOn(sale -> covered.contains(sale.id()))
+                        .allSatisfy(sale -> assertThat(sale.promotions()).hasSize(PromotionQueries.MAX_PER_SALE));
+
+                // The check fails rather than passing on a page with nothing to correlate.
+                state.jdbc.sql("delete from promotion").update();
+                assertThatIllegalStateException().isThrownBy(state::verifyPromotions)
+                        .withMessage("page_p disagrees with plain SQL");
+            }
+        }
     }
 
     @Test
@@ -232,7 +296,8 @@ class BenchmarkHarnessChecks {
             assertThat(factory.getMetamodel().getEntities())
                     .<Class<?>>extracting(EntityType::getJavaType)
                     .containsExactlyInAnyOrder(PosEntities.Store.class, PosEntities.Terminal.class,
-                            PosEntities.Cashier.class, PosEntities.Sale.class, PosEntities.SaleLine.class);
+                            PosEntities.Cashier.class, PosEntities.Sale.class, PosEntities.SaleLine.class,
+                            PosEntities.Promotion.class);
         }
     }
 }

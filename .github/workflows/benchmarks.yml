@@ -6,15 +6,17 @@ name: Reference benchmarks
   workflow_dispatch:
     inputs:
       reference:
-        description: Comma-separated DifferentialHooks.Reference switches
-        required: true
+        description: Comma-separated DifferentialHooks.Reference switches (none for page_p_salesWithPromotions)
+        required: false
         type: string
       hibernate:
         description: Hibernate version
         default: '7.4.14.Final'
         type: string
       time_route:
-        description: Release method or key_join_page/count/inlineTotal/groupedCount/export for the time claim
+        description: >-
+          Release method or key_join_page/count/inlineTotal/groupedCount/export for the time claim, or
+          page_p_salesWithPromotions for the informational correlated-children timing (no claim)
         default: full_d_planWithLines
         type: string
       minimum_speedup:
@@ -59,11 +61,32 @@ jobs:
           case "$TIME_ROUTE" in
             key_join_page|key_join_count|key_join_inlineTotal|key_join_groupedCount|key_join_export)
               runner='KeyJoinBenchmarkRunner#runKeyJoinTimings' ;;
+            page_p_salesWithPromotions)
+              runner='FetchPlanBenchmarkRunner#runCorrelatedTimings' ;;
             *)
               runner='FetchPlanBenchmarkRunner#runReleaseTimings' ;;
           esac
           printf 'BENCHMARK_RUNNER=%s\n' "$runner" >> "$GITHUB_ENV"
+      - name: Informational correlated-children timings
+        if: inputs.time_route == 'page_p_salesWithPromotions'
+        env:
+          REFERENCE: ${{ inputs.reference }}
+        run: |
+          set -o pipefail
+          mkdir -p "$OUT"
+          if [[ -n "${REFERENCE//[[:space:]]/}" ]]; then
+            echo 'page_p_salesWithPromotions accepts no reference switch.' >&2
+            exit 1
+          fi
+          ./mvnw -B -ntp test -pl model-query-tck -am -Pbenchmarks \
+            "-Dtest=$BENCHMARK_RUNNER" -Dsurefire.failIfNoSpecifiedTests=false \
+            "-Dhibernate.version=$HIBERNATE_VERSION" "-Djakarta-persistence.version=$JAKARTA_PERSISTENCE_VERSION" \
+            -Dbenchmarks.reference=
+          python3 -B model-query-tck/src/test/java/com/rey/modelquery/tck/benchmarks/summarize.py \
+            "--hibernate=$HIBERNATE_VERSION" "--informational=$OUT/performance-$HIBERNATE_VERSION-informational.json" \
+            | tee "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Reference timings
+        if: inputs.time_route != 'page_p_salesWithPromotions'
         env:
           REFERENCE: ${{ inputs.reference }}
         run: |
@@ -78,12 +101,14 @@ jobs:
             "-Dbenchmarks.reference=$REFERENCE" "-Dbenchmarks.time.route=$TIME_ROUTE" \
             -Dbenchmarks.out.suffix=-reference
       - name: Optimised timings
+        if: inputs.time_route != 'page_p_salesWithPromotions'
         run: |
           ./mvnw -B -ntp test -pl model-query-tck -am -Pbenchmarks \
             "-Dtest=$BENCHMARK_RUNNER" -Dsurefire.failIfNoSpecifiedTests=false \
             "-Dhibernate.version=$HIBERNATE_VERSION" "-Djakarta-persistence.version=$JAKARTA_PERSISTENCE_VERSION" \
             -Dbenchmarks.reference= "-Dbenchmarks.time.route=$TIME_ROUTE" -Dbenchmarks.out.suffix=-optimised
       - name: Compare timings and allocation
+        if: inputs.time_route != 'page_p_salesWithPromotions'
         env:
           MINIMUM_SPEEDUP: ${{ inputs.minimum_speedup }}
         run: |

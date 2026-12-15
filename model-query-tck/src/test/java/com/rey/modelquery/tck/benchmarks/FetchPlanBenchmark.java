@@ -13,6 +13,7 @@ import com.rey.modelquery.tck.benchmarks.FetchPlanQueries.SaleWithLines;
 import com.rey.modelquery.tck.benchmarks.PosEntities.Sale;
 import com.rey.modelquery.tck.benchmarks.PosEntities.SaleLine;
 import com.rey.modelquery.tck.benchmarks.PosEntities.SaleStatus;
+import com.rey.modelquery.tck.benchmarks.PromotionQueries.SaleOffers;
 import com.zaxxer.hikari.HikariDataSource;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
@@ -43,7 +44,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * A parent with one to-many child: 86,000 sales (12 columns) and their 3-6 lines each, plus a 100-row page.
- * full_* read every sale, page_* the first 100 by id.
+ * full_* read every sale, page_* the first 100 by id; page_p reads them with their correlated promotions.
  */
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.MILLISECONDS)
@@ -143,6 +144,25 @@ public class FetchPlanBenchmark {
             }
             if (planLines != handLines || planLines != jdbcLines || planLines == 0) {
                 throw new IllegalStateException("routes disagree");
+            }
+            verifyPromotions();
+        }
+
+        /** page_p against plain SQL: the first 100 sales, some with promotions, each sale's by id. */
+        void verifyPromotions() {
+            var expected = jdbc.sql("select id, store_id, sale_time from sale order by id limit 100")
+                    .query((rs, i) -> Map.entry(rs.getLong(1),
+                            jdbc.sql("select id from promotion where store_id = ? and starts_at <= ? "
+                                            + "and ends_at > ? order by id")
+                                    .params(rs.getLong(2), rs.getTimestamp(3), rs.getTimestamp(3))
+                                    .query(Long.class).list()))
+                    .list();
+            var actual = inTx(this, ex -> ex.list(PromotionQueries.SALES_WITH_PROMOTIONS, Limit.of(100))).stream()
+                    .map(sale -> Map.entry(sale.id(), sale.promotions())).toList();
+            long promotions = expected.stream().mapToLong(sale -> sale.getValue().size()).sum();
+            System.out.println("[fetchplan] page_p sales=" + actual.size() + " promotions=" + promotions);
+            if (expected.size() != 100 || promotions == 0 || !expected.equals(actual)) {
+                throw new IllegalStateException("page_p disagrees with plain SQL");
             }
         }
 
@@ -431,5 +451,11 @@ public class FetchPlanBenchmark {
     @Benchmark
     public List<SaleWithLines> page_h_jpaProjectionTwoQueries(FpState s) {
         return jpaProjection(s, 100);
+    }
+
+    /** Informational (R-QA-17): correlated children, no speed claim and no reference switch. */
+    @Benchmark
+    public List<SaleOffers> page_p_salesWithPromotions(FpState s) {
+        return inTx(s, ex -> ex.list(PromotionQueries.SALES_WITH_PROMOTIONS, Limit.of(100)));
     }
 }

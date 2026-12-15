@@ -525,6 +525,23 @@ class CorrelatedChildStatementTest {
         });
     }
 
+    @Test
+    void ac_ins_17_a_correlated_child_run_prepares_the_round_a_page_of_those_parents_prepares_on_any_executor() {
+        var plan = correlatedRows(CorrelatedChildStatementTest::childRows,
+                (f, outer) -> f.compare(ID, Op.GTE, outer.column(PARENT_ID)), q -> q.unbounded().orderBy(ID.asc()));
+        var query = parents().where(f -> f.lte(PARENT_ID, 2L)).orderBy(PARENT_ID.asc()).fetch(plan).build();
+        withExecutor(executor -> assertThat(executor.list(query, Limit.unlimited())).hasSize(2));
+        assertThat(SQL).hasSize(2);
+        String pageChildStatement = SQL.get(1);
+        SQL.clear();
+
+        // The run's executor is rooted at another entity: the round is rooted at the load's parents all the same.
+        ChildLoad<?, ?> load = query.fetch().orElseThrow().childLoads().get(0);
+        withTaggedExecutor(executor -> ChildStatements.run(executor, load, List.of(1L, 2L)));
+        assertThat(SQL).containsExactly(pageChildStatement);
+        assertThat(pageChildStatement).contains("keyset_rows").doesNotContain("tagged").contains("in (?,?)");
+    }
+
     private static JoinField<Chain, LiftedParent> upField(TableField<?, ?> up) {
         return new JoinField<>() {
             @Override

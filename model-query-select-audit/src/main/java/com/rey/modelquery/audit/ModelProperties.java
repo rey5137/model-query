@@ -1,23 +1,41 @@
 package com.rey.modelquery.audit;
 
+import com.rey.modelquery.core.ChildField;
+import com.rey.modelquery.core.ChildLoad;
 import com.rey.modelquery.core.ColumnField;
+import com.rey.modelquery.core.CorrelatedChildField;
+import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.FieldIndex;
+import com.rey.modelquery.core.JoinPlan;
 import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.Row;
 import com.rey.modelquery.core.SelectField;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.TableField;
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.ParameterizedType;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.Deque;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import net.bytebuddy.jar.asm.ClassReader;
+import net.bytebuddy.jar.asm.ClassVisitor;
+import net.bytebuddy.jar.asm.MethodVisitor;
+import net.bytebuddy.jar.asm.Opcodes;
+import net.bytebuddy.utility.OpenedClassReader;
 
 /** Metadata is Q-specific; selection is always measured from the actual row. */
 final class ModelProperties {
@@ -33,6 +51,7 @@ final class ModelProperties {
         }
     };
     private static final Set<String> WARNED_HAND_WRITTEN = ConcurrentHashMap.newKeySet();
+    private static final Set<String> WARNED_UNREADABLE = ConcurrentHashMap.newKeySet();
     private final ClassValue<Map<String, ModelProperties>> nested = new ClassValue<>() {
         @Override
         protected Map<String, ModelProperties> computeValue(Class<?> modelClass) {
@@ -46,6 +65,11 @@ final class ModelProperties {
     private final String prefix;
     private final Map<String, Integer> propertyBits;
     private final Map<String, TableField<?, ?>> joins;
+    /**
+     * The children the field index leaves out: the root model's correlated ones (R-FCH-25), and a joined model's keyed
+     * and correlated ones, which only its own generated class declares.
+     */
+    private final Set<String> children;
     private final Set<String> mapped;
     private final Map<String, String> constants;
     private final Map<SelectField<?, ?>, String> fieldProperties;
@@ -101,7 +125,9 @@ final class ModelProperties {
             }
         }
         this.joins = Map.copyOf(tables);
+        this.children = prefix.isEmpty() ? correlatedChildren(qClass) : joinedChildren(qClass, modelClass);
         this.mapped = bits.keySet().stream().filter(property -> joins.containsKey(property)
+                || children.contains(property)
                 || fields.select(prefix + property).isPresent() || fields.child(prefix + property).isPresent()
                 || fields.valueChild(prefix + property).isPresent() || fields.mapChild(prefix + property).isPresent())
                 .collect(Collectors.toUnmodifiableSet());
@@ -185,6 +211,116 @@ final class ModelProperties {
         return List.copyOf(requested);
     }
 
+    /** The names of {@code qClass}'s generated {@link CorrelatedChildField} constants. */
+    private static Set<String> correlatedChildren(Class<?> qClass) {
+        Set<String> names = new HashSet<>();
+        for (var field : qClass.getFields()) {
+            if (Modifier.isStatic(field.getModifiers())
+                    && CorrelatedChildField.class.isAssignableFrom(field.getType())) {
+                try {
+                    names.add(((CorrelatedChildField<?, ?>) field.get(null)).name());
+                } catch (IllegalAccessException e) {
+                    throw new IllegalStateException("Cannot read child metadata in " + qClass.getName(), e);
+                }
+            }
+        }
+        return Set.copyOf(names);
+    }
+
+    /**
+     * The names of the keyed and correlated child constants that {@code modelClass}'s own generated class declares,
+     * found among the generated classes {@code qClass} reads from: a joined model's mapping and columns come from it.
+     */
+    private static Set<String> joinedChildren(Class<?> qClass, Class<?> modelClass) {
+        Set<String> names = new HashSet<>();
+        for (Class<?> generated : GENERATED.get(qClass)) {
+            for (var field : generated.getFields()) {
+                boolean child = ChildField.class.isAssignableFrom(field.getType())
+                        || CorrelatedChildField.class.isAssignableFrom(field.getType());
+                if (!Modifier.isStatic(field.getModifiers()) || !child
+                        || !(field.getGenericType() instanceof ParameterizedType type)
+                        || !(type.getActualTypeArguments()[0] instanceof Class<?> parent)
+                        || !parent.isAssignableFrom(modelClass)) {
+                    continue;
+                }
+                try {
+                    Object constant = field.get(null);
+                    names.add(constant instanceof ChildField<?, ?> keyed ? keyed.name()
+                            : ((CorrelatedChildField<?, ?>) constant).name());
+                } catch (IllegalAccessException e) {
+                    throw new IllegalStateException("Cannot read child metadata in " + generated.getName(), e);
+                }
+            }
+        }
+        return Set.copyOf(names);
+    }
+
+    /** {@code qClass} and the generated classes whose constants it reads, transitively. */
+    private static final ClassValue<List<Class<?>>> GENERATED = new ClassValue<>() {
+        @Override
+        protected List<Class<?>> computeValue(Class<?> qClass) {
+            Set<Class<?>> seen = new LinkedHashSet<>(List.of(qClass));
+            Deque<Class<?>> pending = new ArrayDeque<>(seen);
+            while (!pending.isEmpty()) {
+                Class<?> next = pending.pop();
+                for (String owner : staticOwners(next)) {
+                    try {
+                        Class<?> type = Class.forName(owner.replace('/', '.'), false, next.getClassLoader());
+                        if (hasFieldsMethod(type) && seen.add(type)) {
+                            pending.push(type);
+                        }
+                    } catch (ClassNotFoundException | LinkageError e) {
+                        // Not visible from the generated class's loader, so not a model class it maps through.
+                    }
+                }
+            }
+            return List.copyOf(seen);
+        }
+    };
+
+    /**
+     * The owners of the static fields {@code type}'s code reads, from its class file; empty, with one warning per
+     * class, when the class file is missing, unreadable or newer than the bundled ASM, so the audit never fails the
+     * adopter's query.
+     */
+    static Set<String> staticOwners(Class<?> type) {
+        String resource = type.getName().replace('.', '/') + ".class";
+        ClassLoader loader = type.getClassLoader();
+        try (InputStream in = loader == null ? ClassLoader.getSystemResourceAsStream(resource)
+                : loader.getResourceAsStream(resource)) {
+            if (in == null) {
+                warnUnreadable(type, "its class file is not found");
+                return Set.of();
+            }
+            Set<String> owners = new HashSet<>();
+            OpenedClassReader.of(in.readAllBytes()).accept(new ClassVisitor(OpenedClassReader.ASM_API) {
+                @Override
+                public MethodVisitor visitMethod(int access, String name, String descriptor, String signature,
+                        String[] exceptions) {
+                    return new MethodVisitor(OpenedClassReader.ASM_API) {
+                        @Override
+                        public void visitFieldInsn(int opcode, String owner, String field, String fieldDescriptor) {
+                            if (opcode == Opcodes.GETSTATIC && !owner.startsWith("java/")) {
+                                owners.add(owner);
+                            }
+                        }
+                    };
+                }
+            }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            return owners;
+        } catch (IOException | RuntimeException e) {
+            warnUnreadable(type, "its class file cannot be read (" + e + ")");
+            return Set.of();
+        }
+    }
+
+    private static void warnUnreadable(Class<?> type, String reason) {
+        if (WARNED_UNREADABLE.add(type.getName())) {
+            System.getLogger(ModelProperties.class.getName()).log(System.Logger.Level.WARNING,
+                    "Generated classes read by " + type.getName() + " are not audited: " + reason);
+        }
+    }
+
     @SuppressWarnings({"rawtypes", "unchecked"})
     private static ColumnField<?, ?, ?> reRoot(ColumnField column, Class<?> model, TableField table) {
         return column.withTable(model, table);
@@ -255,6 +391,17 @@ final class ModelProperties {
         return prefix;
     }
 
+    /** The child loads of the plan this model is read under: the query's own, or the join plan {@code prefix} names. */
+    private Stream<ChildLoad<?, ?>> childLoads(ModelQuery<?, ?, ?> query) {
+        Stream<FetchPlan<?>> plans = query.fetch().stream().map(plan -> plan);
+        String[] path = prefix.isEmpty() ? new String[0] : prefix.substring(0, prefix.length() - 1).split("\\.");
+        for (String join : path) {
+            plans = plans.<JoinPlan<?, ?>>flatMap(plan -> plan.joinPlans().stream())
+                    .filter(plan -> plan.field().name().equals(join)).<FetchPlan<?>>map(JoinPlan::plan);
+        }
+        return plans.<ChildLoad<?, ?>>flatMap(plan -> plan.childLoads().stream());
+    }
+
     BitSet selectionBitSet(ModelQuery<?, ?, ?> query, Row row) {
         BitSet selected = new BitSet(propertyBits.size());
         propertyBits.forEach((property, bit) -> {
@@ -264,9 +411,8 @@ final class ModelProperties {
                 if (join.presenceKey().columns().stream().allMatch(scoped::isSelected)) {
                     selected.set(bit);
                 }
-            } else if (fields.child(prefix + property).isPresent()) {
-                if (prefix.isEmpty() && query.fetch().stream().flatMap(plan -> plan.childLoads().stream())
-                        .anyMatch(load -> load.field().name().equals(property))) {
+            } else if (fields.child(prefix + property).isPresent() || children.contains(property)) {
+                if (childLoads(query).anyMatch(load -> load.field().name().equals(property))) {
                     selected.set(bit);
                 }
             } else if (prefix.isEmpty() && query.fetch().stream().flatMap(plan -> plan.valueLoads().stream())

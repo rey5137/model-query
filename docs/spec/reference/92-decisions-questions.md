@@ -3882,6 +3882,18 @@ never repeats a child row per parent. (3) The statement-shape rows of AC-FCH-57 
 module, since `core` has no Criteria provider (INV-7); the TCK runs the Tier 1 vendor rows.
 → `api/15` R-FCH-25, AC-FCH-57.
 
+**D-287 — How the select audit and inspection see a correlated child (RFC 0032, M42.3).** Adds to R-FCH-25 and
+R-INS-06. (1) A generated `CorrelatedChildField` stays out of the model's field index, so the select audit finds the
+root model's correlated children by the generated class's `CorrelatedChildField` constants: a loaded one is selected
+and its rows handed off as a keyed child's, an unloaded one read fails as an unloaded `@Child` does. (2)
+`assertThatQuery(q).child(field)` takes a `CorrelatedChildField` too (`@Incubating`), asserting the child query as for
+a keyed child, and `ChildQueryAssert#hasCorrelation(ConditionMatcher...)` (`@Incubating`) asserts the correlation as
+a multiset, each lift matched with `outer(col)`; a keyed or `through` child has none. It reads `ChildLoad#correlation`,
+an `@EngineFacing` read added to D-104's. (3) A treated node read in a correlation is a `CHILD` site, which the engine
+refuses whatever the renderer answers (R-COL-35's child statements), so it is `MQ4016` before the parent's statement
+on every provider; nothing about it is measured per minor.
+→ `api/15` R-FCH-25, AC-FCH-56; `api/16` R-INS-06, AC-INS-07, AC-INS-20.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

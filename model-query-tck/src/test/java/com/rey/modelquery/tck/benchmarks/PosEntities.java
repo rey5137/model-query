@@ -281,4 +281,28 @@ public final class PosEntities {
         public BigDecimal getLineTotal() { return lineTotal; }
         public void setLineTotal(BigDecimal lineTotal) { this.lineTotal = lineTotal; }
     }
+
+    /** A store's promotion for a period; {@code page_p} correlates sales to the ones running at their time. */
+    @Entity(name = "Promotion")
+    @Table(name = "promotion")
+    public static class Promotion {
+        @Id
+        private Long id;
+
+        @Column(name = "store_id", nullable = false)
+        private Long storeId;
+
+        @Column(name = "starts_at", nullable = false)
+        private Instant startsAt;
+
+        @Column(name = "ends_at", nullable = false)
+        private Instant endsAt;
+
+        public Promotion() {}
+
+        public Long getId() { return id; }
+        public Long getStoreId() { return storeId; }
+        public Instant getStartsAt() { return startsAt; }
+        public Instant getEndsAt() { return endsAt; }
+    }
 }

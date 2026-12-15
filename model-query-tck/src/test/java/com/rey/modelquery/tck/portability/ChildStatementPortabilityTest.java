@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.assertj.core.api.Assertions.tuple;
 
 import com.rey.modelquery.core.ChildField;
+import com.rey.modelquery.core.ChildQuery;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.CountMode;
 import com.rey.modelquery.core.Expr;
@@ -100,6 +101,23 @@ class ChildStatementPortabilityTest {
             // Under value_handling_mode=inline every key stays a parameter: the same text as bound (D-177).
             assertThat(on(inline, target)).extracting(CallResult::line)
                     .containsExactlyElementsOf(lines.stream().map(CallResult::line).toList());
+        }
+    }
+
+    @Test
+    void ac_ins_17_a_nested_correlated_child_renders_its_two_root_round_on_two_placeholder_parent_keys() {
+        // The run's executor is rooted at the customers; the correlated round is rooted at its parents, the orders.
+        var orders = FetchPlan.of(QTreeOrder.ALL).child(QTreeOrder.MATCHING_LINES, FetchPlan.of(QTreeLine.ALL),
+                (f, outer) -> f.compare(QTreeLine.ID, Op.GT, outer.column(QTreeOrder.ID)), ChildQuery::unbounded);
+        var q = QTreeCustomer.query().fetch(FetchPlan.of(QTreeCustomer.ALL).child(QTreeCustomer.ORDERS, orders))
+                .build();
+        List<CallResult> results = run(BOUND, list("CORRELATED", ChildEntities.TreeCustomerEntity.class, q));
+        for (Target target : TARGETS) {
+            List<CallResult> lines = on(results, target);
+            assertThat(lines).extracting(CallResult::child).containsExactly("", "orders", "orders.matchingLines");
+            assertThat(lines).allSatisfy(line -> assertThat(line.outcome()).isEqualTo(Outcome.REACHED));
+            assertThat(lines.get(2).detail()).containsPattern("from tree_line (\\w+)(?:,| cross join )tree_order "
+                    + "(\\w+) where \\1\\.id>\\2\\.id and \\2\\.id in \\(\\?,\\?\\)");
         }
     }
 

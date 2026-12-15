@@ -121,6 +121,27 @@ class SummarizeTest(unittest.TestCase):
         self.assertIn(f"| {INFORMATIONAL} | 11.5 | unavailable |", result.stdout)
         self.assertIn("| page_g_jpaEntitiesJoinFetch | missing | missing |", result.stdout)
 
+    def test_informational_report_alone_lists_the_correlated_route(self):
+        self.informational.write_text(json.dumps([record("page_p_salesWithPromotions")]))
+        result = subprocess.run(
+            [sys.executable, "-B", summarize.__file__, "--informational", str(self.informational)],
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("| page_p_salesWithPromotions | 11.5 | 101.5 |", result.stdout)
+        self.assertIn("| page_g_jpaEntitiesJoinFetch | missing | missing |", result.stdout)
+
+    def test_one_report_without_informational_is_a_usage_error(self):
+        result = subprocess.run([sys.executable, "-B", summarize.__file__, str(self.baseline)],
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("--informational alone", result.stderr)
+
+    def test_correlated_route_in_a_release_report_is_ignored(self):
+        self.current.write_text(json.dumps(self.release + [record("page_p_salesWithPromotions")]))
+        result = self.compare_reports()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_unreadable_informational_report_does_not_fail_the_gate(self):
         result = self.compare_reports("--informational", str(self.informational))
         self.assertEqual(result.returncode, 0, result.stderr)

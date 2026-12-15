@@ -1,14 +1,18 @@
 package com.rey.modelquery.test;
 
+import static com.rey.modelquery.test.FilterMatchers.compare;
 import static com.rey.modelquery.test.FilterMatchers.eq;
 import static com.rey.modelquery.test.FilterMatchers.gt;
+import static com.rey.modelquery.test.FilterMatchers.outer;
 import static com.rey.modelquery.test.QueryAssertions.assertThatQuery;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.rey.modelquery.core.ChildField;
 import com.rey.modelquery.core.ColumnField;
+import com.rey.modelquery.core.CorrelatedChildField;
 import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.ModelQuery;
+import com.rey.modelquery.core.Op;
 import com.rey.modelquery.core.OrderedColumnField;
 import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.SelectSet;
@@ -126,6 +130,43 @@ class ChildQueryAssertTest {
                 .isInstanceOf(AssertionError.class)
                 .hasMessage("Expecting the query of OrderView to load the child OrderView.items, "
                         + "but it has no fetch plan");
+    }
+
+    @Test
+    void ac_ins_07_a_correlated_child_asserts_its_correlation_apart_from_its_filters() {
+        CorrelatedChildField<OrderView, ItemView> later = new CorrelatedChildField<>() {
+            @Override public String name() { return "later"; }
+            @Override public ColumnField<OrderView, ?, ?> key() { return ID; }
+            @Override public boolean isToMany() { return true; }
+            @Override public ModelQuery.Builder<?, ?, ItemView> query() {
+                return ModelQuery.builder(ITEM, row -> new ItemView()).primaryKey(PrimaryKey.of(ITEM_ID));
+            }
+            @Override public OrderView with(OrderView parent, List<ItemView> children) { return parent; }
+        };
+        var query = ModelQuery.builder(ORDER, row -> new OrderView()).primaryKey(PrimaryKey.of(ID))
+                .fetch(FetchPlan.of(SelectSet.of(ID)).child(later, FetchPlan.of(SelectSet.of(ITEM_ID, QTY)),
+                        (f, o) -> f.compare(ITEM_ORDER_ID, Op.GT, o.column(ID)),
+                        c -> c.where(f -> f.gt(QTY, 1)).maxPerParent(2)))
+                .build();
+
+        assertThatQuery(query).child(later)
+                .hasCorrelation(compare(ITEM_ORDER_ID, Op.GT, outer(ID)))
+                .hasFilters(gt(QTY, 1))
+                .hasSelection(ITEM_ID, QTY)
+                .hasMaxPerParent(2);
+        assertThatThrownBy(() -> assertThatQuery(query).child(later)
+                .hasCorrelation(compare(ITEM_ORDER_ID, Op.GTE, outer(ID))))
+                .isInstanceOf(AssertionError.class)
+                .hasMessageContainingAll("the child query of OrderView.later", "correlation", "outer.");
+        // A keyed child has no correlation.
+        assertThatQuery(query()).child(ITEMS).hasCorrelation();
+        assertThatThrownBy(() -> assertThatQuery(query()).child(ITEMS).hasCorrelation(gt(QTY, 1)))
+                .isInstanceOf(AssertionError.class)
+                .hasMessageContaining("Expecting the child query of OrderView.items to have exactly these "
+                        + "correlation filters");
+        assertThatThrownBy(() -> assertThatQuery(query()).child(later))
+                .isInstanceOf(AssertionError.class)
+                .hasMessageContaining("to load the child OrderView.later, but its fetch plan loads");
     }
 
     private static ChildField<OrderView, ItemView> child(String name) {

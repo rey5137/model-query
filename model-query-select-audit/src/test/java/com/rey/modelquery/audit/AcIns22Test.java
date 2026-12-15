@@ -9,12 +9,15 @@ import com.rey.modelquery.audit.test.AuditCustomerView;
 import com.rey.modelquery.audit.test.AuditLineView;
 import com.rey.modelquery.audit.test.AuditOrderEntity;
 import com.rey.modelquery.audit.test.AuditOrderView;
+import com.rey.modelquery.audit.test.QAuditCorrelatedOrderView;
 import com.rey.modelquery.audit.test.ProjectionAuditCustomerView;
 import com.rey.modelquery.audit.test.QAuditLineView;
 import com.rey.modelquery.audit.test.QAuditOrderView;
+import com.rey.modelquery.core.ChildQuery;
 import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelQuery;
+import com.rey.modelquery.core.Op;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
 import jakarta.persistence.EntityManager;
@@ -68,6 +71,33 @@ class AcIns22Test extends AuditTestBase {
             // The child's foreign key is the engine's to select and read, even where the plan lists it (R-FCH-05).
             assertThat(report).contains("child lines select ALL: AuditLineView.sku\n");
             assertThat(report).doesNotContain("AuditLineView.orderId");
+        }
+    }
+
+    @Test
+    void ac_ins_22_a_correlated_child_is_audited_as_a_loaded_child_under_its_child_select() {
+        ReadEvents.clear();
+        try (EntityManager em = sessions.createEntityManager()) {
+            var plan = FetchPlan.of(QAuditCorrelatedOrderView.ALL).child(QAuditCorrelatedOrderView.LINES,
+                    FetchPlan.of(QAuditLineView.ALL), (f, outer) -> f.compare(QAuditLineView.ORDER_ID, Op.EQ,
+                            outer.column(QAuditCorrelatedOrderView.ID)), ChildQuery::unbounded);
+            var query = QAuditCorrelatedOrderView.query().where(f -> f.eq(QAuditCorrelatedOrderView.ID, 1L))
+                    .fetch(plan).build();
+            var order = AuditCaller.executorCall(() -> orderExecutor(em).one(query)).orElseThrow();
+            assertThat(AuditObserver.tagOf(order).isSelected("lines")).isTrue();
+            assertThat(order.id()).isEqualTo(1L);
+            assertThat(order.lines()).isNotEmpty().allSatisfy(line -> {
+                assertThat(line.id()).isNotNull();
+                assertThat(line.orderId()).isEqualTo(1L);
+            });
+
+            // The loaded field counts as selected and read; a correlated child has no foreign key of the engine's,
+            // so the plan's orderId is the caller's column, read here like id; sku never is.
+            String report = SelectAuditReport.render();
+            assertThat(report).contains("one, select ALL: AuditCorrelatedOrderView.total\n")
+                    .contains("child lines select ALL: AuditLineView.sku\n")
+                    .doesNotContain("AuditCorrelatedOrderView.lines").doesNotContain("AuditLineView.id")
+                    .doesNotContain("AuditLineView.orderId");
         }
     }
 

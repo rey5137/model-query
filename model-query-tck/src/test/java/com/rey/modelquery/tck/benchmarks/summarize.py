@@ -28,7 +28,7 @@ RELEASE_ROUTES = frozenset((
 ))
 INFORMATIONAL_ROUTES = frozenset((
     "full_g_jpaEntitiesJoinFetch", "full_h_jpaProjectionTwoQueries",
-    "page_g_jpaEntitiesJoinFetch", "page_h_jpaProjectionTwoQueries",
+    "page_g_jpaEntitiesJoinFetch", "page_h_jpaProjectionTwoQueries", "page_p_salesWithPromotions",
 ))
 KEY_JOIN_ROUTES = {
     f"key_join_{method}": method for method in ("page", "count", "inlineTotal", "groupedCount", "export")
@@ -268,8 +268,8 @@ def informational_table(path, hibernate):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("reference", type=Path)
-    parser.add_argument("optimised", type=Path)
+    parser.add_argument("reference", type=Path, nargs="?")
+    parser.add_argument("optimised", type=Path, nargs="?")
     parser.add_argument("--hibernate", default=HIBERNATE_VERSION)
     parser.add_argument("--time-route", choices=sorted(RELEASE_ROUTES | KEY_JOIN_ROUTES.keys()),
                         default=DEFAULT_TIME_ROUTE)
@@ -278,6 +278,12 @@ def main():
     args = parser.parse_args()
     if not math.isfinite(args.minimum_speedup) or args.minimum_speedup < 1.0:
         parser.error("--minimum-speedup must be a finite number at least 1")
+    if args.optimised is None:
+        # An informational run alone (page_p): no comparison, so nothing here can pass or fail.
+        if args.reference is not None or args.informational is None:
+            parser.error("give the reference and optimised reports, or --informational alone")
+        print(informational_table(args.informational, args.hibernate))
+        return 0
     try:
         reference = read_report(args.reference, args.hibernate, reference=True, time_route=args.time_route)
         optimised = read_report(args.optimised, args.hibernate, reference=False, time_route=args.time_route)

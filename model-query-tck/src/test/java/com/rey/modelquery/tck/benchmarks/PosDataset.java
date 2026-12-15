@@ -19,11 +19,17 @@ public final class PosDataset {
     private PosDataset() {}
 
     public static void seed(Connection conn) throws SQLException {
+        seed(conn, 365);
+    }
+
+    /** The fixture over its first {@code days} days only, for the harness checks. */
+    static void seed(Connection conn, int days) throws SQLException {
         conn.setAutoCommit(false);
         seedStores(conn);
         seedTerminals(conn);
         seedCashiers(conn);
-        seedSales(conn);
+        seedPromotions(conn);
+        seedSales(conn, days);
         conn.commit();
     }
 
@@ -69,14 +75,32 @@ public final class PosDataset {
         }
     }
 
-    private static void seedSales(Connection conn) throws SQLException {
+    /**
+     * Three 12-hour promotions per store on the first day, five hours apart, so a store's periods overlap and a sale
+     * in the two hours all three cover matches three (page_p's bound).
+     */
+    private static void seedPromotions(Connection conn) throws SQLException {
+        String sql = "INSERT INTO promotion (id, store_id, starts_at, ends_at) VALUES (?, ?, ?, ?)";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            for (int i = 0; i < 15; i++) {
+                Instant starts = BASE_TIME.plus(i, ChronoUnit.HOURS);
+                ps.setLong(1, i + 1);
+                ps.setLong(2, i % 5 + 1);
+                ps.setTimestamp(3, Timestamp.from(starts));
+                ps.setTimestamp(4, Timestamp.from(starts.plus(12, ChronoUnit.HOURS)));
+                ps.addBatch();
+            }
+            ps.executeBatch();
+        }
+    }
+
+    private static void seedSales(Connection conn, int days) throws SQLException {
         String saleSql = "INSERT INTO sale (id, receipt_number, store_id, terminal_id, cashier_id, sale_time, "
                 + "status, total_amount, tax_amount, discount_amount, note, item_count) "
                 + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         String lineSql = "INSERT INTO sale_line (id, sale_id, line_number, product_sku, quantity, unit_price, "
                 + "line_total) VALUES (?, ?, ?, ?, ?, ?, ?)";
 
-        int days = 365;
         int salesPerDay = 236;
         Random rng = new Random(42L);
 

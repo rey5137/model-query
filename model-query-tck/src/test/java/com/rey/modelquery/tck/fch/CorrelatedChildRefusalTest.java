@@ -1,5 +1,7 @@
 package com.rey.modelquery.tck.fch;
 
+import static com.rey.modelquery.tck.col.TreatTestSupport.HOLDERS;
+import static com.rey.modelquery.tck.col.TreatTestSupport.NUMBER;
 import static com.rey.modelquery.tck.fch.FetchTestSupport.withExecutor;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -16,33 +18,45 @@ import com.rey.modelquery.core.Filters;
 import com.rey.modelquery.core.KeyGroups;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelQuery;
+import com.rey.modelquery.core.ModelQueryConfigurationException;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.NullPrecedence;
 import com.rey.modelquery.core.Op;
 import com.rey.modelquery.core.OrderField;
 import com.rey.modelquery.core.Outer;
+import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.QueryParam;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.SourceJoin;
 import com.rey.modelquery.core.SubSelect;
 import com.rey.modelquery.core.TableField;
+import com.rey.modelquery.core.TreatRenderer;
 import com.rey.modelquery.tck.col.CustomerEntity;
 import com.rey.modelquery.tck.col.JoinTestSupport;
 import com.rey.modelquery.tck.col.OrderEntity;
 import com.rey.modelquery.tck.col.OrderItemEntity;
 import com.rey.modelquery.tck.col.OrderSummary;
+import com.rey.modelquery.tck.col.TreatTestSupport;
+import com.rey.modelquery.tck.col.TreatTestSupport.CountingRenderer;
+import com.rey.modelquery.tck.col.TreatTestSupport.Holder;
+import com.rey.modelquery.tck.col.TreatTestSupport.Payment;
+import com.rey.modelquery.tck.col.TreatTestSupport.ServingProvider;
+import com.rey.modelquery.jpa.ModelQueryConfig;
+import com.rey.modelquery.jpa.ModelQueryExecutor;
 import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckTest;
 import com.rey.modelquery.tck.sql.SqlSnapshots;
 import jakarta.persistence.criteria.JoinType;
 import java.math.BigDecimal;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.UnaryOperator;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.hibernate.SessionFactory;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -60,6 +74,8 @@ class CorrelatedChildRefusalTest {
             TableField.join(ROOT, "customer", JoinType.LEFT);
     private static final ColumnField<OrderPeers, CustomerEntity, Long> CUSTOMER_ID =
             ColumnField.of(OrderPeers.class, CUSTOMER, "id", Long.class);
+    private static final TableField<Payment, Payment> TREAT_ROOT = TreatTestSupport.ROOT;
+    private static final ColumnField<String, Payment, Long> PAYMENT_ID = TreatTestSupport.ID;
 
     /** A subtype nothing maps, for a treated node the refusal sees before any provider does. */
     private static final class Subtype extends OrderEntity {}
@@ -283,6 +299,25 @@ class CorrelatedChildRefusalTest {
     }
 
     @Test
+    void ac_fch_56_a_lift_read_in_a_nested_child_after_a_treated_read_is_mq1711() {
+        // The lift scan reads on past the child's treated selection: a scan stopped there would miss the nested lift.
+        var twins = FetchPlan.of(QOrderTwins.ALL);
+        var lift = new AtomicReference<ColumnField<OrderTwins, OrderEntity, Long>>();
+        twins.child(QOrderTwins.LATER, twins, (f, outer) -> {
+            lift.set(outer.column(QOrderTwins.ID));
+            return f.compare(QOrderTwins.ID, Op.GT, lift.get());
+        }, ChildQuery::unbounded);
+        var treated = ColumnField.of(OrderTwins.class, QOrderTwins.ROOT.treat(Subtype.class), "id", Long.class);
+        var nested = FetchPlan.of(SelectSet.of(QOrderTwins.ID, treated)).child(QOrderTwins.SAME, twins,
+                q -> q.where(f -> f.compare(QOrderTwins.ID, Op.NE, lift.get())));
+
+        refused(() -> twins.child(QOrderTwins.LATER, nested,
+                (f, outer) -> f.compare(QOrderTwins.ID, Op.GT, outer.column(QOrderTwins.ID)), ChildQuery::unbounded),
+                MqCode.MQ1711, "outer.OrderTwins.id: a correlated child's lift can only be read in the correlation "
+                        + "that made it");
+    }
+
+    @Test
     void ac_fch_56_another_correlations_lift_is_mq1711() {
         var lift = new AtomicReference<ColumnField<OrderRef, OrderEntity, Long>>();
         var plan = PEERS.child(QOrderPeers.LATER, REF, (f, outer) -> {
@@ -352,6 +387,49 @@ class CorrelatedChildRefusalTest {
         withExecutor(JoinTestSupport.dataSource(db), OrderEntity.class, executor -> refused(
                 () -> executor.list(standalone, Limit.unlimited()), MqCode.MQ1310,
                 "outer.OrderPeers.id was resolved outside the correlation it was made in"));
+    }
+
+    @TckTest
+    void ac_fch_56_a_treated_node_in_the_correlation_is_a_child_site_mq4016_before_any_statement(
+            TckDatabase db) {
+        // Each holder's payments whose card number is its label: the treated node is read on the child's root, in
+        // the child's statement, so it is a CHILD site the provider's renderer is asked about (R-FCH-25, R-VND-26).
+        var holderId = ColumnField.of(String.class, HOLDERS, "id", Long.class);
+        var label = ColumnField.of(String.class, HOLDERS, "label", String.class);
+        CorrelatedChildField<String, String> payments = new CorrelatedChildField<>() {
+            @Override public String name() { return "payments"; }
+            @Override public ColumnField<String, ?, ?> key() { return holderId; }
+            @Override public boolean isToMany() { return true; }
+            @Override public ModelQuery.Builder<?, ?, String> query() {
+                return ModelQuery.builder(TREAT_ROOT, row -> String.valueOf(row.get(PAYMENT_ID)))
+                        .primaryKey(PrimaryKey.of(PAYMENT_ID));
+            }
+            @Override public String with(String parent, List<String> children) { return parent + children; }
+        };
+        var plan = FetchPlan.of(SelectSet.of(holderId, label)).child(payments, FetchPlan.of(SelectSet.of(PAYMENT_ID)),
+                (f, outer) -> f.compare(NUMBER, Op.EQ, outer.column(label)), q -> q.unbounded()
+                        .orderBy(PAYMENT_ID.asc()));
+        var q = ModelQuery.builder(HOLDERS, row -> row.get(label)).primaryKey(PrimaryKey.of(holderId))
+                .orderBy(holderId.asc()).fetch(plan).build();
+        // The engine refuses every CHILD site, so the provider's renderer (no measured CHILD cell) and one admitting
+        // every site alike see MQ4016 before the parent's statement.
+        for (TreatRenderer renderer : Arrays.asList(null, new CountingRenderer())) {
+            assertThat(SqlSnapshots.capture(db, ds -> {
+                try (SessionFactory factory = TreatTestSupport.factory(ds)) {
+                    Runnable list = () -> factory.inSession(em -> assertThatThrownBy(() -> ModelQueryExecutor.create(
+                            em, Holder.class, ModelQueryConfig.defaults()).list(q, Limit.unlimited()))
+                            .isExactlyInstanceOf(ModelQueryConfigurationException.class)
+                            .hasMessageContainingAll("String.payments.number", "CHILD [PREDICATE]")
+                            .extracting(failure -> ((ModelQueryConfigurationException) failure).code())
+                            .isEqualTo(MqCode.MQ4016));
+                    if (renderer == null) {
+                        list.run();
+                    } else {
+                        ServingProvider.serving(factory, renderer, list);
+                    }
+                }
+            })).as(renderer == null ? "the provider's renderer" : "an admitting renderer").isEmpty();
+        }
     }
 
     /** {@code field} with {@code query} as its child query, as a hand-written field may have. */

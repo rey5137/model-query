@@ -15,6 +15,7 @@ import jakarta.persistence.InheritanceType;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.MapKeyColumn;
+import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
 import java.io.Serializable;
 import java.math.BigDecimal;
@@ -119,8 +120,42 @@ public final class GeneratedEntities {
     @DiscriminatorValue("absent")
     public static class Absent extends Product {}
 
+    @Entity(name = "DifferentialStore")
+    @Table(name = "diff_store")
+    public static class Store {
+        @OneToMany(mappedBy = "store")
+        public List<Sale> sales;
+        @Id public Long id;
+    }
+
+    @Entity(name = "DifferentialSale")
+    @Table(name = "diff_sale")
+    public static class Sale {
+        @Id public Long id;
+        @Column(name = "store_id") public Long storeId;
+        public Integer sold;
+        public Long alternate;
+        @ManyToOne
+        @JoinColumn(name = "store_id", insertable = false, updatable = false)
+        public Store store;
+        @ManyToOne
+        @JoinColumn(name = "promotion_id")
+        public Promotion promotion;
+    }
+
+    @Entity(name = "DifferentialPromotion")
+    @Table(name = "diff_promotion")
+    public static class Promotion {
+        @Id public Long id;
+        @Column(name = "store_id") public Long storeId;
+        @OneToMany(mappedBy = "promotion")
+        public List<Sale> sales;
+        public Integer starts;
+        public Integer ends;
+    }
+
     static Class<?>[] mappings() {
         return new Class<?>[] {Customer.class, Order.class, Item.class, Key.class,
-                Product.class, Physical.class, Digital.class, Absent.class};
+                Product.class, Physical.class, Digital.class, Absent.class, Store.class, Sale.class, Promotion.class};
     }
 }
