@@ -3,7 +3,8 @@
 - **Status:** draft (2026-12-13), revised after two architect reviews and the acceptance spike
   ([results](0032-spike-results.md)). D-283 (2026-12-15, user decision): Part B (correlated children) is adopted
   subject to its equivalence matrix; Parts C (`MULTISET`) and D (batched correlated values) are not adopted, their
-  hard claims missed by 2–3×; Part A ships only what Part B needs. Awaiting Part B's equivalence matrix.
+  hard claims missed by 2–3×; Part A ships only what Part B needs. Part B's equivalence matrix passed (2026-12-15);
+  awaiting acceptance.
 - **Affects:**
   - **`api/15`:** R-FCH-03 (a correlated `@Child`), R-FCH-04 (its refusals and the load contract below), R-FCH-11
     (the bound a correlated child must declare), R-FCH-18 (key groups need a keyed child); new R-FCH-25 (correlated
@@ -259,10 +260,9 @@ Built on a local branch (Parts A to E), run 2026-12-13 to 2026-12-15; [results](
   differential suite ran in 277 s and 262 s locally, within the 7-minute budget.
 - **Parts C and D's benchmarks:** above; not adopted.
 
-**Remaining gate for Part B (equivalence, hard):** `CORRELATED_CHILD` passes over 50 seeds at `S` and 3 at `M` on
-Hibernate 6.6 and 7.4 × H2 2.2 and 2.5, PostgreSQL 14 and 17, MySQL 8.0.31 and 8.4; a mismatch reproduces on three
-reruns of its seed, and an engine bug found in keyed loading itself is fixed on its own branch first. The spike ran
-the PR seeds on H2 2.5 and PostgreSQL 17 only (80 cases per seed, 27 of them refusals, no unplanted mismatch).
+**Equivalence for Part B (hard gate): passed (2026-12-15).** `CORRELATED_CHILD` over 50 seeds at `S` and 3 at `M` on
+Hibernate 6.6 and 7.4 × H2 2.2 and 2.5, PostgreSQL 14, 15, 16 and 17, MySQL 8.0.31 and 8.4: 880 seed runs of 80
+cases each, every one equal to the per-parent reference, no mismatch to rerun.
 
 **Spike findings outside this RFC.** `MQ1307`'s bind count over-counts outside batching (a standalone count keeps a
 discarded projection's binds; an always-true `OR` branch; `ORDER BY` by ordinal): conservative, never a missed limit.
@@ -321,4 +321,5 @@ their API.
   parent keys ANDed once after it; to-many order repeats count toward `maxPerParent` before dedupe, as for keyed
   children; the reference path builds through the correlated sub-query lift with its own parent-key bind.
 - **Spike outcome (user decision, 2026-12-15, D-283).** Parts C and D not adopted (hard claims missed 2–3×); Part B
-  adopted subject to the equivalence matrix; Part A's strategy surface not shipped.
+  adopted subject to the equivalence matrix, which then passed on the whole matrix; Part A's strategy surface not
+  shipped.
