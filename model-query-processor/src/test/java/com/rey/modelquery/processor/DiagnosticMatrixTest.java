@@ -604,6 +604,11 @@ class DiagnosticMatrixTest {
                             "@Child(through = \"tags\") Optional<String> tags")),
                     "MQ3407: TaggedView.tags: through 'tags' ends at the element collection 'tags', and a value "
                             + "child is a List or Set of its element type, found Optional<String>")),
+            of("MQ3409", c -> fails(
+                    with(c.model("ItemView", ITEM, ID), c.model("OrderView", ORDER, ID,
+                            "@Child(correlated = true, through = \"items\") List<ItemView> items")),
+                    "MQ3409: OrderView.items: @Child(correlated = true) takes no key, foreignKey or through; the "
+                            + "fetch plan's correlation matches the children")),
             of("MQ3501", c -> fails(
                     with(TICKET_ENTITY, NOTE_ENTITY,
                             c.model("TicketRow", INSERT_TICKET, "@PrimaryKey String code",

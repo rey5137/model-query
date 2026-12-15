@@ -18,6 +18,7 @@ import java.util.IdentityHashMap;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiConsumer;
 
 /** Per-call statement sites and provider refusals before any statement (R-COL-35, R-VND-26). */
 @EngineFacing
@@ -55,6 +56,10 @@ public final class TreatChecks {
     private boolean found;
     /** While detecting, also following the source's body, inner sources and branches, for {@link #reachesTreat}. */
     private boolean throughSources;
+    /** Told of each correlated child's lift scanned, and whether it sits in a sub-select (R-FCH-25). */
+    private BiConsumer<ColumnField<?, ?, ?>, Boolean> childLift;
+    /** Whether the scan is inside a sub-select's conditions, for {@link #childLift}. */
+    private boolean inSubSelect;
     /** The treated reads found so far, equal sites counted each time. */
     private int occurrences;
     private String owner;
@@ -116,6 +121,49 @@ public final class TreatChecks {
         return detects(query, true);
     }
 
+    /**
+     * The parent columns a correlated child's {@code correlation} lifts through {@code outer}, in order:
+     * {@code MQ1711} for another correlation's lift, {@code MQ1310} for a lift in a sub-select's {@code exists}
+     * (R-FCH-25, R-FLT-17).
+     */
+    static List<ColumnField<?, ?, ?>> childCorrelationLifts(List<Filter> correlation, Outer<?, ?> outer) {
+        var lifts = new LinkedHashSet<ColumnField<?, ?, ?>>();
+        var checks = scanningChildLifts((lift, subSelect) -> {
+            if (lift.childCorrelation() != outer) {
+                throw misplacedChildLift(lift.toString());
+            }
+            if (subSelect) {
+                throw new ModelQueryDefinitionException(MqCode.MQ1310, lift
+                        + ": a sub-select in a child correlation cannot lift the parent column");
+            }
+            lifts.add(lift.liftedFrom().orElseThrow());
+        });
+        ConditionGroup.conditions(correlation).forEach(checks::condition);
+        return List.copyOf(lifts);
+    }
+
+    /**
+     * {@code MQ1711} for a correlated child's lift in {@code query}, a child's own query: its selection, filters,
+     * order and join filters, and its fetch plan's nested children and join plans, at any depth (R-FCH-25).
+     */
+    static void checkNoChildLifts(ModelQuery<?, ?, ?> query) {
+        scanningChildLifts((lift, subSelect) -> {
+            throw misplacedChildLift(lift.toString());
+        }).definition(query);
+    }
+
+    static ModelQueryDefinitionException misplacedChildLift(String lift) {
+        return new ModelQueryDefinitionException(MqCode.MQ1711, lift
+                + ": a correlated child's lift can only be read in the correlation that made it");
+    }
+
+    private static TreatChecks scanningChildLifts(BiConsumer<ColumnField<?, ?, ?>, Boolean> childLift) {
+        var checks = new TreatChecks(null, null, StatementShape.CHILD, false, true);
+        checks.detecting = true;
+        checks.childLift = childLift;
+        return checks;
+    }
+
     private static boolean detects(ModelQuery<?, ?, ?> query, boolean throughSources) {
         var checks = new TreatChecks(null, null, StatementShape.CONTENT, false, false);
         checks.detecting = true;
@@ -175,7 +223,8 @@ public final class TreatChecks {
     }
 
     boolean fetchesModels() {
-        return !detecting && (renderer == null || fetchesModels);
+        // A lift scan follows the fetch plan too: a nested child's query cannot read the lift either (R-FCH-25).
+        return (!detecting || childLift != null) && (renderer == null || fetchesModels);
     }
 
     void statement(StatementShape statement, boolean anchor, Runnable scan) {
@@ -292,6 +341,9 @@ public final class TreatChecks {
                 rootId(metamodel.entity(query.rootEntity()), owner);
             }
             statement(statement, anchor, () -> query.checkTreats(this));
+            if (childLift != null) {
+                query.conditions().joinFilters().values().forEach(terms -> terms.forEach(this::condition));
+            }
         } else if (definition instanceof ModelUpdate<?, ?> update) {
             statement(StatementShape.WRITE, false, () -> update.checkTreats(this));
         } else if (definition instanceof ModelDelete<?, ?> delete) {
@@ -310,6 +362,9 @@ public final class TreatChecks {
     void field(SelectField<?, ?> field) {
         if (field instanceof ColumnField<?, ?, ?> column) {
             if (column.isLifted()) {
+                if (childLift != null && column.childCorrelation() != null) {
+                    childLift.accept(column, inSubSelect);
+                }
                 using(TreatUse.SUBQUERY, () -> using(TreatUse.CORRELATION,
                         () -> field(column.liftedFrom().orElseThrow())));
             } else {
@@ -354,7 +409,8 @@ public final class TreatChecks {
                 continue;
             }
             if (detecting) {
-                found = true;
+                // A lift scan reads on past a treated node: it is not looking for one.
+                found = childLift == null;
                 return;
             }
             if (renderer == null) {
@@ -550,7 +606,8 @@ public final class TreatChecks {
                     if (condition.path().isPresent()) {
                         exists(condition.path().get(), condition.children());
                     } else if (condition.subSelect().isPresent()) {
-                        using(TreatUse.SUBQUERY, () -> condition.children().forEach(this::condition));
+                        insideSubSelect(() -> using(TreatUse.SUBQUERY,
+                                () -> condition.children().forEach(this::condition)));
                     } else {
                         condition.children().forEach(this::condition);
                     }
@@ -637,10 +694,20 @@ public final class TreatChecks {
     }
 
     void subSelect(SubSelect<?, ?> sub) {
-        unanchored(() -> using(TreatUse.SUBQUERY, () -> {
+        insideSubSelect(() -> unanchored(() -> using(TreatUse.SUBQUERY, () -> {
             field(sub.column());
             sub.conditions().forEach(this::condition);
-        }));
+        })));
+    }
+
+    void insideSubSelect(Runnable scan) {
+        boolean previous = inSubSelect;
+        inSubSelect = true;
+        try {
+            scan.run();
+        } finally {
+            inSubSelect = previous;
+        }
     }
 
     /**

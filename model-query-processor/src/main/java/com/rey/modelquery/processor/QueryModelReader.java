@@ -413,8 +413,8 @@ final class QueryModelReader {
                 model = args.get(1);
             }
         }
-        return new ChildDefinition(List.of(child.key()), List.of(child.foreignKey()), child.through(), toMany, set,
-                map, keyType, model);
+        return new ChildDefinition(List.of(child.key()), List.of(child.foreignKey()), child.through(),
+                child.correlated(), toMany, set, map, keyType, model);
     }
 
     /**

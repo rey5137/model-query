@@ -293,7 +293,9 @@ final class QModelWriter {
             type.addField(fetchFields.joinField(model, join));
         }
         for (ModelField child : writeOnly ? List.<ModelField>of() : model.children()) {
-            if (child.child().map()) {
+            if (child.child().correlated()) {
+                type.addField(fetchFields.correlatedChildField(model, child));
+            } else if (child.child().map()) {
                 type.addField(fetchFields.mapChildField(model, child));
             } else if (nestedModels.child(child) == null) {
                 type.addField(fetchFields.valueChildField(model, child));
@@ -394,8 +396,10 @@ final class QModelWriter {
             init.add("\n.set($S, ALL)\n.set($S, DEFAULT)", "ALL", "DEFAULT");
             joined.forEach(table -> init.add("\n.joinSet($L, $L)", table.table(), table.selectSet()));
         }
+        // A correlated child is no ChildField: it stays out of the keyed child index (R-FCH-25).
         indexCall(init, "child", model.children().stream()
-                .filter(child -> !child.child().map() && nestedModels.child(child) != null)
+                .filter(child -> !child.child().map() && !child.child().correlated()
+                        && nestedModels.child(child) != null)
                 .map(ModelField::constant).toList());
         indexCall(init, "valueChild", model.children().stream()
                 .filter(child -> !child.child().map() && nestedModels.child(child) == null)

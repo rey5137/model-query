@@ -3865,6 +3865,13 @@ M42 ships in 0.19.0 with RFC 0033's milestone, slices M42.0 to M42.4 (M42.1 to M
 `sonnet` / `medium`); the freeze, M43, stays last.
 → `docs/plan/mvp-plan.md` §42, `delivery/62`.
 
+**D-285 — A correlated child is named only with its child query (RFC 0032, 2026-12-15, user decision).** Amends
+R-FCH-25 / RFC 0032 Part B: the correlated overload without a customizer,
+`FetchPlan#child(CorrelatedChildField, FetchPlan, correlation)`, is not shipped because a correlated child needs
+`maxPerParent(n)` or `unbounded()`, and that form could only ever be refused with `MQ1711`. Only
+`child(field, plan, correlation, UnaryOperator<ChildQuery<C>>)` ships, so the bound is written in the call.
+→ `api/15` R-FCH-25.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

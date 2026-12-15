@@ -1029,6 +1029,10 @@ public final class JoinContext {
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     <T, C> Path<C> liftedColumn(ColumnField<?, T, C> lift) {
+        if (lift.childCorrelation() != null) {
+            // Only the correlated child's own statement may read it, through its correlation (R-FCH-25).
+            throw new ChildLiftOutsideCorrelation(lift.toString());
+        }
         if (outer == null) {
             throw new ModelQueryDefinitionException(MqCode.MQ1310, lift
                     + " was resolved outside the correlation it was made in; lift it again inside exists(...)");
@@ -1051,6 +1055,24 @@ public final class JoinContext {
         ctx.readsToOneLeft = outer.readsToOneLeft;
         ctx.customized = outer.customized;
         return column.path(ctx);
+    }
+
+    /**
+     * {@code MQ1310} for a correlated child's lift resolved outside its correlation, which the child load reports as
+     * {@code MQ1711} when its own query read it (R-FCH-25).
+     */
+    static final class ChildLiftOutsideCorrelation extends ModelQueryDefinitionException {
+        private static final long serialVersionUID = 1L;
+        private final String lift;
+
+        ChildLiftOutsideCorrelation(String lift) {
+            super(MqCode.MQ1310, lift + " was resolved outside the correlation it was made in");
+            this.lift = lift;
+        }
+
+        ModelQueryDefinitionException childRefusal() {
+            return TreatChecks.misplacedChildLift(lift);
+        }
     }
 
     /**

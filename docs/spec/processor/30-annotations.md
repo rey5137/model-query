@@ -249,6 +249,12 @@ the element type, and names no model (`api/15` R-FCH-19). For an embeddable elem
 `@ElementModel` of that embeddable (`api/15` R-FCH-21); `MQ3406` checks the path and `MQ3407` the field. The child
 model may be a source of the compilation or a
 class on its classpath, as a nested model may (D-45).
+*(`@Incubating`)* `correlated = true` leaves the match to a correlation the fetch plan supplies (`api/15` R-FCH-25):
+the field, a `List` or `Optional` of a query model (else `MQ3401`), generates a `CorrelatedChildField<M, C>` in place
+of a `ChildField`, keyed on the parent root's single `@Id` read raw (D-100), and kept out of the model's keyed child
+index. It names no `key`, `foreignKey` or `through`; its child model has a `@PrimaryKey` and is not grouped; and the
+parent is rooted at an entity, not a `@SourceModel`, whose `@Id` is single and basic, neither composite, embedded nor
+derived (each `MQ3409`, `processor/32`). A child rooted at a source is `MQ3039`, as for any child.
 
 **R-PROC-48** *(D-213, D-218, `@Incubating`)* `@Join(entityJoin = "name")` nests a `@QueryModel` over an entity join
 declared on the same model (`api/17` R-SRC-23, R-SRC-25). `entityJoin` names a `@JoinEntity` of the model and cannot be

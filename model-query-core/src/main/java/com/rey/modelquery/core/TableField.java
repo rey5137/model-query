@@ -5,7 +5,9 @@ import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.metamodel.ManagedType;
 import jakarta.persistence.metamodel.PluralAttribute;
+import jakarta.persistence.metamodel.SingularAttribute;
 import java.util.HashSet;
 import java.util.Objects;
 import java.util.Set;
@@ -445,6 +447,28 @@ public final class TableField<P, T> {
     /** Whether this is a plain query root over exactly {@code entity}: no join, source, treat or named entity join. */
     boolean isPlainRootOf(Class<?> entity) {
         return parent == null && !source && subtype == null && joinName == null && entity.equals(rootEntity);
+    }
+
+    /**
+     * The mapped type this node reaches from {@code root}, the parent root's mapping, for {@code column}, a correlated
+     * child's lift whose path is structurally plain: {@code MQ1311} when a step is a collection, {@code MQ1711} when it
+     * is no association (R-FCH-25).
+     */
+    ManagedType<?> checkToOneLift(ManagedType<?> root, ColumnField<?, ?, ?> column) {
+        if (parent == null) {
+            return root;
+        }
+        var mapping = parent.checkToOneLift(root, column).getAttribute(attribute);
+        if (mapping instanceof PluralAttribute<?, ?, ?>) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1311, column
+                    + ": the lifted path crosses a to-many join; lift a root or to-one association column");
+        }
+        if (mapping instanceof SingularAttribute<?, ?> single && single.isAssociation()
+                && single.getType() instanceof ManagedType<?> target) {
+            return target;
+        }
+        throw new ModelQueryDefinitionException(MqCode.MQ1711, column
+                + ": the lifted path must follow the parent root or its plain to-one associations");
     }
 
     /** Whether {@link #on} gave this join a condition. */

@@ -6,6 +6,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.UnaryOperator;
 
 /**
@@ -14,7 +16,7 @@ import java.util.function.UnaryOperator;
  * (INV-9). A plan nests to any depth, and is built bottom-up from immutable parts, so it cannot contain itself.
  *
  * @param <M> the model the plan fills
- * @implSpec R-FCH-01, R-FCH-02, R-FCH-07
+ * @implSpec R-FCH-01, R-FCH-02, R-FCH-07, R-FCH-25
  */
 @CheckReturnValue
 @Incubating
@@ -70,6 +72,37 @@ public final class FetchPlan<M> {
                 "query result");
         return new FetchPlan<>(select, append(children, new ChildLoad<>(field, plan, load)), values, maps, joins,
                 enrichers);
+    }
+
+    /**
+     * A copy that loads the correlated child {@code field} with {@code plan}: the children whose rows
+     * {@code correlation} matches to each parent, filtered, ordered and bounded by what {@code query} makes of an empty
+     * {@link ChildQuery}, which must write {@code maxPerParent(n)} or {@code unbounded()}: a correlated child has no
+     * default bound, so there is no form without {@code query} (D-285). {@code correlation} runs once, here, with an
+     * {@link Outer} that lifts the parent model's columns, and the plan records what it adds (R-FCH-25, INV-9). The
+     * child query is built and checked here, before the parent's statement (D-138).
+     *
+     * @throws ModelQueryDefinitionException {@code MQ1703} when the plan already loads {@code field}; {@code MQ1711}
+     *     when {@code query} writes neither {@code maxPerParent(n)} nor {@code unbounded()}, sets key groups, or the
+     *     child's own query or its nested children read a lift, or a lift is off the parent root's plain to-one
+     *     associations; {@code MQ1309} when the correlation lifts no parent column; {@code MQ1310} for a lift in a
+     *     sub-select or scalar sub-query inside it; and as {@code build()} does for the child query
+     */
+    @Incubating
+    public <C> FetchPlan<M> child(CorrelatedChildField<M, C> field, FetchPlan<C> plan,
+            BiFunction<Filters<C>, Outer<M, C>, Filters<C>> correlation, UnaryOperator<ChildQuery<C>> query) {
+        Objects.requireNonNull(field, "field");
+        Objects.requireNonNull(plan, "plan");
+        Objects.requireNonNull(correlation, "correlation");
+        Objects.requireNonNull(query, "query");
+        requireNewChild(field.key().model(), field.name());
+        Class<?> childRoot = field.query().rootEntity();
+        var outer = new Outer<M, C>(field.key().table().pathRoot(), true);
+        // First, so a lift the query's operator captured from it reaches the child query, where it is refused.
+        List<Filter> filters = FilterGroup.collectChildCorrelation(childRoot, correlation, outer);
+        ChildQuery<C> load = Objects.requireNonNull(query.apply(ChildQuery.empty(childRoot)), "query result");
+        return new FetchPlan<>(select, append(children, new ChildLoad<>(field, plan, load, filters, outer)), values,
+                maps, joins, enrichers);
     }
 
     /**
@@ -131,6 +164,20 @@ public final class FetchPlan<M> {
                 || maps.stream().anyMatch(map -> map.field().name().equals(name))) {
             throw twice(model, name, "child");
         }
+    }
+
+    /**
+     * {@code MQ1711} for a correlated child, here or below a join plan, whose lift crosses a join of the parent query
+     * in {@code parameterized}, those whose bound {@code joinFilter} reads a {@code QueryParam} (R-FCH-25, D-198);
+     * {@code parent} is where this plan's models sit, or {@code null} at the query's root.
+     */
+    void checkChildCorrelationJoinFilters(Set<JoinKey> parameterized, JoinKey parent) {
+        children.forEach(child -> child.checkCorrelationJoinFilters(parameterized, parent));
+        joins.forEach(join -> {
+            JoinKey path = join.field().table().key();
+            join.plan().checkChildCorrelationJoinFilters(parameterized,
+                    parent == null ? path : path.replaceRoot(parent));
+        });
     }
 
     /** The entity {@code plan} selects from, from its first column; {@code null} when it selects only aggregates. */

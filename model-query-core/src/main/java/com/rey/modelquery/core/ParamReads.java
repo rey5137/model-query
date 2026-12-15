@@ -138,6 +138,11 @@ final class ParamReads {
         value.orders().forEach(order -> field(order.column()));
     }
 
+    /** Whether anything walked reads a param. */
+    boolean readsAny() {
+        return !reads.isEmpty();
+    }
+
     void param(QueryParam<?> param) {
         reads.putIfAbsent(param, site);
         otherReads.putIfAbsent(param, site);
