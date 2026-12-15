@@ -89,9 +89,23 @@ final class ReadTransformer {
         return missing.isEmpty() ? null : String.join(", ", missing.stream().sorted().toList());
     }
 
-    private static ElementMatcher<TypeDescription> seamType(ElementMatcher<TypeDescription> matcher) {
+    /** The engine's {@code Row} implementations, whose reads are a seam. */
+    static ElementMatcher<TypeDescription> rowSeamType() {
+        return seamType(hasSuperType(named(CORE + "Row")).and(not(isInterface())));
+    }
+
+    /**
+     * A type whose hierarchy the pool can't resolve (a Groovy call site extending a type its loader hides) is no seam:
+     * it matches nothing instead of reporting a hook failure for a type the audit never hooks.
+     */
+    static ElementMatcher<TypeDescription> seamType(ElementMatcher<TypeDescription> matcher) {
         return type -> {
-            boolean matches = matcher.matches(type);
+            boolean matches;
+            try {
+                matches = matcher.matches(type);
+            } catch (RuntimeException | LinkageError e) {
+                return false;
+            }
             if (matches && SEAMS.containsValue(type.getName())) {
                 SEAM_TYPES_SEEN.add(type.getName());
             }
@@ -186,7 +200,7 @@ final class ReadTransformer {
                 .transform((builder, type, loader, module, domain) -> builder
                         .visit(Advice.to(ObjectAdvice.class).on(seam("DefaultModelQueryExecutor.run(FetchPlan,String,List)",
                                 named("run").and(takesArguments(3))))))
-                .type(seamType(hasSuperType(named(CORE + "Row")).and(not(isInterface()))))
+                .type(rowSeamType())
                 .transform((builder, type, loader, module, domain) -> builder
                         .visit(Advice.to(RowAdvice.class).on(
                                 seam("Row.get(SelectField)", named("get").and(takesArguments(1)))
