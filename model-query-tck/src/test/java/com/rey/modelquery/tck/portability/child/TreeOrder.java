@@ -8,10 +8,12 @@ import java.util.Optional;
 
 /**
  * Level 2: an order and its lines; also a to-one child by key ({@code customer}) and a to-one child {@code through}
- * an association ({@code buyer}), the one shape {@code verifyMissing} key groups take.
+ * an association ({@code buyer}), the one shape {@code verifyMissing} key groups take; and lines matched by a
+ * correlation a plan supplies ({@code matchingLines}).
  */
 @QueryModel(root = ChildEntities.TreeOrderEntity.class)
 public record TreeOrder(@PrimaryKey Long id, String status,
         @Child(foreignKey = "order.id") List<TreeLine> lines,
         @Child(key = "customer.id") Optional<TreeBuyer> customer,
-        @Child(through = "customer") Optional<TreeBuyer> buyer) {}
+        @Child(through = "customer") Optional<TreeBuyer> buyer,
+        @Child(correlated = true) List<TreeLine> matchingLines) {}

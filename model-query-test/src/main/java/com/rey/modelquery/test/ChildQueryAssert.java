@@ -1,9 +1,11 @@
 package com.rey.modelquery.test;
 
 import com.rey.modelquery.annotations.Incubating;
+import com.rey.modelquery.core.Condition;
 import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.OrderField;
 import com.rey.modelquery.core.SelectField;
+import java.util.List;
 import org.assertj.core.api.AbstractAssert;
 
 /**
@@ -20,11 +22,14 @@ public final class ChildQueryAssert<C> extends AbstractAssert<ChildQueryAssert<C
     /** The load, as the plan names it: the parent model and the child field. */
     private final String child;
     private final int maxPerParent;
+    /** A correlated child's correlation; empty for a keyed or {@code through} child. */
+    private final List<Condition> correlation;
 
-    ChildQueryAssert(ModelQuery<?, ?, C> query, String child, int maxPerParent) {
+    ChildQueryAssert(ModelQuery<?, ?, C> query, String child, int maxPerParent, List<Condition> correlation) {
         super(query, ChildQueryAssert.class);
         this.child = child;
         this.maxPerParent = maxPerParent;
+        this.correlation = correlation;
     }
 
     /** The child filters are exactly these, in any order (a multiset). */
@@ -73,6 +78,17 @@ public final class ChildQueryAssert<C> extends AbstractAssert<ChildQueryAssert<C
     @SafeVarargs
     public final ChildQueryAssert<C> selectionContains(SelectField<C, ?>... expected) {
         query().selectionContains(expected);
+        return this;
+    }
+
+    /**
+     * A correlated child's correlation is exactly these conditions, in any order (a multiset), each lift matched with
+     * {@link FilterMatchers#outer}; a keyed or {@code through} child has none (R-FCH-25). It is not among the child's
+     * filters.
+     */
+    @Incubating
+    public ChildQueryAssert<C> hasCorrelation(ConditionMatcher... expected) {
+        query().hasExactlyIn("correlation", correlation, expected);
         return this;
     }
 

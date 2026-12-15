@@ -3,6 +3,8 @@ package com.rey.modelquery.audit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.rey.modelquery.audit.test.AuditChildCustomerView;
+import com.rey.modelquery.audit.test.AuditCorrelatedOrderView;
 import com.rey.modelquery.audit.test.AuditCustomerView;
 import com.rey.modelquery.audit.test.AuditLineView;
 import com.rey.modelquery.audit.test.AuditLabelledOrderView;
@@ -10,12 +12,17 @@ import com.rey.modelquery.audit.test.AuditOrderEntity;
 import com.rey.modelquery.audit.test.AuditOrderView;
 import com.rey.modelquery.audit.test.AuditTaggedOrderView;
 import com.rey.modelquery.audit.test.ProjectionAuditCustomerView;
+import com.rey.modelquery.audit.test.QAuditChildCustomerView;
+import com.rey.modelquery.audit.test.QAuditCorrelatedOrderView;
+import com.rey.modelquery.audit.test.QAuditJoinedCustomerOrderView;
 import com.rey.modelquery.audit.test.QAuditLabelledOrderView;
 import com.rey.modelquery.audit.test.QAuditLineView;
 import com.rey.modelquery.audit.test.QAuditOrderView;
 import com.rey.modelquery.audit.test.QAuditTaggedOrderView;
+import com.rey.modelquery.core.ChildQuery;
 import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.ModelQuery;
+import com.rey.modelquery.core.Op;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
 import jakarta.persistence.EntityManager;
@@ -126,6 +133,80 @@ class AcIns20Test extends AuditTestBase {
             Tag orderTag = AuditObserver.tagOf(order);
             assertThat(orderTag).isNotNull();
             assertThat(orderTag.isSelected("lines")).isFalse();
+        }
+    }
+
+    @Test
+    void ac_ins_20_correlated_child_loaded_by_plan_is_selected_and_unloaded_is_unselected() {
+        // The field index leaves a correlated child out; the audit finds it as a keyed child's (R-FCH-25).
+        try (EntityManager em = sessions.createEntityManager()) {
+            ModelQueryExecutor<AuditOrderEntity> executor = orderExecutor(em);
+            var plan = FetchPlan.of(QAuditCorrelatedOrderView.ALL).child(QAuditCorrelatedOrderView.LINES,
+                    FetchPlan.of(QAuditLineView.ALL), (f, outer) -> f.compare(QAuditLineView.ORDER_ID, Op.EQ,
+                            outer.column(QAuditCorrelatedOrderView.ID)), ChildQuery::unbounded);
+            AuditCorrelatedOrderView loaded = executor.one(QAuditCorrelatedOrderView.query()
+                    .where(f -> f.eq(QAuditCorrelatedOrderView.ID, 1L)).fetch(plan).build()).orElseThrow();
+
+            assertThat(AuditObserver.tagOf(loaded).isSelected("lines")).isTrue();
+            assertThat(loaded.lines()).hasSize(2);
+            assertThat(AuditObserver.tagOf(loaded).unselectedReads()).isEmpty();
+
+            AuditCorrelatedOrderView unloaded = executor.one(QAuditCorrelatedOrderView.query()
+                    .select(QAuditCorrelatedOrderView.ALL).where(f -> f.eq(QAuditCorrelatedOrderView.ID, 1L))
+                    .build()).orElseThrow();
+
+            assertThat(AuditObserver.tagOf(unloaded).isSelected("lines")).isFalse();
+            assertThatThrownBy(unloaded::lines).isInstanceOf(UnselectedColumnRead.class)
+                    .hasMessageContaining("AuditCorrelatedOrderView.lines was not selected")
+                    .hasMessageContaining("add lines to the select set");
+            assertThat(AuditObserver.tagOf(unloaded).unselectedReads()).hasSize(1);
+        }
+    }
+
+    @Test
+    void ac_ins_20_children_of_a_joined_model_are_selected_when_its_join_plan_loads_them() {
+        // A @Join model's children are in its own generated class, not the root's field index (R-FCH-25).
+        try (EntityManager em = sessions.createEntityManager()) {
+            ModelQueryExecutor<AuditOrderEntity> executor = orderExecutor(em);
+            var customerPlan = FetchPlan.of(QAuditChildCustomerView.ALL)
+                    .child(QAuditChildCustomerView.LINES, FetchPlan.of(QAuditLineView.ALL))
+                    .child(QAuditChildCustomerView.RECENT, FetchPlan.of(QAuditLineView.ALL), (f, outer) -> f.compare(
+                            QAuditLineView.ORDER_ID, Op.EQ, outer.column(QAuditChildCustomerView.ID)),
+                            ChildQuery::unbounded);
+            AuditChildCustomerView customer = executor.one(QAuditJoinedCustomerOrderView.query()
+                    .where(f -> f.eq(QAuditJoinedCustomerOrderView.ID, 1L))
+                    .fetch(FetchPlan.of(QAuditJoinedCustomerOrderView.ALL)
+                            .join(QAuditJoinedCustomerOrderView.CUSTOMER_JOIN, customerPlan))
+                    .build()).orElseThrow().customer().orElseThrow();
+
+            Tag tag = AuditObserver.tagOf(customer);
+            assertThat(tag.isSelected("recent")).isTrue();
+            assertThat(tag.isSelected("lines")).isTrue();
+            assertThat(customer.recent()).hasSize(2);
+            assertThat(customer.lines()).hasSize(2);
+            assertThat(tag.unselectedReads()).isEmpty();
+            assertThat(tag.inheritedReads()).isEmpty();
+        }
+    }
+
+    @Test
+    void ac_ins_20_unloaded_children_of_a_joined_model_are_refused() {
+        try (EntityManager em = sessions.createEntityManager()) {
+            AuditChildCustomerView customer = orderExecutor(em).one(QAuditJoinedCustomerOrderView.query()
+                    .where(f -> f.eq(QAuditJoinedCustomerOrderView.ID, 1L))
+                    .fetch(FetchPlan.of(QAuditJoinedCustomerOrderView.ALL).join(
+                            QAuditJoinedCustomerOrderView.CUSTOMER_JOIN, FetchPlan.of(QAuditChildCustomerView.ALL)))
+                    .build()).orElseThrow().customer().orElseThrow();
+
+            Tag tag = AuditObserver.tagOf(customer);
+            assertThat(tag.isSelected("recent")).isFalse();
+            assertThat(tag.isSelected("lines")).isFalse();
+            assertThatThrownBy(customer::recent).isInstanceOf(UnselectedColumnRead.class)
+                    .hasMessageContaining("AuditChildCustomerView.recent was not selected");
+            assertThatThrownBy(customer::lines).isInstanceOf(UnselectedColumnRead.class)
+                    .hasMessageContaining("AuditChildCustomerView.lines was not selected");
+            assertThat(tag.unselectedReads()).hasSize(2);
+            assertThat(tag.inheritedReads()).isEmpty();
         }
     }
 

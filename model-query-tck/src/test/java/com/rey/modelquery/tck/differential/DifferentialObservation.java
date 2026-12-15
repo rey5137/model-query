@@ -204,6 +204,31 @@ final class DifferentialObservation implements AutoCloseable {
                 new ChildBound(columns, null, counts, keyLimit));
     }
 
+    record PageStatement(String sql, Map<Integer, Object> binds, int rows) {}
+
+    private final List<Map<Integer, Object>> pageBinds = new ArrayList<>();
+    private int firstStatement;
+    private boolean capturePage;
+
+    void capturePage(int bound) {
+        beginPage(bound);
+        capturePage = true;
+        pageBinds.clear();
+        firstStatement = reads.size();
+    }
+
+    List<PageStatement> finishPage() {
+        endPage();
+        capturePage = false;
+        var result = new ArrayList<PageStatement>();
+        for (int i = firstStatement; i < reads.size(); i++) {
+            var read = reads.get(i);
+            result.add(new PageStatement(read.sql.toLowerCase(java.util.Locale.ROOT),
+                    pageBinds.get(i - firstStatement), read.rows));
+        }
+        return result;
+    }
+
     private void query(Statement statement, QueryInfo query) {
         String sql = query.getQuery();
         String lower = sql.toLowerCase(java.util.Locale.ROOT);
@@ -299,11 +324,21 @@ final class DifferentialObservation implements AutoCloseable {
                         + " child rows bound=" + bound + " sql=" + sql, keyCount));
             }
         }
+        if (capturePage) {
+            var binds = new LinkedHashMap<Integer, Object>();
+            for (var parameters : query.getParametersList()) {
+                for (var parameter : parameters) {
+                    var args = parameter.getArgs();
+                    if (args.length >= 2 && args[0] instanceof Integer index) binds.put(index, args[1]);
+                }
+            }
+            pageBinds.add(binds);
+        }
         statements.put(statement, read);
         reads.add(read);
     }
 
-    private static String childSqlOutsideSubqueries(String sql) {
+    static String childSqlOutsideSubqueries(String sql) {
         // Preserve offsets into the original SQL for JDBC parameter positions.
         char[] outer = sql.toCharArray();
         var tokens = CHILD_SQL_TOKENS.matcher(sql);

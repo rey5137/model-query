@@ -1,6 +1,7 @@
 package com.rey.modelquery.tck.benchmarks;
 
 import com.rey.modelquery.tck.benchmarks.PosEntities.Cashier;
+import com.rey.modelquery.tck.benchmarks.PosEntities.Promotion;
 import com.rey.modelquery.tck.benchmarks.PosEntities.Sale;
 import com.rey.modelquery.tck.benchmarks.PosEntities.SaleLine;
 import com.rey.modelquery.tck.benchmarks.PosEntities.Store;
@@ -106,6 +107,7 @@ public final class BenchmarkDatabase {
                     .addAnnotatedClass(Cashier.class)
                     .addAnnotatedClass(Sale.class)
                     .addAnnotatedClass(SaleLine.class)
+                    .addAnnotatedClass(Promotion.class)
                     .buildMetadata()
                     .buildSessionFactory();
         } catch (RuntimeException | Error ex) {
@@ -146,6 +148,9 @@ public final class BenchmarkDatabase {
                     + "id BIGINT PRIMARY KEY, sale_id BIGINT NOT NULL, line_number INT NOT NULL, "
                     + "product_sku VARCHAR(100) NOT NULL, quantity DECIMAL(10,3) NOT NULL, "
                     + "unit_price DECIMAL(10,2) NOT NULL, line_total DECIMAL(12,2) NOT NULL)");
+            st.execute("CREATE TABLE IF NOT EXISTS promotion ("
+                    + "id BIGINT PRIMARY KEY, store_id BIGINT NOT NULL, starts_at TIMESTAMP NOT NULL, "
+                    + "ends_at TIMESTAMP NOT NULL)");
 
             if (withIndexes) {
                 st.execute("CREATE INDEX IF NOT EXISTS idx_sale_store_time ON sale(store_id, sale_time)");
@@ -154,6 +159,7 @@ public final class BenchmarkDatabase {
                 st.execute("CREATE INDEX IF NOT EXISTS idx_sale_line_sale ON sale_line(sale_id)");
                 st.execute("CREATE INDEX IF NOT EXISTS idx_terminal_store ON terminal(store_id)");
                 st.execute("CREATE INDEX IF NOT EXISTS idx_cashier_store ON cashier(store_id)");
+                st.execute("CREATE INDEX IF NOT EXISTS idx_promotion_store ON promotion(store_id, starts_at)");
             }
         }
     }

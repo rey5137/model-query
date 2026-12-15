@@ -11,12 +11,16 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.sql.Types;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Random;
 import java.util.Set;
 import java.util.SplittableRandom;
 import java.util.stream.Collectors;
@@ -79,6 +83,7 @@ public final class GeneratedFixture implements AutoCloseable {
                 create(connection);
                 connection.setAutoCommit(false);
                 populate(connection, seed, scale);
+                correlated(connection, seed, scale);
                 connection.commit();
                 childCounts = childCounts(connection);
             }
@@ -161,6 +166,10 @@ public final class GeneratedFixture implements AutoCloseable {
 
     private static void create(Connection connection) throws SQLException {
         List<String> ddl = List.of(
+                "create table diff_store (id bigint primary key)",
+                "create table diff_sale (id bigint primary key, store_id bigint, sold integer, alternate bigint, "
+                        + "promotion_id bigint)",
+                "create table diff_promotion (id bigint primary key, store_id bigint, starts integer, ends integer)",
                 "create table diff_customer (id bigint primary key, code varchar(80), segment integer, "
                         + "visible boolean not null)",
                 "create table diff_order (id bigint primary key, customer_id bigint, second_customer_id bigint, "
@@ -178,6 +187,45 @@ public final class GeneratedFixture implements AutoCloseable {
                 statement.execute(sql);
             }
         }
+    }
+
+    /**
+     * RFC 0032 Part E's correlated shape: promotions with overlapping periods per store, so one promotion matches many
+     * sales and some sales match none, all inserted in a shuffled physical order. A sale's model key swaps adjacent
+     * ids, so it collides with another sale's id.
+     */
+    private static void correlated(Connection connection, long seed, Scale scale) throws SQLException {
+        var random = new Random(seed);
+        int stores = scale.customers / 4;
+        var ids = new ArrayList<Integer>();
+        for (int i = 1; i <= stores; i++) ids.add(i);
+        Collections.shuffle(ids, random);
+        batch(connection, "insert into diff_store values (?)", stores, (s, i) -> s.setLong(1, ids.get(i - 1)));
+
+        // The last store has no promotions. Days 3-5 match both periods and days 8-9 match neither.
+        for (int i = stores + 1; i <= 2 * (stores - 1); i++) ids.add(i);
+        Collections.shuffle(ids, random);
+        batch(connection, "insert into diff_promotion values (?,?,?,?)", ids.size(), (s, i) -> {
+            int id = ids.get(i - 1);
+            s.setLong(1, id);
+            s.setLong(2, (id + 1) / 2);
+            s.setInt(3, 1 + 2 * (id % 2));
+            s.setInt(4, 5 + 2 * (id % 2));
+        });
+        int sales = 9 * stores + 1;
+        for (int i = ids.size() + 1; i <= sales; i++) ids.add(i);
+        Collections.shuffle(ids, random);
+        batch(connection, "insert into diff_sale values (?,?,?,?,?)", sales, (s, i) -> {
+            int id = ids.get(i - 1);
+            int store = (id - 1) % stores + 1;
+            s.setLong(1, id);
+            if (id == sales) s.setNull(2, Types.BIGINT);
+            else s.setLong(2, store);
+            s.setInt(3, (id - 1) / stores + 1);
+            s.setLong(4, id == sales ? id : (id % 2 == 0 ? id - 1 : id + 1));
+            if (store == stores || id == sales) s.setNull(5, Types.BIGINT);
+            else s.setLong(5, 2L * store - (id - 1) / stores % 2);
+        });
     }
 
     private static void populate(Connection connection, long seed, Scale scale) throws SQLException {

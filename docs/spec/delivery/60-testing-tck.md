@@ -69,6 +69,7 @@ whole fixture and assert the multiset of visited keys.
 | Primary-key-first | R-PAG-07, R-PAG-08, R-PAG-15 | `PRIMARY_KEY_FIRST` uses one-step reads | MQ2206 for a conflicting customizer, MQ1307 for missing binds | truncate a key batch at the vendor clamp |
 | Child key without the join | R-FCH-04, D-266, D-271 | `CHILD_KEY_WITHOUT_JOIN` or the same-package render hook keeps the parent join | None | invert the child key predicate |
 | Key-join proof | R-VND-34, D-276 | `KEY_JOIN_PROOF` keeps checks | MQ2213 on duplicates | drop the unproved row guard |
+| Correlated children | R-FCH-25, D-283, D-286 | `CORRELATED_CHILD` loads each parent alone through a correlated sub-select | MQ1711, MQ1309, MQ1310 and MQ1311 on empty pages; MQ3409 at compile time | group rows without the per-parent dedupe, drop one correlation conjunct, key a round on the model's `@PrimaryKey`, resolve a self-correlation's lift on the child root, render a lifted join `INNER` |
 
 ## 3. CI
 

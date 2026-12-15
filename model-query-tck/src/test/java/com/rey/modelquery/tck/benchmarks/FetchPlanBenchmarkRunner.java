@@ -20,24 +20,40 @@ public class FetchPlanBenchmarkRunner {
 
     static final String RELEASE_ROUTES = benchmarkPattern("(?:full_[a-f]|page_[abdef])");
     static final String INFORMATIONAL_ROUTES = benchmarkPattern("(?:full|page)_[gh]");
+    /**
+     * The informational correlated-children route alone (R-QA-17); it accepts no reference switch, so only
+     * {@link #runCorrelatedTimings} times it, never the informational runner a time route's switches pass.
+     */
+    static final String CORRELATED_ROUTE = "page_p_salesWithPromotions";
+    static final String CORRELATED_ROUTES = benchmarkPattern("page_p");
     static final String PREFLIGHT_ROUTE_ARG = "-Dbenchmarks.preflight.route=";
 
     @Test
     void runReleaseTimings() throws Exception {
-        runTimings(RELEASE_ROUTES, "", true);
+        runTimings(RELEASE_ROUTES, "", true, selectedTimeRoute());
     }
 
     @Test
     void runInformationalTimings() throws Exception {
-        runTimings(INFORMATIONAL_ROUTES, "-informational", false);
+        runTimings(INFORMATIONAL_ROUTES, "-informational", false, selectedTimeRoute());
     }
 
-    private static void runTimings(String routes, String groupSuffix, boolean failOnError) throws Exception {
+    @Test
+    void runCorrelatedTimings() throws Exception {
+        // Pinned, so the harness rejects every reference switch before any timing.
+        runTimings(CORRELATED_ROUTES, "-informational", true, CORRELATED_ROUTE);
+    }
+
+    private static String selectedTimeRoute() {
+        return System.getProperty(BenchmarkReferenceCheck.TIME_ROUTE_PROPERTY,
+                BenchmarkReferenceCheck.DEFAULT_TIME_ROUTE);
+    }
+
+    private static void runTimings(String routes, String groupSuffix, boolean failOnError, String timeRoute)
+            throws Exception {
         String referenceProperty = FetchPlanBenchmark.REFERENCE_PROPERTY;
         String references = System.getProperty(referenceProperty, "");
         var switches = FetchPlanBenchmark.referenceSwitches(references);
-        String timeRoute = System.getProperty(BenchmarkReferenceCheck.TIME_ROUTE_PROPERTY,
-                BenchmarkReferenceCheck.DEFAULT_TIME_ROUTE);
         BenchmarkReferenceCheck.requireSupported(timeRoute, switches);
         Path out = Path.of(System.getProperty("benchmarks.out.dir", "target/benchmarks"));
         Files.createDirectories(out);

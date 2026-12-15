@@ -3,6 +3,7 @@ package com.rey.modelquery.test;
 import com.rey.modelquery.annotations.Incubating;
 import com.rey.modelquery.core.ChildField;
 import com.rey.modelquery.core.Condition;
+import com.rey.modelquery.core.CorrelatedChildField;
 import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.MapChildField;
 import com.rey.modelquery.core.ModelQuery;
@@ -123,16 +124,31 @@ public final class QueryAssert<M> extends AbstractAssert<QueryAssert<M>, ModelQu
      *
      * @param <C> the child model
      */
-    @SuppressWarnings("unchecked") // the plan loads field, so the child query is a query of C
     public <C> ChildQueryAssert<C> child(ChildField<M, C> field) {
-        Objects.requireNonNull(field, "field");
-        String name = query() + "." + field.name(); // a query's toString is its model's name
+        return child(Objects.requireNonNull(field, "field").name());
+    }
+
+    /**
+     * The query the fetch plan runs to load the correlated child {@code field}, asserted as {@link #child(ChildField)}
+     * asserts a keyed child's, and its correlation with {@link ChildQueryAssert#hasCorrelation} (R-FCH-25). Fails,
+     * naming the children the plan loads, when the plan doesn't load {@code field} or the query has no plan.
+     *
+     * @param <C> the child model
+     */
+    @Incubating
+    public <C> ChildQueryAssert<C> child(CorrelatedChildField<M, C> field) {
+        return child(Objects.requireNonNull(field, "field").name());
+    }
+
+    @SuppressWarnings("unchecked") // the plan loads a field of that name, so the child query is a query of C
+    private <C> ChildQueryAssert<C> child(String field) {
+        String name = query() + "." + field; // a query's toString is its model's name
         FetchPlan<M> plan = query().fetch().orElseThrow(() -> failure(
                 "Expecting %s to load the child %s, but it has no fetch plan", describe(), name));
         for (var load : plan.childLoads()) {
-            if (load.field().name().equals(field.name())) {
+            if (load.field().name().equals(field)) {
                 return withStateOf(this, new ChildQueryAssert<>((ModelQuery<?, ?, C>) load.query(), load.toString(),
-                        load.maxPerParent()));
+                        load.maxPerParent(), load.correlation()));
             }
         }
         throw failure("Expecting %s to load the child %s, but its fetch plan loads%n  %s",
@@ -252,6 +268,11 @@ public final class QueryAssert<M> extends AbstractAssert<QueryAssert<M>, ModelQu
                     describe(), clause, expected, clause, tree(conditions));
         }
         return this;
+    }
+
+    /** {@code conditions}, a clause of what this asserts other than its query's own, are exactly {@code matchers}. */
+    QueryAssert<M> hasExactlyIn(String clause, List<Condition> conditions, ConditionMatcher... matchers) {
+        return hasExactly(clause, conditions, matchers);
     }
 
     private QueryAssert<M> hasExactly(String clause, List<Condition> conditions, ConditionMatcher... matchers) {

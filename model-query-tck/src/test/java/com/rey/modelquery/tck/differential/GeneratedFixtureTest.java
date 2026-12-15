@@ -62,6 +62,7 @@ class GeneratedFixtureTest {
                         () -> assertKeysAndStrings(connection, fixture.context()),
                         () -> assertCompleteKeyVariants(fixture.database(), fixture.context()),
                         () -> assertDiscriminators(connection, fixture.context()),
+                        () -> assertCorrelatedShape(connection, fixture.context()),
                         () -> assertMappedShapes(fixture));
             }
         } catch (Exception failure) {
@@ -129,6 +130,22 @@ class GeneratedFixtureTest {
                 .as("%s populated discriminators", context).containsExactlyInAnyOrder("physical", "digital");
         assertThat(count(connection, "select count(*) from diff_product where kind='absent'"))
                 .as("%s absent discriminator", context).isZero();
+    }
+
+    // RFC 0032 Part E: overlapping periods, sales matching many promotions or none, and colliding model keys.
+    private static void assertCorrelatedShape(Connection connection, String context) throws SQLException {
+        assertThat(count(connection, """
+                select count(*) from diff_sale s where (select count(*) from diff_promotion p
+                    where p.store_id=s.store_id and p.starts<=s.sold and p.ends>=s.sold)>1
+                """)).as("%s sales matching overlapping promotions", context).isPositive();
+        assertThat(count(connection, """
+                select count(*) from diff_sale s where s.store_id is not null and not exists (select 1
+                    from diff_promotion p where p.store_id=s.store_id and p.starts<=s.sold and p.ends>=s.sold)
+                """)).as("%s sales matching no promotion", context).isPositive();
+        assertThat(count(connection, "select count(*) from diff_sale where store_id is null"))
+                .as("%s a sale without a store", context).isEqualTo(1);
+        assertThat(count(connection, "select count(*) from diff_sale s join diff_sale t on t.id=s.alternate "
+                + "where s.alternate<>s.id")).as("%s model keys colliding with other sales' ids", context).isPositive();
     }
 
     private static void assertMappedShapes(GeneratedFixture fixture) throws SQLException {

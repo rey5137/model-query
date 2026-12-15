@@ -8,6 +8,11 @@ public final class DifferentialRenderHooks {
 
     private DifferentialRenderHooks() {}
 
+    /** A correlated child's lift resolved outside its correlation: {@code MQ1310} (R-FCH-25). */
+    public static Class<? extends ModelQueryDefinitionException> escapedChildLift() {
+        return JoinContext.ChildLiftOutsideCorrelation.class;
+    }
+
     public static RenderOptions joinParent(RenderOptions options) {
         return options.withChildKeyWithoutJoin(false);
     }
