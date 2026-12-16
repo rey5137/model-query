@@ -6,7 +6,6 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 
 /** The children a plan fills at one model and below its joins, carried by a mapped row (R-COL-22, D-290). */
@@ -83,7 +82,8 @@ public final class LoadMarks {
         if (this == other || !seen.add(new Pair(this, other))) {
             return true;
         }
-        return Objects.equals(ambiguity, other.ambiguity) && children.equals(other.children)
+        // The byTable keys identify conflicting scopes. The diagnostic names owners in encounter order.
+        return (ambiguity != null) == (other.ambiguity != null) && children.equals(other.children)
                 && sameLoads(joins, other.joins, seen)
                 && sameLoads(byTable, other.byTable, seen);
     }

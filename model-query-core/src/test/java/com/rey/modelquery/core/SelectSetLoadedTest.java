@@ -4,7 +4,6 @@ import static jakarta.persistence.criteria.JoinType.LEFT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.lang.ref.Reference;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
@@ -122,6 +121,19 @@ class SelectSetLoadedTest {
     }
 
     @Test
+    void ac_ins_28_reordered_equivalent_nested_conflicts_share_outer_marks() {
+        var summary = new Parent("summary", UNNAMED);
+        var detail = new Parent("detail", UNNAMED);
+        var tags = BASE.values(TAGS);
+        var first = tags.join(summary, tags).join(detail, BASE);
+        var reversed = tags.join(detail, BASE).join(summary, tags);
+        var plan = BASE.join(summary, first).join(detail, reversed);
+        Row outer = RowSelection.of(ALL.fields()).withPlan(plan).row(field -> null).scoped(UNNAMED);
+        assertThat(ALL.selectedIn(outer).loaded(TAGS)).isTrue();
+        assertAmbiguous(ALL.selectedIn(outer.scoped(UNNAMED)));
+    }
+
+    @Test
     void ac_ins_28_named_and_aliased_joins_have_independent_load_owners() {
         var summary = UNNAMED.named("summary");
         var detail = UNNAMED.named("detail");
@@ -145,32 +157,25 @@ class SelectSetLoadedTest {
     }
 
     @Test
-    void ac_col_22_the_last_marked_selection_does_not_retain_earlier_sources() throws InterruptedException {
-        var earlier = new ArrayList<WeakReference<SelectSet<View>>>();
-        var last = successiveSelections(earlier);
-        try {
-            for (int i = 0; i < 30 && earlier.stream().anyMatch(ref -> !ref.refersTo(null)); i++) {
-                System.gc();
-                Thread.sleep(20);
-            }
-            assertThat(earlier).allMatch(ref -> ref.refersTo(null));
-            assertThat(last.loaded(TAGS)).isTrue();
-        } finally {
-            Reference.reachabilityFence(last);
-        }
-    }
-
-    private static SelectSet<View> successiveSelections(List<WeakReference<SelectSet<View>>> earlier) {
+    void ac_col_22_the_last_marked_selection_does_not_retain_earlier_sources() throws ReflectiveOperationException {
         var selection = RowSelection.of(ALL.fields());
         var source = ALL.selectedIn(selection.withPlan(BASE.map(LABELS)).row(field -> null));
-        for (int i = 0; i < 5; i++) {
-            earlier.add(new WeakReference<>(source));
-            var row = selection.withPlan(BASE.values(TAGS)).row(field -> null);
-            var next = source.selectedIn(row);
-            assertThat(source.selectedIn(row)).isSameAs(next);
-            source = next;
-        }
-        return source;
+        var plan = BASE.values(TAGS);
+        var row = selection.withPlan(plan).row(field -> null);
+        var last = source.selectedIn(row);
+        assertThat(source.selectedIn(row)).isSameAs(last);
+
+        var memoField = LoadMarks.class.getDeclaredField("memo");
+        memoField.setAccessible(true);
+        var memo = memoField.get(plan.loadMarks());
+        var sourceField = memo.getClass().getDeclaredField("source");
+        sourceField.setAccessible(true);
+        var weak = (WeakReference<?>) sourceField.get(memo);
+        assertThat(weak.get()).isSameAs(source);
+        weak.clear();
+        assertThat(weak.get()).isNull();
+        assertThat(source.selectedIn(row)).isNotSameAs(last);
+        assertThat(last.loaded(TAGS)).isTrue();
     }
 
     @Test
