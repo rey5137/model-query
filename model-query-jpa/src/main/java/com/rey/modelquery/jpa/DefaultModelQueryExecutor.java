@@ -793,7 +793,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         // inlineCounts holds only where the provider serves sources() (R-EXE-15 fallback 1).
         SourceRenderer renderer = vendor.providerSupport().flatMap(ProviderSupport::sources).orElseThrow();
         Expression<?> total = renderer.window(cb, new WindowSpec(WindowFunction.COUNT, cb.literal(1), List.of(),
-                List.of(), WindowFrame.NONE));
+                List.of(), WindowFrame.NONE, 0, null));
         CriteriaQuery<Tuple> query = built.query();
         Selection<?> own = query.getSelection();
         var selected = new ArrayList<Selection<?>>(own.isCompoundSelection() ? own.getCompoundSelectionItems()

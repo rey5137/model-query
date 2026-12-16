@@ -517,7 +517,12 @@ public static final WindowField<RankedOrder, Long> RANK = WindowField.of(RankedO
 
 `WindowField.of(model, function, type, argument, partitionBy, orderBy, frame)` takes the source model's own constants
 as its terms, each built in place as a column when the model declares none, exactly as an `@Aggregate` field names its
-attribute; `argument` is `null` for the three ranking functions. The constant is in `ALL` and in `DEFAULT`, since a
+attribute. For functions without an argument (R-PROC-36), `argument` is `null`. Before `named(...)`, emit
+`withOffset(int)`, `withBuckets(int)` and `withNth(int)` only for written members, including `offset = 1`.
+A written `fallback` supplies a field to `withFallback`, resolved like the argument before projection conversion.
+A single `fallbackValue` supplies a typed literal to the other overload. Omitted terms generate no calls (D-290).
+
+The constant is in `ALL` and in `DEFAULT`, since a
 source's `ALL` is its CTE's projection (R-GEN-37), it is aliased by the field's own name through `named(...)` as every
 source field is, and `fields()` indexes it by that name (R-GEN-32). It is not a `ScalarField`: `where` and `having`
 take no `WindowField`, and neither does an `orderBy`, so a window's value is filtered and ordered through the outer

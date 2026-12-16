@@ -198,8 +198,21 @@ final class HibernateSourceRenderer implements SourceRenderer {
             case DENSE_RANK -> builder.denseRank(window);
             case SUM -> builder.sum((Expression<Number>) argument, window);
             case FIRST_VALUE -> builder.firstValue(argument, window);
-            case LAG -> byName(builder, "lag", argument, window);
-            case LEAD -> byName(builder, "lead", argument, window);
+            case NTILE -> builder.windowFunction(HibernateOperatorFunctions.NTILE, Long.class, window,
+                    builder.literal(spec.term()));
+            case PERCENT_RANK -> builder.percentRank(window);
+            case CUME_DIST -> builder.cumeDist(window);
+            case NTH_VALUE -> builder.nthValue(argument, builder.literal(spec.term()), window);
+            case LAG, LEAD -> {
+                String name = spec.function().name().toLowerCase(java.util.Locale.ROOT);
+                if (spec.fallback() != null) {
+                    yield builder.windowFunction(name, argument.getJavaType(), window, argument,
+                            builder.literal(spec.term()), spec.fallback());
+                }
+                yield spec.term() == 1 ? byName(builder, name, argument, window)
+                        : builder.windowFunction(name, argument.getJavaType(), window, argument,
+                                builder.literal(spec.term()));
+            }
             case MIN -> byName(builder, "min", argument, window);
             case MAX -> byName(builder, "max", argument, window);
             case LAST_VALUE -> byName(builder, "last_value", argument, window);
@@ -251,8 +264,8 @@ final class HibernateSourceRenderer implements SourceRenderer {
     /** Whether {@code spec}'s function takes a frame: every frame {@code core} renders belongs to one that does. */
     private static boolean takesFrame(WindowSpec spec) {
         return switch (spec.function()) {
-            case ROW_NUMBER, RANK, DENSE_RANK, LAG, LEAD -> false;
-            case SUM, AVG, MIN, MAX, COUNT, FIRST_VALUE, LAST_VALUE -> spec.frame() != WindowFrame.NONE;
+            case ROW_NUMBER, RANK, DENSE_RANK, NTILE, PERCENT_RANK, CUME_DIST, LAG, LEAD -> false;
+            case SUM, AVG, MIN, MAX, COUNT, FIRST_VALUE, LAST_VALUE, NTH_VALUE -> spec.frame() != WindowFrame.NONE;
         };
     }
 

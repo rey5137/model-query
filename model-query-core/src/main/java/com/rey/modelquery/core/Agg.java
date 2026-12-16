@@ -179,7 +179,7 @@ public final class Agg {
         }
         if (value instanceof ColumnField<M, ?, C> column) {
             return AggregateField.first(column.table().key(), column.name(), column.type(),
-                    column.isConverted() ? column : null, null, (ctx, cb) -> column.expression(ctx), orders);
+                    column, null, (ctx, cb) -> column.expression(ctx), orders);
         }
         ExpressionField<M, C> expression = (ExpressionField<M, C>) value;
         checkCorrelated(expression);
@@ -347,7 +347,7 @@ public final class Agg {
     private static <M, C> AggregateField<M, C> extreme(AggregateField.Kind kind, ColumnField<M, ?, C> column) {
         Objects.requireNonNull(column, "column");
         return new AggregateField<>(kind, column.table().key(), column.name(), "", column.type(),
-                column.isConverted() ? column : null, null, (ctx, cb) -> column.path(ctx));
+                column, null, (ctx, cb) -> column.path(ctx));
     }
 
     /** An aggregate over an expression, keyed structurally by the expression (R-AGG-13). */

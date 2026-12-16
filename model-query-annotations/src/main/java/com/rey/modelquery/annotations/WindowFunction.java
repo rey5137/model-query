@@ -15,10 +15,26 @@ public enum WindowFunction {
     /** The rank of the row in its partition, with ties sharing a rank and no gaps. */
     DENSE_RANK,
 
-    /** The argument of the row one position before this one, in the window's order. */
+    /** The one-based bucket of the row in its partition. */
+    @Incubating
+    NTILE,
+
+    /** The rank minus one divided by the partition size minus one, or zero for a single row. */
+    @Incubating
+    PERCENT_RANK,
+
+    /** The fraction of rows preceding or tied with this row. */
+    @Incubating
+    CUME_DIST,
+
+    /** The argument at the given one-based position in the frame. */
+    @Incubating
+    NTH_VALUE,
+
+    /** The argument of the row at the given offset before this one, in the window's order. */
     LAG,
 
-    /** The argument of the row one position after this one, in the window's order. */
+    /** The argument of the row at the given offset after this one, in the window's order. */
     LEAD,
 
     /** The argument of the first row of the window frame. */

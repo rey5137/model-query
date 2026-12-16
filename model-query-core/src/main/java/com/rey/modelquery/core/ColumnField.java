@@ -88,17 +88,19 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
      * vocabulary or an {@code exists} lift: the child load reads it only in that correlation (R-FCH-25).
      */
     private final Outer<?, ?> childCorrelation;
+    /** A CTE alias has no persistent member of its own (R-SRC-04). */
+    final WindowMapping sourceMapping;
     /** Cached: a row looks every column up by it, once per row (R-COL-10). */
     private final int hash;
 
     ColumnField(Class<M> model, TableField<?, T> table, String attribute, Class<C> type,
             Class<?> attributeType, ColumnConverter<C, Object> converter, String property) {
-        this(model, table, attribute, type, attributeType, converter, property, null, null);
+        this(model, table, attribute, type, attributeType, converter, property, null, null, null);
     }
 
-    private ColumnField(Class<M> model, TableField<?, T> table, String attribute, Class<C> type,
+    ColumnField(Class<M> model, TableField<?, T> table, String attribute, Class<C> type,
             Class<?> attributeType, ColumnConverter<C, Object> converter, String property,
-            ColumnField<?, ?, ?> liftedFrom, Outer<?, ?> childCorrelation) {
+            ColumnField<?, ?, ?> liftedFrom, Outer<?, ?> childCorrelation, WindowMapping sourceMapping) {
         this.model = model;
         this.table = table;
         this.attribute = attribute;
@@ -108,6 +110,7 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
         this.property = property;
         this.liftedFrom = liftedFrom;
         this.childCorrelation = childCorrelation;
+        this.sourceMapping = sourceMapping;
         this.hash = Objects.hash(model, table.key(), attribute, type, converterClass(), liftedFrom);
     }
 
@@ -125,7 +128,7 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
     @SuppressWarnings("unchecked")
     static <S, T, C> ColumnField<S, T, C> lifted(ColumnField<?, T, C> outer, Outer<?, ?> childCorrelation) {
         return new ColumnField<>((Class<S>) outer.model, outer.table, outer.attribute, outer.type,
-                outer.attributeType, outer.converter, outer.property, outer, childCorrelation);
+                outer.attributeType, outer.converter, outer.property, outer, childCorrelation, outer.sourceMapping);
     }
 
     /** The correlated child's {@link Outer} that made this lift, or {@code null} (R-FCH-25). */
@@ -269,14 +272,14 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
         }
         requireSourceRoot(root);
         return new OrderedColumnField<>(Objects.requireNonNull(model, "model"), root, aliasOf(field, root),
-                field.type(), field.type(), null, null);
+                field.type(), field.type(), null, null, WindowMapping.of(field));
     }
 
     /** The outer column of {@code field}, on an already-checked source root. */
     private static <M, S, C> ColumnField<M, S, C> overColumn(
             Class<M> model, TableField<S, S> root, ColumnField<S, ?, C> field) {
         return copy(Objects.requireNonNull(model, "model"), root, aliasOf(field, root), field.type,
-                field.attributeType, field.converter, null);
+                field.attributeType, field.converter, null, WindowMapping.of(field));
     }
 
     /**
@@ -365,15 +368,17 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
         Class<?> boxedAttribute = boxed(Objects.requireNonNull(attributeType, "attributeType"));
         // Sound: the converter is only given values checked to be of attributeType.
         ColumnConverter<C, Object> erased = (ColumnConverter<C, Object>) Objects.requireNonNull(converter, "converter");
-        return copy(model, table, attribute, boxedType, boxedAttribute, erased, null);
+        return copy(model, table, attribute, boxedType, boxedAttribute, erased, null, null);
     }
 
     /** A column of the subtype its {@code converter} calls for: ordered with none or an ordered one (D-93). */
     private static <M, T, C> ColumnField<M, T, C> copy(Class<M> model, TableField<?, T> table, String attribute,
-            Class<C> type, Class<?> attributeType, ColumnConverter<C, Object> converter, String property) {
+            Class<C> type, Class<?> attributeType, ColumnConverter<C, Object> converter, String property,
+            WindowMapping mapping) {
         return converter == null || converter instanceof OrderedColumnConverter
-                ? new OrderedColumnField<>(model, table, attribute, type, attributeType, converter, property)
-                : new ColumnField<>(model, table, attribute, type, attributeType, converter, property);
+                ? new OrderedColumnField<>(model, table, attribute, type, attributeType, converter, property, mapping)
+                : new ColumnField<>(model, table, attribute, type, attributeType, converter, property,
+                        null, null, mapping);
     }
 
     /**
@@ -732,7 +737,7 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
      */
     public ColumnField<M, T, C> named(String property) {
         return copy(model, table, attribute, type, attributeType, converter,
-                Objects.requireNonNull(property, "property"));
+                Objects.requireNonNull(property, "property"), sourceMapping);
     }
 
     /**
@@ -752,7 +757,7 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
      */
     public <M2> ColumnField<M2, T, C> withTable(Class<M2> model, TableField<?, T> table) {
         return copy(Objects.requireNonNull(model, "model"), Objects.requireNonNull(table, "table"),
-                attribute, type, attributeType, converter, property);
+                attribute, type, attributeType, converter, property, sourceMapping);
     }
 
     /**

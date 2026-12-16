@@ -39,10 +39,14 @@ public final class WindowField<M, C> implements SelectField<M, C> {
     private final WindowFrame frame;
     /** The property {@link #named} set, or {@code null}; part of {@link #equals}, so two windows stay distinct. */
     private final String property;
+    private final int term;
+    private final SelectField<M, C> fallback;
+    private final C literal;
     private final int hash;
 
     private WindowField(Class<M> model, WindowFunction function, Class<C> type, SelectField<M, ?> argument,
-            List<SelectField<M, ?>> partitionBy, List<OrderField<M, ?>> orderBy, WindowFrame frame, String property) {
+            List<SelectField<M, ?>> partitionBy, List<OrderField<M, ?>> orderBy, WindowFrame frame, String property,
+            int term, SelectField<M, C> fallback, C literal) {
         this.model = Objects.requireNonNull(model, "model");
         this.function = Objects.requireNonNull(function, "function");
         this.type = Objects.requireNonNull(type, "type");
@@ -51,8 +55,11 @@ public final class WindowField<M, C> implements SelectField<M, C> {
         this.orderBy = List.copyOf(orderBy);
         this.frame = Objects.requireNonNull(frame, "frame");
         this.property = property;
+        this.term = term;
+        this.fallback = fallback;
+        this.literal = literal;
         this.hash = Objects.hash(model, function, type, argument == null ? null : argument.name(),
-                names(partitionBy), keys(orderBy), frame, property);
+                names(partitionBy), keys(orderBy), frame, property, term, fallback, literal);
     }
 
     /**
@@ -64,7 +71,84 @@ public final class WindowField<M, C> implements SelectField<M, C> {
             SelectField<M, ?> argument, List<? extends SelectField<M, ?>> partitionBy,
             List<? extends OrderField<M, ?>> orderBy, WindowFrame frame) {
         return new WindowField<>(model, function, type, argument, List.copyOf(partitionBy), List.copyOf(orderBy),
-                frame, null);
+                frame, null, function == WindowFunction.LAG || function == WindowFunction.LEAD ? 1 : 0, null, null);
+    }
+
+    /** The positive distance to look back (LAG) or ahead (LEAD). */
+    @Incubating
+    public WindowField<M, C> withOffset(int offset) {
+        return withTerm(offset, offsetFunction());
+    }
+
+    /** The positive bucket count for NTILE. */
+    @Incubating
+    public WindowField<M, C> withBuckets(int buckets) {
+        return withTerm(buckets, function == WindowFunction.NTILE);
+    }
+
+    /** The one-based frame position for NTH_VALUE. */
+    @Incubating
+    public WindowField<M, C> withNth(int nth) {
+        return withTerm(nth, function == WindowFunction.NTH_VALUE);
+    }
+
+    WindowMapping resultMapping() {
+        return switch (function) {
+            case LAG, LEAD, FIRST_VALUE, LAST_VALUE, NTH_VALUE, MIN, MAX -> WindowMapping.of(argument);
+            default -> WindowMapping.PLAIN;
+        };
+    }
+
+    private boolean offsetFunction() {
+        return function == WindowFunction.LAG || function == WindowFunction.LEAD;
+    }
+
+    private WindowField<M, C> withTerm(int value, boolean supported) {
+        if (!supported || value < 1) {
+            throw new IllegalArgumentException(function + ": invalid window term " + value);
+        }
+        return new WindowField<>(model, function, type, argument, partitionBy, orderBy, frame, property,
+                value, fallback, literal);
+    }
+
+    /** Read the current row's field when the offset row is outside the partition. */
+    @Incubating
+    public WindowField<M, C> withFallback(SelectField<M, C> field) {
+        if (!offsetFunction() || literal != null || !(field instanceof ColumnField<?, ?, ?>
+                || field instanceof AggregateField<?, ?>) || !matches(field.type())
+                || !WindowMapping.of(argument).compatible(WindowMapping.of(field))) {
+            throw new IllegalArgumentException(function + ": invalid fallback field");
+        }
+        return new WindowField<>(model, function, type, argument, partitionBy, orderBy, frame, property,
+                term, field, null);
+    }
+
+    /** Use a literal when the offset row is outside the partition. A null in an existing row stays null. */
+    @Incubating
+    public WindowField<M, C> withFallback(C value) {
+        if (!offsetFunction() || fallback != null || value == null || !matches(value.getClass())
+                || !literalType(value) || !WindowMapping.of(argument).equals(WindowMapping.PLAIN)) {
+            throw new IllegalArgumentException(function + ": invalid literal fallback");
+        }
+        return new WindowField<>(model, function, type, argument, partitionBy, orderBy, frame, property,
+                term, null, value);
+    }
+
+    private boolean matches(Class<?> candidate) {
+        return argument != null && ColumnField.boxed(argument.type()) == ColumnField.boxed(type)
+                && ColumnField.boxed(type) == ColumnField.boxed(candidate);
+    }
+
+    private static boolean literalType(Object value) {
+        return value instanceof String || value instanceof Boolean || value instanceof Byte || value instanceof Short
+                || value instanceof Integer || value instanceof Long || value.getClass() == java.math.BigInteger.class
+                || value.getClass() == java.math.BigDecimal.class || value instanceof Float f && Float.isFinite(f)
+                || value instanceof Double d && Double.isFinite(d);
+    }
+
+    private static boolean converts(JoinContext ctx, Expression<?> expression) {
+        return expression != null && ctx.renderOptions().operandBinder()
+                .filter(binder -> binder.typesBy(expression) && binder.converts(expression)).isPresent();
     }
 
     /**
@@ -73,7 +157,7 @@ public final class WindowField<M, C> implements SelectField<M, C> {
      */
     public WindowField<M, C> named(String property) {
         return new WindowField<>(model, function, type, argument, partitionBy, orderBy, frame,
-                Objects.requireNonNull(property, "property"));
+                Objects.requireNonNull(property, "property"), term, fallback, literal);
     }
 
     /** The name given to {@link #named}; empty with none. */
@@ -91,9 +175,23 @@ public final class WindowField<M, C> implements SelectField<M, C> {
      */
     @Override
     public String name() {
-        return property != null ? property : argument == null
-                ? function.name().toLowerCase(java.util.Locale.ROOT)
-                : function.name().toLowerCase(java.util.Locale.ROOT) + "(" + argument.name() + ")";
+        if (property != null) {
+            return property;
+        }
+        String name = function.name().toLowerCase(java.util.Locale.ROOT);
+        var args = new ArrayList<String>();
+        if (argument != null) {
+            args.add(argument.name());
+        }
+        if (term > 0 && (!offsetFunction() || term != 1 || fallback != null || literal != null)) {
+            args.add(Integer.toString(term));
+        }
+        if (fallback != null) {
+            args.add(fallback.name());
+        } else if (literal != null) {
+            args.add(literal instanceof String s ? "'" + s.replace("'", "''") + "'" : literal.toString());
+        }
+        return args.isEmpty() ? name : name + "(" + String.join(", ", args) + ")";
     }
 
     /**
@@ -128,7 +226,19 @@ public final class WindowField<M, C> implements SelectField<M, C> {
         for (OrderField<M, ?> order : orderBy) {
             orders.addAll(order.toOrders(ctx, cb));
         }
-        return new WindowSpec(function, resolvedArgument, partitions, orders, frame);
+        if ((function == WindowFunction.NTILE || function == WindowFunction.NTH_VALUE) && term == 0) {
+            throw new IllegalArgumentException(function + " requires a positive integer term");
+        }
+        Expression<?> resolvedFallback = fallback == null ? null : fallback.expression(ctx);
+        if ((literal != null || fallback != null)
+                && (converts(ctx, resolvedArgument) || converts(ctx, resolvedFallback))) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1508,
+                    function + ": a fallback cannot be used with a converted operand");
+        }
+        if (literal != null) {
+            resolvedFallback = cb.literal(literal);
+        }
+        return new WindowSpec(function, resolvedArgument, partitions, orders, frame, term, resolvedFallback);
     }
 
     /** The fields this window reads: its argument, if any, its partition keys and its order keys (R-EXE-05). */
@@ -136,6 +246,9 @@ public final class WindowField<M, C> implements SelectField<M, C> {
         var fields = new ArrayList<SelectField<M, ?>>();
         if (argument != null) {
             fields.add(argument);
+        }
+        if (fallback != null) {
+            fields.add(fallback);
         }
         fields.addAll(partitionBy);
         fields.addAll(orderedColumns());
@@ -155,6 +268,9 @@ public final class WindowField<M, C> implements SelectField<M, C> {
         if (argument != null) {
             vocabulary.field(argument);
         }
+        if (fallback != null) {
+            vocabulary.field(fallback);
+        }
         partitionBy.forEach(vocabulary::field);
         orderBy.forEach(order -> vocabulary.field(order.column()));
     }
@@ -162,7 +278,10 @@ public final class WindowField<M, C> implements SelectField<M, C> {
     void checkTreats(TreatChecks checks) {
         // A window computes over its partition's rows, as an aggregate over its group does: no cell measured a
         // treated argument there, so it is refused as an aggregate argument is, in a query or a source (R-COL-35).
-        checks.using(TreatUse.AGGREGATE, () -> checks.field(argument));
+        checks.using(TreatUse.AGGREGATE, () -> {
+            checks.field(argument);
+            checks.field(fallback);
+        });
         checks.using(TreatUse.GROUP_BY, () -> partitionBy.forEach(checks::field));
         checks.using(TreatUse.ORDER, () -> orderBy.forEach(order -> checks.field(order.column())));
     }
@@ -185,6 +304,9 @@ public final class WindowField<M, C> implements SelectField<M, C> {
                         other.argument == null ? null : other.argument.name())
                 && names(partitionBy).equals(names(other.partitionBy))
                 && keys(orderBy).equals(keys(other.orderBy))
+                && term == other.term
+                && Objects.equals(fallback, other.fallback)
+                && Objects.equals(literal, other.literal)
                 && frame == other.frame
                 && Objects.equals(property, other.property);
     }

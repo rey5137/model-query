@@ -78,10 +78,7 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
     private final String attribute;
     private final String alias;
     private final Class<C> type;
-    /**
-     * The converted column a {@code min} or {@code max} aggregates, whose converter maps the result read and a
-     * {@code having} value bound; {@code null} when the result is read as the database returns it.
-     */
+    /** The input column retained for min, max and firstBy mapping checks. */
     private final ColumnField<?, ?, C> converted;
     /** The expression this aggregate is over, or {@code null} for a column, a table or an {@code Agg.of} (R-AGG-13). */
     private final ExpressionField<?, ?> sourceExpression;
@@ -436,6 +433,10 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
 
     /** The converted column a {@code min} or {@code max} aggregates, which maps its values; else {@code null}. */
     ColumnField<?, ?, C> converted() {
+        return converted != null && converted.isConverted() ? converted : null;
+    }
+
+    ColumnField<?, ?, C> selectedColumn() {
         return converted;
     }
 
@@ -451,8 +452,8 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
         }
         if (sourceExpression != null) {
             vocabulary.field(sourceExpression);
-        } else if (converted != null) {
-            vocabulary.field(converted);
+        } else if (converted() != null) {
+            vocabulary.field(converted());
         } else {
             vocabulary.table(source, attribute);
         }
@@ -466,7 +467,7 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
             return;
         }
         checks.table(source);
-        checks.field(converted);
+        checks.field(converted());
         checks.field(sourceExpression);
         orders.forEach(order -> checks.field(order.column()));
         conditions.forEach(checks::condition);
@@ -488,7 +489,7 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
             return;
         }
         checks.table(source, Optional.of(attribute));
-        checks.field(converted);
+        checks.field(converted());
         checks.field(sourceExpression);
         orders.forEach(order -> checks.field(order.column()));
         checks.leftJoining(() -> conditions.forEach(checks::condition));

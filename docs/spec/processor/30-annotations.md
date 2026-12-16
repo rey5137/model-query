@@ -26,7 +26,7 @@
 | `@JoinEntity(name = "...", entity = E.class, source = "", type = LEFT, on = @JoinEntity.On(field = "", column = "", id = "", attribute = ""), uniqueness = DECLARED, keyValidation = {}, when = @JoinEntity.When(column = "", value = ""))` | model type (repeatable) | Incubating entity join anchored to the model's joined source named by `source`, or with `source = ""` to columns of the root or its to-one paths; `when` adds one static term (R-PROC-46) |
 | `@JoinEntities` | model type | Incubating container that makes `@JoinEntity` repeatable |
 | `@Computed(Def.class)` | field or component | An `ExpressionField` constant, mapped into this field (`api/10` §3a); a bound model may leave the class to its binding's `@BindExpression` (R-PROC-29) |
-| `@Window(function = ROW_NUMBER, argument = "", partitionBy = {}, orderBy = {}, frame = NONE)` | field or component of a `@SourceModel` | A `WindowField<S, T>` constant, a window function over the source's rows (`api/17` R-SRC-04, R-PROC-36) |
+| `@Window` (members in R-PROC-36) | Source field or component | A `WindowField<S, T>` (`api/17` R-SRC-04) |
 | `@Discriminator("REFUND")` | field or component of a `@SourceModel` | The constant a branch fixes its shape's discriminator column to; part of the key (`api/17` R-SRC-06, R-PROC-38) |
 | `@Subtype` | field or component | The exact entity class as `Class<? extends R>`, through `Expr.typeOf(ROOT)` (R-PROC-43, D-154) |
 | `@Depth` | field or component of a `@SourceModel` | The level the recursive CTE assigns a row, one `Integer`; makes the model recursive (`api/17` R-SRC-07, R-PROC-37) |
@@ -546,27 +546,46 @@ not a branch. Its own constants have no `MAPPER`; nested `Rows` maps direct sour
 It has no write method, since no write reads a source (`processor/31` R-GEN-37).
 A `shape` makes it a branch (§10, R-PROC-38).
 
-**R-PROC-36** *(D-143)* **`@Window`.** A `@Window` field of a source is a window function over the source's rows
-(`api/17` R-SRC-04, `processor/31` R-GEN-38). An ill-written one is `MQ3032`:
+**R-PROC-36** *(D-143, D-290)* **`@Window`.** A source field declares a window over the source's rows
+(`api/17` R-SRC-04, `processor/31` R-GEN-38). A violation of any condition is `MQ3032`.
 
-1. every term — `argument`, each `partitionBy` and each `orderBy` path — names an attribute of the root, resolved
-   exactly as `@Column`'s path is (§3);
-2. the argument is written exactly where the function takes one: `ROW_NUMBER`, `RANK` and `DENSE_RANK` take none, and
-   every other function needs one;
-3. the field's type is the function's result type (INV-3): `Long` for the three ranking functions and `COUNT`, the
-   argument's type for `LAG`, `LEAD`, `FIRST_VALUE`, `LAST_VALUE`, `MIN` and `MAX`, and `SUM`'s and `AVG`'s rule as
-   `@Aggregate` states it (§6);
-4. a function whose value depends on the order, which never has a default one, says how: `ROW_NUMBER`, `RANK`,
-   `DENSE_RANK`, `LAG`, `LEAD`, `FIRST_VALUE`, `LAST_VALUE`, and an aggregate with a `ROWS` frame need an `orderBy`;
-5. a function that reads a frame needs one written: `FIRST_VALUE`, `LAST_VALUE`, and an aggregate with an `orderBy`
-   (whose database default is unspecified, except that `LAST_VALUE` would return the current row);
-6. `RANGE` is for an aggregate, whose frame it makes a peer group: `FIRST_VALUE` and `LAST_VALUE` take a `ROWS` frame
-   only, since a `RANGE` frame would make every row its own peer group;
-7. `ROW_NUMBER`, `RANK`, `DENSE_RANK`, `LAG` and `LEAD` take no frame: the database ignores or rejects one, so it is
-   refused rather than dropped;
-8. in a grouped source every term names a `@GroupBy` key or an `@Aggregate` field, never an attribute the group has no
-   value for.
+1. Each `argument`, `fallback`, `partitionBy` and `orderBy` path resolves like `@Column` (§3), subject to 8.
+2. Supply an argument exactly where the table requires one.
+3. The field has the result type in the table (INV-3). Aggregate types follow §6.
+4. Supply `orderBy` where required. An aggregate requires it under a `ROWS` frame.
+5. Supply a frame for a value function and for an aggregate with an order.
+6. Only aggregates accept `RANGE`. The three value functions require `ROWS`.
+7. Functions marked “none” reject a frame.
+8. In a grouped source every term names a group key or an aggregate field.
 
+| Function | Argument | Integer | Result | Order | Frame |
+|---|---|---|---|---|---|
+| `ROW_NUMBER`, `RANK`, `DENSE_RANK` | no | — | `Long` | required | none |
+| `NTILE` | no | `buckets` | `Long` | required | none |
+| `PERCENT_RANK`, `CUME_DIST` | no | — | `Double` | required | none |
+| `LAG`, `LEAD` | yes | `offset` | argument type | required | none |
+| `FIRST_VALUE`, `LAST_VALUE` | yes | — | argument type | required | `ROWS` |
+| `NTH_VALUE` | yes | `nth` | argument type | required | `ROWS` |
+| `COUNT`, `SUM`, `AVG`, `MIN`, `MAX` | yes | — | §6 | condition 4 | condition 5 |
+
+The processor checks explicit annotation values for the five new members, including a written default.
+
+- `offset` defaults to 1. `buckets` and `nth` are required for their functions. Each integer must be positive
+  and is accepted only in its row.
+- Only `LAG` and `LEAD` accept `fallback` or `fallbackValue`. Writing both is invalid.
+- A `fallback` term has the argument's type and cannot be a window. Neither term may convert, even through the same
+  converter. Enumerated and temporal mappings must match.
+- `fallbackValue` is a string array of at most one literal. An empty array supplies no literal and `{""}` supplies
+  the empty string. Converted, enumerated and temporal arguments cannot take a literal.
+- Box primitives before checking literals. `Byte`, `Short`, `Integer`, `Long` and `BigInteger` accept an optional
+  minus followed by decimal digits in range. `Float`, `Double` and `BigDecimal` also allow a decimal point followed
+  by digits. Exponents and non-finite values are invalid. `String` accepts the text unchanged and `Boolean` accepts
+  only `true` or `false`. All other types are invalid.
+
+Visible mappings follow JPA access, `@Convert.attributeName` and `disableConversion`. Ungrouped terms read attributes
+before projection conversion. Grouped terms include built-in converters. `MIN`, `MAX`, `FIRST_BY` and value-preserving
+inner windows carry the selected operand's mapping through source aliases.
+`COUNT`, `SUM` and `AVG` have independent results. Provider-only conversions are checked at rendering (R-SRC-04).
 A `@Window` outside a `@SourceModel` is `MQ3033`: SQL forbids a window function in a `where` predicate, and a keyset
 cursor is one, so an outer model reads the value as a plain column.
 

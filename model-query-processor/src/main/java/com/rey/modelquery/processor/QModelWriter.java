@@ -1133,12 +1133,42 @@ final class QModelWriter {
         return FieldSpec.builder(
                         ParameterizedTypeName.get(WINDOW_FIELD, modelName, column(field.type())), field.constant(),
                         CONSTANT)
-                .initializer("$T.of($T.class,$W$T.$L,$W$L,$W$L,$W$L,$W$L,$W$T.$L)$Z.named($S)", WINDOW_FIELD,
+                .initializer("$T.of($T.class,$W$T.$L,$W$L,$W$L,$W$L,$W$L,$W$T.$L)$L$Z.named($S)", WINDOW_FIELD,
                         modelName, WINDOW_FUNCTION, window.function(), classOf(column(field.type())), argument,
                         windowTerms(window.partitionBy(), model, modelName),
                         windowOrders(window.orderBy(), model, modelName),
-                        WINDOW_FRAME, window.frame(), field.name())
+                        WINDOW_FRAME, window.frame(), windowWithers(model, modelName, field), field.name())
                 .build();
+    }
+
+    private CodeBlock windowWithers(ModelDefinition model, ClassName modelName, ModelField field) {
+        WindowDefinition window = field.window();
+        CodeBlock.Builder code = CodeBlock.builder();
+        if (window.offset() != null) {
+            code.add("$Z.withOffset($L)", window.offset());
+        }
+        if (window.buckets() != null) {
+            code.add("$Z.withBuckets($L)", window.buckets());
+        }
+        if (window.nth() != null) {
+            code.add("$Z.withNth($L)", window.nth());
+        }
+        if (window.fallback() != null) {
+            code.add("$Z.withFallback($L)", windowTerm(window.fallback(), model, modelName));
+        }
+        if (window.fallbackValue() != null && !window.fallbackValue().isEmpty()) {
+            TypeName type = column(field.type());
+            String value = window.fallbackValue().get(0);
+            if (type.equals(ClassName.get(String.class))) {
+                code.add("$Z.withFallback($S)", value);
+            } else if (type.equals(ClassName.get(java.math.BigDecimal.class))
+                    || type.equals(ClassName.get(java.math.BigInteger.class))) {
+                code.add("$Z.withFallback(new $T($S))", type, value);
+            } else {
+                code.add("$Z.withFallback($T.valueOf($S))", type, value);
+            }
+        }
+        return code.build();
     }
 
     /** The {@code partitionBy} list of a window: {@code List.of(...)} of the model's constants, or an empty list. */
@@ -1159,10 +1189,9 @@ final class QModelWriter {
     }
 
     private CodeBlock windowTerm(String term, ModelDefinition model, ClassName modelName) {
-        ModelField declared = model.fields().stream()
-                .filter(each -> each.column() ? each.attribute().equals(term) : each.name().equals(term))
-                .findFirst().orElse(null);
-        if (declared != null) {
+        ModelField declared = model.windowField(term);
+        if (declared != null && (model.readsSource() || !model.groupKeys().isEmpty()
+                || converter(model, declared) == null)) {
             return CodeBlock.of("$L", declared.constant());
         }
         if (model.readsSource()) {

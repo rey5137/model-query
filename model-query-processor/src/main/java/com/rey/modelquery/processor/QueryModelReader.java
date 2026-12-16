@@ -335,7 +335,10 @@ final class QueryModelReader {
                 argument,
                 strings(mirror, "partitionBy"),
                 orders(strings(mirror, "orderBy")),
-                explicit(mirror, "frame") instanceof Element frame ? frame.getSimpleName().toString() : "NONE");
+                explicit(mirror, "frame") instanceof Element frame ? frame.getSimpleName().toString() : "NONE",
+                (Integer) explicit(mirror, "offset"), (Integer) explicit(mirror, "buckets"),
+                (Integer) explicit(mirror, "nth"), (String) explicit(mirror, "fallback"),
+                explicit(mirror, "fallbackValue") == null ? null : strings(mirror, "fallbackValue"));
     }
 
     /** The strings of a {@code String[]} annotation member, in order; empty when it was left at its default. */

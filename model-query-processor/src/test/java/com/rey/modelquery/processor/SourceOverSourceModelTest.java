@@ -62,6 +62,315 @@ class SourceOverSourceModelTest {
 
     private static final JavaFileObject INNER = model("Inner", "Item", "@PrimaryKey Long id, String name, Long amount");
 
+    private static final JavaFileObject TIMES = source("shop.Times", """
+            package shop;
+            @jakarta.persistence.Entity public class Times {
+                @jakarta.persistence.Id Long id;
+                java.sql.Timestamp start;
+                java.sql.Timestamp end;
+            }
+            """);
+
+    @Test
+    void ac_gen_38_window_reads_raw_timestamp_despite_instant_projection() {
+        assertThat(compile(TIMES, model("Ranked", "Times", """
+                @PrimaryKey Long id, java.time.Instant end,
+                @Window(function = WindowFunction.LAG, argument = "start", fallback = "end", orderBy = "id")
+                java.sql.Timestamp previous"""))).succeeded();
+    }
+
+    @Test
+    void ac_proc_32_extrema_with_built_in_converters_cannot_supply_fallbacks() {
+        assertWindowError(compile(TIMES, model("Ranked", "Times", """
+                @PrimaryKey @GroupBy Long id,
+                @Aggregate(fn = AggregateFunction.MIN, attribute = "start") java.time.Instant earliest,
+                @Aggregate(fn = AggregateFunction.MAX, attribute = "end") java.time.Instant latest,
+                @Window(function = WindowFunction.LAG, argument = "earliest", fallback = "latest", orderBy = "id")
+                java.time.Instant previous""")));
+    }
+
+    @Test
+    void ac_proc_32_first_by_keeps_the_selected_mapping() {
+        assertWindowError(compile(MAPPED, model("Ranked", "Data", """
+                @PrimaryKey @GroupBy Long id,
+                @Aggregate(fn = AggregateFunction.FIRST_BY, attribute = "encoded", orderBy = "id") String first,
+                @Window(function = WindowFunction.LAG, argument = "first", fallbackValue = "x", orderBy = "id")
+                String previous""")));
+    }
+
+    @Test
+    void ac_proc_32_inner_lag_keeps_the_converter() {
+        assertWindowError(compile(MAPPED, model("Inner", "Data", """
+                @PrimaryKey Long id,
+                @Window(function = WindowFunction.LAG, argument = "encoded", orderBy = "id") String prior"""),
+                model("Ranked", "Inner", """
+                @PrimaryKey Long id,
+                @Window(function = WindowFunction.LAG, argument = "prior", fallbackValue = "x", orderBy = "id")
+                String previous""")));
+    }
+
+    @Test
+    void ac_proc_32_inner_lag_keeps_the_enum_mapping() {
+        assertThat(compile(MAPPED, model("Inner", "Data", """
+                @PrimaryKey Long id, jakarta.persistence.EnumType label,
+                @Window(function = WindowFunction.LAG, argument = "label", orderBy = "id")
+                jakarta.persistence.EnumType prior"""), model("Ranked", "Inner", """
+                @PrimaryKey Long id,
+                @Window(function = WindowFunction.LAG, argument = "prior", fallback = "label", orderBy = "id")
+                jakarta.persistence.EnumType previous"""))).succeeded();
+    }
+
+    @Test
+    void ac_proc_32_ordered_aggregate_requires_a_frame() {
+        assertWindowError(compile(ENTITY, model("Ranked", "Item", """
+                @PrimaryKey Long id,
+                @Window(function = WindowFunction.SUM, argument = "amount", orderBy = "id") Long running""")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "NTILE", "NTILE, buckets = 0", "NTILE, buckets = 2, offset = 1",
+            "NTILE, buckets = 2, argument = \"amount\"", "RANK, buckets = 2", "RANK, nth = 1",
+            "RANK, fallback = \"id\"", "RANK, fallbackValue = {}", "RANK, fallback = \"\"",
+            "NTH_VALUE, argument = \"amount\", frame = WindowFrame.ROWS_UNBOUNDED_PRECEDING_TO_CURRENT_ROW",
+            "NTH_VALUE, nth = 0, argument = \"amount\", frame = WindowFrame.ROWS_UNBOUNDED_PRECEDING_TO_CURRENT_ROW",
+            "NTH_VALUE, nth = 2, argument = \"amount\"",
+            "NTH_VALUE, nth = 2, argument = \"amount\", frame = WindowFrame.RANGE_UNBOUNDED_PRECEDING_TO_CURRENT_ROW",
+            "LAG, argument = \"amount\", offset = 0", "LEAD, argument = \"amount\", fallback = \"missing\"",
+            "LAG, argument = \"amount\", fallback = \"name\"",
+            "LAG, argument = \"amount\", fallback = \"id\", fallbackValue = \"0\"",
+            "LAG, argument = \"amount\", fallbackValue = {\"1\", \"2\"}",
+            "LAG, argument = \"amount\", fallbackValue = \"+1\"",
+            "PERCENT_RANK", "CUME_DIST",
+            "NTILE, buckets = 2, frame = WindowFrame.ROWS_CURRENT_ROW_TO_UNBOUNDED_FOLLOWING"
+    })
+    void ac_proc_32_refuses_misplaced_missing_or_invalid_window_terms(String terms) {
+        Compilation compilation = compile(ENTITY, model("Ranked", "Item", """
+                @PrimaryKey Long id,
+                @Window(function = WindowFunction.%s, orderBy = "id") Long result""".formatted(terms)));
+        assertThat(compilation).failed();
+        assertThat(errors(compilation)).anyMatch(error -> error.startsWith(DiagnosticCode.MQ3032.code()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Byte 128", "Short -32769", "Integer 2147483648", "Long 9223372036854775808",
+            "java.math.BigInteger 1.0", "java.math.BigDecimal 1e2", "Float NaN", "Double Infinity",
+            "Float 999999999999999999999999999999999999999999", "Boolean TRUE", "java.time.LocalDate 0",
+            "java.util.Date 0", "java.util.Calendar 0", "java.time.DayOfWeek MONDAY",
+            "@jakarta.persistence.Convert|String x", "@jakarta.persistence.Enumerated|String x",
+            "@jakarta.persistence.Temporal(jakarta.persistence.TemporalType.DATE)|String x"})
+    void ac_proc_32_refuses_literals_outside_the_grammar(String test) {
+        String[] parts = test.split(" ");
+        String type = parts[0].substring(parts[0].indexOf('|') + 1);
+        Compilation compilation = compile(source("shop.Data", """
+                package shop;
+                @jakarta.persistence.Entity public class Data {
+                    @jakarta.persistence.Id Long id;
+                    %s amount;
+                }
+                """.formatted(parts[0].replace('|', ' '))), model("Ranked", "Data", """
+                @PrimaryKey Long id,
+                @Window(function = WindowFunction.LAG, argument = "amount", orderBy = "id",
+                        fallbackValue = "%s") %s result""".formatted(parts[1], type)));
+        assertThat(compilation).failed();
+        assertThat(errors(compilation)).anyMatch(error -> error.startsWith(DiagnosticCode.MQ3032.code()));
+    }
+
+    @Test
+    void ac_proc_32_grouped_fallback_must_name_a_group_key_or_an_aggregate() {
+        String fields = """
+                @PrimaryKey @GroupBy Long id, @Aggregate(fn = AggregateFunction.COUNT) Long count,
+                @Window(function = WindowFunction.LEAD, argument = "count", fallback = "%s", orderBy = "id")
+                Long next""";
+        assertThat(compile(ENTITY, model("Ranked", "Item", fields.formatted("id")))).succeeded();
+        assertThat(compile(ENTITY, model("Ranked", "Item", fields.formatted("count")))).succeeded();
+        Compilation invalid = compile(ENTITY, model("Ranked", "Item", fields.formatted("amount")));
+        assertWindowError(invalid);
+        assertThat(errors(invalid)).anyMatch(error -> error.contains("fallback 'amount' is neither a group key"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Byte -128", "Short 32767", "int -1", "Long 9223372036854775807",
+            "java.math.BigInteger 9223372036854775808", "java.math.BigDecimal -2.50",
+            "Float 0.5", "Double -0.25", "Boolean false", "String text"})
+    void ac_gen_38_literal_withers_accept_each_grammar_type(String test) {
+        String[] parts = test.split(" ");
+        Compilation compilation = compile(source("shop.Data", """
+                package shop;
+                @jakarta.persistence.Entity public class Data {
+                    @jakarta.persistence.Id Long id;
+                    %s amount;
+                }
+                """.formatted(parts[0])), model("Ranked", "Data", """
+                @PrimaryKey Long id,
+                @Window(function = WindowFunction.LEAD, argument = "amount", orderBy = "id",
+                        fallbackValue = "%s") %s result""".formatted(parts[1],
+                                parts[0].equals("int") ? "Integer" : parts[0])));
+        assertThat(compilation).succeeded();
+        assertThat(generatedFlat(compilation, "shop.QRanked")).contains(".withFallback(");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"NTILE", "PERCENT_RANK", "CUME_DIST"})
+    void ac_proc_32_partition_functions_require_order_and_refuse_frames(String function) {
+        String term = function.equals("NTILE") ? ", buckets = 2" : "";
+        String type = function.equals("NTILE") ? "Long" : "Double";
+        String fields = "@PrimaryKey Long id, @Window(function = WindowFunction." + function + term + "%s) "
+                + type + " result";
+        Compilation missing = compile(ENTITY, model("Ranked", "Item", fields.formatted("")));
+        assertWindowError(missing);
+        assertThat(errors(missing)).anyMatch(error -> error.contains("add orderBy"));
+        Compilation frame = compile(ENTITY, model("Ranked", "Item", fields.formatted(
+                ", orderBy = \"id\", frame = WindowFrame.ROWS_UNBOUNDED_PRECEDING_TO_CURRENT_ROW")));
+        assertWindowError(frame);
+        assertThat(errors(frame)).anyMatch(error -> error.contains("takes no frame"));
+        Compilation valid = compile(ENTITY, model("Ranked", "Item", fields.formatted(", orderBy = \"id\"")),
+                summary("Ranked", type + " result"));
+        assertThat(valid).succeeded();
+    }
+
+    @Test
+    void ac_gen_38_fallback_uses_the_entity_attribute_even_when_the_window_has_the_same_name() {
+        assertThat(compile(ENTITY, model("Ranked", "Item", """
+                @PrimaryKey Long id,
+                @Window(function = WindowFunction.LAG, argument = "id", fallback = "amount", orderBy = "id")
+                Long amount"""))).succeeded();
+    }
+
+    @Test
+    void ac_gen_38_fallback_uses_the_entity_type_before_projection() {
+        assertThat(compile(ENTITY, source("shop.Code", """
+                package shop;
+                public class Code implements com.rey.modelquery.core.ColumnConverter<Long, String> {
+                    public Long toModel(String value) { return Long.valueOf(value); }
+                    public String toAttribute(Long value) { return value.toString(); }
+                }
+                """), model("Ranked", "Item", """
+                @PrimaryKey Long id, @Column(attribute = "name", converter = Code.class) Long code,
+                @Window(function = WindowFunction.LAG, argument = "name", fallback = "name", orderBy = "id")
+                String previous"""))).succeeded();
+    }
+
+    private static final JavaFileObject MAPPED = source("shop.Data", """
+            package shop;
+            import jakarta.persistence.*;
+            @MappedSuperclass class Base { String inherited; @Convert String inheritedPlain; }
+            @Embeddable class Address { String street; String city; }
+            @Entity @Convert(attributeName = "inherited")
+            @Convert(attributeName = "inheritedPlain", disableConversion = true)
+            public class Data extends Base {
+                @Id Long id;
+                @Convert String encoded;
+                @Convert(disableConversion = true) String plain;
+                @Embedded @Convert(attributeName = "street") Address address;
+                @Enumerated EnumType status;
+                @Enumerated(EnumType.STRING) EnumType label;
+                @Temporal(TemporalType.DATE) java.util.Date day;
+                @Temporal(TemporalType.TIME) java.util.Date time;
+            }
+            """);
+
+    @ParameterizedTest
+    @ValueSource(strings = {"encoded plain String", "plain encoded String", "status label jakarta.persistence.EnumType",
+            "day time java.util.Date"})
+    void ac_proc_32_term_fallback_refuses_converters_and_mapping_mismatches(String pair) {
+        String[] parts = pair.split(" ");
+        assertWindowError(compile(MAPPED, model("Ranked", "Data", """
+                @PrimaryKey Long id, @Window(function = WindowFunction.LAG, argument = "%s", fallback = "%s",
+                        orderBy = "id") %s previous""".formatted(parts[0], parts[1], parts[2]))));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"inherited", "address.street"})
+    void ac_proc_32_conversion_overrides_follow_the_attribute_path(String path) {
+        assertWindowError(compile(MAPPED, model("Ranked", "Data", """
+                @PrimaryKey Long id, @Window(function = WindowFunction.LAG, argument = "%s", fallbackValue = "x",
+                        orderBy = "id") String previous""".formatted(path))));
+    }
+
+    @Test
+    void ac_proc_32_disabled_and_sibling_conversions_allow_literals() {
+        assertThat(compile(MAPPED, model("Ranked", "Data", """
+                @PrimaryKey Long id,
+                @Window(function = WindowFunction.LAG, argument = "plain", fallbackValue = "x", orderBy = "id")
+                String previous,
+                @Window(function = WindowFunction.LEAD, argument = "inheritedPlain",
+                        fallbackValue = "x", orderBy = "id") String inheritedNext,
+                @Window(function = WindowFunction.LEAD, argument = "address.city", fallbackValue = "x", orderBy = "id")
+                String next"""))).succeeded();
+    }
+
+    @Test
+    void ac_proc_32_count_does_not_inherit_a_same_named_attribute_mapping() {
+        assertThat(compile(MAPPED, model("Ranked", "Data", """
+                @PrimaryKey @GroupBy Long id, @Aggregate(fn = AggregateFunction.COUNT) Long status,
+                @Window(function = WindowFunction.LAG, argument = "status", fallbackValue = "0", orderBy = "id")
+                Long previous"""))).succeeded();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"MIN", "MAX"})
+    void ac_proc_32_extrema_inherit_the_operand_mapping(String fn) {
+        assertWindowError(compile(MAPPED, model("Ranked", "Data", """
+                @PrimaryKey @GroupBy Long id, @Aggregate(fn = AggregateFunction.%s, attribute = "encoded") String value,
+                @Window(function = WindowFunction.LAG, argument = "value", fallbackValue = "x", orderBy = "id")
+                String previous""".formatted(fn))));
+    }
+
+    @Test
+    void ac_proc_32_nth_value_requires_an_argument_and_order() {
+        String fields = """
+                @PrimaryKey Long id, @Window(function = WindowFunction.NTH_VALUE, nth = 2,
+                        frame = WindowFrame.ROWS_UNBOUNDED_PRECEDING_TO_CURRENT_ROW, %s) Long second""";
+        assertWindowError(compile(ENTITY, model("Ranked", "Item", fields.formatted("argument = \"amount\""))));
+        assertWindowError(compile(ENTITY, model("Ranked", "Item", fields.formatted("orderBy = \"id\""))));
+    }
+
+    @Test
+    void ac_proc_32_a_window_result_is_not_a_fallback_term() {
+        assertWindowError(compile(ENTITY, model("Ranked", "Item", """
+                @PrimaryKey Long id,
+                @Window(function = WindowFunction.ROW_NUMBER, orderBy = "id") Long position,
+                @Window(function = WindowFunction.LEAD, argument = "amount", orderBy = "id",
+                        fallback = "position") Long next""")));
+    }
+
+    @Test
+    void ac_proc_32_nth_value_preserves_string_and_ntile_requires_long() {
+        String nth = """
+                @PrimaryKey Long id, @Window(function = WindowFunction.NTH_VALUE, argument = "name", nth = 2,
+                        orderBy = "id", frame = WindowFrame.ROWS_UNBOUNDED_PRECEDING_TO_CURRENT_ROW) %s second""";
+        assertThat(compile(ENTITY, model("Ranked", "Item", nth.formatted("String")))).succeeded();
+        assertWindowError(compile(ENTITY, model("Ranked", "Item", nth.formatted("Long"))));
+        assertWindowError(compile(ENTITY, model("Ranked", "Item", """
+                @PrimaryKey Long id,
+                @Window(function = WindowFunction.NTILE, buckets = 2, orderBy = "id") Integer bucket""")));
+    }
+
+    private static void assertWindowError(Compilation compilation) {
+        assertThat(compilation).failed();
+        assertThat(errors(compilation)).anyMatch(error -> error.startsWith(DiagnosticCode.MQ3032.code()));
+    }
+
+    @Test
+    void ac_gen_38_written_members_generate_typed_withers() {
+        Compilation compilation = compile(ENTITY, model("Ranked", "Item", """
+                @PrimaryKey Long id, Long amount,
+                @Window(function = WindowFunction.NTILE, buckets = 4, orderBy = "id") Long bucket,
+                @Window(function = WindowFunction.NTH_VALUE, argument = "amount", nth = 2, orderBy = "id",
+                        frame = WindowFrame.ROWS_UNBOUNDED_PRECEDING_TO_CURRENT_ROW) Long second,
+                @Window(function = WindowFunction.LEAD, argument = "amount", offset = 1, orderBy = "id",
+                        fallback = "id") Long next,
+                @Window(function = WindowFunction.LAG, argument = "amount", orderBy = "id",
+                        fallbackValue = "0") Long previous,
+                @Window(function = WindowFunction.LAG, argument = "name", orderBy = "id",
+                        fallbackValue = "") String before"""));
+        assertThat(compilation).succeeded();
+        assertThat(generatedFlat(compilation, "shop.QRanked"))
+                .contains(".withBuckets(4)", ".withNth(2)", ".withOffset(1)", ".withFallback(ID)",
+                        ".withFallback(Long.valueOf(\"0\"))", ".withFallback(\"\")");
+    }
+
     // AC-PROC-38
     @Test
     void ac_proc_38_a_self_rooted_source_reports_a_cycle() {

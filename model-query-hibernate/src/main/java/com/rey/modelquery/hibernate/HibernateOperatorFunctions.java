@@ -44,8 +44,16 @@ public final class HibernateOperatorFunctions implements FunctionContributor {
      */
     static final String FIRST_ELEMENT = "mq_first_element";
 
+    /** Both provider lines need a descriptor for Criteria windowFunction to render NTILE. */
+    static final String NTILE = "mq_ntile";
+
     @Override
     public void contributeFunctions(FunctionContributions contributions) {
+        contributions.getFunctionRegistry().namedWindowDescriptorBuilder(NTILE, "ntile")
+                .setExactArgumentCount(1)
+                .setInvariantType(contributions.getTypeConfiguration().getBasicTypeRegistry()
+                        .resolve(StandardBasicTypes.LONG))
+                .register();
         if (contributions.getDialect() instanceof H2Dialect) {
             registerFirstElement(contributions, "?1[1]");
         }

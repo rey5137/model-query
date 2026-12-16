@@ -25,6 +25,11 @@ public final class OrderedColumnField<M, T, C> extends ColumnField<M, T, C> {
         super(model, table, attribute, type, attributeType, converter, property);
     }
 
+    OrderedColumnField(Class<M> model, TableField<?, T> table, String attribute, Class<C> type,
+            Class<?> attributeType, ColumnConverter<C, Object> converter, String property, WindowMapping mapping) {
+        super(model, table, attribute, type, attributeType, converter, property, null, null, mapping);
+    }
+
     /** As {@link ColumnField#named}, and still ordered. */
     @Override
     public OrderedColumnField<M, T, C> named(String property) {
