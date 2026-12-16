@@ -328,11 +328,17 @@ clause Hibernate emulates with `array[row(a, b)]`, a form H2 rejects — on Post
 it, so a recursive source over a composite node key is `MQ4015` there before any statement (M26.1, D-149; `api/17`
 AC-SRC-21). `OTHER` keeps the default. A database fact, no SQL (R-VND-11, INV-6). The SQL side is
 `core.SourceRenderer`, the one source hook `ProviderSupport#sources()` returns (`CteHandle` and `RecursiveHandle`
-nested types; `register`, `registerRecursive`, `from`, `join`, `window` and `combine` default to `MQ4014`, a missing
-provider renderer, rather than a vendor fact; `cte` and `recursive` default over `register`, `registerRecursive` and
-`from`, so a provider needs only those; D-146, D-150, D-151). A joined source (`api/17` R-SRC-21) asks the same
+nested types). `register`, `registerRecursive`, `from`, `join`, `window`, `extendedWindow` and `combine` default
+to `MQ4014` for a missing provider renderer. `cte` and `recursive` default over `register`, `registerRecursive`
+and `from` (D-146, D-150, D-151). A joined source (`api/17` R-SRC-21) asks the same
 features as a source root, `CTE` for the join and `RECURSIVE`, `RECURSIVE_COMPOSITE_KEY` and R-VND-22's ceiling for a
 joined walk; no `SourceFeature` is added for it (D-185).
+
+Both window hooks must render every `WindowSpec` component or throw (D-293, `api/17` R-SRC-04). Implement
+`SourceRenderer#extendedWindow` explicitly for `NTILE`, `PERCENT_RANK`, `CUME_DIST`, `NTH_VALUE` and for `LAG` or
+`LEAD` with a fallback or an offset other than one. The default raises `MQ4014` before SQL without calling the
+original `window` hook. That hook still serves all other windows, including offset one with no fallback.
+`SourceFeature.WINDOW` remains a database fact. The executor checks it before either hook (`MQ4015` if false).
 
 `RECURSIVE_DERIVED_READ` is the ability to read a recursive source through another source (D-269).
 `sources(feature, Optional<String> databaseVersion)` defaults to `sources(RECURSIVE)` for this feature and

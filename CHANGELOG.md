@@ -23,6 +23,19 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Changed
 
+- **Migration to 0.19.0 (breaking change).** The canonical `WindowSpec` constructor now has seven components
+  instead of five. Providers compiled against the previous constructor can fail with `NoSuchMethodError`.
+  Append `term` and `fallback` and recompile. For the original windows, use `1` for `LAG` and `LEAD`, `0` for
+  the other functions and `null` for the fallback. Update record deconstruction patterns and handle `NTILE`,
+  `PERCENT_RANK`, `CUME_DIST` and `NTH_VALUE` in exhaustive `WindowFunction` switches.
+- Implement `SourceRenderer#extendedWindow` for those four functions and for `LAG` or `LEAD` with an offset
+  other than one or a fallback. Its default raises `MQ4014` before SQL. The existing `window` hook still handles
+  offset one without a fallback and the other original windows (D-293).
+- `WindowField.of` now raises `ModelQueryDefinitionException` with `MQ3032` at runtime for a wrong fixed result
+  type or missing required order. The processor already reports `MQ3032` at compile time. Use `Long` for
+  `ROW_NUMBER`, `RANK`, `DENSE_RANK`, `NTILE` and `COUNT` and `Double` for `PERCENT_RANK`, `CUME_DIST` and `AVG`
+  (primitive equivalents work). Supply an order for all non-aggregates and for aggregates with a `ROWS` frame.
+- Regenerate subtype adapters before relying on `SelectSet#loaded`.
 - An existing `X#p` frame rule in `modelquery.selectAudit.ignore` now also ignores model `X`'s property
   `p` (D-290, R-INS-20). Review these rules for reads you still want the audit to catch.
 

@@ -276,6 +276,12 @@ so an outer model reads its value as a plain column (R-GEN-38, R-PROC-36):
   Offset 1 equals an omitted offset. A fallback field joins the read fields, source vocabulary and the argument's
   `AGGREGATE` treat check. Withers throw `IllegalArgumentException` for misplaced or nonpositive integers, misplaced
   or conflicting fallbacks, or violations of the type, literal and visible mapping rules in R-PROC-36.
+- **Hand-written windows.** `WindowField.of` checks the fixed result type after boxing. `ROW_NUMBER`, `RANK`,
+  `DENSE_RANK`, `NTILE` and `COUNT` return `Long`. `PERCENT_RANK`, `CUME_DIST` and `AVG` return `Double`.
+  Every non-aggregate and every aggregate with a `ROWS` frame requires a written order. A partition or the
+  source key cannot supply it. An aggregate with no frame or a `RANGE` frame may omit the order. A wrong fixed
+  type or missing required order raises `ModelQueryDefinitionException` with `MQ3032` at construction
+  (R-PROC-36 conditions 3 and 4).
 - **The determinism.** Append missing source key columns ascending (R-SRC-02) for `ROW_NUMBER`, `NTILE`, `LAG`,
   `LEAD`, `FIRST_VALUE`, `LAST_VALUE`, `NTH_VALUE` and aggregates under `ROWS`. Keep the written order for `RANK`,
   `DENSE_RANK`, `PERCENT_RANK`, `CUME_DIST` and other aggregates so peers stay together.
@@ -290,9 +296,12 @@ so an outer model reads its value as a plain column (R-GEN-38, R-PROC-36):
   term renders that aggregate's own expression, so a source can rank its groups (`rank() over (order by sum(total))`).
   A window is a select item of the CTE: `where` and `having` do not accept one, since SQL forbids a window function in
   a predicate (R-GEN-38).
-- **The provider.** The engine reaches the provider only through `SourceRenderer#window(cb, spec)`, the second hook
-  beside `cte` (R-SRC-12), so no provider type leaks into `jpa` (INV-7). A vendor whose profile answers `false` for
-  `SourceFeature.WINDOW` is `MQ4015`, before any statement (R-SRC-11).
+- **The provider.** The source CTE and `WindowField.expression` use `SourceRenderer#extendedWindow(cb, spec)` for
+  `NTILE`, `PERCENT_RANK`, `CUME_DIST`, `NTH_VALUE` and any `LAG` or `LEAD` with an offset other than one or a
+  fallback. All other windows use `SourceRenderer#window(cb, spec)`, including an explicit offset of one without
+  a fallback. The new hook defaults to `MQ4014` before SQL (D-293, R-VND-21). The executor checks
+  `SourceFeature.WINDOW` first, so a vendor without window support still raises `MQ4015` (R-SRC-11).
+  Both hooks keep provider types out of `jpa` (R-SRC-12, INV-7).
 
 ## 6. Recursive sources
 
@@ -445,8 +454,9 @@ SourceQuery<CategoryNode> tree = QCategoryNode.source()
 - **The provider's support.** `ProviderSupport#sources()` returns the factory's `SourceRenderer`. Empty — the default,
   and the only answer where the factory's provider has no `ProviderSupport` at all — is `MQ4014`, before any statement,
   the same fail-safe as `ProviderSupport#inserts()` (R-VND-14). `SourceRenderer`'s default `recursive`, `window`,
-  `join` and `combine` methods also refuse with `MQ4014`: the provider lacks that renderer, rather than the vendor
-  lacking a feature (D-150), so a provider without the `join` hook refuses a query that joins a source (R-SRC-22).
+  `extendedWindow`, `join` and `combine` methods also refuse with `MQ4014`. A provider without `extendedWindow`
+  refuses the extended forms in R-SRC-04 even if it implements `window` (D-293). A provider without `join`
+  refuses a query that joins a source (D-150, R-SRC-22).
   `model-query-hibernate` serves Hibernate on both lines.
 - **The vendor's features.** `VendorProfile#sources(SourceFeature)` answers for each feature the source uses, `false`
   by default so a profile written before a constant was added fails safe. A `false` is `MQ4015`, before any statement,
@@ -991,10 +1001,13 @@ Duplicate trusted keys can duplicate or skip rows.
 | AC-SRC-73 | Row guards and statement checks validate key joins as detailed below (R-SRC-27). |
 | AC-SRC-74 | Trusted joins retain the id-join SQL shape and log once per definition, including across factories. Inspection records evidence, when available, and unguarded validation. First-use audits cache clean and duplicate outcomes per factory, definition and bound target filter. They exclude null keys, cover the whole filtered target even with a `when`, and run after support preflight. The resource-local scan sees only committed data, and the offline dry run reaches the model statement without a scan or cache entry (R-SRC-28). |
 | AC-SRC-75 | A catalog-proved key on PostgreSQL or MySQL needs neither check (R-SRC-27, R-VND-34). |
-| AC-SRC-76 | Tied orders preserve positions and peers. Window definitions enforce wither rules (R-SRC-04). |
+| AC-SRC-76 | Tied orders preserve positions and peers. Check fixed types, written orders and withers (R-SRC-04). |
 
 AC-SRC-05 includes `LAG` and `LEAD` with offsets, current-row terms and literal fallbacks for `Integer`, `Long`,
-`Boolean`, `BigDecimal` and `String`. An existing row's null stays null.
+`Boolean`, `BigDecimal` and `String`. An existing row's null stays null. With only the original renderer hook,
+plain `LAG` and explicit offset one work. An offset of four alone, either fallback alone and `NTILE` each
+raise `MQ4014` before SQL. Hibernate renders all of them. With the same original hook and a vendor without
+`WINDOW`, the offset case raises `MQ4015` first. Check direct expression dispatch too (D-293).
 
 AC-SRC-71 covers column and source anchors, null and unmatched anchors, and the target-side filter and `when` in
 the key join's `ON`. Content, count, offset totals, keyset pages, both primary-key-first steps, `byKeys`, `first`,
@@ -1053,4 +1066,6 @@ Run `EntityJoinTest.ac_src_72_*`, `EntityKeyChecksTest.ac_proc_69_*` and
 AC-SRC-76 checks that `NTILE` and `NTH_VALUE` repeat over tied orders with the key appended. `PERCENT_RANK` and
 `CUME_DIST` omit the key and give peers one value. `LAG(total)` and `LAG(total, 4)` have distinct definitions and
 names. An explicit offset of one preserves equality, hash code and name. Each wither rejects the invalid
-combinations in R-SRC-04. Run `WindowFieldExecutionTest.ac_src_76_*` and `WindowFieldTest.ac_src_76_*`.
+combinations in R-SRC-04. Check `WindowField.of` for each fixed result type and required order (`MQ3032`),
+including unordered aggregates with no frame or `RANGE` as controls. Run `WindowFieldExecutionTest.ac_src_76_*`
+and `WindowFieldTest.ac_src_76_*`.

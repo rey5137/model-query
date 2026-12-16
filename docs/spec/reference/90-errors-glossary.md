@@ -12,7 +12,7 @@
 |---|---|---|
 | `MQ1xxx` | Query definition — when `build()` or the first resolution runs | `ModelQueryDefinitionException` |
 | `MQ2xxx` | Execution, paging and export | `ModelQueryExecutionException` |
-| `MQ3xxx` | Annotation processing (compile time) | a javac `ERROR` diagnostic, not an exception |
+| `MQ3xxx` | Annotation processing | javac `ERROR`. `MQ3032` also applies at runtime (see §4). |
 | `MQ4xxx` | Configuration and vendor resolution | `ModelQueryConfigurationException` |
 
 **R-ERR-01** Every exception the library throws carries a code, the model's simple name where one applies, and the
@@ -224,8 +224,10 @@ unrecognised pairs, converted anchors, unequal boxed types, and a checked declar
 uniqueness evidence. For missing or multiple modes the message is “keyValidation must name exactly one of CHECK
 or TRUST”. The messages “uniqueness requires key pairs” and “keyValidation requires key pairs” cover settings
 on id joins, including an explicitly empty `keyValidation` (R-PROC-46).
-`MQ3032` includes invalid window terms, arguments, offsets, bucket counts, positions and fallbacks
-(R-PROC-36, D-290). Provider-only fallback conversion failures are `MQ1508`.
+`MQ3032` includes invalid window terms, arguments, result types, orders, offsets, bucket counts, positions
+and fallbacks (R-PROC-36, D-290). At runtime, `WindowField.of` raises `ModelQueryDefinitionException` with
+`MQ3032` for a wrong fixed result type or a missing required written order (`api/17` R-SRC-04).
+Provider-only fallback conversion failures are `MQ1508`.
 The remaining families are
 `MQ3201`–`MQ3208` for aggregate models,
 `MQ3301`–`MQ3307` for update models,
@@ -255,6 +257,9 @@ models and `generateInserts` (D-116, D-117, D-123). Codes are not repeated here 
 | `MQ4015` | A vendor fact only: the target's vendor lacks a source, operator or aggregate feature. `VendorProfile#sources(SourceFeature)` answers false for a source feature the query uses (a joined source's included: `CTE` on `OTHER`, `RECURSIVE_COMPOSITE_KEY` for a joined walk on H2; an entity join anchored on a joined source needs `CTE`, one anchored on the root's columns needs none, R-SRC-25), `VendorProfile#operators(OperatorFeature)` answers false for the feature an `op` requires (checked before the provider's `MQ4014`), `VendorProfile#aggregates(AggregateFeature)` answers false for `FIRST_BY` under an `Agg.firstBy` (checked before the provider's `MQ4014`), or a recursive source's `maxDepth + 2`, a joined walk's included, exceeds `VendorProfile#maxRecursionDepth()`. The message names the feature or the depth, the vendor and the query (for an `op`, the operator and the column); before any statement. Missing provider renderers, including `SourceRenderer` defaults, are MQ4014 | `api/17` R-SRC-08, R-SRC-11, R-SRC-21, R-SRC-25, `vendor/40` R-VND-21, R-VND-22, R-VND-23, D-143, D-150, D-167, D-197 |
 | `MQ4016` | The provider's `TreatRenderer` refuses a treated site for its shape, anchoring and uses on this line and strategy, or the engine refuses it whatever the renderer says: a `CHILD` statement, a treated bulk write `where` or returning model, a treated group key, aggregate argument or window argument, a `typeOf` read (select, order or group key) over a LEFT-joined node; a `typeOf` order on a `JOINED` root without a discriminator (Hibernate's table); a mapping variant or a composite id gates it; a `distinct()` query or a non-ALL set operation, nested ones included, would need the hidden id anchor, or a set operation needs it with a grouped, recursive or source-over-source branch, which can't select it, or with branches whose root ids differ in type; or the preflight finds the statement's translation narrowed or unrecognised. The message names the model, the attribute, the shape, the uses, the root's strategy and the reason; before any statement | `api/10` R-COL-35, R-COL-36, `engine/20` R-EXE-05, `vendor/40` R-VND-26, D-154 |
 | `MQ4018` | The database version cannot read a recursive source through another source: `RECURSIVE_DERIVED_READ` is false. Before any statement; portability reports it per target. | `api/17` R-SRC-11, D-269 |
+
+For a window, `MQ4014` includes a missing `SourceRenderer#extendedWindow` even when the provider implements
+`window`. The executor checks the vendor's `SourceFeature.WINDOW` first (`MQ4015`, R-VND-21, D-293).
 
 When a key join needs a statement check, `MQ4014` means the provider has no statement key check renderer or
 cannot join the check to the payload. `MQ4015` means the vendor cannot join the check to its payload

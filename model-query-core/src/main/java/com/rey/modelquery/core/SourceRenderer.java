@@ -24,8 +24,9 @@ import java.util.function.Function;
  * A query over a source with no renderer is {@code MQ4014}, raised at build time, before any statement.
  *
  * <p>A provider implements {@link #register} and {@link #from}, and {@link #registerRecursive} for recursion;
- * {@link #cte} and {@link #recursive} default over them (D-151). Those three, {@link #join}, {@link #window} and
- * {@link #combine} default to {@code MQ4014}, so a provider can ship plain CTE support only.
+ * {@link #cte} and {@link #recursive} default over them (D-151). Those three, {@link #join}, {@link #window},
+ * {@link #extendedWindow} and {@link #combine} default to {@code MQ4014}, so a provider can ship plain CTE support
+ * only.
  *
  * @implSpec R-SRC-10, R-SRC-12, R-SRC-18, R-SRC-21, R-SRC-22, R-SRC-04, INV-7
  */
@@ -141,12 +142,20 @@ public interface SourceRenderer {
     }
 
     /**
-     * Renders {@code spec} as a window function with an {@code OVER (...)} clause, over {@code cb}'s criteria. The
-     * provider's typed window methods are used where it has them, and {@code windowFunction(name, ...)} otherwise
-     * (R-SRC-04). Render every component of the specification or throw.
+     * Renders a window outside {@link #extendedWindow}, including LAG and LEAD with offset one and no fallback.
+     * Render every component of the specification or throw (R-SRC-04).
      */
     default Expression<?> window(CriteriaBuilder cb, WindowSpec spec) {
         throw unsupported("window functions");
+    }
+
+    /**
+     * Renders NTILE, PERCENT_RANK, CUME_DIST, NTH_VALUE or a LAG or LEAD with a non-default offset or a fallback.
+     * Render every component or throw. The default refuses with {@code MQ4014} before SQL (R-SRC-04, D-293).
+     */
+    @Incubating
+    default Expression<?> extendedWindow(CriteriaBuilder cb, WindowSpec spec) {
+        throw unsupported("extended window functions");
     }
 
     /**
