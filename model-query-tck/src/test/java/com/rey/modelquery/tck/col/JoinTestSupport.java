@@ -173,6 +173,7 @@ public final class JoinTestSupport {
                 .addAnnotatedClass(OrderArchiveEntity.class)
                 .addAnnotatedClass(OrderItemEntity.class)
                 .addAnnotatedClass(PlainOrderItemEntity.class)
+                .addAnnotatedClass(NullableKeyEntity.class)
                 .addAnnotatedClass(NullableSortEntity.class)
                 .addAnnotatedClass(CompositeKeyItemEntity.class)
                 .addAnnotatedClass(CompositeKeyCopyEntity.class)

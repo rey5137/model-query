@@ -34,6 +34,11 @@ CREATE TABLE composite_key_items (
     amount    DECIMAL(12,2) NOT NULL,
     PRIMARY KEY (tenant_id, item_no)
 );
+CREATE TABLE nullable_key_rows (
+    id     BIGINT NOT NULL PRIMARY KEY,
+    k      INT NULL,
+    bucket INT NOT NULL
+);
 CREATE TABLE nullable_sort_rows (
     id        BIGINT NOT NULL PRIMARY KEY,
     sort_int  INT NULL,

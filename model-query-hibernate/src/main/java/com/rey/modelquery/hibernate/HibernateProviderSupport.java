@@ -32,6 +32,7 @@ import jakarta.persistence.TypedQuery;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.Order;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Subquery;
@@ -692,6 +693,13 @@ public final class HibernateProviderSupport implements ProviderSupport {
                 }
             }
         });
+    }
+
+    /** SQM includes entity joins and joins below treated paths that JPA can omit (R-VND-36). */
+    @Override
+    @Incubating
+    public Optional<Boolean> hasRightOrFullJoin(From<?, ?> parent) {
+        return HibernateHiddenJoins.hasRightOrFullJoin(parent);
     }
 
     /** Hibernate's {@code notDistinctFrom} and {@code distinctFrom}, on both lines (R-VND-30). */

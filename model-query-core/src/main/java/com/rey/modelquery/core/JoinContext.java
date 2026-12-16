@@ -80,13 +80,14 @@ public final class JoinContext {
      * columns join as plain columns would instead of as LEFT (R-COL-19, R-FLT-10).
      */
     private final Map<ExpressionKey, RenderedExpression> expressions = new HashMap<>();
-    /**
-     * The bind values a repeated expression node adds: each extra rendering of a memoised node repeats its values in
-     * the statement, which JPA reports once, so the bind-limit check adds them back (R-COL-19, D-80). The one-element
-     * array is shared with the build's nested contexts, since a sub-query and a {@code through} child are one
-     * statement.
-     */
-    private final int[] repeatedExpressionBinds;
+    /** Shared by the nested contexts rendering one statement, including sub-queries and through children. */
+    private static final class StatementState {
+        /** Extra binds from repeated renderings of a memoised expression, reported once by JPA (D-80). */
+        int repeatedExpressionBinds;
+        boolean customCriteria;
+    }
+
+    private final StatementState statementState;
     /**
      * The statement parameters this build's {@code Expr.value} expressions render, and the value each binds, which the
      * executor sets on the {@code TypedQuery} it creates (R-COL-26). Shared with the build's nested contexts, since a
@@ -197,13 +198,13 @@ public final class JoinContext {
 
     private JoinContext(From<?, ?> root, Class<?> rootType, CriteriaBuilder cb, CommonAbstractCriteria query,
             JoinKey rootKey, Set<JoinKey> required, RenderOptions renderOptions, Set<Class<?>> existsJoined) {
-        this(root, rootType, cb, query, rootKey, required, renderOptions, existsJoined, null, new int[1],
+        this(root, rootType, cb, query, rootKey, required, renderOptions, existsJoined, null, new StatementState(),
                 new LinkedHashMap<>(), new LinkedHashMap<>(), new ArrayList<>(), new HashMap<>());
     }
 
     private JoinContext(From<?, ?> root, Class<?> rootType, CriteriaBuilder cb, CommonAbstractCriteria query,
             JoinKey rootKey, Set<JoinKey> required, RenderOptions renderOptions, Set<Class<?>> existsJoined,
-            JoinContext outer, int[] repeatedExpressionBinds, Map<ParameterExpression<?>, Object> parameters,
+            JoinContext outer, StatementState statementState, Map<ParameterExpression<?>, Object> parameters,
             Map<ForeignKeyRead, ColumnField<?, ?, ?>> foreignKeyReads, List<Declared> narrowings,
             Map<JoinKey, JoinedSource> joinedSources) {
         this.root = root;
@@ -215,7 +216,7 @@ public final class JoinContext {
         this.renderOptions = renderOptions;
         this.existsJoined = existsJoined;
         this.outer = outer;
-        this.repeatedExpressionBinds = repeatedExpressionBinds;
+        this.statementState = statementState;
         this.parameters = parameters;
         this.foreignKeyReads = foreignKeyReads;
         this.narrowings = narrowings;
@@ -282,7 +283,7 @@ public final class JoinContext {
 
     JoinContext rootedAt(From<?, ?> join, Class<?> entity) {
         JoinContext ctx = new JoinContext(join, entity, cb, query, null, Set.of(), renderOptions, existsJoined, null,
-                repeatedExpressionBinds, parameters, foreignKeyReads, narrowings, joinedSources);
+                statementState, parameters, foreignKeyReads, narrowings, joinedSources);
         ctx.readsToOneLeft = readsToOneLeft;
         ctx.customized = customized;
         ctx.rootedIn = this;
@@ -299,7 +300,7 @@ public final class JoinContext {
             Map<JoinKey, List<Filter>> filters) {
         JoinContext ctx = new JoinContext(parent, parent.getJavaType(), cb, statement,
                 scope == null ? null : scope.key(), Set.of(), renderOptions, existsJoined, null,
-                repeatedExpressionBinds, parameters, foreignKeyReads, narrowings, new HashMap<>());
+                statementState, parameters, foreignKeyReads, narrowings, new HashMap<>());
         ctx.readsToOneLeft = true;
         ctx.asCorrelationParent(scope, filters);
         return ctx;
@@ -470,10 +471,18 @@ public final class JoinContext {
     /** Records that the statement this context renders runs a {@code QueryCustomizer} (R-AGG-19). */
     void customized(boolean customized) {
         this.customized = customized;
+        statementState.customCriteria |= customized;
     }
 
     boolean customized() {
         return customized;
+    }
+
+    /** Whether a customizer or a user predicate could have added provider-only joins (R-VND-36). */
+    @EngineFacing
+    @Incubating
+    public boolean hasCustomCriteria() {
+        return statementState.customCriteria;
     }
 
     /**
@@ -606,7 +615,7 @@ public final class JoinContext {
             // An equal field may sit on a join of the same key but another on(...) condition, which never resolves here.
             JoinFilterChecks.sameOnConditions(existing.field(), field);
             // The node repeats in the statement, so its values bind once more each; JPA reports the shared node once.
-            repeatedExpressionBinds[0] += field.binds();
+            statementState.repeatedExpressionBinds += field.binds();
             return existing.node();
         }
         Expression<?> rendered = java.util.Objects.requireNonNull(render.get(), "rendered");
@@ -617,15 +626,15 @@ public final class JoinContext {
     /** The additional binds from repeated expressions and collection parameter expansion (R-COL-19, D-80). */
     @EngineFacing
     public int repeatedExpressionBinds() {
-        return repeatedExpressionBinds[0] + keyGuardProjection.repeatedBinds();
+        return statementState.repeatedExpressionBinds + keyGuardProjection.repeatedBinds();
     }
 
     /** Resolves the node and reports its bind charge separately, in case the projection already holds it. */
     <T> T uncharged(Supplier<T> resolve, int[] charged) {
-        int before = repeatedExpressionBinds[0];
+        int before = statementState.repeatedExpressionBinds;
         T node = resolve.get();
-        charged[0] = repeatedExpressionBinds[0] - before;
-        repeatedExpressionBinds[0] = before;
+        charged[0] = statementState.repeatedExpressionBinds - before;
+        statementState.repeatedExpressionBinds = before;
         return node;
     }
 
@@ -641,7 +650,7 @@ public final class JoinContext {
 
     /** A key list is one Criteria parameter, but still binds one SQL value per key (R-FCH-05). */
     ParameterExpression<?> collectionParameter(List<?> values) {
-        repeatedExpressionBinds[0] += Math.max(0, values.size() - 1);
+        statementState.repeatedExpressionBinds += Math.max(0, values.size() - 1);
         return parameter(List.class, values);
     }
 
@@ -705,7 +714,7 @@ public final class JoinContext {
      */
     void addSubqueryBinds(JoinContext rendered) {
         addBodyParameters(rendered);
-        repeatedExpressionBinds[0] += rendered.repeatedExpressionBinds[0];
+        statementState.repeatedExpressionBinds += rendered.statementState.repeatedExpressionBinds;
     }
 
     /**
@@ -917,6 +926,7 @@ public final class JoinContext {
      * as a source's CTE body, to bind on this statement (R-COL-26, R-FLT-08).
      */
     void addBodyParameters(JoinContext rendered) {
+        statementState.customCriteria |= rendered.hasCustomCriteria();
         for (ParameterExpression<?> parameter : rendered.parameters.keySet()) {
             if (parameters.containsKey(parameter)) {
                 // Only a provider's operand binder reusing a parameter gets here: cb.parameter is new on every call.
@@ -989,6 +999,7 @@ public final class JoinContext {
      * no column, so no {@code TreatSite} reports the read and the provider's table never checked it (D-156).
      */
     <R> R custom(Supplier<R> render) {
+        statementState.customCriteria = true;
         custom++;
         try {
             return render.get();
@@ -1106,7 +1117,7 @@ public final class JoinContext {
             // The root of a through child's context is a join, which the sub-query correlates as a join (D-100).
             From<?, ?> correlated = root instanceof Root<?> ? sub.correlate((Root) root) : sub.correlate((Join) root);
             ctx = new JoinContext(correlated, rootType, cb, sub, null, path.keysUpTo(null), renderOptions,
-                    existsJoined, outer, repeatedExpressionBinds, parameters, foreignKeyReads, narrowings,
+                    existsJoined, outer, statementState, parameters, foreignKeyReads, narrowings,
                     joinedSources);
             ctx.readsToOneLeft = readsToOneLeft;
             ctx.customized = customized;
@@ -1122,7 +1133,7 @@ public final class JoinContext {
             }
             From<?, ?> correlated = sub.correlate((Join) existsFrom);
             ctx = new JoinContext(correlated, correlated.getJavaType(), cb, sub, existsPath.key(),
-                    path.keysUpTo(existsPath.key()), renderOptions, existsJoined, outer, repeatedExpressionBinds,
+                    path.keysUpTo(existsPath.key()), renderOptions, existsJoined, outer, statementState,
                     parameters, foreignKeyReads, narrowings, joinedSources);
             ctx.readsToOneLeft = readsToOneLeft;
             ctx.customized = customized;
@@ -1196,7 +1207,7 @@ public final class JoinContext {
         Subquery<?> sq = (Subquery<?>) query;
         From<?, ?> correlated = from instanceof Root<?> ? sq.correlate((Root) from) : sq.correlate((Join) from);
         JoinContext ctx = new JoinContext(correlated, origin.rootType, cb, sq, column.table().key(), Set.of(),
-                renderOptions, existsJoined, null, repeatedExpressionBinds, parameters, foreignKeyReads, narrowings,
+                renderOptions, existsJoined, null, statementState, parameters, foreignKeyReads, narrowings,
                 joinedSources);
         ctx.readsToOneLeft = origin.readsToOneLeft;
         ctx.customized = origin.customized;
@@ -1234,7 +1245,7 @@ public final class JoinContext {
         Subquery<C> sq = query.subquery(sub.column().type());
         Root<?> inner = sq.from(sub.rootEntity());
         JoinContext ctx = new JoinContext(inner, sub.rootEntity(), cb, sq, null, Set.of(), renderOptions,
-                existsJoined, null, repeatedExpressionBinds, parameters, foreignKeyReads, narrowings, joinedSources);
+                existsJoined, null, statementState, parameters, foreignKeyReads, narrowings, joinedSources);
         ctx.readsToOneLeft = readsToOneLeft;
         ctx.customized = customized;
         Path<C> selected = sub.column().path(ctx);
@@ -1323,7 +1334,7 @@ public final class JoinContext {
         Subquery<C> sq = query.subquery(type);
         Root<?> inner = sq.from(sub.rootEntity());
         JoinContext ctx = new JoinContext(inner, sub.rootEntity(), cb, sq, innerRootKey, Set.of(), renderOptions,
-                existsJoined, this, repeatedExpressionBinds, parameters, foreignKeyReads, narrowings, joinedSources);
+                existsJoined, this, statementState, parameters, foreignKeyReads, narrowings, joinedSources);
         ctx.readsToOneLeft = readsToOneLeft;
         ctx.customized = customized;
         sq.select(selection.apply(ctx));
@@ -1429,6 +1440,7 @@ public final class JoinContext {
         keys.put(join, cacheKey);
         var predicates = new ArrayList<Predicate>();
         if (condition != null) {
+            statementState.customCriteria = true;
             predicates.add((Predicate) ((BiFunction) condition).apply(join, cb));
         }
         predicates.addAll(joinFilter(key));

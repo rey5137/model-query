@@ -18,12 +18,15 @@ import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.Filters;
 import com.rey.modelquery.core.ModelDelete;
 import com.rey.modelquery.core.ModelQueryConfigurationException;
+import com.rey.modelquery.core.ModelQueryDefinitionException;
+import com.rey.modelquery.core.ModelQueryExecutionException;
 import com.rey.modelquery.core.ModelUpdate;
 import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.NullOrdering;
 import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.jpa.ChunkTransactions;
+import com.rey.modelquery.jpa.KeysetWriteHooks;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
 import com.rey.modelquery.jpa.MysqlStreamingMode;
@@ -33,6 +36,7 @@ import com.rey.modelquery.jpa.vendor.VendorResolver;
 import com.rey.modelquery.tck.col.CompositeKeyItemEntity;
 import com.rey.modelquery.tck.col.CustomerEntity;
 import com.rey.modelquery.tck.col.JoinTestSupport;
+import com.rey.modelquery.tck.col.NullableKeyEntity;
 import com.rey.modelquery.tck.col.OrderEntity;
 import com.rey.modelquery.tck.col.OrderItemEntity;
 import com.rey.modelquery.tck.harness.TckDatabase;
@@ -150,6 +154,25 @@ class ChunkedWriteTest {
         void commit(EntityTransaction transaction) {
             transaction.commit();
         }
+    }
+
+    @TckTest
+    void ac_pag_35_the_write_key_loop_refuses_a_null_key_past_the_last_value(TckDatabase db) {
+        var root = TableField.root(NullableKeyEntity.class);
+        var k = ColumnField.of(Integer.class, root, "k", Integer.class);
+        var bucket = ColumnField.of(Integer.class, root, "bucket", Integer.class);
+        var update = ModelUpdate.builder(root).primaryKey(PrimaryKey.of(k)).set(bucket, 2)
+                .where(f -> f.eq(bucket, 1)).chunked(ChunkOptions.size(1), 3).build();
+        List<String> sql = SqlSnapshots.capture(db, ds -> inRolledBackTransaction(ds, em -> {
+            var executor = ModelQueryExecutor.create(em, NullableKeyEntity.class, ModelQueryConfig.defaults());
+            assertThatThrownBy(() -> executor.update(update))
+                    .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                            e -> assertThat(e.code()).isEqualTo(MqCode.MQ1608));
+            assertThatThrownBy(() -> KeysetWriteHooks.resume(em, update))
+                    .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                            e -> assertThat(e.code()).isEqualTo(MqCode.MQ2201));
+        }));
+        assertThat(sql).singleElement().asString().contains("k>", "k is null");
     }
 
     // ---- AC-WRT-12

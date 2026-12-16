@@ -295,7 +295,25 @@ class SingleRowReadTest {
         var animal = TableField.root(AnimalEntity.class);
         var name = ColumnField.of(String.class, animal, "name", String.class);
         var tag = ColumnField.of(String.class, animal.treat(DogEntity.class), "tag", String.class);
-        RenderOptions options = RenderOptions.portable().withTreatRenderer(new TreatRenderer() {
+        try (EntityManager em = sessions.createEntityManager()) {
+            var built = ModelQuery.builder(animal, row -> row.get(name)).select(SelectSet.of(name, tag)).build()
+                    .buildQuery(em.getCriteriaBuilder(), Phase.MODEL, treatOptions());
+            assertThat(DefaultModelQueryExecutor.mayBeNull(name, built.joins())).isFalse();
+            assertThat(DefaultModelQueryExecutor.mayBeNull(tag, built.joins())).isTrue();
+        }
+    }
+
+    @Test
+    void ac_pag_34_a_treated_id_is_not_proven_non_null() {
+        var animal = TableField.root(AnimalEntity.class);
+        var id = ColumnField.of(Long.class, animal.treat(DogEntity.class), "id", Long.class);
+        var built = ModelQuery.builder(animal, row -> row.get(id)).select(SelectSet.of(id)).build()
+                .buildQuery(sessions.getCriteriaBuilder(), Phase.MODEL, treatOptions());
+        assertThat(DefaultModelQueryExecutor.idCandidates(PrimaryKey.of(id), built.joins())).isEmpty();
+    }
+
+    private static RenderOptions treatOptions() {
+        return RenderOptions.portable().withTreatRenderer(new TreatRenderer() {
             @Override
             @SuppressWarnings("unchecked")
             public <T, S extends T> From<?, S> treat(CriteriaBuilder cb, From<?, T> from, Class<S> subtype) {
@@ -313,12 +331,6 @@ class SingleRowReadTest {
                 return Optional.empty();
             }
         });
-        try (EntityManager em = sessions.createEntityManager()) {
-            var built = ModelQuery.builder(animal, row -> row.get(name)).select(SelectSet.of(name, tag)).build()
-                    .buildQuery(em.getCriteriaBuilder(), Phase.MODEL, options);
-            assertThat(DefaultModelQueryExecutor.mayBeNull(name, built.joins())).isFalse();
-            assertThat(DefaultModelQueryExecutor.mayBeNull(tag, built.joins())).isTrue();
-        }
     }
 
     @Entity

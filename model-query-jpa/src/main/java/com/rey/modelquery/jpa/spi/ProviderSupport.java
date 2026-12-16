@@ -18,6 +18,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.TypedQuery;
 import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.From;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
@@ -249,6 +250,16 @@ public interface ProviderSupport {
      */
     @Incubating
     default Optional<NullSafeEqualityRenderer> nullSafeEquality() {
+        return Optional.empty();
+    }
+
+    /**
+     * Whether a RIGHT or FULL join below {@code parent} can null its columns, including joins absent from
+     * {@link From#getJoins()}. The engine checks each statement root. Empty means unknown and prevents id
+     * proof when a customizer or custom predicate ran (R-VND-36, D-306).
+     */
+    @Incubating
+    default Optional<Boolean> hasRightOrFullJoin(From<?, ?> parent) {
         return Optional.empty();
     }
 

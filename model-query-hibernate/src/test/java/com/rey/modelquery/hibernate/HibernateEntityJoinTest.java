@@ -416,6 +416,19 @@ class HibernateEntityJoinTest {
     }
 
     @Test
+    void ac_pag_34_only_right_and_full_entity_joins_can_null_the_root_id() {
+        var support = new HibernateProviderSupport();
+        for (var type : List.of(SqmJoinType.INNER, SqmJoinType.LEFT, SqmJoinType.CROSS,
+                SqmJoinType.RIGHT, SqmJoinType.FULL)) {
+            var query = factory.getCriteriaBuilder().createTupleQuery();
+            var root = query.from(RootRow.class);
+            root.join(Person.class, type);
+            assertThat(support.hasRightOrFullJoin(root)).as("%s", type)
+                    .contains(type == SqmJoinType.RIGHT || type == SqmJoinType.FULL);
+        }
+    }
+
+    @Test
     void ac_src_58_renderer_is_registered_root_anchored_and_builds_one_predicate() {
         assertThat(new HibernateProviderSupport().entityJoins()).contains(HibernateEntityJoinRenderer.INSTANCE);
         assertThat(HibernateEntityJoinRenderer.EntityMethods.of(JpaFrom.class)).isPresent();

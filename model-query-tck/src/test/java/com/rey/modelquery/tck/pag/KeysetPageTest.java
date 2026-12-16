@@ -19,6 +19,7 @@ import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.PrimaryKeyFirst;
 import com.rey.modelquery.core.QueryCustomizer;
 import com.rey.modelquery.core.SelectSet;
+import com.rey.modelquery.core.SourceQuery;
 import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.jpa.KeysetNullKeys;
 import com.rey.modelquery.jpa.ModelQueryConfig;
@@ -27,6 +28,7 @@ import com.rey.modelquery.tck.col.CompositeKeyItemEntity;
 import com.rey.modelquery.tck.col.CustomerEntity;
 import com.rey.modelquery.tck.col.JoinTestSupport;
 import com.rey.modelquery.tck.col.KeysetTypeEntity;
+import com.rey.modelquery.tck.col.NullableKeyEntity;
 import com.rey.modelquery.tck.col.NullableSortEntity;
 import com.rey.modelquery.tck.col.OrderEntity;
 import com.rey.modelquery.tck.col.OrderItemEntity;
@@ -168,6 +170,106 @@ class KeysetPageTest {
             .select(SelectSet.of(TYPE_ID, TYPE_AMOUNT, TYPE_STAMP, TYPE_TOKEN, TYPE_PAYLOAD))
             .primaryKey(PrimaryKey.of(TYPE_ID))
             .keyset();
+
+    @TckTest
+    void ac_pag_34_nullable_keys_are_refused_in_both_directions_and_in_look_ahead(TckDatabase db) {
+        inSession(db, em -> {
+            var executor = ModelQueryExecutor.create(em, NullableKeyEntity.class, ModelQueryConfig.defaults());
+            var honour = ModelQueryExecutor.create(em, NullableKeyEntity.class, HONOUR);
+            for (var test : NullableKeyCase.cases()) {
+                // Get both boundary cursors without the invalid row, even where the database sorts NULLs first.
+                var valid = test.query(1L, 2L);
+                var first = executor.page(valid, KeysetSpec.first(1));
+                var after = KeysetSpec.after(first.nextCursor().orElseThrow(), 1);
+                var second = executor.page(valid, after);
+                var before = KeysetSpec.before(second.previousCursor().orElseThrow(), 1);
+                assertThat(List.of(first.content().get(0).id(), second.content().get(0).id()))
+                        .containsExactlyElementsOf(test.order().ascending() ? List.of(1L, 2L) : List.of(2L, 1L));
+                assertThat(executor.page(valid, before).content()).isEqualTo(first.content());
+                var all = test.query(1L, 2L, 3L);
+                for (var spec : List.of(after, before)) {
+                    assertThatThrownBy(() -> executor.page(all, spec)).as("%s %s", test, spec.direction())
+                            .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                    e -> assertThat(e.code()).isEqualTo(test.expected()));
+                }
+                // With NULLs last only the look-ahead is invalid. Honour mode still needs a non-null identity.
+                var two = test.query(1L, 3L);
+                assertThatThrownBy(() -> executor.page(two, KeysetSpec.first(1))).as("%s", test)
+                        .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                e -> assertThat(e.code()).isEqualTo(test.expected()));
+                assertThatThrownBy(() -> honour.page(two, KeysetSpec.first(1))).as("%s", test)
+                        .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                e -> assertThat(e.code()).isEqualTo(MqCode.MQ2201));
+            }
+        });
+    }
+
+    @TckTest
+    void ac_pag_34_before_flips_explicit_and_provider_nulls_first_on_a_primary_key(TckDatabase db) {
+        var k = NullableKeyCase.K;
+        try (SessionFactory sf = JoinTestSupport.sessionFactory(db, "first")) {
+            sf.inSession(em -> {
+                var executor = ModelQueryExecutor.create(em, NullableKeyEntity.class, ModelQueryConfig.defaults());
+                for (var order : List.of(k.asc().nullsFirst(), k.asc())) {
+                    var test = new NullableKeyCase(PrimaryKey.of(k), order);
+                    var valid = test.query(1L, 2L, 4L);
+                    var first = executor.page(valid, KeysetSpec.first(2));
+                    var third = executor.page(valid, KeysetSpec.after(first.nextCursor().orElseThrow(), 1));
+                    assertThat(third.content()).extracting(NullableKeyCase.Row::k).containsExactly(3);
+                    // DESC NULLS LAST reads 2, then 1 as look-ahead. A bare DESC would read NULL first.
+                    var before = KeysetSpec.before(third.previousCursor().orElseThrow(), 1);
+                    var page = executor.page(test.query(1L, 2L, 3L, 4L), before);
+                    assertThat(page.content()).extracting(NullableKeyCase.Row::k).containsExactly(2);
+                    assertThat(page.hasPrevious()).isTrue();
+                }
+            });
+        }
+    }
+
+    @TckTest
+    void ac_pag_34_a_plain_customizer_preserves_the_id_seek_sql(TckDatabase db) {
+        var ordered = ORDER_ROWS.orderBy(ORDER_ID.asc());
+        var plain = ordered.build();
+        var customized = ordered.customize((spec, joins, criteria, cb, phase) -> {}).build();
+        List<String> sql = SqlSnapshots.capture(db, ds -> withExecutor(ds, OrderEntity.class, executor -> {
+            for (var query : List.of(plain, customized)) {
+                var first = executor.page(query, KeysetSpec.first(1));
+                var next = executor.page(query, KeysetSpec.after(first.nextCursor().orElseThrow(), 1));
+                assertThat(next.content()).extracting(OrderRow::id).containsExactly(2L);
+            }
+        }));
+        assertThat(sql).hasSize(4);
+        assertThat(sql.get(1)).contains("id>").doesNotContain("is null");
+        assertThat(sql.get(3)).isEqualTo(sql.get(1));
+    }
+
+    @TckTest
+    void ac_pag_34_only_the_entity_id_skips_the_null_branch_even_when_a_source_projects_it(TckDatabase db) {
+        var id = NullableKeyCase.ID.named("id");
+        var entity = ModelQuery.builder(NullableKeyCase.ROOT, row -> new NullableKeyCase.Row(row.get(id), null, null))
+                .select(SelectSet.of(id)).primaryKey(PrimaryKey.of(id)).orderBy(id.asc()).keyset().build();
+        var source = SourceQuery.builder(NullableKeyCase.Row.class, NullableKeyCase.ROOT, SelectSet.of(id),
+                PrimaryKey.of(id)).build();
+        var root = TableField.source(NullableKeyCase.Row.class);
+        var outer = ColumnField.over(Long.class, root, id);
+        var projected = ModelQuery.builder(root, row -> row.get(outer), source).select(SelectSet.of(outer))
+                .primaryKey(PrimaryKey.of(outer)).orderBy(outer.asc()).keyset().build();
+        List<String> sql = SqlSnapshots.capture(db, ds -> {
+            withExecutor(ds, NullableKeyEntity.class, executor -> {
+                var first = executor.page(entity, KeysetSpec.first(1));
+                var next = executor.page(entity, KeysetSpec.after(first.nextCursor().orElseThrow(), 1));
+                assertThat(next.content()).extracting(NullableKeyCase.Row::id).containsExactly(2L);
+            });
+            withExecutor(ds, NullableKeyCase.Row.class, executor -> {
+                var first = executor.page(projected, KeysetSpec.first(1));
+                var next = executor.page(projected, KeysetSpec.after(first.nextCursor().orElseThrow(), 1));
+                assertThat(next.content()).containsExactly(2L);
+            });
+        });
+        assertThat(sql).hasSize(4);
+        assertThat(sql.get(1)).contains("id>").doesNotContain("is null");
+        assertThat(sql.get(3)).contains("mq_id>", "mq_id is null");
+    }
 
     // ---- AC-PAG-15
 

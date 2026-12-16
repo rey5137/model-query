@@ -619,6 +619,16 @@ the answers into an immutable `AggregateGate` carried by `RenderOptions`, as `Op
 the vendor and the field, before any statement and ahead of the provider's `MQ4014`. `checkPhases`' scratch build
 serves the feature with a renderer returning a NULL literal, as it does for operators (D-169).
 
+**R-VND-36** *(D-306, `@Incubating`)* `ProviderSupport#hasRightOrFullJoin(From<?, ?> parent)` returns
+`Optional<Boolean>`. True means a RIGHT or FULL join below the given node can null its columns. False rules
+out such joins, including those hidden from `From#getJoins()`. The default is empty (unknown). For every
+keyset statement with an otherwise provable id, the executor checks each root with this method and walks
+JPA joins and fetches recursively. A RIGHT or FULL join anywhere rules out proof for all keys (R-PAG-05).
+Unknown or absent provider support also rules it out if a customizer or custom predicate ran, including
+`Filters.add`. Otherwise the portable walk suffices. False never overrides a portable check.
+On Hibernate 6.6 and 7.4 the provider walks SQM joins and treated paths, including entity joins. INNER, LEFT
+and CROSS do not null the parent, but a RIGHT or FULL join below them can.
+
 **R-VND-30** *(D-185, `@Incubating`)* `ProviderSupport#nullSafeEquality()` is an `@Incubating` default method returning
 an empty `Optional<NullSafeEqualityRenderer>` (`@EngineFacing @Incubating core.NullSafeEqualityRenderer`, with
 `notDistinctFrom(cb, a, b)` and `distinctFrom(cb, a, b)`). The executor folds it into `RenderOptions` only when the
