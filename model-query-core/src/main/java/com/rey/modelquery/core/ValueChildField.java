@@ -14,7 +14,7 @@ import java.util.List;
  * @implSpec R-FCH-19
  */
 @Incubating
-public interface ValueChildField<M, E> extends ChildProperty<M> {
+public non-sealed interface ValueChildField<M, E> extends ChildProperty<M> {
 
     /** The model field the values fill. */
     String name();

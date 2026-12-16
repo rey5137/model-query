@@ -3942,9 +3942,10 @@ M43 is verified; the freeze, M44, stays last.
 
 **D-292 — Bound the marked selection memo to one entry per plan (RFC 0033, 2026-12-16).** As in R-COL-22, keep
 one immutable entry, published through a volatile field. On a marked row its owner is the plan's `LoadMarks`.
-Check the source set's identity as well as the mask because the bits index that set's field order. This bounds
-retention even for a static plan called with arbitrary sets. Neither shared sentinel (`NONE`, `UNKNOWN`) caches
-sets. `RowSelection.withPlan` shares the alias maps, and scoped marks follow the table's full model property path.
+Hold the source set weakly and compare the referent by identity because the bits index that set's field order.
+Keep the mask and subset strongly. A marked subset can itself become the source for another plan, so a strong
+source would retain a chain of earlier selections. Neither shared sentinel (`NONE`, `UNKNOWN`) caches sets.
+`RowSelection.withPlan` shares the alias maps, and scoped marks follow the table's full model property path.
 → D-290, `api/10` R-COL-22.
 
 **D-293 — Extended windows require explicit provider support (RFC 0033, 2026-12-16, user decision).**
@@ -3955,6 +3956,20 @@ at offset one without a fallback. Route the four new functions and all other `LA
 `MQ4014` before SQL. Hibernate implements both hooks. The vendor's `SourceFeature.WINDOW` check stays separate
 and comes first (`MQ4015`). This amends RFC 0033 Part A's single-hook contract.
 → D-290, `api/17` R-SRC-04, R-SRC-11, AC-SRC-05, `vendor/40` R-VND-21, `delivery/61` R-REL-07.
+
+**D-294 — Load marks belong to the join property (RFC 0033, 2026-12-16, user decision).** Two properties can
+share a SQL join and still load different children. Resolve named scopes by property path. For an unnamed scope,
+compare only unnamed joins with the same join key. Equal nested marks can share. Different marks, including
+`NONE` against a load, make the scope ambiguous. Preserve that ambiguity through deeper scopes. The executor
+can still fill each property from its own plan, so defer `MQ1703` until `loaded` asks for an answer. Name both
+properties and recommend distinct aliases or property paths.
+→ D-290, `api/10` R-COL-22, `api/16` R-INS-18, AC-INS-28.
+
+**D-295 — Seal the child property interface (RFC 0033, 2026-12-16, user decision).** Permit only `ChildField`,
+`CorrelatedChildField`, `ValueChildField` and `MapChildField` as direct subinterfaces of `ChildProperty`. Each
+stays `non-sealed` for generated, engine and hand-written implementations. This rejects lambdas and direct
+implementations at compile time. A new child kind requires changing the permits list.
+→ D-290, `api/10` R-COL-22, `processor/31` R-GEN-29, AC-GEN-52.
 
 ## 2. Open questions
 

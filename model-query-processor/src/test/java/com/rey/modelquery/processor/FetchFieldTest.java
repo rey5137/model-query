@@ -102,6 +102,50 @@ class FetchFieldTest {
     }
 
     @Test
+    void ac_gen_52_loaded_accepts_all_four_generated_child_kinds_but_no_lambda() {
+        Compilation generated = compileTagged("""
+                @QueryModel(root = TaggedEntity.class)
+                public record Item(@PrimaryKey Long id) {}
+                """, """
+                @QueryModel(root = TaggedEntity.class)
+                public record Card(@PrimaryKey Long id, @Child(foreignKey = "id") List<Item> items,
+                        @Child(correlated = true) List<Item> peers, @Child(through = "tags") List<String> tags,
+                        @Child(through = "labels") java.util.Map<String, String> labels) {}
+                """, """
+                class Use {
+                    boolean loaded(com.rey.modelquery.core.SelectSet<Card> selected) {
+                        return selected.loaded(QCard.ITEMS) && selected.loaded(QCard.PEERS)
+                                && selected.loaded(QCard.TAGS) && selected.loaded(QCard.LABELS);
+                    }
+                }
+                """);
+        assertThat(generated).succeeded();
+
+        Compilation lambda = compile(source("shop.Use", """
+                package shop;
+
+                class Use {
+                    boolean loaded(com.rey.modelquery.core.SelectSet<Use> selected) {
+                        return selected.loaded(() -> "lines");
+                    }
+                }
+                """));
+        assertThat(lambda).failed();
+        assertThat(lambda).hadErrorContaining("ChildProperty is not a functional interface");
+    }
+
+    @Test
+    void ac_gen_52_a_child_property_cannot_be_implemented_directly() {
+        Compilation direct = compile(source("shop.Fake", """
+                package shop;
+
+                record Fake(String name) implements com.rey.modelquery.core.ChildProperty<Fake> {}
+                """));
+        assertThat(direct).failed();
+        assertThat(direct).hadErrorContaining("not allowed to extend sealed class");
+    }
+
+    @Test
     void ac_fch_10_a_record_and_a_class_with_children_and_joins_match_their_golden_files() {
         Compilation compilation = compile(invoiceSources(ShopSources.CUSTOMER_WITH_INVOICES));
 

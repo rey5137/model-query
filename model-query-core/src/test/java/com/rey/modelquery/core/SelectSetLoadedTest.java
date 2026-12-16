@@ -4,6 +4,8 @@ import static jakarta.persistence.criteria.JoinType.LEFT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.lang.ref.Reference;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -20,6 +22,7 @@ class SelectSetLoadedTest {
     private record View(Long id, View parent, List<View> children, List<String> tags, Map<String, String> labels) {}
 
     private static final TableField<Entity, Entity> ROOT = TableField.root(Entity.class);
+    private static final TableField<Entity, Entity> UNNAMED = TableField.join(ROOT, "owner", LEFT);
     private static final TableField<Entity, Entity> PARENT = TableField.<Entity, Entity>join(ROOT, "owner", LEFT)
             .named("parent");
     private static final ColumnField<View, Entity, Long> ID = ColumnField.of(View.class, ROOT, "id", Long.class);
@@ -73,6 +76,104 @@ class SelectSetLoadedTest {
     }
 
     @Test
+    void ac_ins_28_only_loaded_refuses_conflicting_unnamed_owners_in_either_order() {
+        var summary = new Parent("summary", UNNAMED);
+        var detail = new Parent("detail", TableField.join(ROOT, "owner", LEFT));
+        var tags = BASE.values(TAGS);
+        var idOnly = FetchPlan.of(SelectSet.of(ID));
+        for (var plan : List.of(BASE.join(summary, tags).join(detail, idOnly),
+                BASE.join(detail, idOnly).join(summary, tags),
+                BASE.join(summary, tags).join(detail, BASE.map(LABELS)),
+                BASE.join(summary, BASE.join(summary, tags)).join(detail, BASE.join(summary, BASE.map(LABELS))))) {
+            Row root = RowSelection.of(List.of(ID.withTable(View.class, UNNAMED))).withPlan(plan).row(field -> 7L);
+            assertThat(ALL.selectedIn(root).loaded(TAGS)).isFalse();
+            Row scoped = root.scoped(UNNAMED);
+            assertThat(scoped.get(ID)).isEqualTo(7L);
+            var selected = ALL.selectedIn(scoped);
+            assertThat(selected.fields()).containsExactly(ID);
+            assertAmbiguous(selected);
+            assertAmbiguous(ALL.selectedIn(scoped.scoped(PARENT)));
+            assertAmbiguous(ALL.selectedIn(scoped.scoped(UNNAMED)));
+        }
+        var plan = BASE.join(summary, tags).join(detail, idOnly);
+        Row root = RowSelection.of(ALL.fields()).withPlan(plan).row(field -> null);
+        assertThat(ALL.selectedIn(root.scoped(UNNAMED.named("summary"))).loaded(TAGS)).isTrue();
+        assertThat(ALL.selectedIn(root.scoped(UNNAMED.named("detail"))).loaded(TAGS)).isFalse();
+    }
+
+    private static void assertAmbiguous(SelectSet<View> selected) {
+        assertThatThrownBy(() -> selected.loaded(TAGS)).isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                e -> assertThat(e.code()).isEqualTo(MqCode.MQ1703))
+                .hasMessageContainingAll("View.", "summary", "detail", "distinct aliases", "property paths");
+    }
+
+    @Test
+    void ac_ins_28_equal_unnamed_loads_can_share_even_with_distinct_plans() {
+        var summary = new Parent("summary", UNNAMED);
+        var detail = new Parent("detail", UNNAMED);
+        var plan = BASE.join(summary, BASE.values(TAGS).join(summary, BASE.map(LABELS)))
+                .join(detail, BASE.join(summary, BASE.map(LABELS)).values(TAGS));
+        var selection = RowSelection.of(ALL.fields());
+        Row scoped = selection.withPlan(plan).row(field -> null).scoped(UNNAMED);
+        assertThat(ALL.selectedIn(scoped).loaded(TAGS)).isTrue();
+        assertThat(ALL.selectedIn(scoped.scoped(UNNAMED)).loaded(LABELS)).isTrue();
+        var empty = BASE.values(TAGS).join(summary, BASE).join(detail, BASE);
+        assertThat(ALL.selectedIn(selection.withPlan(empty).row(field -> null).scoped(UNNAMED)).loaded(TAGS)).isFalse();
+    }
+
+    @Test
+    void ac_ins_28_named_and_aliased_joins_have_independent_load_owners() {
+        var summary = UNNAMED.named("summary");
+        var detail = UNNAMED.named("detail");
+        var named = BASE.join(new Parent("summary", summary), BASE.values(TAGS));
+        var selection = RowSelection.of(ALL.fields());
+        Row root = selection.withPlan(named.join(new Parent("detail", detail), BASE.map(LABELS))).row(f -> null);
+        assertThat(ALL.selectedIn(root.scoped(summary)).loaded(TAGS)).isTrue();
+        assertThat(ALL.selectedIn(root.scoped(detail)).loaded(TAGS)).isFalse();
+        assertThat(ALL.selectedIn(root.scoped(detail)).loaded(LABELS)).isTrue();
+        assertThat(ALL.selectedIn(root.scoped(UNNAMED)).loaded(LABELS)).isFalse();
+        assertThat(ALL.selectedIn(root.scoped(UNNAMED)).loaded(TAGS)).isFalse();
+
+        var alias = UNNAMED.as("extra");
+        var mixed = named.join(new Parent("detail", UNNAMED), BASE.map(LABELS))
+                .join(new Parent("extra", alias), BASE.values(TAGS));
+        Row row = selection.withPlan(mixed).row(f -> null);
+        assertThat(ALL.selectedIn(row.scoped(summary)).loaded(TAGS)).isTrue();
+        assertThat(ALL.selectedIn(row.scoped(UNNAMED)).loaded(TAGS)).isFalse();
+        assertThat(ALL.selectedIn(row.scoped(UNNAMED)).loaded(LABELS)).isTrue();
+        assertThat(ALL.selectedIn(row.scoped(alias)).loaded(TAGS)).isTrue();
+    }
+
+    @Test
+    void ac_col_22_the_last_marked_selection_does_not_retain_earlier_sources() throws InterruptedException {
+        var earlier = new ArrayList<WeakReference<SelectSet<View>>>();
+        var last = successiveSelections(earlier);
+        try {
+            for (int i = 0; i < 30 && earlier.stream().anyMatch(ref -> !ref.refersTo(null)); i++) {
+                System.gc();
+                Thread.sleep(20);
+            }
+            assertThat(earlier).allMatch(ref -> ref.refersTo(null));
+            assertThat(last.loaded(TAGS)).isTrue();
+        } finally {
+            Reference.reachabilityFence(last);
+        }
+    }
+
+    private static SelectSet<View> successiveSelections(List<WeakReference<SelectSet<View>>> earlier) {
+        var selection = RowSelection.of(ALL.fields());
+        var source = ALL.selectedIn(selection.withPlan(BASE.map(LABELS)).row(field -> null));
+        for (int i = 0; i < 5; i++) {
+            earlier.add(new WeakReference<>(source));
+            var row = selection.withPlan(BASE.values(TAGS)).row(field -> null);
+            var next = source.selectedIn(row);
+            assertThat(source.selectedIn(row)).isSameAs(next);
+            source = next;
+        }
+        return source;
+    }
+
+    @Test
     void ac_col_22_marked_sets_share_per_plan_and_mask_and_keep_the_source_order() {
         var plan = BASE.values(TAGS);
         var other = BASE.map(LABELS);
@@ -121,7 +222,7 @@ class SelectSetLoadedTest {
     }
 
     @Test
-    void ac_ins_28_unknown_adapter_and_non_child_arguments_fail_loudly() {
+    void ac_ins_28_unknown_adapter_and_null_child_fail_loudly() {
         Row known = RowSelection.of(ALL.fields()).withPlan(BASE.values(TAGS)).row(field -> null);
         Row adapter = new Row() {
             public <C> C get(SelectField<?, C> column) { return known.get(column); }
@@ -133,7 +234,7 @@ class SelectSetLoadedTest {
         assertThat(mapped).isEqualTo(ALL);
         assertThatThrownBy(() -> mapped.loaded(TAGS)).isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("regenerate");
-        assertThatThrownBy(() -> ALL.selectedIn(known).loaded(() -> "tags"))
+        assertThatThrownBy(() -> ALL.selectedIn(known).loaded(null))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(ALL.loaded(TAGS)).isFalse();
     }

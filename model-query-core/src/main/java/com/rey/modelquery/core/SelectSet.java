@@ -81,13 +81,14 @@ public final class SelectSet<M> {
      * Whether the plan fills {@code child}, even if no rows match. In {@code afterMap} and finishers this already
      * answers true before the child is filled (R-COL-22, R-FCH-08).
      *
-     * @throws IllegalArgumentException if the argument is not a keyed, correlated, value or map child
+     * @throws IllegalArgumentException if {@code child} is null
+     * @throws ModelQueryDefinitionException {@code MQ1703} if the row was scoped through an unnamed join
+     *     shared by properties with different child loads
      * @throws IllegalStateException if the mapping row could not report its load marks
      */
     @Incubating
     public boolean loaded(ChildProperty<M> child) {
-        if (!(child instanceof ChildField<?, ?> || child instanceof CorrelatedChildField<?, ?>
-                || child instanceof ValueChildField<?, ?> || child instanceof MapChildField<?, ?, ?>)) {
+        if (child == null) {
             throw new IllegalArgumentException("Expected a keyed, correlated, value or map child");
         }
         if (loadMarks == LoadMarks.UNKNOWN) {
