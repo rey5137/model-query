@@ -88,7 +88,7 @@ aggregates, `MQ15xx` expressions (D-115), `MQ16xx` bulk writes, `MQ17xx` fetch p
 | `MQ1505` | CASE condition uses add, exists, a sub-select, a correlated value or an `op` | `api/10` R-COL-17, `api/12` R-FLT-20 |
 | `MQ1506` | `function(name, …)` with a name that is not a plain SQL identifier, or is a built-in aggregate | `api/10` R-COL-17 |
 | `MQ1507` | An expression's declared type is not the type the provider resolves; checked at first resolution | `api/10` R-COL-17 |
-| `MQ1508` | A column-typed `Expr.constant` cannot be rendered as a literal: the value after its column's converter and the attribute's JPA mapping is not a `String`, `Number` or `Boolean`, the witness is not a basic attribute of a root table's entity (a joined column is none), the provider has no constant renderer, or the constant is used other than as a comparison or `in`/`notIn` operand (a model column, projection, order or group key); the message names which cause applies; for an arbiter predicate's value, on first execution before any statement (D-132) | `api/10` R-COL-27, `vendor/40` R-VND-16 |
+| `MQ1508` | A column-typed `Expr.constant` cannot be rendered as a literal: the value after its column's converter and the attribute's JPA mapping is not a `String`, `Number` or `Boolean`, the witness is not a basic attribute of a root table's entity (a joined column is none), the provider has no constant renderer, or the constant is used other than as a comparison or `in`/`notIn` operand (a model column, projection, order or group key); the message names which cause applies; for an arbiter predicate's value, on first execution before any statement (D-132). Rendering `LAG` or `LEAD` with a fallback also fails if the provider converts the argument or fallback. | `api/10` R-COL-27, `vendor/40` R-VND-16, `api/17` R-SRC-04 |
 | `MQ1509` | `Expr.nextval` with a name that is not a plain, optionally schema-qualified SQL identifier (at definition); used in a filter (a CASE condition included), a `having`, an order or a group key, a `distinct()` query selecting it, at any depth of an expression, on a vendor whose profile's `sequences()` is false, or without a provider sequence renderer (at first resolution, before any statement; on a write, before the flush, a chunk's key select or any statement) | `api/10` R-COL-28, `api/14` R-WRT-53, `vendor/40` R-VND-18 |
 | `MQ1510` | Aggregate over a correlated value; use `@Computed` | `api/10` R-COL-33 |
 | `MQ1511` | Correlated count/sum/first crosses to-many; use `Filters.exists(path, inner)` | `api/10` R-COL-33 |
@@ -224,6 +224,8 @@ unrecognised pairs, converted anchors, unequal boxed types, and a checked declar
 uniqueness evidence. For missing or multiple modes the message is “keyValidation must name exactly one of CHECK
 or TRUST”. The messages “uniqueness requires key pairs” and “keyValidation requires key pairs” cover settings
 on id joins, including an explicitly empty `keyValidation` (R-PROC-46).
+`MQ3032` includes invalid window terms, arguments, offsets, bucket counts, positions and fallbacks
+(R-PROC-36, D-290). Provider-only fallback conversion failures are `MQ1508`.
 The remaining families are
 `MQ3201`–`MQ3208` for aggregate models,
 `MQ3301`–`MQ3307` for update models,

@@ -8,14 +8,27 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Added
 
+- Incubating window functions (RFC 0033, D-290, R-SRC-04, R-PROC-36). `@Window` and `WindowField` support
+  `NTILE`, `PERCENT_RANK`, `CUME_DIST` and `NTH_VALUE`, plus offsets and literal or field fallbacks for
+  `LAG` and `LEAD`.
+- `ChildProperty` and `SelectSet#loaded` (D-290, R-COL-22, R-GEN-29, `@Incubating`) distinguish a child
+  loaded with no matches from one omitted by the fetch plan.
+- `modelquery.selectAudit.ignore` accepts `Model#property` to ignore unselected reads of a property
+  across readers (D-290, R-INS-20).
 - Correlated children (R-FCH-25, `@Incubating`). Declare `@Child(correlated = true)` and supply a predicate over
   child and parent columns plus `maxPerParent(n)` or `unbounded()` in `FetchPlan#child`. New diagnostics cover
   invalid declarations (`MQ3409`) and unsupported plans (`MQ1711`). `MQ1309` also covers a missing parent lift.
   The test API adds `QueryAssert#child(CorrelatedChildField)` and `ChildQueryAssert#hasCorrelation`.
   The `CORRELATED_CHILD` differential catalogue compares batched rounds with per-parent loads.
 
+### Changed
+
+- An existing `X#p` frame rule in `modelquery.selectAudit.ignore` now also ignores model `X`'s property
+  `p` (D-290, R-INS-20). Review these rules for reads you still want the audit to catch.
+
 ### Fixed
 
+- The select audit now counts value and map children loaded through a join plan as loaded (R-INS-20).
 - Equal fields over joins of one key whose `on(...)` conditions are different instances (including capturing lambdas
   built per call) now raise `MQ1101` instead of silently sharing one rendering or being dropped.
 - The select audit now skips a type when it cannot read a supertype's class file. This avoids a
