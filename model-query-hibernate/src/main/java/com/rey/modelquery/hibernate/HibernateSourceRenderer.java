@@ -1,5 +1,6 @@
 package com.rey.modelquery.hibernate;
 
+import com.rey.modelquery.annotations.Incubating;
 import com.rey.modelquery.annotations.JoinKind;
 import com.rey.modelquery.annotations.WindowFrame;
 import com.rey.modelquery.core.RecursiveSpec;
@@ -182,6 +183,12 @@ final class HibernateSourceRenderer implements SourceRenderer {
             HibernateCriteriaBuilder cb, Predicate where) {
         sub.select((Expression) cb.min(cte.get(spec.keyAliases().get(0)))).where(where);
         return (Expression<?>) sub;
+    }
+
+    @Override
+    @Incubating
+    public Expression<?> extendedWindow(CriteriaBuilder cb, WindowSpec spec) {
+        return window(cb, spec);
     }
 
     @Override

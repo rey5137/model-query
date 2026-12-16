@@ -600,6 +600,10 @@ public enum MqCode {
     @Incubating
     MQ2703("A tree source's walk reaches a node key twice"),
 
+    /** A hand-written window violates the same result type or order rule as a generated one (R-PROC-36, R-SRC-04). */
+    @Incubating
+    MQ3032("Invalid window result type or missing required order"),
+
     /**
      * {@code modelquery.vendor} or {@code modelquery.target-vendors}, or {@code ModelQueryConfig.vendor(String)} or
      * {@code targetVendors(String...)}, names an unknown vendor (R-VND-04, R-VND-19).

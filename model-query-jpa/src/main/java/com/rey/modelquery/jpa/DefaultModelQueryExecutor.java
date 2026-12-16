@@ -550,12 +550,23 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
 
             @Override
             public Expression<?> window(CriteriaBuilder cb, WindowSpec spec) {
+                checkWindow();
+                return renderer.window(cb, spec);
+            }
+
+            @Override
+            @Incubating
+            public Expression<?> extendedWindow(CriteriaBuilder cb, WindowSpec spec) {
+                checkWindow();
+                return renderer.extendedWindow(cb, spec);
+            }
+
+            private void checkWindow() {
                 if (!vendor.profile().sources(SourceFeature.WINDOW)) {
                     throw new ModelQueryConfigurationException(MqCode.MQ4015, rootEntity.getSimpleName()
                             + ": this source uses a window field, and " + vendor.detectedVendor()
                             + " has no window support (VendorProfile#sources(SourceFeature.WINDOW))");
                 }
-                return renderer.window(cb, spec);
             }
 
             @Override

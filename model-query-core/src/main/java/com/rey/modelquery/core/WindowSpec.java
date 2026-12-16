@@ -3,6 +3,7 @@ package com.rey.modelquery.core;
 import com.rey.modelquery.annotations.Incubating;
 import com.rey.modelquery.annotations.WindowFrame;
 import com.rey.modelquery.annotations.WindowFunction;
+import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Order;
 import java.util.ArrayList;
@@ -12,8 +13,8 @@ import java.util.Objects;
 /**
  * One window definition at render time: the function, its argument ({@code null} for a ranking function), the
  * partition terms, the order terms and the frame (R-SRC-04, R-PROC-36). Built by {@link WindowField} from a source
- * model's constants and handed to {@code SourceRenderer#window}, which renders the provider's {@code OVER (...)}
- * clause.
+ * model's constants and handed to {@link SourceRenderer#window} or {@link SourceRenderer#extendedWindow} to render
+ * the provider's {@code OVER (...)} clause (D-293).
  *
  * @param function the window function
  * @param argument the expression the function reads, or {@code null} for a ranking function
@@ -84,6 +85,16 @@ public record WindowSpec(WindowFunction function, Expression<?> argument, List<E
                         RANGE_UNBOUNDED_PRECEDING_TO_UNBOUNDED_FOLLOWING -> false;
             };
         };
+    }
+
+    /** A renderer written before D-293 could silently omit an offset or fallback through the original hook. */
+    Expression<?> render(CriteriaBuilder cb, SourceRenderer renderer) {
+        boolean extended = switch (function) {
+            case NTILE, PERCENT_RANK, CUME_DIST, NTH_VALUE -> true;
+            case LAG, LEAD -> term != 1 || fallback != null;
+            case ROW_NUMBER, RANK, DENSE_RANK, FIRST_VALUE, LAST_VALUE, SUM, AVG, MIN, MAX, COUNT -> false;
+        };
+        return extended ? renderer.extendedWindow(cb, this) : renderer.window(cb, this);
     }
 
     /** A copy with {@code extra} appended after the declared order terms (R-SRC-04). */

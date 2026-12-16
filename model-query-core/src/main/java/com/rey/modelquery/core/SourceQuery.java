@@ -1117,7 +1117,10 @@ public final class SourceQuery<S> {
             return field.expression(joins);
         }
         WindowSpec spec = window.spec(joins);
-        return renderer.window(cb, spec.orderSensitive() ? spec.withOrder(keyOrders(cb, joins, window)) : spec);
+        if (spec.orderSensitive()) {
+            spec = spec.withOrder(keyOrders(cb, joins, window));
+        }
+        return spec.render(cb, renderer);
     }
 
     /**

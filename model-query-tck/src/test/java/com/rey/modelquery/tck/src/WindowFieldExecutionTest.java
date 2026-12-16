@@ -7,17 +7,23 @@ import static java.util.stream.Collectors.toSet;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
+import com.rey.modelquery.annotations.WindowFrame;
+import com.rey.modelquery.annotations.WindowFunction;
 import com.rey.modelquery.core.CountMode;
 import com.rey.modelquery.core.ExportOptions;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelQuery;
+import com.rey.modelquery.core.ModelQueryConfigurationException;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.PageSpec;
 import com.rey.modelquery.core.PrimaryKeyFirst;
+import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.SourceQuery;
+import com.rey.modelquery.core.WindowField;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
+import com.rey.modelquery.jpa.spi.SourceFeature;
 import com.rey.modelquery.tck.col.CustomerEntity;
 import com.rey.modelquery.tck.col.JoinTestSupport;
 import com.rey.modelquery.tck.col.LabelEntity;
@@ -25,6 +31,7 @@ import com.rey.modelquery.tck.col.OrderEntity;
 import com.rey.modelquery.tck.col.OrderItemEntity;
 import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckTest;
+import com.rey.modelquery.tck.portability.LegacyWindowProviderSupport;
 import com.rey.modelquery.tck.sql.SqlSnapshots;
 import jakarta.persistence.AttributeConverter;
 import java.math.BigDecimal;
@@ -127,6 +134,64 @@ class WindowFieldExecutionTest {
         assertThat(rows.stream().map(row -> text(row.id(), row.bucketNumber(), row.peerRank(), row.distribution(),
                 row.secondId(), row.lagId(), row.leadId(), row.lagRef(), row.leadRef(), row.lagAmount(),
                 row.leadStatus())).toList()).isEqualTo(rows(db, MORE_WINDOWS_SQL));
+    }
+
+    @TckTest
+    void ac_src_05_legacy_renderers_accept_default_lag_and_refuse_extensions_before_sql(TckDatabase db) {
+        var id = QWindowMoreSource.ID;
+        var lag = WindowField.of(WindowMoreSource.class, WindowFunction.LAG, Long.class, id, List.of(),
+                List.of(id.asc()), WindowFrame.NONE);
+        var tile = WindowField.of(WindowMoreSource.class, WindowFunction.NTILE, Long.class, null, List.of(),
+                List.of(id.asc()), WindowFrame.NONE).withBuckets(2);
+        LegacyWindowProviderSupport.serving(() -> {
+            for (var plain : List.of(lag, lag.withOffset(1))) {
+                List<String> sql = SqlSnapshots.capture(db, ds -> withExecutor(ds, WindowMoreSource.class, executor -> {
+                    var rows = executor.list(singleWindow(plain), Limit.of(2));
+                    assertThat(rows).hasSize(2);
+                    assertThat(rows.get(0).lagId()).isNull();
+                    assertThat(rows.get(1).lagId()).isEqualTo(rows.get(0).id());
+                }));
+                assertThat(sql).isNotEmpty();
+            }
+            for (var extended : List.of(lag.withOffset(4), lag.withFallback(0L), lag.withFallback(id), tile)) {
+                refusedBeforeSql(db, extended, ModelQueryConfig.defaults(), MqCode.MQ4014);
+            }
+            var config = ModelQueryConfig.defaults().vendorProfiles(List.of(
+                    SourceQueryExecutionTest.withoutSourceFeature(db, SourceFeature.WINDOW)));
+            refusedBeforeSql(db, lag.withOffset(4), config, MqCode.MQ4015);
+        });
+        withExecutor(db, WindowMoreSource.class, executor -> {
+            var offset = executor.list(singleWindow(lag.withOffset(4)), Limit.of(5));
+            assertThat(offset).hasSize(5);
+            assertThat(offset.get(0).lagId()).isNull();
+            assertThat(offset.get(4).lagId()).isEqualTo(offset.get(0).id());
+            var literal = executor.list(singleWindow(lag.withFallback(0L)), Limit.of(2));
+            assertThat(literal).extracting(WindowMoreFeed::lagId).containsExactly(0L, offset.get(0).id());
+            var field = executor.list(singleWindow(lag.withFallback(id)), Limit.of(2));
+            assertThat(field).extracting(WindowMoreFeed::lagId).containsExactly(offset.get(0).id(), offset.get(0).id());
+            assertThat(executor.list(singleWindow(tile), Limit.of(1))).extracting(WindowMoreFeed::lagId)
+                    .containsExactly(1L);
+        });
+    }
+
+    private static ModelQuery<WindowMoreSource, Long, WindowMoreFeed> singleWindow(
+            WindowField<WindowMoreSource, Long> window) {
+        var fields = SelectSet.of(QWindowMoreSource.ID, window.named("lagId"));
+        var source = SourceQuery.builder(WindowMoreSource.class, QWindowMoreSource.ROOT, fields, QWindowMoreSource.KEY)
+                .build();
+        return QWindowMoreFeed.query(source).select(SelectSet.of(QWindowMoreFeed.ID, QWindowMoreFeed.LAG_ID))
+                .orderBy(QWindowMoreFeed.ID.asc()).build();
+    }
+
+    private static void refusedBeforeSql(TckDatabase db, WindowField<WindowMoreSource, Long> window,
+            ModelQueryConfig config, MqCode expected) {
+        var query = singleWindow(window);
+        List<String> sql = SqlSnapshots.capture(db, ds -> withExecutor(ds, WindowMoreSource.class, config, executor ->
+                assertThatExceptionOfType(ModelQueryConfigurationException.class)
+                        .isThrownBy(() -> executor.list(query, Limit.of(2)))
+                        .withMessageContaining(expected == MqCode.MQ4015 ? "SourceFeature.WINDOW" : "extended window")
+                        .satisfies(error -> assertThat(error.code()).isEqualTo(expected))));
+        assertThat(sql).isEmpty();
     }
 
     @TckTest

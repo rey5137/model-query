@@ -3,7 +3,8 @@ package com.rey.modelquery.core;
 import com.rey.modelquery.annotations.Incubating;
 
 /**
- * Raised for an {@code MQ1xxx} failure: a query definition that is invalid when it is built or first resolved.
+ * Raised for an invalid query definition at build or first resolution ({@code MQ1xxx}, or {@code MQ3032} for
+ * a hand-written window).
  *
  * @implSpec R-ERR-01, R-ERR-05
  */

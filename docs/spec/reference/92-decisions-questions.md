@@ -3947,6 +3947,15 @@ retention even for a static plan called with arbitrary sets. Neither shared sent
 sets. `RowSelection.withPlan` shares the alias maps, and scoped marks follow the table's full model property path.
 → D-290, `api/10` R-COL-22.
 
+**D-293 — Extended windows require explicit provider support (RFC 0033, 2026-12-16, user decision).**
+A provider compiled against the original `SourceRenderer#window` can still read the argument and order while
+silently dropping an offset or fallback. Keep that hook for the original functions, including `LAG` and `LEAD`
+at offset one without a fallback. Route the four new functions and all other `LAG` and `LEAD` forms through
+`@Incubating SourceRenderer#extendedWindow` in both a source CTE and a direct expression. Its default raises
+`MQ4014` before SQL. Hibernate implements both hooks. The vendor's `SourceFeature.WINDOW` check stays separate
+and comes first (`MQ4015`). This amends RFC 0033 Part A's single-hook contract.
+→ D-290, `api/17` R-SRC-04, R-SRC-11, AC-SRC-05, `vendor/40` R-VND-21, `delivery/61` R-REL-07.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

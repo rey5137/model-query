@@ -201,6 +201,15 @@ annotation, `SourceQuery.Builder#recursive` and its `maxDepth` with the `Recursi
 is the one source hook (`jpa.spi.SourceSupport` is gone, D-146), and `WindowField` joins `SelectField`'s permits as
 `ScalarField` did, so an exhaustive `switch` over `SelectField` needs a new case. `WindowSpec` and `RecursiveCte` are
 `@Incubating` records a provider constructs, so adding a component to either breaks providers that build them.
+
+M43 (0.19.0, D-290, D-291, D-293) replaces the five-component `WindowSpec` constructor with seven components
+by appending `term` and `fallback`. This is a binary break for providers constructing the record. Recompile
+against the new constructor, update record patterns and cover the four new `WindowFunction` constants in
+exhaustive switches. Implement the new `@Incubating SourceRenderer#extendedWindow` to serve extended windows
+(R-VND-21). The original hook remains available for the other windows. Hand-written `WindowField.of` calls
+can now raise `MQ3032` for the fixed type and order rules in R-SRC-04. Regenerate subtype adapters before
+relying on `SelectSet#loaded`. The 0.19.0 changelog and gate commit must identify the break and migration.
+
 The tree-source members (`api/17` R-SRC-13, R-SRC-14, D-147) are `@Incubating` through 1.0 too:
 `SourceQuery.Builder#tree`, `RecursiveSpec.tree`, `RecursiveCte.duplicateKey`, `BuiltQuery.RECURSION_DUPLICATE_KEY`,
 `BuiltQuery#sourceKeyColumns()`. The records have only their canonical

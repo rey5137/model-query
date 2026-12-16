@@ -19,7 +19,7 @@ import java.util.Optional;
  * source's {@code where} and {@code having} do not accept it (R-GEN-38).
  *
  * <p>It carries the terms the window is written with, not the SQL: the CTE body builds the {@link WindowSpec} from
- * them and renders it through {@code SourceRenderer#window}, appending the source key first for an order-sensitive
+ * them and renders it through the appropriate {@link SourceRenderer} hook, appending the key for an order-sensitive
  * window (R-SRC-04). Immutable, so a constant serves any number of concurrent queries (INV-9).
  *
  * @param <M> the source model the selection belongs to
@@ -66,12 +66,38 @@ public final class WindowField<M, C> implements SelectField<M, C> {
      * A window selection over {@code model}'s own constants: {@code argument} is the column or aggregate the function
      * reads, {@code null} for a ranking function, and {@code partitionBy} and {@code orderBy} are written the same
      * way (R-GEN-38).
+     *
+     * @throws ModelQueryDefinitionException {@code MQ3032} for a wrong fixed result type or missing required order
      */
     public static <M, C> WindowField<M, C> of(Class<M> model, WindowFunction function, Class<C> type,
             SelectField<M, ?> argument, List<? extends SelectField<M, ?>> partitionBy,
             List<? extends OrderField<M, ?>> orderBy, WindowFrame frame) {
-        return new WindowField<>(model, function, type, argument, List.copyOf(partitionBy), List.copyOf(orderBy),
-                frame, null, function == WindowFunction.LAG || function == WindowFunction.LEAD ? 1 : 0, null, null);
+        int term = function == WindowFunction.LAG || function == WindowFunction.LEAD ? 1 : 0;
+        var window = new WindowField<M, C>(model, function, type, argument, List.copyOf(partitionBy),
+                List.copyOf(orderBy), frame, null, term, null, null);
+        window.checkDefinition();
+        return window;
+    }
+
+    /** Check the written order before the source key can supply one (R-PROC-36 conditions 3 and 4). */
+    private void checkDefinition() {
+        Class<?> expected = switch (function) {
+            case ROW_NUMBER, RANK, DENSE_RANK, NTILE, COUNT -> Long.class;
+            case PERCENT_RANK, CUME_DIST, AVG -> Double.class;
+            default -> null;
+        };
+        if (expected != null && ColumnField.boxed(type) != expected) {
+            throw new ModelQueryDefinitionException(MqCode.MQ3032, model.getSimpleName() + "." + function
+                    + " returns " + expected.getSimpleName() + ", field is " + ColumnField.name(type, expected));
+        }
+        boolean requiresOrder = switch (function) {
+            case COUNT, SUM, AVG, MIN, MAX -> frame.name().startsWith("ROWS_");
+            default -> true;
+        };
+        if (requiresOrder && orderBy.isEmpty()) {
+            throw new ModelQueryDefinitionException(MqCode.MQ3032, model.getSimpleName() + "." + function
+                    + " requires orderBy");
+        }
     }
 
     /** The positive distance to look back (LAG) or ahead (LEAD). */
@@ -198,7 +224,7 @@ public final class WindowField<M, C> implements SelectField<M, C> {
      * The window rendered through {@code ctx}'s {@link RenderOptions} renderer, as written: the source key is
      * appended by the source's CTE body, which alone renders a window field (R-SRC-04).
      *
-     * @throws ModelQueryConfigurationException {@code MQ4014} when no {@code SourceRenderer} is configured
+     * @throws ModelQueryConfigurationException {@code MQ4014} when the provider lacks the required window renderer
      */
     @Override
     @SuppressWarnings("unchecked")
@@ -209,7 +235,7 @@ public final class WindowField<M, C> implements SelectField<M, C> {
                         + ": the factory's persistence provider has no SourceRenderer (ProviderSupport#sources())"));
         // Unchecked: the renderer declares no element type, and the field's own type is the function's result type
         // (INV-3), which the processor checks.
-        return (Expression<C>) renderer.window(ctx.cb(), spec(ctx));
+        return (Expression<C>) spec(ctx).render(ctx.cb(), renderer);
     }
 
     /**
