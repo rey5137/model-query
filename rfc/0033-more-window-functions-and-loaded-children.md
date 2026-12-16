@@ -223,10 +223,10 @@ static OrderDto toDto(Order order) {
 }
 ```
 
-**`ChildProperty<M>`** (core, `@Incubating`): an interface with `String name()`, extended by `ChildField<M, C>`,
-`CorrelatedChildField<M, C>`, `ValueChildField<M, E>` and `MapChildField<M, K, V>`, which already declare `name()`.
-It can't be sealed (generated code and the engine implement `ChildField`), and with one abstract method it would admit
-a lambda, so `loaded` refuses, with `IllegalArgumentException`, an argument that is none of the four child types.
+**`ChildProperty<M>`** (core, `@Incubating`) is a sealed interface with `String name()`. Its four permitted subtypes
+are `ChildField<M, C>`, `CorrelatedChildField<M, C>`, `ValueChildField<M, E>` and `MapChildField<M, K, V>`. Each is
+`non-sealed` so generated code and the engine can implement it. Passing a lambda to `loaded` or implementing
+`ChildProperty` directly fails at compile time (D-295).
 Marks key on the child's `name()`, as the audit's bits do: the engine wraps a `CorrelatedChildField` in a
 `ChildField`, so identity or equality would answer `false` for correlated children.
 
@@ -254,6 +254,11 @@ resolves its join's full path, not one scope per call, since the subtype adapter
 are interned lazily on the immutable `FetchPlan` (or per execution where a plan is built per call), never in a global
 map, which would leak with plans built per request.
 
+For a hand-written scope without a property path, only unnamed joins with the same join key supply marks.
+Two properties can share that key when their nested marks agree. If they differ, even when one plan only
+selects columns, the scope and its descendants carry the ambiguity. Both plans remain usable. Calling
+`loaded` on the scoped set throws `MQ1703` and names the properties that need distinct aliases or paths (D-294).
+
 **`Row#loadMarks()`** is `@EngineFacing`, a default answering `UNKNOWN`; `ValueRow` overrides it (an audit seam whose
 signatures stay; it gains a component). The processor's generated `Row` adapter for a `@Join` with subtype columns
 forwards only the methods it names, so it would answer `UNKNOWN` for a marked row: it now forwards `loadMarks()` too,
@@ -266,6 +271,8 @@ A set mapped from an `UNKNOWN` row (an adapter compiled before this change) thro
 For a marked row the set is memoised in the marks object, keyed by the selection mask, so two rows of the same
 selection under the same plan share one instance and concurrent queries under different plans don't overwrite one
 slot on the static `SELECTED_FIELDS` (R-COL-22 and AC-COL-22 are amended to say so).
+The memo also checks source set identity because the mask indexes that set's order. It holds the source weakly
+and the mask and result strongly so successive marked selections can release earlier sets (D-292).
 
 **Marks stay out of equality.** `equals`, `hashCode` and `toString` ignore them, so a mapped record still equals one
 built with `SelectSet.of(...)` (R-COL-21), and the audit's selection labels, keyed by set equality, don't split.

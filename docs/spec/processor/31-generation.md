@@ -379,14 +379,16 @@ key `KEY` is a `PrimaryKey<M, List<Object>>` while `persist` returns the `@IdCla
 `@Generated`" for a database-generated column and "`@ExcludeFromInserts`" for an excluded one (R-PROC-26, R-PROC-27,
 D-125). An insert model's generated code is unchanged.
 
-**R-GEN-29** *(D-120)* **The `@Selected` set.** A `@QueryModel` with a `@Selected` field (`processor/30` R-PROC-25)
+**R-GEN-29** *(D-120, D-295)* **The `@Selected` set.** A `@QueryModel` with a `@Selected` field (R-PROC-25)
 generates one more constant, `private static final SelectSet<M> SELECTED_FIELDS`, holding every column constant of the
 model, every joined column constant at any depth, every `@Computed` constant and every `@Aggregate` constant, which are
 the constants its mapper reads; filter-only columns are not in it, and neither is the `@Selected` field. It is declared
 after every other constant of the generated class, since it holds them and a class initialiser that reached it earlier
 would read them `null`. `SELECTED_FIELDS` is reserved for such a model only (`MQ3015`), so a model without
 `@Selected` loses no constant name. A model with no `@Selected` field generates no `SELECTED_FIELDS`.
-Each generated keyed, correlated, value or map child constant is a `ChildProperty<M>` of its declaring model.
+Each generated keyed, correlated, value or map child constant implements the corresponding `non-sealed` child
+interface. Those four interfaces are the permitted subtypes of the sealed `ChildProperty<M>` of the declaring
+model (D-295, R-COL-22).
 The subtype scope's `Row` adapter forwards `loadMarks()` from the scoped row, including when it skips an
 intermediate join (R-INS-18).
 
@@ -622,4 +624,4 @@ no mapper or write method (R-GEN-37); the two vocabularies are checked at `build
 | AC-GEN-49 | A nested `@JoinSource` under a `@Join(entityJoin)` naming a column-anchored join generates `P_<JOIN> = SourceJoin.of(...)` over `ColumnField.of(Outer.class, P_TABLE, ...)` `.within(P_TABLE)` after the entity join and its table, its columns from `P_<JOIN>.root()`, a `.source(...)` pair in `P_SCOPE`, and a `query(...)` parameter in D-214's order; the generated model reads the native SQL's rows in content, count, keyset pages and export, every statement creating the source after the entity join and its own entity join (R-GEN-43, R-PROC-48, D-218). Tested by `NestedJoinModelTest.ac_proc_61_ac_gen_49_*` and `GeneratedNestedJoinExecutionTest.ac_gen_49_*`. |
 | AC-GEN-50 | A nested model's own `@Join(entityJoin)` under a `@Join` (over an entity join or an attribute join, at any depth) generates `<P>_<FIELD>_TABLE = <P>_<JOIN>.root().named(...).presentBy(Q<Nested>.KEY)` declared after `<P>_<JOIN>` and its parent's joined constants in depth-first order, and mapped through `row.scoped(<P>_SCOPE)` with `.entity(...)` in depth-first order; at runtime on H2, PostgreSQL and MySQL, rows with both levels present, inner missing and outer missing read equal to native SQL (R-GEN-43, D-227). Tested by `EntityJoinBelowJoinModelTest.ac_gen_50_*` (`ac_gen_50_an_entity_join_below_an_entity_join_is_generated_on_its_root`, `ac_gen_50_an_entity_join_below_an_attribute_join_is_generated_on_its_root`, `ac_gen_50_three_levels_of_entity_joins_are_generated_in_declaration_order`) and `GeneratedNestedJoinExecutionTest.ac_gen_50_an_entity_join_below_a_join_reads_through_its_scope`. |
 | AC-GEN-51 | A nested `@Join(entityJoin)` field named like its entity join generates its `SelectSet` constant suffixed with `_SET` (`<P>_<JOIN>_SET`) without colliding with the entity join constant `<P>_<JOIN>` or raising `MQ3015` (R-GEN-43, D-227). Tested by `EntityJoinBelowJoinModelTest.ac_gen_51_a_nested_field_named_like_its_entity_join_generates_set_constant_without_collision`. |
-| AC-GEN-52 | Goldens without a subtype scope stay byte-identical. Those with one differ only by the forwarded `loadMarks()`. A field writing `offset`, `nth`, `buckets`, `fallback` or `fallbackValue` generates the wither. `QOrder.LINES` is a `ChildProperty<Order>` and another model's child fails to compile in `loaded` (D-290). |
+| AC-GEN-52 | Goldens without a subtype scope stay byte-identical. Those with one differ only by the forwarded `loadMarks()`. A field writing `offset`, `nth`, `buckets`, `fallback` or `fallbackValue` generates the wither. `QOrder.LINES` is a `ChildProperty<Order>`. All four generated child kinds compile in `loaded`. A child of another model, a lambda and a direct implementation of `ChildProperty` fail to compile (D-290, D-295). |

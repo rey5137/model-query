@@ -8,7 +8,7 @@ import com.rey.modelquery.annotations.Incubating;
  * @param <M> the parent model
  */
 @Incubating
-public interface ChildProperty<M> {
+public sealed interface ChildProperty<M> permits ChildField, CorrelatedChildField, ValueChildField, MapChildField {
 
     /** The name of the child property on the parent model (R-COL-22). */
     @Incubating
