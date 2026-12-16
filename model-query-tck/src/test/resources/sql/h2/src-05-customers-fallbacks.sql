@@ -1,0 +1,1 @@
+select cte01_0.mq_id,cte01_0.mq_previousVip,cte01_0.mq_nextVip from (select ce1_0.id,lag(ce1_0.vip,1,true) over(order by ce1_0.id),lead(ce1_0.vip,1,false) over(order by ce1_0.id) from customers ce1_0) cte01_0(mq_id,mq_previousVip,mq_nextVip) order by 1

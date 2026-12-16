@@ -2,22 +2,31 @@ package com.rey.modelquery.tck.src;
 
 import static java.util.stream.Collectors.groupingBy;
 import static java.util.stream.Collectors.mapping;
+import static java.util.stream.Collectors.toList;
 import static java.util.stream.Collectors.toSet;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import com.rey.modelquery.core.CountMode;
 import com.rey.modelquery.core.ExportOptions;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelQuery;
+import com.rey.modelquery.core.ModelQueryDefinitionException;
+import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.PageSpec;
 import com.rey.modelquery.core.PrimaryKeyFirst;
 import com.rey.modelquery.core.SourceQuery;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
+import com.rey.modelquery.tck.col.CustomerEntity;
 import com.rey.modelquery.tck.col.JoinTestSupport;
+import com.rey.modelquery.tck.col.LabelEntity;
+import com.rey.modelquery.tck.col.OrderEntity;
+import com.rey.modelquery.tck.col.OrderItemEntity;
 import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckTest;
 import com.rey.modelquery.tck.sql.SqlSnapshots;
+import jakarta.persistence.AttributeConverter;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -27,12 +36,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.stream.IntStream;
 import javax.sql.DataSource;
 import org.hibernate.SessionFactory;
+import org.hibernate.cfg.AvailableSettings;
+import org.hibernate.cfg.Configuration;
 
 /**
  * The window fields of a source, read by an outer model (spec api/17 R-SRC-04). Each case reads the rows the
- * hand-written SQL reads — with the source key appended where R-SRC-04 appends it — and pins the SQL per vendor, and
+ * hand-written SQL reads, with the source key appended per R-SRC-04, and pins the SQL per vendor, and
  * the top-N case pages its rows by keyset and by primary-key-first over a partition whose timestamp ties.
  */
 class WindowFieldExecutionTest {
@@ -68,6 +80,15 @@ class WindowFieldExecutionTest {
             + " rows between current row and unbounded following)"
             + " from orders order by id";
 
+    private static final String STATUS_ORDER = " over (order by status, id)";
+    private static final String MORE_WINDOWS_SQL = "select id, ntile(7)" + STATUS_ORDER
+            + ", percent_rank() over (order by status), cume_dist() over (order by status)"
+            + ", nth_value(id, 2) over (order by status, id rows between unbounded preceding and unbounded following)"
+            + ", lag(id, 4)" + STATUS_ORDER + ", lead(id, 3)" + STATUS_ORDER
+            + ", lag(referrer_id, 2, id)" + STATUS_ORDER + ", lead(referrer_id, 2, id)" + STATUS_ORDER
+            + ", lag(total, 4, -7)" + STATUS_ORDER + ", lead(status, 1, 'end')" + STATUS_ORDER
+            + " from orders order by id";
+
     /** The first three rows of each partition, as the CTE's own window orders them (R-SRC-04). */
     private static final String TOP_N_SQL = "select id, sort_int, rk from (select id, sort_int,"
             + " row_number() over (partition by sort_int order by sort_ts desc, id) rk from nullable_sort_rows"
@@ -92,6 +113,92 @@ class WindowFieldExecutionTest {
     }
 
     @TckTest
+    void ac_src_05_distribution_position_and_offset_windows_match_hand_written_sql(TckDatabase db)
+            throws SQLException {
+        var feed = QWindowMoreFeed.query(QWindowMoreSource.source().build()).select(QWindowMoreFeed.ALL)
+                .orderBy(QWindowMoreFeed.ID.asc()).build();
+        List<WindowMoreFeed> rows = new ArrayList<>();
+        List<String> sql = SqlSnapshots.assertMatches(db, "src-05-more-window-functions", ds -> withExecutor(ds,
+                WindowMoreSource.class, executor -> rows.addAll(executor.list(feed, Limit.unlimited()))));
+
+        assertThat(sql).isNotEmpty();
+        assertThat(rows).hasSize(5_000);
+        assertThat(rows).extracting(WindowMoreFeed::lagRef).containsNull();
+        assertThat(rows.stream().map(row -> text(row.id(), row.bucketNumber(), row.peerRank(), row.distribution(),
+                row.secondId(), row.lagId(), row.leadId(), row.lagRef(), row.leadRef(), row.lagAmount(),
+                row.leadStatus())).toList()).isEqualTo(rows(db, MORE_WINDOWS_SQL));
+    }
+
+    @TckTest
+    void ac_src_05_auto_applied_converter_refuses_a_field_fallback_before_execution(TckDatabase db) {
+        var query = QWindowTermFeed.query(QWindowTermSource.source().build()).select(QWindowTermFeed.ALL).build();
+        List<String> sql = SqlSnapshots.capture(db, ds -> {
+            try (var factory = convertedFactory(ds)) {
+                factory.inSession(session -> {
+                    var executor = ModelQueryExecutor.create(session, WindowTermSource.class,
+                            ModelQueryConfig.defaults());
+                    assertThatExceptionOfType(ModelQueryDefinitionException.class)
+                            .isThrownBy(() -> executor.list(query, Limit.of(1)))
+                            .satisfies(error -> assertThat(error.code()).isEqualTo(MqCode.MQ1508));
+                });
+            }
+        });
+        assertThat(sql).isEmpty();
+    }
+
+    @TckTest
+    void ac_src_05_auto_applied_converter_refuses_a_literal_before_execution(TckDatabase db) {
+        var query = QWindowMoreFeed.query(QWindowMoreSource.source().build()).select(QWindowMoreFeed.ALL).build();
+        List<String> sql = SqlSnapshots.capture(db, ds -> {
+            try (var factory = convertedFactory(ds)) {
+                factory.inSession(session -> {
+                    var executor = ModelQueryExecutor.create(session, WindowMoreSource.class,
+                            ModelQueryConfig.defaults());
+                    assertThatExceptionOfType(ModelQueryDefinitionException.class)
+                            .isThrownBy(() -> executor.list(query, Limit.of(1)))
+                            .satisfies(error -> assertThat(error.code()).isEqualTo(MqCode.MQ1508));
+                });
+            }
+        });
+        assertThat(sql).isEmpty();
+    }
+
+    @TckTest
+    void ac_src_05_customers_literal_fallbacks_match_hand_written_sql(TckDatabase db) throws SQLException {
+        var query = QWindowCustomerSource.query(QWindowCustomerSource.source().build())
+                .select(QWindowCustomerSource.Rows.ALL).orderBy(QWindowCustomerSource.Rows.ID.asc()).build();
+        List<WindowCustomerSource> rows = new ArrayList<>();
+        SqlSnapshots.assertMatches(db, "src-05-customers-fallbacks", ds -> withExecutor(ds,
+                WindowCustomerSource.class, executor -> rows.addAll(executor.list(query, Limit.unlimited()))));
+
+        assertThat(rows).isNotEmpty();
+        assertThat(rows.stream().map(row -> text(row.id(), row.previousVip() ? 1 : 0, row.nextVip() ? 1 : 0))
+                .toList()).isEqualTo(rows(db, "select id"
+                + ", case when lag(vip, 1, true) over (order by id) then 1 else 0 end"
+                + ", case when lead(vip, 1, false) over (order by id) then 1 else 0 end"
+                + " from customers order by id"));
+    }
+
+    @TckTest
+    void ac_src_05_order_items_literal_fallbacks_match_hand_written_sql(TckDatabase db) throws SQLException {
+        var query = QWindowItemSource.query(QWindowItemSource.source().build())
+                .select(QWindowItemSource.Rows.ALL).orderBy(QWindowItemSource.Rows.ID.asc()).build();
+        List<WindowItemSource> rows = new ArrayList<>();
+        SqlSnapshots.assertMatches(db, "src-05-order-items-fallbacks", ds -> withExecutor(ds,
+                WindowItemSource.class, executor -> rows.addAll(executor.list(query, Limit.unlimited()))));
+
+        assertThat(rows).isNotEmpty();
+        assertThat(rows.stream().map(row -> text(row.id(),
+                row.previousQuantity(), row.nextQuantity(), row.previousId(), row.nextId()))
+                .toList()).isEqualTo(rows(db, "select id"
+                + ", lag(quantity, 1, -8) over (order by id)"
+                + ", lead(quantity, 1, -9) over (order by id)"
+                + ", lag(id, 1, -5000000000) over (order by id)"
+                + ", lead(id, 1, 5000000000) over (order by id)"
+                + " from order_items order by id"));
+    }
+
+    @TckTest
     void ac_src_05_a_grouped_source_ranks_its_groups_by_the_aggregate_its_window_names(TckDatabase db)
             throws SQLException {
         var feed = QRankedQuantityFeed.query(QRankedQuantitySource.source().build()).select(QRankedQuantityFeed.ALL)
@@ -104,6 +211,33 @@ class WindowFieldExecutionTest {
         assertThat(rows).hasSize(9);
         assertThat(places(rows)).isEqualTo(rows(db, "select quantity, count(id), sum(unit_price),"
                 + " rank() over (order by sum(unit_price) desc) from order_items group by quantity order by quantity"));
+    }
+
+    // ---- AC-SRC-76
+
+    @TckTest
+    void ac_src_76_positional_windows_repeat_and_distributions_keep_status_peers(TckDatabase db)
+            throws SQLException {
+        var feed = QWindowMoreFeed.query(QWindowMoreSource.source().build()).select(QWindowMoreFeed.ALL)
+                .orderBy(QWindowMoreFeed.ID.asc()).build();
+        List<WindowMoreFeed> first = new ArrayList<>();
+        SqlSnapshots.assertMatches(db, "src-05-more-window-functions", ds -> withExecutor(ds,
+                WindowMoreSource.class, executor -> first.addAll(executor.list(feed, Limit.unlimited()))));
+        withExecutor(db, WindowMoreSource.class, executor ->
+                assertThat(executor.list(feed, Limit.unlimited())).isEqualTo(first));
+
+        List<String> status = rows(db, "select status from orders order by id");
+        assertThat(first).hasSize(5_000).hasSameSizeAs(status);
+        var peers = IntStream.range(0, first.size()).boxed().collect(groupingBy(status::get,
+                mapping(first::get, toList())));
+        assertThat(peers.size()).isBetween(2, first.size() - 1);
+        for (var group : peers.values()) {
+            assertThat(group).extracting(WindowMoreFeed::peerRank).containsOnly(group.get(0).peerRank());
+            assertThat(group).extracting(WindowMoreFeed::distribution).containsOnly(group.get(0).distribution());
+        }
+        assertThat(first).extracting(WindowMoreFeed::bucketNumber).containsOnly(1L, 2L, 3L, 4L, 5L, 6L, 7L);
+        assertThat(first).extracting(WindowMoreFeed::secondId)
+                .containsOnly(first.get(0).secondId()).doesNotContainNull();
     }
 
     // ---- AC-SRC-06
@@ -234,6 +368,29 @@ class WindowFieldExecutionTest {
             Consumer<ModelQueryExecutor<E>> work) {
         try (SessionFactory sf = JoinTestSupport.sessionFactory(ds)) {
             sf.inSession(em -> work.accept(ModelQueryExecutor.create(em, root, config)));
+        }
+    }
+
+    private static SessionFactory convertedFactory(DataSource ds) {
+        var configuration = new Configuration();
+        configuration.getProperties().put(AvailableSettings.JAKARTA_NON_JTA_DATASOURCE, ds);
+        configuration.addAnnotatedClass(OrderEntity.class)
+                .addAnnotatedClass(CustomerEntity.class)
+                .addAnnotatedClass(OrderItemEntity.class)
+                .addAnnotatedClass(LabelEntity.class);
+        configuration.addAttributeConverter(Prefix.class, true);
+        return configuration.buildSessionFactory();
+    }
+
+    public static class Prefix implements AttributeConverter<String, String> {
+        @Override
+        public String convertToDatabaseColumn(String value) {
+            return value == null ? null : "prefix:" + value;
+        }
+
+        @Override
+        public String convertToEntityAttribute(String value) {
+            return value == null ? null : value.substring(7);
         }
     }
 }

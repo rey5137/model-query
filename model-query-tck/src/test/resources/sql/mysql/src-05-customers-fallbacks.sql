@@ -1,0 +1,1 @@
+with cte0 (mq_id,mq_previousVip,mq_nextVip) as (select ce1_0.id,lag(ce1_0.vip,1,1) over(order by ce1_0.id),lead(ce1_0.vip,1,0) over(order by ce1_0.id) from customers ce1_0) select cte01_0.mq_id,cte01_0.mq_previousVip,cte01_0.mq_nextVip from cte0 cte01_0 order by 1

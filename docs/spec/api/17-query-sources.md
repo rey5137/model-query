@@ -920,7 +920,7 @@ Duplicate trusted keys can duplicate or skip rows.
 | AC-SRC-02 | A grouped source model with a `where` and a `having` builds the CTE its hand-written SQL builds, pinned as an SQL snapshot per vendor (R-SRC-01). |
 | AC-SRC-03 | A keyset export over a grouped source visits every group exactly once (R-SRC-02, INV-4). |
 | AC-SRC-04 | A source whose `where` crosses a to-many join is `MQ1906`, and the `Filters.exists` form of the same predicate returns the rows the hand-written SQL returns (R-SRC-03). |
-| AC-SRC-05 | Every window function reads the hand-written SQL's values, and the SQL is pinned per vendor (R-SRC-04). |
+| AC-SRC-05 | All windows match hand-written SQL on Tier 1 and both lines, with vendor snapshots (R-SRC-04). |
 | AC-SRC-06 | A top-N source paged by keyset and by primary-key-first over tied timestamps loses and repeats no row (R-SRC-04). |
 | AC-SRC-07 | Each set operation renders the SQL it is written as, pinned per vendor (R-SRC-05, R-SRC-06). |
 | AC-SRC-08 | A discriminated feed is exported by keyset without a repeated key (R-SRC-05). |
@@ -991,6 +991,10 @@ Duplicate trusted keys can duplicate or skip rows.
 | AC-SRC-73 | Row guards and statement checks validate key joins as detailed below (R-SRC-27). |
 | AC-SRC-74 | Trusted joins retain the id-join SQL shape and log once per definition, including across factories. Inspection records evidence, when available, and unguarded validation. First-use audits cache clean and duplicate outcomes per factory, definition and bound target filter. They exclude null keys, cover the whole filtered target even with a `when`, and run after support preflight. The resource-local scan sees only committed data, and the offline dry run reaches the model statement without a scan or cache entry (R-SRC-28). |
 | AC-SRC-75 | A catalog-proved key on PostgreSQL or MySQL needs neither check (R-SRC-27, R-VND-34). |
+| AC-SRC-76 | Tied orders preserve positions and peers. Window definitions enforce wither rules (R-SRC-04). |
+
+AC-SRC-05 includes `LAG` and `LEAD` with offsets, current-row terms and literal fallbacks for `Integer`, `Long`,
+`Boolean`, `BigDecimal` and `String`. An existing row's null stays null.
 
 AC-SRC-71 covers column and source anchors, null and unmatched anchors, and the target-side filter and `when` in
 the key join's `ON`. Content, count, offset totals, keyset pages, both primary-key-first steps, `byKeys`, `first`,
@@ -1045,3 +1049,8 @@ Run `EntityJoinTest.ac_src_72_*`, `EntityKeyChecksTest.ac_proc_69_*` and
 `KeyDiscoveryExecutionTest.ac_src_72_table_per_class_requires_evidence_of_leaf_status`,
 `KeyDiscoveryExecutionTest.ac_src_72_provider_read_only_aliases_keep_all_physical_key_paths` and
 `KeyJoinExecutionTest.ac_src_72_pairs_match_database_values_and_do_not_match_null`.
+
+AC-SRC-76 checks that `NTILE` and `NTH_VALUE` repeat over tied orders with the key appended. `PERCENT_RANK` and
+`CUME_DIST` omit the key and give peers one value. `LAG(total)` and `LAG(total, 4)` have distinct definitions and
+names. An explicit offset of one preserves equality, hash code and name. Each wither rejects the invalid
+combinations in R-SRC-04. Run `WindowFieldExecutionTest.ac_src_76_*` and `WindowFieldTest.ac_src_76_*`.
