@@ -1,7 +1,8 @@
 # RFC 0033 — More window functions, and a loaded-child check for the select audit
 
-- **Status:** draft (2026-12-16), revised after two architect reviews of the public shape (findings folded in
-  below). Scope set by D-289: 0.19.0 ships RFC 0032 and this RFC.
+- **Status:** accepted (2026-12-16) as D-290 and D-291, after two architect reviews of the public shape and the
+  acceptance spike ([Spike results](0033-spike-results.md)), whose three changes are folded in below; built as M43 in
+  0.19.0 (D-291). Scope set by D-289: 0.19.0 ships RFC 0032 and this RFC.
 - **Affects:**
   - **`processor/30`:** R-PROC-36 (`@Window`'s new functions and members: conditions 1 to 8, the fallback term
     included in 1 and 8); the `@Window` row.
@@ -125,12 +126,20 @@ type); anything else is `MQ3032`:
 - `String`: the element as written;
 - `Boolean`: `true` or `false`;
 - an attribute with a converter, an enumerated or temporal attribute, or any other type: refused (use `fallback`).
+  A statically visible mapping (`@Convert` honouring `attributeName` scoping and `disableConversion`, enumerated,
+  temporal) is `MQ3032` at compile time; an auto-applied converter, knowable only from the provider, is refused at
+  rendering through `OperandBinder.converts` (after `typesBy`, R-VND-24) with `MQ1508`.
 
 The stored value is one of `String`, a boxed primitive, `BigDecimal` or `BigInteger`, all immutable (INV-9).
 
 **What the fallback means.** It is SQL's default: it replaces the value only where the offset row lies outside the
 partition, never a `NULL` the offset row holds, which stays `NULL`. A `fallback` term is read from the current row,
 not from the offset row. The docs say both.
+
+**The `fallback` term's restriction (spike).** A `fallback` term is refused when either the argument or the fallback
+converts, or their enumerated or temporal mappings differ: statically (`MQ3032`; `withFallback(SelectField)` throws)
+and, for an auto-applied converter, at rendering (`MQ1508`). A window expression is never a fallback. Relaxing the rule
+to equal converters is left open as a later compatible change.
 
 **The functions** (R-PROC-36 gets a table in place of the prose lists of conditions 2, 3, 4, 5 and 7):
 
@@ -154,7 +163,9 @@ Why each rule:
   them, and a closed descriptor carries only what every Tier-1 database runs. Under the whole-partition frame and with
   no ties, `FROM LAST` is `NTH_VALUE` over the reversed order; with ties it isn't, since the appended key stays
   ascending (R-SRC-04).
-- **Result types.** `NTILE` is `Long`, as the ranking functions are, whatever integer width the database returns;
+- **Result types.** `NTILE` is `Long`, as the ranking functions are, whatever integer width the database returns
+  (Hibernate 6.6 has no `ntile` descriptor, so the Hibernate provider's function contributor registers a private
+  `mq_ntile` that renders `ntile` with a `Long` result: an implementation note, no API change);
   `PERCENT_RANK` and `CUME_DIST` are `Double` on every database (PostgreSQL `double precision`, MySQL and H2 `DOUBLE`).
 
 **The integer terms are `Integer` Criteria literals**, never `Long` (PostgreSQL's `lag`, `lead`, `ntile` and
@@ -177,8 +188,9 @@ order-sensitive window goes through, so a kept overload would silently render `l
 code is held to it, and hand-written code is checked at the call. Each wither throws `IllegalArgumentException` on a
 function that doesn't take its member, an integer below 1, or a fallback beside the other kind of fallback;
 `withFallback(C)` also throws unless the value's class is one of the grammar's kinds (a `Float` or `Double` finite)
-and the argument has no converter and is neither enumerated nor temporal, since `cb.literal` would skip the converter
-and MySQL could coerce the value silently. The processor calls a wither only for a field that writes the member, so
+and the argument has no statically visible converter and is neither enumerated nor temporal, since `cb.literal` would
+skip the converter and MySQL could coerce the value silently; an auto-applied converter is refused at rendering
+(`MQ1508`, above). The processor calls a wither only for a field that writes the member, so
 no existing generated window changes.
 
 An unwritten `offset` is stored as 1, and `lag(x)` is rendered when the offset is 1 and there is no fallback, so
@@ -304,11 +316,15 @@ and the select-audit page gains the property rule.
 
 ## Proposed decision
 
-**D-290 — More window functions and a loaded-child check adopted (RFC 0033).** Recorded on acceptance. `@Window`
+**D-290 — More window functions and a loaded-child check adopted (RFC 0033).** Recorded on acceptance (2026-12-16). `@Window`
 gains `NTILE`, `PERCENT_RANK`, `CUME_DIST`, `NTH_VALUE` and `LAG`/`LEAD` offsets and fallbacks as closed typed
 descriptors (the tables above): the integer terms are `Integer` Criteria literals, the fallback is part of the field's
 identity, name and read fields, a member written where its function takes none is refused, and `withFallback(C)`
-refuses outside the literal grammar. `SelectSet#loaded(ChildProperty<M>)` answers "the plan fills this child" from
+refuses outside the literal grammar. Spike changes: a statically visible converter, enumerated or temporal mapping is
+refused at compile time (`MQ3032`) and in `withFallback(C)`, an auto-applied converter at rendering (`MQ1508`); a
+`fallback` term is refused when either side converts or their mappings differ, and a window expression is never a
+fallback; `mq_ntile` renders `NTILE` on Hibernate 6.6. M43's coverage slice adds database tests for `Integer`, `Long`
+and `Boolean` literal fallbacks (the spike ran `BigDecimal` and `String` only). `SelectSet#loaded(ChildProperty<M>)` answers "the plan fills this child" from
 marks only the executor applies through a marked `RowSelection`, keyed on the child's name, interned on the plan and
 outside equality; the generated subtype adapter forwards them, and a row that can't answer throws rather than says
 `false`; in `afterMap` and a finisher the child is not yet filled. The ignore list gains
@@ -316,6 +332,8 @@ outside equality; the generated subtype adapter forwards them, and a row that ca
 0.19.0 and moves the freeze to M44.
 
 ## Acceptance spike
+
+Done (2026-12-16): see [Spike results](0033-spike-results.md).
 
 Part A only (Part B adds no rendering). On a local branch, before acceptance:
 

@@ -3914,6 +3914,32 @@ RFC 0033's milestone is verified. RFCs 0034 to 0038 (`docs/plan/candidates.md` #
 to 0.20.0, each through its own RFC and milestone before the freeze, which stays the last milestone.
 → `rfc/0033`.
 
+**D-290 — More window functions and a loaded-child check adopted (RFC 0033, 2026-12-16, user decision).** After two
+architect reviews and the acceptance spike (`rfc/0033-spike-results.md`). `@Window` gains `NTILE`, `PERCENT_RANK`,
+`CUME_DIST`, `NTH_VALUE` and `LAG`/`LEAD` offsets and fallbacks as closed typed descriptors: the integer terms are
+`Integer` Criteria literals, the fallback is part of the field's identity, name and read fields, a member written where
+its function takes none is refused, and `withFallback(C)` refuses outside the literal grammar. Three changes from the
+spike: (1) converter refusals split: a statically visible mapping (`@Convert` honouring `attributeName` scoping and
+`disableConversion`, enumerated, temporal) is refused at compile time (`MQ3032`) and in `withFallback(C)`, and an
+auto-applied converter, knowable only from the provider, is refused at rendering through `OperandBinder.converts`
+(after `typesBy`, R-VND-24) with `MQ1508`; (2) a `fallback` term is refused when the argument or the fallback converts,
+or their enumerated or temporal mappings differ, statically (`MQ3032`, `withFallback(SelectField)` throws) and at
+rendering (`MQ1508`), and a window expression is never a fallback (relaxing to equal converters stays open as a later
+compatible change); (3) Hibernate 6.6 has no `ntile` descriptor, so the Hibernate provider's function contributor
+registers a private `mq_ntile` rendering `ntile` with a `Long` result (implementation note, no API change).
+`SelectSet#loaded(ChildProperty<M>)` answers "the plan fills this child" from marks only the executor applies through a
+marked `RowSelection`, keyed on the child's name, interned on the plan and outside equality; the generated subtype
+adapter forwards them, and a row that can't answer throws rather than says `false`; in `afterMap` and a finisher the
+child is not yet filled. The ignore list gains `Model#property`, matched at read time and additive to frame rules, under
+D-240. M43's coverage slice adds database tests for `Integer`, `Long` and `Boolean` literal fallbacks (the spike ran
+`BigDecimal` and `String` only).
+→ `rfc/0033`; `processor/30` R-PROC-36; `api/17` R-SRC-04; `api/10`; `api/15`; `api/16` R-INS-20.
+
+**D-291 — RFC 0033 is M43 in 0.19.0; the freeze moves to M44 (2026-12-16, user decision).** M43 ships in 0.19.0 with
+M42 (D-284), slices M43.0 to M43.5 (M43.3 at `opus` / `high`, the rest at `sonnet` / `medium`). 0.19.0 is released once
+M43 is verified; the freeze, M44, stays last.
+→ `docs/plan/mvp-plan.md` §43, `delivery/62`.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.
