@@ -103,6 +103,8 @@ import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.CriteriaUpdate;
 import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.Fetch;
+import jakarta.persistence.criteria.FetchParent;
 import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.JoinType;
@@ -2011,8 +2013,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         checkFirstRun(q, true, StatementShape.CONTENT, true, false, true);
         PrimaryKey<M, ?> key = q.primaryKey().orElseThrow(() -> new ModelQueryExecutionException(MqCode.MQ2203,
                 q + ": a keyset page needs a primary key to order and identify its rows"));
-        Keyset<M> forward = Keyset.of(q, key, vendor.profile().defaultAscendingNullOrdering(), providerNulls,
-                keysetNullKeys);
+        Keyset<M> forward = keyset(q, key, built);
         forward.unsupportedColumn().ifPresent(column -> {
             // A key type no codec carries is refused before any query runs (R-PAG-17, MQ2210).
             throw new ModelQueryExecutionException(MqCode.MQ2210, q + ": keyset column " + column.path() + " of type "
@@ -2042,8 +2043,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         if (preflights(q)) {
             // This page, then the shape of each later page it can lead to, either way, before this page runs.
             preflight(q, "keyset page", StatementShape.CONTENT, built);
-            preflightLaterPages(q, forward, true, "later keyset page", keyset.size() + 1);
-            preflightLaterPages(q, forward.reversed(), true, "later keyset page read before its cursor",
+            preflightLaterPages(q, forward, Seek.AFTER, "later keyset page", keyset.size() + 1);
+            preflightLaterPages(q, forward.reversed(), Seek.BEFORE, "later keyset page read before its cursor",
                     keyset.size() + 1);
         }
         int size = keyset.size();
@@ -2064,6 +2065,10 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             forward.cursor(row);
         }
         boolean lookAhead = decoded.size() > size;
+        if (lookAhead) {
+            // Explicit precedence and honour mode leave NULL identities to MQ2201, even on the row dropped below.
+            Keys.keyOf(q, key, decoded.get(size));
+        }
         List<Row> kept = lookAhead ? decoded.subList(0, size) : decoded;
         if (before) {
             // Drop the furthest look-ahead row, then reverse the rest into the query's order (R-PAG-20).
@@ -3351,8 +3356,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                         keyed.key().columns().size(), size));
         boolean perChunk = chunk.map(ChunkOptions::commitsEachChunk).orElse(false);
         return new KeysetWrite(cb, (on, built, keyset, cursor) -> create(rootEntity.getSimpleName(), on, built.query(),
-                keyset, cursor, built.joins()), this::timeoutCancellation, em, perChunk ? chunkTransactions : null)
-                        .run(keyed, n, chunk.map(ChunkOptions::locksKeys).orElse(false));
+                keyset, cursor, built.joins()), this::timeoutCancellation, em, perChunk ? chunkTransactions : null,
+                vendor.providerSupport()).run(keyed, n, chunk.map(ChunkOptions::locksKeys).orElse(false));
     }
 
     /**
@@ -3606,22 +3611,28 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         });
     }
 
+    private enum Seek { AFTER, BEFORE, EXPORT }
+
     /**
      * Preflights the cursor-predicate shape with the largest bind count. Treat preflight also checks each
-     * combination of NULLs at the keys that can hold one (R-VND-26). {@code reorder}
-     * replaces the order with the keyset's, as {@code page(query, KeysetSpec)} does; else the tie-breakers are
-     * appended to the query's own, as a keyset export does.
+     * combination of NULLs at the keys that can hold one (R-VND-26). Page reads replace the order with
+     * the keyset's. Exports append the tie-breakers to the query's own order.
      */
-    private <M> void preflightLaterPages(ModelQuery<E, ?, M> q, Keyset<M> keyset, boolean reorder, String read,
+    private <M> void preflightLaterPages(ModelQuery<E, ?, M> q, Keyset<M> first, Seek seek, String read,
             int maxRows) {
         CriteriaBuilder cb = em.getCriteriaBuilder();
         boolean treat = preflights(q);
-        for (var cursors = keyset.laterPageCursors(cb).iterator(); cursors.hasNext();) {
+        for (var cursors = first.laterPageCursors(cb).iterator(); cursors.hasNext();) {
             Object[] cursor = cursors.next();
             BuiltQuery<M> built = q.buildQuery(cb, Phase.MODEL, renderOptions);
+            Keyset<M> keyset = keyset(q, q.primaryKey().orElseThrow(), built);
+            if (seek == Seek.BEFORE) {
+                keyset = keyset.reversed();
+            }
             Predicate after = keyset.after(cursor, built.joins(), cb).predicate();
             Predicate own = built.query().getRestriction();
             built.query().where(own == null ? after : cb.and(own, after));
+            boolean reorder = seek != Seek.EXPORT;
             if (reorder) {
                 keyset.applyOrder(built, cb);
                 selectKeyJoinGuards(q, built);
@@ -3971,6 +3982,50 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         return q.source().filter(source -> !source.unique()).isPresent();
     }
 
+    private <M> Keyset<M> keyset(ModelQuery<?, ?, M> q, PrimaryKey<M, ?> key, BuiltQuery<?> built) {
+        return Keyset.of(q, key, vendor.profile().defaultAscendingNullOrdering(), providerNulls, keysetNullKeys,
+                q.source().isPresent() ? Set.of() : provenNonNullKeys(key, built, vendor.providerSupport()));
+    }
+
+    /** A sibling RIGHT or FULL join can null even an INNER entity join whose path ends before the root (D-306). */
+    static <M> Set<ColumnField<M, ?, ?>> provenNonNullKeys(PrimaryKey<M, ?> key, BuiltQuery<?> built,
+            Optional<ProviderSupport> provider) {
+        var candidates = idCandidates(key, built.joins());
+        if (candidates.isEmpty()) {
+            return Set.of();
+        }
+        Set<FetchParent<?, ?>> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (var root : built.query().getRoots()) {
+            if (hasRightOrFullJoin(root, seen)
+                    || provider.flatMap(support -> support.hasRightOrFullJoin(root))
+                            .orElse(built.joins().hasCustomCriteria())) {
+                return Set.of();
+            }
+        }
+        return candidates;
+    }
+
+    /** Only an id path can qualify. Optionality and primitive types do not prove a tuple value non-null (D-35). */
+    static <M> Set<ColumnField<M, ?, ?>> idCandidates(PrimaryKey<M, ?> key, JoinContext joins) {
+        Set<ColumnField<M, ?, ?>> proven = new HashSet<>();
+        for (ColumnField<M, ?, ?> column : key.columns()) {
+            Path<?> path = column.path(joins);
+            if (path.getModel() instanceof SingularAttribute<?, ?> attribute
+                    && (attribute.isId() || embeddedIdComponent(path))
+                    && !hasNullableParent(path, joins, true)) {
+                proven.add(column);
+            }
+        }
+        return proven;
+    }
+
+    private static boolean embeddedIdComponent(Path<?> path) {
+        Path<?> parent = path.getParentPath();
+        return parent != null && parent.getModel() instanceof SingularAttribute<?, ?> attribute
+                && attribute.isId()
+                && attribute.getPersistentAttributeType() == Attribute.PersistentAttributeType.EMBEDDED;
+    }
+
     /**
      * Whether {@code column} can read NULL: false only for a path to an id, a non-optional or a primitive attribute
      * with no outer join, embedded or optional to-one parent, or TREAT above it, so the common key orders plainly and
@@ -3982,9 +4037,19 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 || !(path.getModel() instanceof SingularAttribute<?, ?> attribute)) {
             return true;
         }
+        return hasNullableParent(path, joins, false)
+                || !(attribute.isId() || !attribute.isOptional() || attribute.getJavaType().isPrimitive());
+    }
+
+    private static boolean hasNullableParent(Path<?> path, JoinContext joins, boolean provingKey) {
         for (Path<?> up = path.getParentPath(); up != null; up = up.getParentPath()) {
             if (up instanceof From<?, ?> node) {
                 if (joins.readsThroughOuterJoin(node)) {
+                    return true;
+                }
+                if (provingKey && node instanceof Join<?, ?> join
+                        && join.getAttribute() instanceof SingularAttribute<?, ?> association
+                        && association.isOptional()) {
                     return true;
                 }
             } else if (up.getModel() instanceof SingularAttribute<?, ?> parent && !parent.isId()
@@ -3995,7 +4060,30 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 return true;
             }
         }
-        return !(attribute.isId() || !attribute.isOptional() || attribute.getJavaType().isPrimitive());
+        return false;
+    }
+
+    private static boolean hasRightOrFullJoin(FetchParent<?, ?> parent, Set<FetchParent<?, ?>> seen) {
+        if (!seen.add(parent)) {
+            return false;
+        }
+        if (parent instanceof From<?, ?> from) {
+            for (Join<?, ?> join : from.getJoins()) {
+                if (nullsParent(join.getJoinType()) || hasRightOrFullJoin(join, seen)) {
+                    return true;
+                }
+            }
+        }
+        for (Fetch<?, ?> fetch : parent.getFetches()) {
+            if (nullsParent(fetch.getJoinType()) || hasRightOrFullJoin(fetch, seen)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean nullsParent(JoinType type) {
+        return type != JoinType.INNER && type != JoinType.LEFT;
     }
 
     /** Whether {@code q}'s own {@code orderBy} already orders by {@code column}. */
@@ -4444,8 +4532,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     private <M, S> long exportByKeyset(ModelQuery<E, ?, M> q, BuiltQuery<M> first, PrimaryKey<M, ?> key,
             int pageSize, long limit, Function<List<M>, List<S>> pageTransformer, Consumer<S> sink) {
         CriteriaBuilder cb = em.getCriteriaBuilder();
-        Keyset<M> keyset = Keyset.of(q, key, vendor.profile().defaultAscendingNullOrdering(), providerNulls,
-                keysetNullKeys);
+        Keyset<M> keyset = keyset(q, key, first);
         long passed = 0;
         BuiltQuery<M> built = first;
         // The last row's keyset values and the page's keys: the only state carried from page to page, bounded by one
@@ -4459,12 +4546,14 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         var firstCheck = keyCheck(q, first, true, OptionalInt.empty(), pageSize);
         preflightRead(q, "keyset export page", first, firstCheck);
         if (firstCheck != null || preflights(q)) {
-            preflightLaterPages(q, keyset, false, "later keyset export page", pageSize);
+            preflightLaterPages(q, keyset, Seek.EXPORT, "later keyset export page", pageSize);
         }
         while (passed < limit) {
             Keyset.Beyond after = null;
             if (cursor != null) {
                 built = q.buildQuery(cb, Phase.MODEL, renderOptions);
+                // A predicate or customizer may introduce a join only on this page (D-306).
+                keyset = keyset(q, key, built);
                 after = keyset.after(cursor, built.joins(), cb);
                 Predicate own = built.query().getRestriction();
                 built.query().where(own == null ? after.predicate() : cb.and(own, after.predicate()));
@@ -4483,11 +4572,17 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             }
             List<Tuple> rows = rows(q, built, query, validation);
             RowSelection selection = mappingSelection(q, built);
-            checkPageKeys(q, key, built, selection, rows);
+            // D-298: validate every cursor before even the adjacent-key check extracts identities.
+            List<Row> decoded = rows.stream().map(selection::row).toList();
+            for (Row row : decoded) {
+                cursor = keyset.cursor(row);
+            }
+            if (filterOnlyToManyJoin(built).isEmpty()) {
+                checkAdjacentKeys(q, decoded.stream().map(row -> Keys.keyOf(q, key, row)).toList());
+            }
             Set<Object> keys = new HashSet<>();
             List<Loaded<M>> fresh = new ArrayList<>(rows.size());
-            for (Tuple tuple : rows) {
-                Row row = selection.row(tuple);
+            for (Row row : decoded) {
                 Object rowKey = Keys.keyOf(q, key, row);
                 if (previousKeys.contains(rowKey)) {
                     // A cursor value did not compare equal to the stored one once bound, or the row's keyset value
@@ -4497,8 +4592,6 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                             + "of the page before: a cursor value did not survive being bound, or a row's keyset "
                             + "value changed during the export");
                 }
-                // Read from every row, not only the last, so a NULL key is refused wherever the page holds it.
-                cursor = keyset.cursor(row);
                 // Equal keys sort together and the cursor is past them all, so a key repeats only within a page,
                 // when a customizer's to-many join, or one R-EXE-16 leaves in the statement, repeats the root, and
                 // that repeat is dropped (R-PAG-02).
@@ -4612,14 +4705,6 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             }
         }
         return null;
-    }
-
-    private static <M> void checkPageKeys(Object label, PrimaryKey<M, ?> key, BuiltQuery<M> built,
-            RowSelection selection, List<Tuple> rows) {
-        if (filterOnlyToManyJoin(built).isEmpty()) {
-            checkAdjacentKeys(label, rows.stream()
-                    .map(tuple -> Keys.keyOf(label, key, selection.row(tuple))).toList());
-        }
     }
 
     /** One comparison per row, within this page only (R-PAG-26). */

@@ -6,8 +6,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.rey.modelquery.core.BuiltQuery;
 import com.rey.modelquery.core.ColumnField;
+import com.rey.modelquery.core.ExportOptions;
+import com.rey.modelquery.core.JoinContext;
+import com.rey.modelquery.core.KeysetSpec;
 import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.ModelQueryExecutionException;
+import com.rey.modelquery.core.ModelUpdate;
 import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.NullOrdering;
 import com.rey.modelquery.core.NullPrecedence;
@@ -20,21 +24,33 @@ import com.rey.modelquery.core.Row;
 import com.rey.modelquery.core.RowMapper;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.TableField;
+import com.rey.modelquery.jpa.spi.ProviderSupport;
+import jakarta.persistence.Basic;
+import jakarta.persistence.Embeddable;
+import jakarta.persistence.EmbeddedId;
+import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Tuple;
 import jakarta.persistence.TypedQuery;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.From;
+import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.ParameterExpression;
+import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Stream;
 import org.hibernate.SessionFactory;
 import org.hibernate.boot.registry.StandardServiceRegistryBuilder;
 import org.hibernate.cfg.AvailableSettings;
 import org.hibernate.cfg.Configuration;
+import org.hibernate.resource.jdbc.spi.StatementInspector;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -47,6 +63,32 @@ import org.junit.jupiter.api.Test;
 class KeysetTest {
 
     record Row3(Long id, Integer a, Integer b, Integer c) {}
+
+    @Embeddable
+    static class EmbeddedKey implements Serializable {
+        int part;
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof EmbeddedKey key && part == key.part;
+        }
+
+        @Override
+        public int hashCode() {
+            return Integer.hashCode(part);
+        }
+    }
+
+    @Entity
+    static class EmbeddedKeyRow {
+        @EmbeddedId
+        EmbeddedKey id;
+
+        int number;
+
+        @Basic(optional = false)
+        Integer required;
+    }
 
     private static final TableField<KeysetRowEntity, KeysetRowEntity> ROOT = TableField.root(KeysetRowEntity.class);
     private static final ColumnField<Row3, KeysetRowEntity, Long> ID =
@@ -67,6 +109,10 @@ class KeysetTest {
     static void seed() {
         sessions = new Configuration()
                 .addAnnotatedClass(KeysetRowEntity.class)
+                .addAnnotatedClass(EmbeddedKeyRow.class)
+                .addAnnotatedClass(BindLimitPairEntity.class)
+                .addAnnotatedClass(LockParentEntity.class)
+                .addAnnotatedClass(LockChildEntity.class)
                 .buildSessionFactory(new StandardServiceRegistryBuilder()
                         .applySetting(AvailableSettings.JAKARTA_JDBC_URL, "jdbc:h2:mem:keyset;DB_CLOSE_DELAY=-1")
                         .applySetting(AvailableSettings.JAKARTA_JDBC_USER, "sa")
@@ -181,7 +227,7 @@ class KeysetTest {
     }
 
     /** The rows after {@code cursor} as the database returns them, in the query's order and tie-breaker's. */
-    private static List<Row3> after(ModelQuery<KeysetRowEntity, Long, Row3> q, Keyset<Row3> keyset, Object[] cursor) {
+    private static List<Row3> after(ModelQuery<KeysetRowEntity, ?, Row3> q, Keyset<Row3> keyset, Object[] cursor) {
         try (EntityManager em = sessions.createEntityManager()) {
             CriteriaBuilder cb = em.getCriteriaBuilder();
             BuiltQuery<Row3> built = q.buildQuery(cb, Phase.MODEL, portable());
@@ -330,6 +376,288 @@ class KeysetTest {
         // The id is a key column: never refused, and never NULL.
         var byId = query(ID.asc());
         assertThat(cursorRow(byId, keyset(byId, NullOrdering.UNKNOWN, KeysetNullKeys.FAIL), 4)).containsExactly(4L);
+    }
+
+    @Test
+    void ac_pag_34_only_id_paths_prove_non_null_and_the_proof_does_not_change_the_fingerprint() {
+        CriteriaBuilder cb = sessions.getCriteriaBuilder();
+        var joins = JoinContext.of(cb.createTupleQuery().from(KeysetRowEntity.class), cb);
+        var q = query(ID.asc());
+        var key = q.primaryKey().orElseThrow();
+        var proven = DefaultModelQueryExecutor.idCandidates(key, joins);
+        assertThat(proven).containsExactly(ID);
+        var fast = Keyset.of(q, key, NullOrdering.UNKNOWN, Optional.empty(), KeysetNullKeys.FAIL, proven);
+        assertThat(fast.fingerprint()).isEqualTo(keyset(q, NullOrdering.UNKNOWN, KeysetNullKeys.FAIL).fingerprint());
+
+        var embedded = TableField.root(EmbeddedKeyRow.class);
+        var part = ColumnField.of(Row3.class, embedded, "id.part", Integer.class);
+        var primitive = ColumnField.of(Row3.class, embedded, "number", Integer.class);
+        var required = ColumnField.of(Row3.class, embedded, "required", Integer.class);
+        var embeddedJoins = JoinContext.of(cb.createTupleQuery().from(EmbeddedKeyRow.class), cb);
+        assertThat(DefaultModelQueryExecutor.idCandidates(PrimaryKey.composite(part, primitive, required),
+                embeddedJoins)).containsExactly(part);
+
+        var pair = TableField.root(BindLimitPairEntity.class);
+        var first = ColumnField.of(Row3.class, pair, "firstNo", Integer.class);
+        var second = ColumnField.of(Row3.class, pair, "secondNo", Integer.class);
+        var pairJoins = JoinContext.of(cb.createTupleQuery().from(BindLimitPairEntity.class), cb);
+        assertThat(DefaultModelQueryExecutor.idCandidates(PrimaryKey.composite(first, second), pairJoins))
+                .containsExactlyInAnyOrder(first, second);
+    }
+
+    @Test
+    void ac_pag_34_an_id_below_an_outer_join_or_optional_to_one_is_not_proven_non_null() {
+        CriteriaBuilder cb = sessions.getCriteriaBuilder();
+        var parent = TableField.root(LockParentEntity.class);
+        for (var type : List.of(JoinType.LEFT, JoinType.INNER)) {
+            TableField<LockParentEntity, LockChildEntity> child = TableField.join(parent, "child", type);
+            var id = ColumnField.of(Row3.class, child, "id", Long.class);
+            var joins = JoinContext.of(cb.createTupleQuery().from(LockParentEntity.class), cb);
+            assertThat(DefaultModelQueryExecutor.idCandidates(PrimaryKey.of(id), joins)).isEmpty();
+        }
+    }
+
+    @Test
+    void ac_pag_34_every_statement_checks_the_provider_and_unknown_disqualifies_custom_criteria() {
+        class PortableProvider implements ProviderSupport {
+            @Override
+            public boolean supports(EntityManagerFactory emf) {
+                return true;
+            }
+
+            @Override
+            public <T> Stream<T> resultStream(TypedQuery<T> query, int fetchSize) {
+                return query.getResultStream();
+            }
+        }
+        var portableProvider = new PortableProvider();
+        var cb = sessions.getCriteriaBuilder();
+        var plain = ModelQuery.builder(ROOT, MAPPER).select(SelectSet.of(ID, A, B, C))
+                .primaryKey(PrimaryKey.of(ID)).orderBy(ID.asc()).keyset();
+        var custom = plain.customize((spec, joins, criteria, builder, phase) -> {}).build()
+                .buildQuery(cb, Phase.MODEL, portable());
+        var key = PrimaryKey.of(ID);
+        assertThat(portableProvider.hasRightOrFullJoin(custom.query().getRoots().iterator().next())).isEmpty();
+        assertThat(DefaultModelQueryExecutor.provenNonNullKeys(key, custom, Optional.of(portableProvider)))
+                .isEmpty();
+        assertThat(DefaultModelQueryExecutor.provenNonNullKeys(key, custom, Optional.empty())).isEmpty();
+        var filtered = plain.where(filters -> filters.add((ctx, builder) -> builder.conjunction())).build()
+                .buildQuery(cb, Phase.MODEL, portable());
+        assertThat(DefaultModelQueryExecutor.provenNonNullKeys(key, filtered, Optional.of(portableProvider)))
+                .isEmpty();
+        var write = ModelUpdate.builder(ROOT).primaryKey(key).set(A, 2)
+                .where(filters -> filters.add((ctx, builder) -> builder.conjunction())).build()
+                .buildKeySelect(cb, portable());
+        assertThat(DefaultModelQueryExecutor.provenNonNullKeys(key, write, Optional.empty())).isEmpty();
+        var original = plain.build().buildQuery(cb, Phase.MODEL, portable());
+        assertThat(DefaultModelQueryExecutor.provenNonNullKeys(key, original, Optional.of(portableProvider)))
+                .containsExactly(ID);
+        var hidden = new PortableProvider() {
+            @Override
+            public Optional<Boolean> hasRightOrFullJoin(From<?, ?> parent) {
+                return Optional.of(true);
+            }
+        };
+        assertThat(DefaultModelQueryExecutor.provenNonNullKeys(key, original, Optional.of(hidden))).isEmpty();
+    }
+
+    @Test
+    void ac_pag_34_a_right_join_can_null_the_root_id() {
+        var cb = sessions.getCriteriaBuilder();
+        var parent = TableField.root(LockParentEntity.class);
+        var id = ColumnField.of(Row3.class, parent, "id", Long.class);
+        TableField<LockParentEntity, LockChildEntity> child = TableField.join(parent, "child", JoinType.RIGHT);
+        var name = ColumnField.of(Row3.class, child, "name", String.class);
+        var key = PrimaryKey.of(id);
+        var built = ModelQuery.builder(parent, row -> new Row3(row.get(id), null, null, null))
+                .select(SelectSet.of(id, name)).primaryKey(key).build().buildQuery(cb, Phase.MODEL, portable());
+        assertThat(DefaultModelQueryExecutor.provenNonNullKeys(key, built, Optional.empty())).isEmpty();
+    }
+
+    @Test
+    void ac_pag_34_a_right_fetch_on_another_root_disqualifies_all_ids() {
+        var cb = sessions.getCriteriaBuilder();
+        var built = query(ID.asc()).buildQuery(cb, Phase.MODEL, portable());
+        built.query().from(LockParentEntity.class).fetch("child", JoinType.RIGHT);
+        assertThat(DefaultModelQueryExecutor.provenNonNullKeys(PrimaryKey.of(ID), built, Optional.empty())).isEmpty();
+    }
+
+    @Test
+    void ac_pag_34_a_null_identity_cannot_be_fixed_by_changing_precedence() {
+        var q = ModelQuery.builder(ROOT, MAPPER).select(SelectSet.of(ID, A, B, C))
+                .primaryKey(PrimaryKey.of(A)).orderBy(A.asc()).keyset().build();
+        var keys = keyset(q, NullOrdering.NULLS_FIRST, KeysetNullKeys.FAIL);
+        assertThatThrownBy(() -> cursorRow(q, keys, 7))
+                .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ2202))
+                .hasMessageContaining("primary-key column a is null in a read row")
+                .hasMessageContaining("A keyset needs a non-null primary key to identify every row")
+                .hasMessageNotContaining("unknown")
+                .hasMessageNotContaining("nullsFirst")
+                .hasMessageNotContaining("nullsLast");
+    }
+
+    @Test
+    void ac_pag_34_a_nullable_primary_key_is_reached_in_both_directions_even_when_appended() {
+        var ordered = ModelQuery.builder(ROOT, MAPPER).select(SelectSet.of(ID, A, B, C))
+                .primaryKey(PrimaryKey.composite(A, ID)).orderBy(A.asc()).keyset().build();
+        var appended = ModelQuery.builder(ROOT, MAPPER).select(SelectSet.of(ID, A, B, C))
+                .primaryKey(PrimaryKey.composite(A, ID)).orderBy(C.asc().nullsFirst()).keyset().build();
+        for (KeysetNullKeys mode : KeysetNullKeys.values()) {
+            var byA = keyset(ordered, NullOrdering.NULLS_FIRST, mode);
+            assertThat(after(ordered, byA, new Object[] {2, 18L})).extracting(Row3::id)
+                    .containsExactlyInAnyOrder(7L, 8L, 9L, 16L, 17L, 18L);
+            assertThat(after(ordered, byA.reversed(), new Object[] {1, 1L})).extracting(Row3::id)
+                    .containsExactlyInAnyOrder(7L, 8L, 9L, 16L, 17L, 18L);
+            // Only the NULL keys tied on c remain beyond these boundaries.
+            var byC = keyset(appended, NullOrdering.NULLS_LAST, mode);
+            assertThat(after(appended, byC, new Object[] {2, 2, 18L})).extracting(Row3::id)
+                    .containsExactlyInAnyOrder(8L, 17L);
+            assertThat(after(appended, byC.reversed(), new Object[] {0, 1, 1L})).extracting(Row3::id)
+                    .containsExactlyInAnyOrder(9L, 18L);
+        }
+        for (var q : List.of(ordered, appended)) {
+            var fail = keyset(q, NullOrdering.NULLS_FIRST, KeysetNullKeys.FAIL);
+            assertThatThrownBy(() -> cursorRow(q, fail, 7))
+                    .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                            e -> assertThat(e.code()).isEqualTo(MqCode.MQ2202));
+            var honour = keyset(q, NullOrdering.NULLS_FIRST, KeysetNullKeys.HONOUR_NULL_PRECEDENCE);
+            assertThat(cursorRow(q, honour, 7)).endsWith(null, 7L);
+            assertThat(honour.fingerprint()).isEqualTo(fail.fingerprint());
+        }
+    }
+
+    @Test
+    void ac_pag_34_a_proven_id_ignores_provider_null_precedence_in_both_directions() {
+        var q = query(ID.asc());
+        for (var nulls : List.of(NullPrecedence.LAST, NullPrecedence.FIRST)) {
+            var keys = Keyset.of(q, q.primaryKey().orElseThrow(), NullOrdering.UNKNOWN, Optional.of(nulls),
+                    KeysetNullKeys.FAIL, Set.of(ID));
+            assertThat(seekSql(q, keys)).as("after with provider %s", nulls)
+                    .containsPattern("(?i)where \\w+\\.id>\\? order by 1( asc)?$")
+                    .doesNotContainIgnoringCase("is null");
+            assertThat(seekSql(q, keys.reversed())).as("before with provider %s", nulls)
+                    .containsPattern("(?i)where \\w+\\.id<\\? order by 1 desc$")
+                    .doesNotContainIgnoringCase("is null");
+        }
+    }
+
+    @Test
+    void ac_pag_34_an_unproven_id_keeps_the_null_branch_and_reverses_provider_nulls_last() {
+        var q = query(ID.asc());
+        var keys = Keyset.of(q, q.primaryKey().orElseThrow(), NullOrdering.UNKNOWN, Optional.of(NullPrecedence.LAST),
+                KeysetNullKeys.FAIL);
+        assertThat(seekSql(q, keys)).containsPattern("(?i)or \\w+\\.id is null");
+        assertThat(seekSql(q, keys.reversed()))
+                .containsPattern("(?i)or \\w+\\.id is null.* order by case .* end( asc)?,\\s*1 desc$");
+    }
+
+    private static String seekSql(ModelQuery<KeysetRowEntity, Long, Row3> q, Keyset<Row3> keys) {
+        List<String> statements = new ArrayList<>();
+        StatementInspector inspector = sql -> {
+            statements.add(sql);
+            return sql;
+        };
+        try (var session = sessions.withOptions().statementInspector(inspector).openSession()) {
+            CriteriaBuilder cb = session.getCriteriaBuilder();
+            var built = q.buildQuery(cb, Phase.MODEL, portable());
+            var beyond = keys.after(new Object[] {2L}, built.joins(), cb);
+            built.query().where(beyond.predicate());
+            keys.applyOrder(built, cb);
+            var typed = session.createQuery(built.query());
+            beyond.bindTo(typed);
+            typed.getResultList();
+        }
+        assertThat(statements).hasSize(1);
+        return statements.get(0);
+    }
+
+    @Test
+    void ac_pag_34_before_orders_a_proven_id_bare_even_with_explicit_null_precedence() {
+        List<String> statements = new ArrayList<>();
+        StatementInspector inspector = sql -> {
+            statements.add(sql);
+            return sql;
+        };
+        try (var session = sessions.withOptions().statementInspector(inspector).openSession()) {
+            var executor = ModelQueryExecutor.create(session, KeysetRowEntity.class, ModelQueryConfig.defaults());
+            var q = query(ID.asc().nullsLast());
+            var first = executor.page(q, KeysetSpec.first(2));
+            statements.clear();
+            var before = executor.page(q, KeysetSpec.before(first.nextCursor().orElseThrow(), 1));
+            assertThat(before.content()).extracting(Row3::id).containsExactly(1L);
+            // Hibernate orders by the position of id in the select list.
+            assertThat(statements).singleElement().asString()
+                    .containsPattern("(?i)select \\w+\\.id,.* order by 1 desc fetch first")
+                    .doesNotContainIgnoringCase("case", "nulls first", "nulls last");
+        }
+    }
+
+    @Test
+    void ac_pag_34_explicit_precedence_reaches_a_null_primary_key_and_leaves_it_to_identity_validation() {
+        for (var order : List.of(A.asc().nullsFirst(), A.asc().nullsLast())) {
+            var q = ModelQuery.builder(ROOT, MAPPER).select(SelectSet.of(ID, A, B, C))
+                    .primaryKey(PrimaryKey.of(A)).orderBy(order).keyset().build();
+            var keys = keyset(q, NullOrdering.UNKNOWN, KeysetNullKeys.FAIL);
+            assertThat(after(q, keys, new Object[] {2})).extracting(Row3::id)
+                    .containsExactlyInAnyOrder(7L, 8L, 9L, 16L, 17L, 18L);
+            assertThat(after(q, keys.reversed(), new Object[] {1})).extracting(Row3::id)
+                    .containsExactlyInAnyOrder(7L, 8L, 9L, 16L, 17L, 18L);
+            assertThat(cursorRow(q, keys, 7)).containsExactly((Object) null);
+        }
+    }
+
+    @Test
+    void ac_pag_34_a_null_primary_key_in_look_ahead_is_refused_before_returning_the_page() {
+        try (EntityManager em = sessions.createEntityManager()) {
+            var executor = ModelQueryExecutor.create(em, KeysetRowEntity.class, ModelQueryConfig.defaults());
+            // H2 sorts NULLs last for a bare descending order. Row 7 is the look-ahead in both cases.
+            for (var order : List.of(A.desc(), A.asc().nullsLast())) {
+                var q = ModelQuery.builder(ROOT, MAPPER).select(SelectSet.of(ID, A, B, C))
+                        .primaryKey(PrimaryKey.of(A)).where(f -> f.in(ID, List.of(1L, 7L)))
+                        .orderBy(order).keyset().build();
+                MqCode expected = order.nulls() == NullPrecedence.DEFAULT ? MqCode.MQ2202 : MqCode.MQ2201;
+                assertThatThrownBy(() -> executor.page(q, KeysetSpec.first(1)))
+                        .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                e -> assertThat(e.code()).isEqualTo(expected));
+            }
+        }
+    }
+
+    @Test
+    void ac_pag_34_export_validates_every_cursor_before_checking_adjacent_keys() {
+        try (EntityManager em = sessions.createEntityManager()) {
+            var executor = ModelQueryExecutor.create(em, KeysetRowEntity.class, ModelQueryConfig.defaults());
+            for (var order : List.of(A.desc(), A.asc().nullsLast())) {
+                var q = ModelQuery.builder(ROOT, MAPPER).select(SelectSet.of(ID, A, B, C))
+                        .primaryKey(PrimaryKey.of(A)).where(f -> f.in(ID, List.of(1L, 4L, 7L)))
+                        .orderBy(order).keyset().build();
+                MqCode expected = order.nulls() == NullPrecedence.DEFAULT ? MqCode.MQ2202 : MqCode.MQ2201;
+                List<Row3> exported = new ArrayList<>();
+                assertThatThrownBy(() -> executor.export(q, ExportOptions.of(3), page -> page, exported::add))
+                        .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                e -> assertThat(e.code()).isEqualTo(expected));
+                assertThat(exported).isEmpty();
+            }
+        }
+    }
+
+    @Test
+    void ac_pag_35_a_resumed_write_reaches_and_refuses_null_keys_even_when_the_database_sorts_them_first() {
+        try (EntityManager em = sessions.createEntityManager()) {
+            // R-WRT-08 rejects a non-id write definition before the loop, so exercise the loop directly.
+            var key = PrimaryKey.of(A);
+            var q = ModelQuery.builder(ROOT, MAPPER).select(SelectSet.of(A)).primaryKey(key).build();
+            CriteriaBuilder cb = em.getCriteriaBuilder();
+            var loop = new KeysetWrite(cb, (on, built, keys, cursor) -> on.createQuery(built.query()),
+                    failure -> failure, em, null, Optional.empty());
+            var write = new KeysetWrite.Keyed<>(q, key, Optional.empty(), run -> q.buildQuery(cb, Phase.MODEL,
+                    portable()), (on, keys) -> { throw new AssertionError("a NULL key reached the write"); },
+                    Optional.of(2), value -> value);
+            assertThatThrownBy(() -> loop.run(write, 1, false))
+                    .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                            e -> assertThat(e.code()).isEqualTo(MqCode.MQ2201));
+        }
     }
 
     @Test
@@ -632,7 +960,7 @@ class KeysetTest {
         return Keyset.of(q, q.primaryKey().orElseThrow(), ordering, providerNulls, nullKeys);
     }
 
-    private static Object[] cursorRow(ModelQuery<KeysetRowEntity, Long, Row3> q, Keyset<Row3> keyset, long id) {
+    private static Object[] cursorRow(ModelQuery<KeysetRowEntity, ?, Row3> q, Keyset<Row3> keyset, long id) {
         try (EntityManager em = sessions.createEntityManager()) {
             BuiltQuery<Row3> built = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, portable());
             for (Tuple tuple : em.createQuery(built.query()).getResultList()) {

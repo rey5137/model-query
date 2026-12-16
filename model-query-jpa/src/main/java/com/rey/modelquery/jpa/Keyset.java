@@ -32,6 +32,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -52,20 +53,26 @@ final class Keyset<M> {
         /** {@code ProviderSupport.defaultNullPrecedence}, applied the same way in both directions (D-36). */
         PROVIDER_DEFAULT,
         /** The profile's default ascending null ordering, which descending order reverses (D-35). */
-        DATABASE_DEFAULT,
-        /** A primary-key column, which is never NULL (R-PAG-03). */
-        PRIMARY_KEY
+        DATABASE_DEFAULT
+    }
+
+    /** Independent of precedence: even a column with explicit precedence can be a nullable key (D-298). */
+    private enum Role {
+        NON_KEY, PROVEN_KEY, NULLABLE_KEY
     }
 
     /**
-     * One keyset column. {@code nulls} is where its NULLs sort: the explicit precedence, else for a non-key column
-     * the provider's configured default or the database's default in its direction, and {@code DEFAULT} where
-     * neither is known, or for a primary-key column, which R-PAG-03 already keeps non-NULL. {@code refuseNull} when
+     * One keyset column. {@code nulls} is its explicit or resolved precedence. A bare primary-key column needs
+     * only the provider default, if any, to reverse its order. {@code refuseNull} when
      * a NULL in it throws {@code MQ2202}. {@code source} says how that precedence was resolved, for {@code before}'s
      * rendering (R-PAG-20, R-PAG-22).
      */
-    private record Key<M>(OrderField<M, ?> order, NullPrecedence nulls, boolean refuseNull, boolean primaryKey,
-            Precedence source) {}
+    private record Key<M>(OrderField<M, ?> order, NullPrecedence nulls, boolean refuseNull, Precedence source,
+            Role role) {
+        boolean primaryKey() {
+            return role != Role.NON_KEY;
+        }
+    }
 
     /** How many of {@code keys} are the query's own order, ahead of the primary-key tie-breakers. */
     private final int ordered;
@@ -103,53 +110,73 @@ final class Keyset<M> {
      */
     static <M> Keyset<M> of(ModelQuery<?, ?, M> q, PrimaryKey<M, ?> key, NullOrdering defaultOrdering,
             Optional<NullPrecedence> providerNulls, KeysetNullKeys nullKeys) {
+        return of(q, key, defaultOrdering, providerNulls, nullKeys, Set.of());
+    }
+
+    static <M> Keyset<M> of(ModelQuery<?, ?, M> q, PrimaryKey<M, ?> key, NullOrdering defaultOrdering,
+            Optional<NullPrecedence> providerNulls, KeysetNullKeys nullKeys,
+            Set<ColumnField<M, ?, ?>> provenNonNull) {
         List<Key<M>> keys = new ArrayList<>();
         boolean ascending = true;
         for (OrderField<M, ?> order : q.orderBy()) {
-            keys.add(key(order, key.columns().contains(order.column()), defaultOrdering, providerNulls, nullKeys));
+            keys.add(key.columns().contains(order.column())
+                    ? primaryKey(order, provenNonNull.contains(order.column()), providerNulls, nullKeys)
+                    : key(order, defaultOrdering, providerNulls, nullKeys));
             ascending = order.ascending();
         }
         for (ColumnField<M, ?, ?> column : key.columns()) {
             if (q.orderBy().stream().noneMatch(order -> order.column().equals(column))) {
-                keys.add(new Key<>(new OrderField<>(column, ascending, NullPrecedence.DEFAULT),
-                        NullPrecedence.DEFAULT, false, true, Precedence.PRIMARY_KEY));
+                keys.add(primaryKey(new OrderField<>(column, ascending, NullPrecedence.DEFAULT),
+                        provenNonNull.contains(column), providerNulls, nullKeys));
             }
         }
         return new Keyset<>(q.orderBy().size(), q, q.rootEntity(), key, keys);
     }
 
-    /**
-     * The keyset of {@code key} alone, ascending in its column order, as a write's key loop pages by (D-63). A
-     * primary-key column is never NULL (R-PAG-03), so no column refuses one.
-     */
+    /** The keyset of {@code key} alone without a statement to prove any column non-null. */
     static <M> Keyset<M> ofKey(PrimaryKey<M, ?> key) {
+        return ofKey(key, Set.of());
+    }
+
+    /** A write's ascending keyset. Keys.keyOf refuses NULL with MQ2201 before cursor extraction (D-63, D-298). */
+    static <M> Keyset<M> ofKey(PrimaryKey<M, ?> key, Set<ColumnField<M, ?, ?>> provenNonNull) {
         List<Key<M>> keys = new ArrayList<>();
         for (ColumnField<M, ?, ?> column : key.columns()) {
             keys.add(new Key<>(new OrderField<>(column, true, NullPrecedence.DEFAULT), NullPrecedence.DEFAULT, false,
-                    true, Precedence.PRIMARY_KEY));
+                    Precedence.DATABASE_DEFAULT, provenNonNull.contains(column) ? Role.PROVEN_KEY : Role.NULLABLE_KEY));
         }
         return new Keyset<>(0, "primary key " + key.columns(), null, null, keys);
     }
 
-    private static <M> Key<M> key(OrderField<M, ?> order, boolean keyColumn, NullOrdering defaultOrdering,
+    private static <M> Key<M> primaryKey(OrderField<M, ?> order, boolean provenNonNull,
             Optional<NullPrecedence> providerNulls, KeysetNullKeys nullKeys) {
-        if (keyColumn) {
-            return new Key<>(order, order.nulls(), false, true, Precedence.PRIMARY_KEY);
-        }
+        Role role = provenNonNull ? Role.PROVEN_KEY : Role.NULLABLE_KEY;
         if (order.nulls() != NullPrecedence.DEFAULT) {
-            return new Key<>(order, order.nulls(), false, false, Precedence.EXPLICIT);
+            return new Key<>(order, order.nulls(), false, Precedence.EXPLICIT, role);
+        }
+        boolean refuse = !provenNonNull && nullKeys == KeysetNullKeys.FAIL;
+        if (!provenNonNull && providerNulls.isPresent()) {
+            return new Key<>(order, providerNulls.get(), refuse, Precedence.PROVIDER_DEFAULT, role);
+        }
+        return new Key<>(order, NullPrecedence.DEFAULT, refuse, Precedence.DATABASE_DEFAULT, role);
+    }
+
+    private static <M> Key<M> key(OrderField<M, ?> order, NullOrdering defaultOrdering,
+            Optional<NullPrecedence> providerNulls, KeysetNullKeys nullKeys) {
+        if (order.nulls() != NullPrecedence.DEFAULT) {
+            return new Key<>(order, order.nulls(), false, Precedence.EXPLICIT, Role.NON_KEY);
         }
         // The provider's configured default sorts a bare order the same way in both directions; the database's
         // default is ascending, and descending order reverses it.
         if (providerNulls.isPresent()) {
-            return new Key<>(order, providerNulls.get(), nullKeys == KeysetNullKeys.FAIL, false,
-                    Precedence.PROVIDER_DEFAULT);
+            return new Key<>(order, providerNulls.get(), nullKeys == KeysetNullKeys.FAIL,
+                    Precedence.PROVIDER_DEFAULT, Role.NON_KEY);
         }
         NullPrecedence nulls = defaultOrdering == NullOrdering.UNKNOWN ? NullPrecedence.DEFAULT
                 : (defaultOrdering == NullOrdering.NULLS_FIRST) == order.ascending()
                         ? NullPrecedence.FIRST : NullPrecedence.LAST;
-        return new Key<>(order, nulls, nullKeys == KeysetNullKeys.FAIL || nulls == NullPrecedence.DEFAULT, false,
-                Precedence.DATABASE_DEFAULT);
+        return new Key<>(order, nulls, nullKeys == KeysetNullKeys.FAIL || nulls == NullPrecedence.DEFAULT,
+                Precedence.DATABASE_DEFAULT, Role.NON_KEY);
     }
 
     /** The same keys with every direction and null precedence flipped, for {@code before} (R-PAG-20, R-PAG-22). */
@@ -157,12 +184,11 @@ final class Keyset<M> {
         List<Key<M>> flipped = new ArrayList<>(keys.size());
         for (Key<M> key : keys) {
             NullPrecedence nulls = flip(key.nulls());
-            // Explicit and provider-default precedence renders flipped and explicit; the database's default and a
-            // primary-key column may render bare reversed, because the database flips it (R-PAG-22).
-            NullPrecedence rendered = key.source == Precedence.EXPLICIT || key.source == Precedence.PROVIDER_DEFAULT
-                    ? nulls : NullPrecedence.DEFAULT;
+            // A proven id needs no NULL sort key. The database default flips with the direction (R-PAG-22).
+            NullPrecedence rendered = key.role == Role.PROVEN_KEY || key.source == Precedence.DATABASE_DEFAULT
+                    ? NullPrecedence.DEFAULT : nulls;
             OrderField<M, ?> order = new OrderField<>(key.order().column(), !key.order().ascending(), rendered);
-            flipped.add(new Key<>(order, nulls, key.refuseNull, key.primaryKey, key.source));
+            flipped.add(new Key<>(order, nulls, key.refuseNull, key.source, key.role));
         }
         return new Keyset<>(ordered, label, rootEntity, pk, flipped, fingerprint);
     }
@@ -349,6 +375,11 @@ final class Keyset<M> {
             OrderField<M, ?> order = key.order();
             values[i] = row.raw(order.column());
             if (values[i] == null && key.refuseNull()) {
+                if (key.primaryKey()) {
+                    throw new ModelQueryExecutionException(MqCode.MQ2202, label + ": primary-key column "
+                            + order.column().name() + " is null in a read row. A keyset needs a non-null primary key"
+                            + " to identify every row");
+                }
                 throw new ModelQueryExecutionException(MqCode.MQ2202, label + ": keyset column "
                         + order.column().name() + " is null in an exported row"
                         + (key.nulls() == NullPrecedence.DEFAULT ? " and the database's null ordering is unknown" : "")
@@ -563,7 +594,9 @@ final class Keyset<M> {
         // Under LAST every NULL follows every value. A column that refuses its NULLs keeps the branch whatever the
         // ordering, known or not: it makes sure a NULL is read, and so refused, wherever the database really sorts
         // it, instead of being skipped silently when the reported ordering is wrong (INV-5, D-30, D-35).
-        boolean nullsFollow = nulls == NullPrecedence.LAST || key.refuseNull();
+        // A NULL primary key must also reach identity extraction when cursor() leaves it to MQ2201 (D-298).
+        boolean nullsFollow = nulls == NullPrecedence.LAST || key.refuseNull()
+                || key.role() == Role.NULLABLE_KEY;
         return nullsFollow ? cb.or(past, cb.isNull(column)) : past;
     }
 

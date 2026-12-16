@@ -217,9 +217,9 @@ and group (R-PAG-11) from the `Row` without a second definition of the selection
 **D-30 — A `DEFAULT`-precedence keyset reaches its NULLs in order to refuse them.**
 Under the default `fail`, a NULL in a keyset column with `DEFAULT` precedence throws `MQ2202`, but only if a page reads
 it: where the database sorts NULLs after every value (PostgreSQL ascending, H2 and MySQL descending), the plain
-`a > :ka` branch never matches them, and the export would end early without a word. So each non-key `DEFAULT` column's
-branch is `(a > :ka OR a IS NULL)`, every row read is checked, and the NULL is refused wherever the vendor sorts it,
-without consulting `VendorProfile`. Primary-key columns get no such branch (R-PAG-03 keeps them non-NULL). Rejected:
+`a > :ka` branch never matches them, and the export would end early without a word. Each `DEFAULT` column keeps
+`(a > :ka OR a IS NULL)` except a primary-key column proven non-null by its JPA id path (D-298). Every row read
+is checked, and the NULL is refused wherever the vendor sorts it, without consulting `VendorProfile`. Rejected:
 checking only the cursor row (it silently drops the NULLs on those vendors); a count probe per export (an extra query).
 Under `fail` the branch stays whatever null ordering the profile or provider reports (D-35).
 → `engine/21` R-PAG-05, INV-5, AC-PAG-07.
@@ -280,12 +280,13 @@ provider × database). → `vendor/40` §1, R-VND-03, R-VND-04, R-VND-06, `api/1
 Each keyset column's NULLs sort where its explicit precedence says, else where the profile's
 `defaultAscendingNullOrdering()` puts them in its direction (descending reverses it); the `ORDER BY` of a `DEFAULT`
 column stays bare, so the database sorts by that same default. Under `keyset.null-keys=fail` a NULL there still
-throws `MQ2202`. Under `fail`, every non-key `DEFAULT` column keeps D-30's `IS NULL` branch whatever the ordering, so
-a misreported ordering (H2 `DEFAULT_NULL_ORDERING`, an unreported provider default, a wrong profile) still ends in
-`MQ2202` rather than skipped rows. Under
-`honour-null-precedence` the column pages its NULLs by that ordering, as an explicit precedence would. Under an
-`UNKNOWN` ordering (`OTHER`) neither is possible, so a NULL there throws `MQ2202` when a page reads it, in either
-mode, with D-30's branch making sure it is read; "refused" in R-COL-13 and R-VND-06 is that error. Rejected: dropping
+throws `MQ2202`. Under `fail`, every `DEFAULT` column except a proven non-null primary-key column (D-298) keeps
+D-30's `IS NULL` branch whatever the ordering, so a misreported ordering (H2 `DEFAULT_NULL_ORDERING`, an unreported
+provider default, a wrong profile) still ends in `MQ2202` rather than skipped rows. Under
+`honour-null-precedence` a non-key column pages its NULLs by that ordering, as an explicit precedence would.
+For a non-key `DEFAULT` column with `UNKNOWN` ordering (`OTHER`), a NULL throws `MQ2202` on read in either mode.
+D-30's branch makes sure it is read. This is the refusal in R-COL-13 and R-VND-06. A NULL primary key under
+`honour-null-precedence` fails identity extraction with `MQ2201` even under `UNKNOWN` (D-298, D-300). Rejected: dropping
 the branch where NULLs sort first (a wrong ordering fact loses rows silently in the default mode); refusing
 up front any keyset over a column the metamodel reports optional (the metamodel does not know a column's
 nullability, and a nullable column holding no NULLs pages correctly); a new `MQnnnn` for the `OTHER` case (it is the
@@ -602,7 +603,7 @@ so `lockKeys` is reachable only through `chunked`; `startAfter` is on the builde
 thrown before the flush. The executor captures these at construction (INV-8, D-56). Clearing and eviction run in a
 `finally`. → `api/14` R-WRT-19, `integration/50` R-SPR-10, R-SPR-11.
 
-**D-63 — Key-first and chunked writes share one keyset loop.** `Keyset.ofKey(PrimaryKey)` carries the ordered column
+**D-63 — Key-first and chunked writes share one keyset loop.** `Keyset.ofKey` carries the ordered column
 count and a label instead of a `ModelQuery`; `keyIn`, `keyOf` and the IN-list clamp move to a `Keys` helper with a pure
 `clamp(int ownBinds, int keyColumns, OptionalInt configured)` that counts the write statement's own binds, SET values
 included. Rendering stays in `core` (`buildWrite` with a whole-tree or root-terms shape, `buildKeySelect`,
@@ -613,6 +614,7 @@ as R-PAG-14 does; termination relies on `MQ1605`. `whereKeys` deduplicates and c
 the clamp; the keys never enter the filter tree, so `MQ1306` can't fire. Each distinct key is written once.
 `startAfter`, the last committed key and `inDoubtKeys()` are model keys (`K`, the type `whereKey` takes). `MQ1608` is
 checked before the `EXISTS` correlation. → `api/14` R-WRT-08, §5, `engine/21` R-PAG-07.
+The loop reaches and refuses NULL keys under D-298. The definition check in R-WRT-08 still runs first.
 
 **D-64 — M6.1 builder details.** `ModelUpdate.builder` and `ModelDelete.builder` refuse a join root with `MQ1203`, as
 `ModelQuery.builder` does, so `MQ1604`'s root comparison can't be bypassed through a self-referencing join.
@@ -4001,7 +4003,9 @@ non-null components. Validate every row including look-ahead. Implicit default-f
 extraction so H2 and MySQL also raise `MQ2202` where they gave `MQ2201` (`Keyset.java:345–357`,
 `DefaultModelQueryExecutor.java:2033–2079,4444–4515`). This source-independent fix ships separately on `main`
 before M44 and carries the amendments to D-30, D-35 and R-PRF-09.
-→ INV-4/5/6, R-PAG-03/05/22, AC-PAG-04/07/17, AC-SRC-03.
+D-306 checks every statement for RIGHT or FULL joins, including joins hidden from JPA.
+The write key loop (D-63) also keeps the branch and refuses a NULL key with `MQ2201` before writing that round.
+→ INV-4/5/6, R-PAG-03/05/22, AC-PAG-04/07/17/34/35, AC-SRC-03.
 
 **D-299 — Stream separate grouped counts over chained sources on every provider (RFC 0034).**
 Hibernate 6.6 loses `cte0` counting a grouped outer query over a plain chain. With or without checks, share B.2's
@@ -4049,6 +4053,16 @@ Use a `!` commit and list the 146 previously successful JDBC matches by operatio
 release notes, plus both wrong results. On Hibernate 7.4 with MySQL 8.0.31 and 8.4.13, integer division by an
 unchecked `String` param returned 0 instead of 0.5.
 → R-REL-08, R-COL-40, `rfc/0034-spike-results.md` step 1.
+
+**D-306 — Check provider-only joins before trusting a keyset id (D-298).**
+A RIGHT entity join added by a customizer or a filter can leave both a root id and an INNER sibling's id
+NULL. JPA can omit the join from `From#getJoins()`, and an entity join's parent path can end before the root.
+For each keyset statement with a qualifying id, check all roots, joins and fetches and ask the provider about
+hidden joins (R-VND-36). Any RIGHT or FULL join rules out proof for the entire statement. Repeat the check on
+each export page and write round. If provider support is absent or uncertain, retain the NULL branch when
+`JoinContext#hasCustomCriteria()` reports a customizer or custom predicate, including `Filters.add`. Hibernate
+checks the SQM tree on both lines, so a plain customizer preserves the existing id seek SQL.
+→ INV-4/5/7, R-VND-36, R-PAG-05, AC-PAG-34/35.
 
 ## 2. Open questions
 

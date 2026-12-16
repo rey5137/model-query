@@ -48,7 +48,8 @@ by a shape `engine/20` R-EXE-16 excludes, repeats its root's rows, and exporting
 pages come back full; the drop stays as the guard for the rest.
 
 **R-PAG-03** *(was R3)* **Export fails loudly when the primary key isn't selected.** If `primaryKey` is set and a row's
-key is `null`, the engine throws `MQ2201` naming the model. Primary-key columns are added to the selection
+key is `null`, the engine throws `MQ2201` naming the model unless R-PAG-05 refuses the NULL first with `MQ2202`.
+Keyset export validates each row's cursor before extracting its identity. Primary-key columns are added to the selection
 automatically, and keys are read from the `Row`, so this holds for classes and records alike (INV-5).
 
 **R-PAG-13** **Key-based paging refuses a to-many selection.** When a selected column is read through a to-many join
@@ -76,9 +77,20 @@ default. With explicit `nullsFirst()`/`nullsLast()` (`api/10` R-COL-12), the key
 `IS NULL` branches and the `ORDER BY` renders explicit null precedence, so every vendor sorts the same way.
 `modelquery.keyset.null-keys=honour-null-precedence` (`ModelQueryConfig.keysetNullKeys`) makes that the default for a
 migrating codebase (`integration/50`): a column without explicit precedence pages its NULLs where the profile's
-`defaultAscendingNullOrdering()` puts them, and still throws `MQ2202` under `OTHER`, whose ordering is `UNKNOWN`
+`defaultAscendingNullOrdering()` puts them. A non-key column still throws `MQ2202` under `OTHER` with `UNKNOWN` ordering
 (`api/10` R-COL-13, D-35). Under the default `fail`, the predicate of such a column keeps its `OR a IS NULL` branch
-whatever ordering is reported, so a NULL is read and refused even where that ordering is wrong (D-30, D-35). Where the persistence provider is configured with a default null ordering
+whatever ordering is reported, so a NULL is read and refused even where that ordering is wrong (D-30, D-35).
+Only a proven non-null primary-key column can omit this branch. Proof requires a JPA id path (including an
+`@EmbeddedId` or `@IdClass` component) without an outer join, optional to-one, embedded non-id parent or TREAT
+above it. A RIGHT or FULL join anywhere in the statement rules out proof for every id, including an INNER
+sibling's id. Check all roots for visible and provider-only joins on every build. Unknown provider support
+prevents proof if a customizer or custom predicate ran (R-VND-36, D-306).
+Source keys, primitive types and `optional=false` alone give no proof (D-298).
+
+Every other primary-key column, ordered or appended, keeps the branch in both directions. A NULL in such a
+column fails cursor validation with `MQ2202` under implicit precedence and `fail`. With explicit precedence
+or `honour-null-precedence` it fails identity extraction with `MQ2201` (R-PAG-03, D-300).
+Where the persistence provider is configured with a default null ordering
 (`ProviderSupport.defaultNullPrecedence`), that ordering replaces the profile's in both directions (D-36). Nothing reports it without the provider's module
 (`model-query-hibernate` for Hibernate's `hibernate.order_by.default_null_ordering`), so such an application adds that
 module or gives its nullable keyset columns explicit precedence, which always renders its own sort key there
@@ -166,8 +178,11 @@ and a look-ahead row that repeats a key within the page, through a customizer's 
 probe for an exact `hasPrevious`, or a top-up of a short `before` page, is rejected: each is a second statement.
 
 **R-PAG-22 — Null rules under `before`.** The default is R-PAG-05 unchanged: a NULL keyset column throws `MQ2202`,
-checked on every row read, the look-ahead included. Under `before`, a key whose precedence is the database default
-may render bare reversed, because the database flips it (`api/10` R-COL-13, D-35). Explicit precedence renders the
+checked on every row read, the look-ahead included. The same rows undergo primary-key validation after cursor
+validation, including under explicit precedence or `honour-null-precedence` (D-298).
+Under `before`, a proven non-null primary-key column renders bare even with explicit precedence. Its internal
+precedence still flips (D-298). For other columns, the database default may render bare reversed because the
+database flips it (`api/10` R-COL-13, D-35). Explicit precedence renders the
 flipped precedence explicitly. A precedence resolved from `ProviderSupport.defaultNullPrecedence` (D-36) must render
 reversed and explicit too, because the provider applies its default the same way in both directions, so `Keyset.Key`
 records where its precedence came from. Always rendering explicit precedence is rejected: it loses the index on
@@ -295,7 +310,7 @@ that could overlap pages, and R-PAG-11 makes it unreachable.
 | AC-PAG-01 | Offset export over a table with duplicated sort keys yields every row exactly once (R-PAG-01). |
 | AC-PAG-02 | Export heap stays bounded at 20 000 rows; no structure grows with the row count (R-PAG-02). |
 | AC-PAG-03 | An export whose `SelectSet` omits the primary key still succeeds, because the engine added it (R-PAG-03). |
-| AC-PAG-04 | A model whose primary key maps to `null` throws `MQ2201` naming the model (R-PAG-03). |
+| AC-PAG-04 | A NULL primary key throws `MQ2201` naming the model unless R-PAG-05 raises `MQ2202` first (R-PAG-03). |
 | AC-PAG-05 | Keyset export over ties yields every row exactly once (R-PAG-04). |
 | AC-PAG-06 | Keyset ordering by a filter-only or unselected column works, because the engine selected it (R-PAG-04). |
 | AC-PAG-07 | A NULL keyset column throws `MQ2202` by default; with explicit precedence, every ASC/DESC × FIRST/LAST × null/non-null combination is correct on every Tier-1 vendor (R-PAG-05). |
@@ -325,6 +340,8 @@ that could overlap pages, and R-PAG-11 makes it unreachable.
 | AC-PAG-31 | Duplicate row identities are refused by key-identified reads, as detailed below (R-PAG-26). |
 | AC-PAG-32 | A treated offset page contradicting its total logs once and returns its rows (R-PAG-27). |
 | AC-PAG-33 | A joined column whose attribute name equals a root attribute's has its own cursor identity: an entity-join column's path is `entity(<join>).<attr...>` (to-one and treat segments inherit it), a joined-source column's is `source(<name>).<field>`, a root column's is unprefixed; a cursor from the root column is `MQ2209` on the joined one, and the filter-only index key uses the same form, as AC-PAG-20 requires of any other order (R-PAG-19, D-196). Tests: `ac_pag_33_*`. |
+| AC-PAG-34 | Keyset pages and exports reach and refuse nullable primary keys as detailed below. |
+| AC-PAG-35 | The write key loop reaches and refuses a nullable primary key as detailed below. |
 
 **AC-PAG-29.** Per strategy, keyset pages both ways ordered by a treated key under explicit precedence, NULLs at page
 edges and a page resuming after a NULL cursor value, visit every id once and the count equals the rows; a cursor of
@@ -343,3 +360,16 @@ non-empty page with `rows > total - offset` returns its rows and logs `WARNING` 
 and total, no bound value, the concurrent-commit cause and REPEATABLE READ or snapshot advice. A second such call
 on the same query is silent, including through another executor; a separate query definition can warn. An empty
 past-end page, an early page, an uncounted page, a count-only page and an untreated page log nothing.
+
+**AC-PAG-34.** On every Tier-1 vendor, page and export a nullable non-id primary key over `[1, 2, NULL]` and
+`[1, NULL]` at size one. Cover ordered and appended keys, a composite with a nullable component, ties across a
+page boundary, both `after` and `before` and a NULL seen only in look-ahead. Implicit precedence under `fail`
+raises `MQ2202`. Explicit `nullsFirst()` or `nullsLast()` and `honour-null-precedence` raise `MQ2201`. A root
+`@Id` key keeps its SQL unchanged. Source and treated paths and ids nulled by a RIGHT join have no exemption.
+A Hibernate entity RIGHT join hidden from JPA reaches an unmatched row on both page and export, including
+when added by `Filters.add` alone and when the key is an INNER sibling's id. A plain customizer keeps the id
+seek SQL on Hibernate. Unknown provider support with a customizer or custom predicate keeps the NULL branch.
+
+**AC-PAG-35.** On every Tier-1 vendor the write key loop resumed after the last non-null value of a nullable
+non-id key reaches the NULL and raises `MQ2201` before writing, even where NULL sorts first (D-63, D-298).
+The public write guard still rejects a non-id key with `MQ1608` (R-WRT-08).

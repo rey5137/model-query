@@ -6,6 +6,7 @@ import com.rey.modelquery.core.ModelQueryExecutionException;
 import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.Row;
+import com.rey.modelquery.jpa.spi.ProviderSupport;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.LockModeType;
@@ -75,6 +76,7 @@ final class KeysetWrite {
     /** Runs each round in a new transaction on {@link #emf}, or {@code null} to run them all on the caller's. */
     private final ChunkTransactions transactions;
     private final EntityManagerFactory emf;
+    private final Optional<ProviderSupport> provider;
 
     /**
      * @param select creates a key select's query on the given {@code EntityManager}, with the configured timeout
@@ -84,12 +86,13 @@ final class KeysetWrite {
      * @param transactions runs each round in a new transaction, for {@code commitEachChunk()}, or {@code null}
      */
     KeysetWrite(CriteriaBuilder cb, Select select, UnaryOperator<PersistenceException> timeouts, EntityManager caller,
-            ChunkTransactions transactions) {
+            ChunkTransactions transactions, Optional<ProviderSupport> provider) {
         this.cb = cb;
         this.select = select;
         this.timeouts = timeouts;
         this.caller = caller;
         this.transactions = transactions;
+        this.provider = provider;
         this.emf = caller.getEntityManagerFactory();
     }
 
@@ -119,7 +122,6 @@ final class KeysetWrite {
             }
             return rounds.written;
         }
-        Keyset<M> keyset = Keyset.ofKey(write.key());
         // The last key selected and the round's keys: the only state carried from round to round, bounded by n.
         Object[] cursor = write.startAfter().map(KeysetWrite::cursorOf).orElse(null);
         Set<Object> previous = Set.of();
@@ -128,6 +130,8 @@ final class KeysetWrite {
             Set<Object> before = previous;
             Round round = rounds.run(on -> {
                 BuiltQuery<M> built = write.keySelect().apply(null);
+                Keyset<M> keyset = Keyset.ofKey(write.key(),
+                        DefaultModelQueryExecutor.provenNonNullKeys(write.key(), built, provider));
                 Keyset.Beyond past = null;
                 if (after != null) {
                     past = keyset.after(after, built.joins(), cb);

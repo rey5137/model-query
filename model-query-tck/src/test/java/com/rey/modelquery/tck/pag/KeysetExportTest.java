@@ -1,24 +1,34 @@
 package com.rey.modelquery.tck.pag;
 
 import static jakarta.persistence.criteria.JoinType.INNER;
+import static jakarta.persistence.criteria.JoinType.RIGHT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.rey.modelquery.annotations.JoinKind;
 import com.rey.modelquery.core.ColumnField;
+import com.rey.modelquery.core.EntityJoin;
 import com.rey.modelquery.core.ExportOptions;
+import com.rey.modelquery.core.KeysetSpec;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.ModelQueryExecutionException;
 import com.rey.modelquery.core.MqCode;
+import com.rey.modelquery.core.NullOrdering;
 import com.rey.modelquery.core.NullPrecedence;
 import com.rey.modelquery.core.OrderField;
 import com.rey.modelquery.core.PrimaryKey;
+import com.rey.modelquery.core.QueryCustomizer;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.TableField;
+import com.rey.modelquery.jpa.KeysetNullKeys;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
+import com.rey.modelquery.jpa.MysqlStreamingMode;
+import com.rey.modelquery.jpa.vendor.VendorResolver;
 import com.rey.modelquery.tck.col.CustomerEntity;
 import com.rey.modelquery.tck.col.JoinTestSupport;
+import com.rey.modelquery.tck.col.NullableKeyEntity;
 import com.rey.modelquery.tck.col.NullableSortEntity;
 import com.rey.modelquery.tck.col.OrderEntity;
 import com.rey.modelquery.tck.col.OrderItemEntity;
@@ -27,6 +37,9 @@ import com.rey.modelquery.tck.harness.TckFixture;
 import com.rey.modelquery.tck.harness.TckTest;
 import com.rey.modelquery.tck.sql.SqlSnapshots;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.From;
+import jakarta.persistence.criteria.Predicate;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -42,6 +55,8 @@ import java.util.function.Function;
 import java.util.stream.LongStream;
 import javax.sql.DataSource;
 import org.hibernate.SessionFactory;
+import org.hibernate.query.criteria.JpaRoot;
+import org.hibernate.query.sqm.tree.SqmJoinType;
 
 /** Keyset {@code export}: the tie-breaker, selected order keys, NULL keys (engine/21 §2, vendor/41 §5). */
 class KeysetExportTest {
@@ -216,6 +231,159 @@ class KeysetExportTest {
             assertThat(total).as("by total, page size %d", pageSize).hasSize(TckFixture.ORDERS)
                     .containsExactlyElementsOf(expectedByTotal);
         }
+    }
+
+    @TckTest
+    void ac_pag_34_a_customizers_right_join_can_leave_a_null_root_id_after_the_last_order(TckDatabase db) {
+        inSession(db, em -> {
+            var executor = ModelQueryExecutor.create(em, OrderEntity.class, ModelQueryConfig.defaults());
+            var ordering = VendorResolver.resolve(em.getEntityManagerFactory(), Optional.empty(),
+                    MysqlStreamingMode.ROW_BY_ROW).profile().defaultAscendingNullOrdering();
+            for (var order : List.of(ORDER_ID.asc(), ORDER_ID.desc())) {
+                var query = ORDER_ROWS.orderBy(order).customize((spec, joins, criteria, cb, phase) -> {
+                    var root = criteria.getRoots().iterator().next();
+                    var customer = root.join("customer", RIGHT);
+                    customer.on(cb.le(root.get("id"), 2L));
+                    // Orders 1 and 2 belong to customers 38 and 75. Customer 1 has no match under this ON.
+                    criteria.where(customer.get("id").in(38L, 75L, 1L));
+                }).build();
+                List<Long> seen = new ArrayList<>();
+                assertThatThrownBy(() -> executor.export(query, ExportOptions.of(1), page -> page,
+                        row -> seen.add(row.id()))).as("%s", order)
+                        .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                e -> assertThat(e.code()).isEqualTo(MqCode.MQ2202));
+                boolean nullsLast = order.ascending() == (ordering == NullOrdering.NULLS_LAST);
+                List<Long> valid = order.ascending() ? List.of(1L, 2L) : List.of(2L, 1L);
+                assertThat(seen).containsExactlyElementsOf(nullsLast ? valid : List.of());
+            }
+        });
+    }
+
+    private static Predicate unmatchedCustomer(From<?, ?> from, CriteriaBuilder cb) {
+        var root = (JpaRoot<?>) from;
+        var customer = root.join(CustomerEntity.class, SqmJoinType.RIGHT);
+        customer.on(cb.equal(root.get("id"), customer.get("id")), cb.le(root.get("id"), 2L));
+        return customer.get("id").in(1L, 2L, 3L);
+    }
+
+    @TckTest
+    void ac_pag_34_a_filter_can_add_a_hidden_right_join_without_a_customizer(TckDatabase db) {
+        inSession(db, em -> {
+            var query = ORDER_ROWS.where(filters -> filters.add((ctx, cb) ->
+                    unmatchedCustomer(ORDERS.resolve(ctx), cb)))
+                    .orderBy(nullsLast(em, ORDER_ID)).build();
+            assertUnmatchedRow(em, query);
+        });
+    }
+
+    @TckTest
+    void ac_pag_34_a_sibling_right_join_can_null_an_inner_entity_join_id(TckDatabase db) {
+        inSession(db, em -> {
+            var copy = EntityJoin.of("copy", OrderEntity.class, JoinKind.INNER,
+                    List.of(EntityJoin.on(ORDER_ID, "id")));
+            var copyId = ColumnField.of(OrderRow.class, copy.root(), "id", Long.class);
+            var query = ModelQuery.builder(ORDERS, row -> new OrderRow(row.get(copyId), row.get(ORDER_STATUS)))
+                    .joinEntity(copy).select(SelectSet.of(copyId, ORDER_STATUS)).primaryKey(PrimaryKey.of(copyId))
+                    .orderBy(nullsLast(em, copyId)).keyset().customize((spec, joins, criteria, cb, phase) ->
+                            criteria.where(unmatchedCustomer(ORDERS.resolve(joins), cb))).build();
+            assertUnmatchedRow(em, query);
+        });
+    }
+
+    private static OrderField<OrderRow, Long> nullsLast(EntityManager em,
+            ColumnField<OrderRow, OrderEntity, Long> id) {
+        var ordering = VendorResolver.resolve(em.getEntityManagerFactory(), Optional.empty(),
+                MysqlStreamingMode.ROW_BY_ROW).profile().defaultAscendingNullOrdering();
+        return ordering == NullOrdering.NULLS_LAST ? id.asc() : id.desc();
+    }
+
+    private static void assertUnmatchedRow(EntityManager em, ModelQuery<OrderEntity, Long, OrderRow> query) {
+        var executor = ModelQueryExecutor.create(em, OrderEntity.class, ModelQueryConfig.defaults());
+        var first = executor.page(query, KeysetSpec.first(1));
+        var after = KeysetSpec.after(first.nextCursor().orElseThrow(), 1);
+        assertThatThrownBy(() -> executor.page(query, after))
+                .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ2202));
+        List<Long> seen = new ArrayList<>();
+        assertThatThrownBy(() -> executor.export(query, ExportOptions.of(1), page -> page, row -> seen.add(row.id())))
+                .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ2202));
+        assertThat(seen).containsExactlyInAnyOrder(1L, 2L);
+    }
+
+    @TckTest
+    void ac_pag_34_a_hidden_entity_right_join_reaches_the_unmatched_row_on_pages_and_export(TckDatabase db) {
+        inSession(db, em -> {
+            var executor = ModelQueryExecutor.create(em, OrderEntity.class, ModelQueryConfig.defaults());
+            // Put the unmatched customer past the first page and its look-ahead on every vendor.
+            var bare = nullsLast(em, ORDER_ID);
+            QueryCustomizer unmatched = (spec, joins, criteria, cb, phase) ->
+                    criteria.where(unmatchedCustomer(criteria.getRoots().iterator().next(), cb));
+            for (var order : List.of(bare, ORDER_ID.asc().nullsLast())) {
+                var query = ORDER_ROWS.orderBy(order).customize(unmatched).build();
+                var expected = order.nulls() == NullPrecedence.DEFAULT ? MqCode.MQ2202 : MqCode.MQ2201;
+                var first = executor.page(query, KeysetSpec.first(1));
+                var after = KeysetSpec.after(first.nextCursor().orElseThrow(), 1);
+                assertThatThrownBy(() -> executor.page(query, after)).as("%s", order)
+                        .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                e -> assertThat(e.code()).isEqualTo(expected));
+                List<Long> seen = new ArrayList<>();
+                // Also add the join only after the first sink call. The first statement's id proof then expires.
+                var later = ORDER_ROWS.orderBy(order).customize((spec, joins, criteria, cb, phase) -> {
+                    if (seen.isEmpty()) {
+                        criteria.where(criteria.getRoots().iterator().next().get("id").in(1L, 2L));
+                    } else {
+                        unmatched.customize(spec, joins, criteria, cb, phase);
+                    }
+                }).build();
+                var filtered = ORDER_ROWS.orderBy(order).where(filters -> filters.add((ctx, cb) -> seen.isEmpty()
+                        ? ORDERS.resolve(ctx).get("id").in(1L, 2L)
+                        : unmatchedCustomer(ORDERS.resolve(ctx), cb))).build();
+                for (var export : List.of(query, later, filtered)) {
+                    seen.clear();
+                    assertThatThrownBy(() -> executor.export(export, ExportOptions.of(1), page -> page,
+                            row -> seen.add(row.id()))).as("%s", order)
+                            .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                    e -> assertThat(e.code()).isEqualTo(expected));
+                    assertThat(seen).containsExactlyElementsOf(order.ascending() ? List.of(1L, 2L) : List.of(2L, 1L));
+                }
+            }
+        });
+    }
+
+    @TckTest
+    void ac_pag_34_export_reaches_null_identities_across_ties_and_refuses_them_before_the_sink(TckDatabase db) {
+        inSession(db, em -> {
+            var defaults = ModelQueryConfig.defaults();
+            var profile = VendorResolver.resolve(em.getEntityManagerFactory(), Optional.empty(),
+                    MysqlStreamingMode.ROW_BY_ROW).profile();
+            NullOrdering ordering = profile.defaultAscendingNullOrdering();
+            assertThat(ordering).isNotEqualTo(NullOrdering.UNKNOWN);
+            var executor = ModelQueryExecutor.create(em, NullableKeyEntity.class, defaults);
+            var honour = ModelQueryExecutor.create(em, NullableKeyEntity.class,
+                    defaults.keysetNullKeys(KeysetNullKeys.HONOUR_NULL_PRECEDENCE));
+            for (var test : NullableKeyCase.cases()) {
+                boolean ascending = test.order().ascending();
+                boolean last = switch (test.order().nulls()) {
+                    case FIRST -> false;
+                    case LAST -> true;
+                    case DEFAULT -> ascending == (ordering == NullOrdering.NULLS_LAST);
+                };
+                for (var ids : List.of(List.of(1L, 2L, 3L), List.of(1L, 3L))) {
+                    var query = test.query(ids.toArray(Long[]::new));
+                    var valid = ids.size() == 2 ? List.of(1L) : ascending ? List.of(1L, 2L) : List.of(2L, 1L);
+                    for (var reader : List.of(executor, honour)) {
+                        List<Long> seen = new ArrayList<>();
+                        MqCode code = reader == honour ? MqCode.MQ2201 : test.expected();
+                        assertThatThrownBy(() -> reader.export(query, ExportOptions.of(1), page -> page,
+                                row -> seen.add(row.id()))).as("%s %s", test, ids)
+                                .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                        e -> assertThat(e.code()).isEqualTo(code));
+                        assertThat(seen).containsExactlyElementsOf(last ? valid : List.of());
+                    }
+                }
+            }
+        });
     }
 
     // ---- AC-PAG-07

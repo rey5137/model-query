@@ -194,6 +194,14 @@ public final class TckFixture {
             ps.setString(3, "label-" + pad(i % 25, 2));
             ps.setBigDecimal(4, BigDecimal.valueOf((i * 53L) % 5_000, 2));
         });
+        insert(c, "INSERT INTO nullable_key_rows (id, k, bucket) VALUES (?,?,1)", 4, (ps, i) -> {
+            ps.setLong(1, i);
+            if (i == 3) {
+                ps.setNull(2, Types.INTEGER);
+            } else {
+                ps.setInt(2, i == 4 ? 3 : i);
+            }
+        });
         // Nullable sort columns hold duplicates (i % 50) and NULLs on independent cycles (5, 7, 11).
         insert(c, "INSERT INTO nullable_sort_rows (id, sort_int, sort_text, sort_ts) VALUES (?,?,?,?)",
                 NULLABLE_SORT_ROWS, (ps, i) -> {
