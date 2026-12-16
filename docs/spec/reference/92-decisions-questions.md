@@ -3907,6 +3907,13 @@ whose bound `joinFilter` reads a `QueryParam` is raised at the parent query's `b
 its statement, and it covers any join with a bound `joinFilter`, not only a `@Join`.
 → `api/15` R-FCH-25, AC-FCH-56; `reference/90` `MQ1711`.
 
+**D-289 — 0.19.0 ships RFC 0032 and RFC 0033; RFCs 0034 to 0038 move to 0.20.0 (2026-12-15, user decision).**
+Amends D-282. 0.19.0 releases correlated children (M42, D-283) and RFC 0033 (more window functions, and a
+loaded-child check for the select audit, from an adopter's shared builder that reads an unloaded `@Child`), once
+RFC 0033's milestone is verified. RFCs 0034 to 0038 (`docs/plan/candidates.md` #4, #8 to #14) keep their order and go
+to 0.20.0, each through its own RFC and milestone before the freeze, which stays the last milestone.
+→ `rfc/0033`.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.
