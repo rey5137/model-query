@@ -73,7 +73,10 @@ public final class WindowField<M, C> implements SelectField<M, C> {
             SelectField<M, ?> argument, List<? extends SelectField<M, ?>> partitionBy,
             List<? extends OrderField<M, ?>> orderBy, WindowFrame frame) {
         int term = function == WindowFunction.LAG || function == WindowFunction.LEAD ? 1 : 0;
-        var window = new WindowField<M, C>(model, function, type, argument, List.copyOf(partitionBy),
+        // Unchecked: a primitive class literal and its wrapper have the same Class<C> type.
+        @SuppressWarnings("unchecked")
+        Class<C> result = (Class<C>) ColumnField.boxed(Objects.requireNonNull(type, "type"));
+        var window = new WindowField<M, C>(model, function, result, argument, List.copyOf(partitionBy),
                 List.copyOf(orderBy), frame, null, term, null, null);
         window.checkDefinition();
         return window;

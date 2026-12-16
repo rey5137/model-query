@@ -3959,7 +3959,8 @@ and comes first (`MQ4015`). This amends RFC 0033 Part A's single-hook contract.
 
 **D-294 — Load marks belong to the join property (RFC 0033, 2026-12-16, user decision).** Two properties can
 share a SQL join and still load different children. Resolve named scopes by property path. For an unnamed scope,
-compare only unnamed joins with the same join key. Equal nested marks can share. Different marks, including
+compare only unnamed joins with the same join key. Equal nested marks can share. Compare the set of ambiguous
+scopes independently of owner order and diagnostic text. Different marks, including
 `NONE` against a load, make the scope ambiguous. Preserve that ambiguity through deeper scopes. The executor
 can still fill each property from its own plan, so defer `MQ1703` until `loaded` asks for an answer. Name both
 properties and recommend distinct aliases or property paths.

@@ -276,7 +276,8 @@ so an outer model reads its value as a plain column (R-GEN-38, R-PROC-36):
   Offset 1 equals an omitted offset. A fallback field joins the read fields, source vocabulary and the argument's
   `AGGREGATE` treat check. Withers throw `IllegalArgumentException` for misplaced or nonpositive integers, misplaced
   or conflicting fallbacks, or violations of the type, literal and visible mapping rules in R-PROC-36.
-- **Hand-written windows.** `WindowField.of` checks the fixed result type after boxing. `ROW_NUMBER`, `RANK`,
+- **Hand-written windows.** `WindowField.of` stores the boxed result class for validation, `type()`, equality,
+  hashing and outer source reads. `ROW_NUMBER`, `RANK`,
   `DENSE_RANK`, `NTILE` and `COUNT` return `Long`. `PERCENT_RANK`, `CUME_DIST` and `AVG` return `Double`.
   Every non-aggregate and every aggregate with a `ROWS` frame requires a written order. A partition or the
   source key cannot supply it. An aggregate with no frame or a `RANGE` frame may omit the order. A wrong fixed
@@ -1001,7 +1002,7 @@ Duplicate trusted keys can duplicate or skip rows.
 | AC-SRC-73 | Row guards and statement checks validate key joins as detailed below (R-SRC-27). |
 | AC-SRC-74 | Trusted joins retain the id-join SQL shape and log once per definition, including across factories. Inspection records evidence, when available, and unguarded validation. First-use audits cache clean and duplicate outcomes per factory, definition and bound target filter. They exclude null keys, cover the whole filtered target even with a `when`, and run after support preflight. The resource-local scan sees only committed data, and the offline dry run reaches the model statement without a scan or cache entry (R-SRC-28). |
 | AC-SRC-75 | A catalog-proved key on PostgreSQL or MySQL needs neither check (R-SRC-27, R-VND-34). |
-| AC-SRC-76 | Tied orders preserve positions and peers. Check fixed types, written orders and withers (R-SRC-04). |
+| AC-SRC-76 | Ties keep positions and peers. Check boxed reads, fixed types, written orders and withers (R-SRC-04). |
 
 AC-SRC-05 includes `LAG` and `LEAD` with offsets, current-row terms and literal fallbacks for `Integer`, `Long`,
 `Boolean`, `BigDecimal` and `String`. An existing row's null stays null. With only the original renderer hook,

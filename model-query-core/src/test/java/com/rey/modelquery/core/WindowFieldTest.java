@@ -184,8 +184,24 @@ class WindowFieldTest {
                     .withMessageContaining("Source." + fn).withMessageContaining(wrong.getSimpleName())
                     .satisfies(error -> assertThat(error.code()).isEqualTo(MqCode.MQ3032));
             assertThat(WindowField.of(Source.class, fn, primitive, argument, List.of(), List.of(ID.asc()), frame)
-                    .type()).isEqualTo(primitive);
+                    .type()).isEqualTo(floating ? Double.class : Long.class);
         }
+    }
+
+    @Test
+    void ac_src_76_primitive_results_round_trip_through_source_columns() {
+        var table = TableField.source(Source.class);
+        var rank = WindowField.of(Source.class, RANK, long.class, null, List.of(), List.of(ID.asc()), NONE);
+        var boxed = WindowField.of(Source.class, RANK, Long.class, null, List.of(), List.of(ID.asc()), NONE);
+        assertThat(rank).isEqualTo(boxed).hasSameHashCodeAs(boxed);
+        assertThat(ColumnField.over(Entity.class, table, rank.named("rank")).toModel(1L)).isEqualTo(1L);
+
+        var percent = WindowField.of(Source.class, WindowFunction.PERCENT_RANK, double.class, null,
+                List.of(), List.of(ID.asc()), NONE);
+        assertThat(ColumnField.over(Entity.class, table, percent.named("percent")).toModel(0.5)).isEqualTo(0.5);
+
+        var lag = WindowField.of(Source.class, LAG, long.class, ID, List.of(), List.of(ID.asc()), NONE);
+        assertThat(lag.type()).isEqualTo(Long.class);
     }
 
     @Test

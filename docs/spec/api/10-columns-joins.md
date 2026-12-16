@@ -553,7 +553,8 @@ source keeps no chain of earlier sets alive. Concurrent callers get the right re
 
 A scoped row follows the join property path (R-INS-18). A scope without a path matches only unnamed join tables
 by join key. If only named joins match the key, the unnamed scope has no loads. Equal unnamed tables can share the
-same nested marks. If the marks differ, including a selection-only plan against a loaded one, the scope and scopes
+same nested marks. Compare nested conflicts by scope, ignoring owner order and diagnostic text.
+If the marks differ, including a selection-only plan against a loaded one, the scope and scopes
 below it carry the ambiguity. Plan construction, column reads and `selectedIn` still work. Only `loaded` throws
 `MQ1703`, naming both properties and advising distinct aliases or property paths.
 
