@@ -6,6 +6,12 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-16
+
+0.19.0 adds correlated children (RFC 0032 Part B, M42) and more window functions with a loaded-child check
+(RFC 0033, M43). It breaks the incubating `WindowSpec` record and `SourceRenderer` contract for providers: read the
+migration entries under Changed.
+
 ### Added
 
 - Incubating window functions (RFC 0033, D-290, R-SRC-04, R-PROC-36). `@Window` and `WindowField` support
