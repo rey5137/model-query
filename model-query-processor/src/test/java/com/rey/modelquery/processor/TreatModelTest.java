@@ -255,6 +255,24 @@ class TreatModelTest {
     }
 
     @Test
+    void ac_gen_52_subtype_adapters_forward_the_scoped_rows_load_marks() throws Exception {
+        Compilation compilation = nested(true);
+        assertThat(compilation).succeeded();
+        ClassLoader loader = ProcessorHarness.classes(compilation);
+        Class<?> account = loader.loadClass("treatgen.QAccountView");
+        Class<?> payment = loader.loadClass("treatgen.QPaymentView");
+        var scope = account.getDeclaredMethod("scope$PAYMENT", Row.class);
+        scope.setAccessible(true);
+        Row row = row(List.of(field(account, "ID")), List.of(1L));
+        Row scoped = (Row) scope.invoke(null, row);
+        var issuer = (TableField<?, ?>) payment.getField("ISSUER_TABLE").get(null);
+        assertThat(scoped.loadMarks()).isSameAs(row.loadMarks());
+        assertThat(scoped.scoped(issuer).loadMarks()).isSameAs(row.loadMarks());
+        assertThat(compact(compilation, "treatgen.QAccountView"))
+                .contains("LoadMarksloadMarks(){returnscoped.loadMarks();}");
+    }
+
+    @Test
     void ac_gen_35_nested_subtype_expressions_map_at_every_join_depth() throws Exception {
         Compilation compilation = nested(true);
         assertThat(compilation).succeeded();

@@ -19,6 +19,7 @@ import com.rey.modelquery.audit.test.QAuditLabelledOrderView;
 import com.rey.modelquery.audit.test.QAuditLineView;
 import com.rey.modelquery.audit.test.QAuditOrderView;
 import com.rey.modelquery.audit.test.QAuditTaggedOrderView;
+import com.rey.modelquery.core.ChildProperty;
 import com.rey.modelquery.core.ChildQuery;
 import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.ModelQuery;
@@ -106,6 +107,7 @@ class AcIns20Test extends AuditTestBase {
             AuditOrderView order = executor.one(query).orElseThrow();
             Tag orderTag = AuditObserver.tagOf(order);
             assertThat(orderTag).isNotNull();
+            agrees(orderTag, order.selected(), QAuditOrderView.LINES);
             assertThat(orderTag.isSelected("lines")).isTrue();
 
             List<AuditLineView> lines = order.lines();
@@ -132,6 +134,7 @@ class AcIns20Test extends AuditTestBase {
             AuditOrderView order = executor.one(query).orElseThrow();
             Tag orderTag = AuditObserver.tagOf(order);
             assertThat(orderTag).isNotNull();
+            agrees(orderTag, order.selected(), QAuditOrderView.LINES);
             assertThat(orderTag.isSelected("lines")).isFalse();
         }
     }
@@ -147,6 +150,7 @@ class AcIns20Test extends AuditTestBase {
             AuditCorrelatedOrderView loaded = executor.one(QAuditCorrelatedOrderView.query()
                     .where(f -> f.eq(QAuditCorrelatedOrderView.ID, 1L)).fetch(plan).build()).orElseThrow();
 
+            agrees(AuditObserver.tagOf(loaded), loaded.selected(), QAuditCorrelatedOrderView.LINES);
             assertThat(AuditObserver.tagOf(loaded).isSelected("lines")).isTrue();
             assertThat(loaded.lines()).hasSize(2);
             assertThat(AuditObserver.tagOf(loaded).unselectedReads()).isEmpty();
@@ -155,10 +159,12 @@ class AcIns20Test extends AuditTestBase {
                     .select(QAuditCorrelatedOrderView.ALL).where(f -> f.eq(QAuditCorrelatedOrderView.ID, 1L))
                     .build()).orElseThrow();
 
+            agrees(AuditObserver.tagOf(unloaded), unloaded.selected(), QAuditCorrelatedOrderView.LINES);
             assertThat(AuditObserver.tagOf(unloaded).isSelected("lines")).isFalse();
             assertThatThrownBy(unloaded::lines).isInstanceOf(UnselectedColumnRead.class)
                     .hasMessageContaining("AuditCorrelatedOrderView.lines was not selected")
-                    .hasMessageContaining("add lines to the select set");
+                    .hasMessageContaining("load lines in the fetch plan")
+                    .hasMessageContaining("selected().loaded(...)");
             assertThat(AuditObserver.tagOf(unloaded).unselectedReads()).hasSize(1);
         }
     }
@@ -180,7 +186,9 @@ class AcIns20Test extends AuditTestBase {
                     .build()).orElseThrow().customer().orElseThrow();
 
             Tag tag = AuditObserver.tagOf(customer);
+            agrees(tag, customer.selected(), QAuditChildCustomerView.RECENT);
             assertThat(tag.isSelected("recent")).isTrue();
+            agrees(tag, customer.selected(), QAuditChildCustomerView.LINES);
             assertThat(tag.isSelected("lines")).isTrue();
             assertThat(customer.recent()).hasSize(2);
             assertThat(customer.lines()).hasSize(2);
@@ -199,7 +207,9 @@ class AcIns20Test extends AuditTestBase {
                     .build()).orElseThrow().customer().orElseThrow();
 
             Tag tag = AuditObserver.tagOf(customer);
+            agrees(tag, customer.selected(), QAuditChildCustomerView.RECENT);
             assertThat(tag.isSelected("recent")).isFalse();
+            agrees(tag, customer.selected(), QAuditChildCustomerView.LINES);
             assertThat(tag.isSelected("lines")).isFalse();
             assertThatThrownBy(customer::recent).isInstanceOf(UnselectedColumnRead.class)
                     .hasMessageContaining("AuditChildCustomerView.recent was not selected");
@@ -219,6 +229,7 @@ class AcIns20Test extends AuditTestBase {
             AuditTaggedOrderView loaded = executor.one(QAuditTaggedOrderView.query()
                     .where(f -> f.eq(QAuditTaggedOrderView.ID, 1L)).fetch(plan).build()).orElseThrow();
 
+            agrees(AuditObserver.tagOf(loaded), loaded.selected(), QAuditTaggedOrderView.TAGS);
             assertThat(AuditObserver.tagOf(loaded).isSelected("tags")).isTrue();
             assertThat(loaded.tags()).containsExactlyInAnyOrder("rush", "gift");
             assertThat(AuditObserver.tagOf(loaded).unselectedReads()).isEmpty();
@@ -227,6 +238,7 @@ class AcIns20Test extends AuditTestBase {
                     .select(QAuditTaggedOrderView.ALL).where(f -> f.eq(QAuditTaggedOrderView.ID, 1L)).build())
                     .orElseThrow();
 
+            agrees(AuditObserver.tagOf(unloaded), unloaded.selected(), QAuditTaggedOrderView.TAGS);
             assertThat(AuditObserver.tagOf(unloaded).isSelected("tags")).isFalse();
             assertThatThrownBy(unloaded::tags).isInstanceOf(UnselectedColumnRead.class);
             assertThat(AuditObserver.tagOf(unloaded).unselectedReads()).hasSize(1);
@@ -242,6 +254,7 @@ class AcIns20Test extends AuditTestBase {
             AuditLabelledOrderView loaded = executor.one(QAuditLabelledOrderView.query()
                     .where(f -> f.eq(QAuditLabelledOrderView.ID, 1L)).fetch(plan).build()).orElseThrow();
 
+            agrees(AuditObserver.tagOf(loaded), loaded.selected(), QAuditLabelledOrderView.LABELS);
             assertThat(AuditObserver.tagOf(loaded).isSelected("labels")).isTrue();
             assertThat(loaded.labels()).containsEntry("tier", "gold");
             assertThat(AuditObserver.tagOf(loaded).unselectedReads()).isEmpty();
@@ -250,9 +263,49 @@ class AcIns20Test extends AuditTestBase {
                     .select(QAuditLabelledOrderView.ALL).where(f -> f.eq(QAuditLabelledOrderView.ID, 1L)).build())
                     .orElseThrow();
 
+            agrees(AuditObserver.tagOf(unloaded), unloaded.selected(), QAuditLabelledOrderView.LABELS);
             assertThat(AuditObserver.tagOf(unloaded).isSelected("labels")).isFalse();
             assertThatThrownBy(unloaded::labels).isInstanceOf(UnselectedColumnRead.class);
             assertThat(AuditObserver.tagOf(unloaded).unselectedReads()).hasSize(1);
+        }
+    }
+
+    private static <M> void agrees(Tag tag, SelectSet<M> selected, ChildProperty<M> child) {
+        assertThat(selected.loaded(child)).isEqualTo(tag.isSelected(child.name()));
+        assertThat(tag.wasRead(child.name())).isFalse();
+        assertThat(tag.wasRead("selected")).isFalse();
+        assertThat(tag.unselectedReads()).isEmpty();
+    }
+
+    @Test
+    void ac_ins_28_all_four_children_of_a_joined_model_are_loaded_even_without_rows() {
+        try (EntityManager em = sessions.createEntityManager()) {
+            var plan = FetchPlan.of(SelectSet.of(QAuditChildCustomerView.ID))
+                    .child(QAuditChildCustomerView.LINES, FetchPlan.of(QAuditLineView.ALL),
+                            q -> q.where(f -> f.eq(QAuditLineView.ORDER_ID, 0L)))
+                    .child(QAuditChildCustomerView.RECENT, FetchPlan.of(QAuditLineView.ALL), (f, outer) -> f.compare(
+                            QAuditLineView.ORDER_ID, Op.LT, outer.column(QAuditChildCustomerView.ID)),
+                            ChildQuery::unbounded)
+                    .values(QAuditChildCustomerView.TAGS).map(QAuditChildCustomerView.LABELS);
+            var customer = orderExecutor(em).one(QAuditJoinedCustomerOrderView.query()
+                    .where(f -> f.eq(QAuditJoinedCustomerOrderView.ID, 1L))
+                    .fetch(FetchPlan.of(QAuditJoinedCustomerOrderView.ALL)
+                            .join(QAuditJoinedCustomerOrderView.CUSTOMER_JOIN, plan))
+                    .build()).orElseThrow().customer().orElseThrow();
+
+            var tag = AuditObserver.tagOf(customer);
+            agrees(tag, customer.selected(), QAuditChildCustomerView.LINES);
+            agrees(tag, customer.selected(), QAuditChildCustomerView.RECENT);
+            assertThat(customer.selected().loaded(QAuditChildCustomerView.LINES)).isTrue();
+            assertThat(customer.selected().loaded(QAuditChildCustomerView.RECENT)).isTrue();
+            assertThat(customer.lines()).isEmpty();
+            assertThat(customer.recent()).isEmpty();
+            // M43.4: audit bit fixed there
+            assertThat(customer.selected().loaded(QAuditChildCustomerView.TAGS)).isTrue();
+            assertThat(customer.selected().loaded(QAuditChildCustomerView.LABELS)).isTrue();
+            assertThat(tag.wasRead("tags")).isFalse();
+            assertThat(tag.wasRead("labels")).isFalse();
+            assertThat(tag.unselectedReads()).isEmpty();
         }
     }
 

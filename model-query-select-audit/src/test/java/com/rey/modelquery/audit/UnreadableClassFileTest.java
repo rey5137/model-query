@@ -2,6 +2,10 @@ package com.rey.modelquery.audit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.rey.modelquery.audit.test.AuditOrderWithLines;
+import com.rey.modelquery.audit.test.QAuditOrderWithLines;
+import com.rey.modelquery.core.SelectSet;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.util.List;
@@ -11,6 +15,7 @@ import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
+import net.bytebuddy.ByteBuddy;
 import net.bytebuddy.jar.asm.ClassWriter;
 import net.bytebuddy.jar.asm.Opcodes;
 import org.junit.jupiter.api.Test;
@@ -19,9 +24,30 @@ import org.junit.jupiter.api.Test;
  * A class whose class file can't be read (missing, malformed, or newer than the bundled ASM) leaves its generated
  * constants unaudited with one warning, and never fails the query being audited.
  */
-class UnreadableClassFileTest {
+class UnreadableClassFileTest extends AuditTestBase {
     private static final String MALFORMED = "org.example.unreadable.QOrderView";
     private static final String MISSING = "org.example.unreadable.QLineView";
+
+    @Test
+    void ac_ins_21_malformed_model_resource_preserves_the_serializer_warning() throws Exception {
+        String type = "org.example.unreadable.FinishedOrder";
+        var loader = new ServingLoader(type, () -> new ByteArrayInputStream(new byte[] {(byte) 0xCA, (byte) 0xFE}));
+        var finished = loader.order();
+        try (var em = sessions.createEntityManager()) {
+            var query = QAuditOrderWithLines.query().select(SelectSet.of(QAuditOrderWithLines.ID))
+                    .finisher(order -> {
+                        finished.setId(order.getId());
+                        return finished;
+                    }).build();
+            var model = orderExecutor(em).one(query, 1L).orElseThrow();
+            var mapper = new ObjectMapper();
+            var warnings = warningsDuring(ReadAccess.class, "FinishedOrder.lines", () ->
+                    assertThat(mapper.valueToTree(model).get("id").asLong()).isEqualTo(1L));
+            assertThat(warnings).singleElement().asString().contains("to the select set");
+            assertThat(AuditObserver.tagOf(model).unselectedReads()).singleElement()
+                    .satisfies(event -> assertThat(event.serializer()).isTrue());
+        }
+    }
 
     @Test
     void a_malformed_class_file_yields_no_owners_and_warns_once() throws Exception {
@@ -45,6 +71,10 @@ class UnreadableClassFileTest {
     }
 
     private static List<String> warningsDuring(String type, Runnable action) {
+        return warningsDuring(ModelProperties.class, type, action);
+    }
+
+    private static List<String> warningsDuring(Class<?> source, String type, Runnable action) {
         List<String> warnings = new CopyOnWriteArrayList<>();
         Handler handler = new Handler() {
             @Override
@@ -61,7 +91,7 @@ class UnreadableClassFileTest {
             @Override
             public void close() {}
         };
-        Logger logger = Logger.getLogger(ModelProperties.class.getName());
+        Logger logger = Logger.getLogger(source.getName());
         logger.addHandler(handler);
         try {
             action.run();
@@ -80,6 +110,12 @@ class UnreadableClassFileTest {
             super(UnreadableClassFileTest.class.getClassLoader());
             this.type = type;
             this.served = served;
+        }
+
+        AuditOrderWithLines order() throws ReflectiveOperationException {
+            byte[] bytes = new ByteBuddy().subclass(AuditOrderWithLines.class).name(type).make().getBytes();
+            return defineClass(type, bytes, 0, bytes.length).asSubclass(AuditOrderWithLines.class)
+                    .getConstructor().newInstance();
         }
 
         @Override

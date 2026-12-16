@@ -12,6 +12,13 @@ import java.util.Objects;
 @Incubating
 public interface Row {
 
+    /** The plan's child loads, unknown for an adapter that does not forward them (R-COL-22). */
+    @EngineFacing
+    @Incubating
+    default LoadMarks loadMarks() {
+        return LoadMarks.UNKNOWN;
+    }
+
     /**
      * The value of {@code column}, or {@code null} when the column is NULL or was not selected. A column with a
      * {@link ColumnConverter} returns the converted value (R-COL-14).

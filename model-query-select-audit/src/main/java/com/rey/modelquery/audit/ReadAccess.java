@@ -54,9 +54,12 @@ public final class ReadAccess {
                 tag.unselected(name, property, site);
                 String label = Thread.currentThread().getId() != tag.handoffThread()
                         ? " (may not have failed a test)" : "";
+                String remedy = tag.isChild(property)
+                        ? "load " + property + " in the fetch plan or check selected().loaded(...) before reading it"
+                        : "add " + tag.constant(property) + " to the select set";
                 String message = name + " was not selected\n  read at   " + site.location() + label
                         + "\n  model of  " + tag.callSite() + " " + tag.method() + ", select " + tag.selectLabel()
-                        + "\n  add " + tag.constant(property) + " to the select set, or ignore this reader "
+                        + "\n  " + remedy + ", or ignore this reader "
                         + "(modelquery.selectAudit.ignore)";
                 if (site.serializer()) {
                     System.getLogger(ReadAccess.class.getName()).log(System.Logger.Level.WARNING, message);

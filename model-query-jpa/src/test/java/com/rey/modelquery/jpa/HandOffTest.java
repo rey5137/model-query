@@ -278,6 +278,28 @@ class HandOffTest {
     }
 
     @Test
+    void ac_ins_28_only_the_executor_applies_the_plan_to_mapped_rows() {
+        var fields = SelectSet.of(PARENT_ID, PARENT_A);
+        var q = ModelQuery.builder(ROOT, row -> new Parent(row.get(PARENT_ID), row.get(PARENT_A), List.of(),
+                        fields.selectedIn(row).loaded(CHILD) ? "loaded" : "unplanned"))
+                .primaryKey(PrimaryKey.of(PARENT_ID))
+                .fetch(FetchPlan.of(fields).child(CHILD, FetchPlan.of(SelectSet.of(ID, A))))
+                .build();
+        try (EntityManager em = sessions.createEntityManager()) {
+            var built = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, RenderOptions.portable());
+            var tuple = em.createQuery(built.query()).setMaxResults(1).getSingleResult();
+            assertThat(built.map(tuple).note()).isEqualTo("unplanned");
+            var executor = ModelQueryExecutor.create(em, KeysetRowEntity.class, ModelQueryConfig.defaults());
+            assertThat(executor.list(q, Limit.unlimited())).hasSize(3)
+                    .allSatisfy(parent -> assertThat(parent.note()).isEqualTo("loaded"));
+            assertThat(executor.one(q, 2L)).get().extracting(Parent::note).isEqualTo("loaded");
+            assertThat(executor.byKeys(q, List.of(3L, 1L))).hasSize(2)
+                    .allSatisfy((key, parent) -> assertThat(parent.note()).isEqualTo("loaded"));
+            assertThat(built.map(tuple).note()).isEqualTo("unplanned");
+        }
+    }
+
+    @Test
     void r_ins_18_a_fetch_plan_hands_off_its_with_copies_and_enricher_instances_and_children_from_their_own_rows() {
         List<Parent> result = new ArrayList<>();
         List<HandOff> handOffs = Recording.recording(() -> withExecutor(executor -> result.addAll(executor.list(

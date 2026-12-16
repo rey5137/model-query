@@ -1,5 +1,6 @@
 package com.rey.modelquery.audit;
 
+import com.rey.modelquery.annotations.Child;
 import com.rey.modelquery.annotations.Incubating;
 import com.rey.modelquery.core.ChildLoad;
 import com.rey.modelquery.core.ModelQuery;
@@ -11,6 +12,7 @@ import java.lang.System.Logger.Level;
 import java.util.BitSet;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,12 +21,40 @@ import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
+import net.bytebuddy.pool.TypePool;
 
 /**
  * Observes models handed off by the JPA executor and tags them with their selected columns (RFC 0026, R-INS-18).
  */
 @Incubating
 public final class AuditObserver implements HandOffObserver {
+
+    // @Child has class retention. Resolve it once at handoff, never while handling an unselected read.
+    private static final ClassValue<Set<String>> CHILDREN = new ClassValue<>() {
+        @Override
+        protected Set<String> computeValue(Class<?> model) {
+            var children = new HashSet<String>();
+            var seen = new HashSet<String>();
+            try {
+                for (Class<?> type = model; type != null && type != Object.class; type = type.getSuperclass()) {
+                    var description = TypePool.Default.of(type.getClassLoader()).describe(type.getName());
+                    if (!description.isResolved()) {
+                        break;
+                    }
+                    for (var field : description.resolve().getDeclaredFields()) {
+                        if (seen.add(field.getName())
+                                && field.getDeclaredAnnotations().isAnnotationPresent(Child.class)) {
+                            children.add(field.getName());
+                        }
+                    }
+                }
+            } catch (RuntimeException | LinkageError ignored) {
+                // A loader can define a valid model but serve an unreadable class file. Keep the ordinary remedy.
+                return Set.of();
+            }
+            return Set.copyOf(children);
+        }
+    };
 
     private static final Logger LOG = System.getLogger(AuditObserver.class.getName());
     private static final AtomicBoolean WARNED_MISSING_AGENT = new AtomicBoolean();
@@ -169,7 +199,7 @@ public final class AuditObserver implements HandOffObserver {
         Tag tag = tags.computeIfAbsent(key, ignored -> {
             Tag created = new Tag(callSite, method, query.select(), props.describeSelect(query.select()),
                     model.getClass().getName(), key.selected(), props.propertyBits(), props.mapped(),
-                    props.constants(), props.requestedProperties(query, engineKey));
+                    props.constants(), props.requestedProperties(query, engineKey), CHILDREN.get(model.getClass()));
             ReadEvents.recordCall(created, test);
             return created;
         });
@@ -194,8 +224,8 @@ public final class AuditObserver implements HandOffObserver {
             }
             if (value instanceof Optional<?> optional && optional.isPresent()) {
                 Object nested = optional.get();
-                tagModel(nested, row, query, props.nested(property, nested.getClass()), engineKey, tags, callSite, method,
-                        test);
+                tagModel(nested, row, query, props.nested(property, nested.getClass()), engineKey, tags, callSite,
+                        method, test);
             }
         }
         TAGS.put(model, tag);

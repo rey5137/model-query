@@ -23,7 +23,7 @@ import java.util.List;
  * @implSpec R-FCH-25
  */
 @Incubating
-public interface CorrelatedChildField<M, C> {
+public interface CorrelatedChildField<M, C> extends ChildProperty<M> {
 
     /** The model field the children fill. */
     String name();

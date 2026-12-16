@@ -1,0 +1,196 @@
+package com.rey.modelquery.core;
+
+import static jakarta.persistence.criteria.JoinType.LEFT;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import org.junit.jupiter.api.Test;
+
+/** Load marks on the set a mapper stores (R-COL-21, R-COL-22, D-290). */
+class SelectSetLoadedTest {
+
+    private static final class Entity {}
+
+    private record View(Long id, View parent, List<View> children, List<String> tags, Map<String, String> labels) {}
+
+    private static final TableField<Entity, Entity> ROOT = TableField.root(Entity.class);
+    private static final TableField<Entity, Entity> PARENT = TableField.<Entity, Entity>join(ROOT, "owner", LEFT)
+            .named("parent");
+    private static final ColumnField<View, Entity, Long> ID = ColumnField.of(View.class, ROOT, "id", Long.class);
+    private static final ColumnField<View, Entity, Long> OWNER =
+            ColumnField.of(View.class, ROOT, "ownerId", Long.class);
+    private static final SelectSet<View> ALL = SelectSet.of(ID, OWNER);
+    private static final FetchPlan<View> BASE = FetchPlan.of(ALL);
+    private static final Children CHILDREN = new Children("children");
+    private static final Peers PEERS = new Peers("peers");
+    private static final Tags TAGS = new Tags("tags");
+    private static final Labels LABELS = new Labels("labels");
+
+    @Test
+    void ac_ins_28_each_kind_is_marked_by_name_without_reading_a_value() {
+        var plan = BASE.child(CHILDREN, BASE)
+                .child(PEERS, BASE, (f, outer) -> f.compare(OWNER, Op.EQ, outer.column(OWNER)), ChildQuery::unbounded)
+                .values(TAGS).map(LABELS);
+        assertThat(plan.childLoads().get(1).field()).isNotSameAs(PEERS);
+        for (var fields : List.of(ALL, SelectSet.of(ID), SelectSet.<View>of())) {
+            var selection = RowSelection.of(fields.fields());
+            var mapped = ALL.selectedIn(selection.withPlan(plan).row(field -> null));
+            assertThat(mapped.loaded(CHILDREN)).isTrue();
+            assertThat(mapped.loaded(PEERS)).isTrue();
+            assertThat(mapped.loaded(TAGS)).isTrue();
+            assertThat(mapped.loaded(LABELS)).isTrue();
+            assertThat(mapped.loaded(new Children("others"))).isFalse();
+            assertThat(mapped).isEqualTo(fields).hasSameHashCodeAs(fields).hasToString(fields.toString());
+            assertThat(mapped.with().loaded(TAGS)).isFalse();
+            assertThat(mapped.with(SelectSet.of()).loaded(TAGS)).isFalse();
+            assertThat(mapped.without().loaded(TAGS)).isFalse();
+            assertThat(mapped.selectedIn(selection.row(field -> null)).loaded(TAGS)).isFalse();
+            assertThat(ALL.selectedIn(RowSelection.of(mapped.fields()).row(field -> null)).loaded(TAGS)).isFalse();
+        }
+    }
+
+    @Test
+    void ac_ins_28_scopes_follow_property_names_even_when_an_adapter_skips_a_level() {
+        var parent = new Parent("parent", PARENT);
+        var plan = BASE.values(TAGS).join(parent, BASE.map(LABELS).join(parent, BASE.child(CHILDREN, BASE)));
+        Row root = RowSelection.of(ALL.fields()).withPlan(plan).row(field -> null);
+        assertThat(ALL.selectedIn(root).loaded(TAGS)).isTrue();
+        assertThat(ALL.selectedIn(root).loaded(LABELS)).isFalse();
+        Row middle = root.scoped(PARENT);
+        assertThat(ALL.selectedIn(middle).loaded(LABELS)).isTrue();
+        assertThat(ALL.selectedIn(middle).loaded(TAGS)).isFalse();
+        var nested = ALL.selectedIn(middle.scoped(PARENT));
+        assertThat(nested.loaded(CHILDREN)).isTrue();
+        assertThat(nested.loaded(LABELS)).isFalse();
+        assertThat(ALL.selectedIn(root.scoped(PARENT.withParent(PARENT)))).isSameAs(nested);
+        assertThat(ALL.selectedIn(root.scoped(PARENT.named("other"))).loaded(LABELS)).isFalse();
+    }
+
+    @Test
+    void ac_col_22_marked_sets_share_per_plan_and_mask_and_keep_the_source_order() {
+        var plan = BASE.values(TAGS);
+        var other = BASE.map(LABELS);
+        var selection = RowSelection.of(ALL.fields());
+        var full = ALL.selectedIn(selection.withPlan(plan).row(field -> null));
+        assertThat(full).isNotSameAs(ALL);
+        assertThat(ALL.selectedIn(selection.withPlan(other).row(field -> null)).loaded(TAGS)).isFalse();
+        assertThat(ALL.selectedIn(selection.withPlan(BASE).row(field -> null))).isSameAs(ALL);
+        assertThat(ALL.selectedIn(selection.withPlan(plan).row(field -> null))).isSameAs(full);
+        var partial = RowSelection.of(List.of(ID)).withPlan(plan);
+        var mapped = ALL.selectedIn(partial.row(field -> null));
+        assertThat(mapped.fields()).containsExactly(ID);
+        assertThat(ALL.selectedIn(partial.row(field -> null))).isSameAs(mapped);
+        var reversed = SelectSet.of(OWNER, ID);
+        var owner = RowSelection.of(List.of(OWNER)).withPlan(plan);
+        assertThat(reversed.selectedIn(owner.row(field -> null)).fields()).containsExactly(OWNER);
+        assertThat(ALL.selectedIn(partial.row(field -> null)).fields()).containsExactly(ID);
+    }
+
+    @Test
+    void ac_col_22_concurrent_plans_do_not_overwrite_each_others_marks() throws Exception {
+        var first = BASE.values(TAGS);
+        var second = BASE.map(LABELS);
+        var pool = Executors.newFixedThreadPool(8);
+        try {
+            var tasks = new ArrayList<Future<?>>();
+            for (int i = 0; i < 8; i++) {
+                boolean tags = i % 2 == 0;
+                var selection = RowSelection.of(i < 4 ? ALL.fields() : List.of(ID));
+                tasks.add(pool.submit(() -> {
+                    for (int j = 0; j < 200; j++) {
+                        Row row = selection.withPlan(tags ? first : second).row(field -> null);
+                        var mapped = ALL.selectedIn(row);
+                        assertThat(mapped.loaded(TAGS)).isEqualTo(tags);
+                        assertThat(mapped.loaded(LABELS)).isEqualTo(!tags);
+                        assertThat(mapped.fields()).isEqualTo(selection.fields());
+                    }
+                }));
+            }
+            for (var task : tasks) {
+                task.get();
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void ac_ins_28_unknown_adapter_and_non_child_arguments_fail_loudly() {
+        Row known = RowSelection.of(ALL.fields()).withPlan(BASE.values(TAGS)).row(field -> null);
+        Row adapter = new Row() {
+            public <C> C get(SelectField<?, C> column) { return known.get(column); }
+            public Object raw(SelectField<?, ?> column) { return known.raw(column); }
+            public boolean isSelected(SelectField<?, ?> column) { return known.isSelected(column); }
+            public Row scoped(JoinScope scope) { return known.scoped(scope); }
+        };
+        var mapped = ALL.selectedIn(adapter);
+        assertThat(mapped).isEqualTo(ALL);
+        assertThatThrownBy(() -> mapped.loaded(TAGS)).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("regenerate");
+        assertThatThrownBy(() -> ALL.selectedIn(known).loaded(() -> "tags"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(ALL.loaded(TAGS)).isFalse();
+    }
+
+    private record Parent(String name, TableField<?, ?> table) implements JoinField<View, View> {
+        public Class<View> model() { return View.class; }
+        public Optional<View> get(View parent) { return Optional.ofNullable(parent.parent()); }
+        public View with(View v, View parent) {
+            return new View(v.id(), parent, v.children(), v.tags(), v.labels());
+        }
+    }
+
+    private static ModelQuery.Builder<?, ?, View> views() {
+        return ModelQuery.builder(ROOT, row -> new View(row.get(ID), null, List.of(), List.of(), Map.of()))
+                .primaryKey(PrimaryKey.of(ID));
+    }
+
+    private record Children(String name) implements ChildField<View, View> {
+        public ColumnField<View, ?, ?> key() { return ID; }
+        public Optional<ColumnField<View, ?, ?>> foreignKey() { return Optional.of(OWNER); }
+        public Optional<TableField<?, ?>> through() { return Optional.empty(); }
+        public boolean isToMany() { return true; }
+        public ModelQuery.Builder<?, ?, View> query() { return views(); }
+        public View with(View v, List<View> children) {
+            return new View(v.id(), v.parent(), children, v.tags(), v.labels());
+        }
+    }
+
+    private record Peers(String name) implements CorrelatedChildField<View, View> {
+        public ColumnField<View, ?, ?> key() { return ID; }
+        public boolean isToMany() { return true; }
+        public ModelQuery.Builder<?, ?, View> query() { return views(); }
+        public View with(View v, List<View> peers) {
+            return new View(v.id(), v.parent(), peers, v.tags(), v.labels());
+        }
+    }
+
+    private record Tags(String name) implements ValueChildField<View, String> {
+        public ColumnField<View, ?, ?> key() { return ID; }
+        public TableField<?, ?> owner() { return ROOT; }
+        public String attribute() { return name; }
+        public Class<String> elementType() { return String.class; }
+        public boolean isOrdered() { return false; }
+        public boolean ordersByValue() { return false; }
+        public View with(View v, List<String> tags) {
+            return new View(v.id(), v.parent(), v.children(), tags, v.labels());
+        }
+    }
+
+    private record Labels(String name) implements MapChildField<View, String, String> {
+        public ColumnField<View, ?, ?> key() { return ID; }
+        public TableField<?, ?> owner() { return ROOT; }
+        public String attribute() { return name; }
+        public Class<String> keyType() { return String.class; }
+        public Class<String> valueType() { return String.class; }
+        public View with(View v, Map<String, String> labels) {
+            return new View(v.id(), v.parent(), v.children(), v.tags(), labels);
+        }
+    }
+}

@@ -16,7 +16,7 @@ import java.util.Optional;
  * @implSpec R-FCH-03, R-FCH-14
  */
 @Incubating
-public interface ChildField<M, C> {
+public interface ChildField<M, C> extends ChildProperty<M> {
 
     /** The model field the children fill. */
     String name();
