@@ -54,6 +54,7 @@ import com.rey.modelquery.core.UniqueKey;
 import com.rey.modelquery.core.Row;
 import com.rey.modelquery.core.RowCounts;
 import com.rey.modelquery.core.RowLock;
+import com.rey.modelquery.core.RowSelection;
 import com.rey.modelquery.core.ScalarField;
 import com.rey.modelquery.core.SelectField;
 import com.rey.modelquery.core.ModelUpdate;
@@ -1055,8 +1056,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         }
 
         private void read(BuiltQuery<M> built, TypedQuery<Tuple> statement) {
+            RowSelection selection = mappingSelection(q, built);
             for (Tuple tuple : rows(q, built, statement)) {
-                Row row = built.selection().row(tuple);
+                Row row = selection.row(tuple);
                 Object rowKey = Keys.keyOf(q, primaryKey, row);
                 if (!requested.contains(rowKey)) {
                     throw new ModelQueryExecutionException(MqCode.MQ2005, q + ": byKeys(query, keys) read a row whose "
@@ -1108,9 +1110,11 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      * returning them (R-SRC-08, AC-SRC-25).
      */
     private <M> Optional<M> modelOf(ModelQuery<E, ?, M> q, BuiltQuery<M> built, List<Tuple> tuples) {
-        return tuples.isEmpty() ? Optional.empty()
-                : Optional.of(models(q,
-                        List.of(loaded(built, tuples.get(0), filterOnlyToManyJoin(built).isPresent()))).get(0));
+        if (tuples.isEmpty()) {
+            return Optional.empty();
+        }
+        Row row = mappingSelection(q, built).row(tuples.get(0));
+        return Optional.of(models(q, List.of(loaded(built, row, filterOnlyToManyJoin(built).isPresent()))).get(0));
     }
 
     /**
@@ -1334,9 +1338,10 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         // source's checks from the first row before that row is handed on (R-SRC-08, AC-SRC-25). Each model is
         // handed off as it is mapped, before body sees it (R-INS-18).
         BuiltQuery<M> mapping = built;
+        RowSelection selection = mappingSelection(q, built);
         Function<Tuple, M> map = directMapping() ? built::map : tuple -> {
             try (HandOffObserver.Scope entered = scope.enter()) {
-                Row row = mapping.selection().row(tuple);
+                Row row = selection.row(tuple);
                 M model = mapping.map(row);
                 handOff(q, null, Collections.singletonList(model), List.of(new Loaded<>(model, row)));
                 return model;
@@ -2039,8 +2044,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         query.setMaxResults(size + 1);
         List<Tuple> rows = rows(q, built, query);
         List<Row> decoded = new ArrayList<>(rows.size());
+        RowSelection selection = mappingSelection(q, built);
         for (Tuple tuple : rows) {
-            decoded.add(built.selection().row(tuple));
+            decoded.add(selection.row(tuple));
         }
         // The null rule is read on every row, the look-ahead included (R-PAG-05, R-PAG-22).
         for (Row row : decoded) {
@@ -3834,14 +3840,15 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
 
     private <M> List<Loaded<M>> mapOffsetWindow(ModelQuery<E, ?, M> q, int offset, BuiltQuery<M> built,
             List<Tuple> tuples) {
+        RowSelection selection = mappingSelection(q, built);
         if (!switches.primaryKeyFirst() && primaryKeyFirst(q, offset)) {
             // Step 1 checks the whole window before mapping, including NO_COUNT's probe row (R-QA-14).
             PrimaryKey<M, ?> key = q.primaryKey().orElseThrow(); // primaryKeyFirst(...) needs one (MQ1201)
             for (Tuple tuple : tuples) {
-                Keys.keyOf(q, key, built.selection().row(tuple));
+                Keys.keyOf(q, key, selection.row(tuple));
             }
         }
-        return mapAll(built, tuples);
+        return mapAll(built, selection, tuples);
     }
 
     /** An offset page's one-step statement, in the stable order (R-PAG-01, R-SRC-09). */
@@ -4057,9 +4064,11 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             }
             var validation = keyCheck(q, built, !bounded, OptionalInt.empty(), Integer.MAX_VALUE);
             var query = validation == null ? create(q, built) : create(q, built, validation);
+            RowSelection selection = mappingSelection(q, built);
             for (Tuple tuple : rows(q, built, query, validation)) {
-                Object rowKey = Keys.keyOf(q, key, built.selection().row(tuple));
-                if (found.putIfAbsent(rowKey, new Found<>(built, tuple, filterOnly)) != null && unique
+                Row row = selection.row(tuple);
+                Object rowKey = Keys.keyOf(q, key, row);
+                if (found.putIfAbsent(rowKey, new Found<>(built, row, filterOnly)) != null && unique
                         && !filterOnly) {
                     throw duplicateKey(q, rowKey);
                 }
@@ -4070,14 +4079,14 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             Found<M> row = found.get(rowKey);
             if (row != null) {
                 // Mapped per position, so afterMap runs once per row.
-                models.add(loaded(row.built(), row.tuple(), row.filterOnly()));
+                models.add(loaded(row.built(), row.row(), row.filterOnly()));
             }
         }
         return models;
     }
 
     /** A step-2 row, with the statement that read it. */
-    private record Found<M>(BuiltQuery<M> built, Tuple tuple, boolean filterOnly) {}
+    private record Found<M>(BuiltQuery<M> built, Row row, boolean filterOnly) {}
 
     /** A {@code byKeys} row, decoded, with the statement that read it. */
     private record ReadRow<M>(BuiltQuery<M> built, Row row) {}
@@ -4139,17 +4148,23 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         return loaded == null ? result : handOff(q, null, result, loaded);
     }
 
-    // As for offset windows, the TCK observes this frame to distinguish the retained mapping path.
-    private <M> List<Loaded<M>> mapAll(Object label, BuiltQuery<M> built, TypedQuery<Tuple> query,
-            CheckedKeyStatement validation) {
-        return mapAll(built, rows(label, built, query, validation));
+    /** Keep the built query's own selection unmarked for callers mapping without the executor (D-290). */
+    private static <M> RowSelection mappingSelection(ModelQuery<?, ?, M> q, BuiltQuery<M> built) {
+        RowSelection selection = built.selection();
+        return q.fetch().map(selection::withPlan).orElse(selection);
     }
 
-    private static <M> List<Loaded<M>> mapAll(BuiltQuery<M> built, List<Tuple> tuples) {
+    // As for offset windows, the TCK observes this frame to distinguish the retained mapping path.
+    private <M> List<Loaded<M>> mapAll(ModelQuery<?, ?, M> q, BuiltQuery<M> built, TypedQuery<Tuple> query,
+            CheckedKeyStatement validation) {
+        return mapAll(built, mappingSelection(q, built), rows(q, built, query, validation));
+    }
+
+    private static <M> List<Loaded<M>> mapAll(BuiltQuery<M> built, RowSelection selection, List<Tuple> tuples) {
         var models = new ArrayList<Loaded<M>>(tuples.size());
         boolean filterOnly = filterOnlyToManyJoin(built).isPresent();
         for (Tuple tuple : tuples) {
-            models.add(loaded(built, tuple, filterOnly));
+            models.add(loaded(built, selection.row(tuple), filterOnly));
         }
         return models;
     }
@@ -4162,8 +4177,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         PrimaryKey<M, ?> key = hasFetchWork(plan) ? q.primaryKey().orElse(null) : null;
         var captured = new FetchRows<>(plan, key == null ? List.of() : key.columns(), tuples.size());
         List<M> models = new ArrayList<>(tuples.size());
+        RowSelection selection = mappingSelection(q, built);
         for (Tuple tuple : tuples) {
-            Row row = built.selection().row(tuple);
+            Row row = selection.row(tuple);
             M model = built.map(row);
             models.add(model);
             captured.append(row, model);
@@ -4307,6 +4323,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         // Every page runs one of these statements, at another offset (R-VND-26).
         var firstCheck = keyCheck(q, built, true, OptionalInt.of(offset), pageSize);
         preflightExport(q, "export page", built, firstCheck);
+        RowSelection selection = mappingSelection(q, built);
         // The only state carried from page to page, so memory stays bounded by one page (R-PAG-02, INV-4).
         Set<Object> previousKeys = Set.of();
         while (passed < limit) {
@@ -4337,11 +4354,11 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 List<Tuple> rows = rows(q, built, query, validation);
                 if (key != null && filterOnlyToManyJoin(built).isEmpty()) {
                     checkAdjacentKeys(q, rows.stream()
-                            .map(tuple -> keyOfRow.apply(built.selection().row(tuple))).toList());
+                            .map(tuple -> keyOfRow.apply(selection.row(tuple))).toList());
                 }
                 fresh = new ArrayList<>(rows.size());
                 for (Tuple tuple : rows) {
-                    Row row = built.selection().row(tuple);
+                    Row row = selection.row(tuple);
                     if (isFresh(keys, previousKeys, keyOfRow.apply(row))) {
                         fresh.add(new Loaded<>(built.map(row), row));
                     }
@@ -4454,11 +4471,12 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 after.bindTo(query);
             }
             List<Tuple> rows = rows(q, built, query, validation);
-            checkPageKeys(q, key, built, rows);
+            RowSelection selection = mappingSelection(q, built);
+            checkPageKeys(q, key, built, selection, rows);
             Set<Object> keys = new HashSet<>();
             List<Loaded<M>> fresh = new ArrayList<>(rows.size());
             for (Tuple tuple : rows) {
-                Row row = built.selection().row(tuple);
+                Row row = selection.row(tuple);
                 Object rowKey = Keys.keyOf(q, key, row);
                 if (previousKeys.contains(rowKey)) {
                     // A cursor value did not compare equal to the stored one once bound, or the row's keyset value
@@ -4586,10 +4604,10 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     }
 
     private static <M> void checkPageKeys(Object label, PrimaryKey<M, ?> key, BuiltQuery<M> built,
-            List<Tuple> rows) {
+            RowSelection selection, List<Tuple> rows) {
         if (filterOnlyToManyJoin(built).isEmpty()) {
             checkAdjacentKeys(label, rows.stream()
-                    .map(tuple -> Keys.keyOf(label, key, built.selection().row(tuple))).toList());
+                    .map(tuple -> Keys.keyOf(label, key, selection.row(tuple))).toList());
         }
     }
 
@@ -4620,11 +4638,10 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     }
 
     /**
-     * {@code tuple} as a {@link Loaded}, its row built once. {@code filterOnly} is {@code built}'s
+     * {@code row} as a {@link Loaded}. {@code filterOnly} is {@code built}'s
      * {@link #filterOnlyToManyJoin}, constant per query, so a caller computes it once.
      */
-    private static <M> Loaded<M> loaded(BuiltQuery<M> built, Tuple tuple, boolean filterOnly) {
-        Row row = built.selection().row(tuple);
+    private static <M> Loaded<M> loaded(BuiltQuery<M> built, Row row, boolean filterOnly) {
         return new Loaded<>(built.map(row), row, filterOnly);
     }
 
@@ -5284,6 +5301,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         /** Reads {@code run}'s keys in rounds of {@link #size} keys, each with the run's values bound. */
         void read(KeyRun run) {
             BuiltQuery<C> built = null;
+            RowSelection selection = null;
             TypedQuery<Tuple> query = null;
             ParameterExpression<?> keyParameter = null;
             CheckedKeyStatement validation = null;
@@ -5296,18 +5314,20 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     query = checkedChild(built, query, validation);
                 } else if (run == probed && from == 0) {
                     built = probeBuilt;
+                    selection = mappingSelection(q, built);
                     validation = probeValidation;
                     query = checkedChild(built, probe, validation);
                     keyParameter = probeKeyParameter;
                     probed = null;
                 } else {
                     built = childRound(load, cb, roundKeys, run.values(), reference);
+                    selection = mappingSelection(q, built);
                     validation = childKeyCheck(load, built, roundKeys.size());
                     query = validation == null ? create(load, built) : create(load, built, validation);
                     keyParameter = keyParameter(built, roundKeys);
                 }
                 roundSize = roundKeys.size();
-                read(roundKeys, built, query, validation);
+                read(roundKeys, built, selection, query, validation);
             }
         }
 
@@ -5323,8 +5343,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     .map(Map.Entry::getKey).findFirst().orElse(null);
         }
 
-        private void read(List<Object> roundKeys, BuiltQuery<C> built, TypedQuery<Tuple> query,
-                CheckedKeyStatement validation) {
+        private void read(List<Object> roundKeys, BuiltQuery<C> built, RowSelection selection,
+                TypedQuery<Tuple> query, CheckedKeyStatement validation) {
             long cap = (long) roundKeys.size() * load.maxPerParent() + 1;
             if (load.maxPerParent() > 0 && validation == null) {
                 query.setMaxResults((int) Math.min(cap, Integer.MAX_VALUE));
@@ -5339,7 +5359,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             int matched = 0;
             Map<Object, Integer> read = load.maxPerParent() > 0 ? new HashMap<>() : null;
             for (Tuple tuple : tuples) {
-                Row row = built.selection().row(tuple);
+                Row row = selection.row(tuple);
                 // The reference's parent key is inside EXISTS. The caller read it raw from the parent statement.
                 Object parent = reference ? roundKeys.get(0) : load.key(built, tuple, row);
                 Set<Object> children = kept.get(parent);

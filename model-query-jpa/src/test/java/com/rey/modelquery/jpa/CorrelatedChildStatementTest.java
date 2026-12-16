@@ -554,6 +554,8 @@ class CorrelatedChildStatementTest {
                 }, ChildQuery::unbounded);
         var parent = ModelQuery.builder(chainRoot, row -> {
                     var scoped = row.scoped(up);
+                    // AC-INS-28: the table has no model property and the association is named parent, not up.
+                    assertThat(nested.select().selectedIn(scoped).loaded(child)).isTrue();
                     return new Chain(row.get(chainId), scoped.get(nestedId) == null ? null
                             : new LiftedParent(scoped.get(nestedId), scoped.get(nestedRelatedId), List.of()));
                 })

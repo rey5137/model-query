@@ -15,7 +15,7 @@ import java.util.Map;
  * @implSpec R-FCH-20, D-248
  */
 @Incubating
-public interface MapChildField<M, K, V> {
+public interface MapChildField<M, K, V> extends ChildProperty<M> {
 
     /** The model field the map fills. */
     String name();

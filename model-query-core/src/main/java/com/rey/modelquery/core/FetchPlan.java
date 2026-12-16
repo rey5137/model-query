@@ -28,6 +28,21 @@ public final class FetchPlan<M> {
     private final List<MapLoad<M, ?, ?>> maps;
     private final List<JoinPlan<M, ?>> joins;
     private final List<Enricher<M>> enrichers;
+    private volatile LoadMarks loadMarks;
+
+    // Only plans used to map rows need marks. Copies start with their own empty cache (INV-9).
+    LoadMarks loadMarks() {
+        LoadMarks seen = loadMarks;
+        if (seen != null) {
+            return seen;
+        }
+        synchronized (this) {
+            if (loadMarks == null) {
+                loadMarks = LoadMarks.of(this);
+            }
+            return loadMarks;
+        }
+    }
 
     private FetchPlan(SelectSet<M> select, List<ChildLoad<M, ?>> children, List<ValueLoad<M, ?>> values,
             List<MapLoad<M, ?, ?>> maps, List<JoinPlan<M, ?>> joins, List<Enricher<M>> enrichers) {

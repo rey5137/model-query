@@ -539,14 +539,25 @@ one caller and affect every later query (INV-9).
 through a converter, as `Row.isSelected` is; it is `@Incubating`. Two sets are equal when they hold the same fields,
 whatever their order, and `hashCode` agrees (set semantics), so a record holding one stays comparable. `toString` lists
 the fields in set order, like `[OrderView.id, OrderView.status]`. Equality is not separately marked: it freezes with
-`SelectSet`.
+`SelectSet`. Load marks contribute nothing to `equals`, `hashCode` or `toString`. Both `with` and
+`without` drop them. Using a mapped set as a selection ignores its marks.
 
-**R-COL-22** *(D-120)* **`selectedIn(Row)`.** Returns the subset of this set's fields for which `Row.isSelected` is
-true (a scoped row answers for its nested model's columns), in set order; returns `this` when all are selected; never
-`null`. It is `@Incubating`. It keeps a single-entry memo keyed by the selection as a `long[]` bit mask, held in a
-`volatile` immutable holder, so the rows of one query share one instance and the memo is not observable (INV-9). It is
-safe under concurrent calls with different selections: a call that loses the race returns a correct result and the
-last stored entry wins.
+**R-COL-22** *(D-120, D-290, D-292)* **`selectedIn(Row)`.** Returns the subset of this set's fields for which
+`Row.isSelected` is true (a scoped row answers for its nested model's columns), in set order, never `null`.
+It is `@Incubating`. For an unmarked row it returns `this` when all fields are selected and this set is unmarked.
+Otherwise the unmarked result is memoised on the set by a `long[]` selection mask. For a marked row even the full
+selection carries the row's marks. A scoped row follows the join property path or, when the table has no
+property path, matches the join field's table (R-INS-18).
+The memo lives on those marks, keyed by source set identity and mask, so two
+plans never overwrite each other's entry on a shared `SELECTED_FIELDS`. Each memo holds one immutable entry in a
+`volatile` field. Concurrent callers always receive the right result and the last store wins (INV-9).
+
+The unsealed `@Incubating` interface `ChildProperty<M>` declares `String name()`. Its subinterfaces are
+`ChildField<M,C>`, `CorrelatedChildField<M,C>`, `ValueChildField<M,E>` and `MapChildField<M,K,V>`.
+`SelectSet<M>.loaded(ChildProperty<M>)` is `@Incubating` and answers whether this row's plan fills that child,
+even when it finds no rows. It checks the name alone, so the engine's keyed wrapper of a correlated child matches.
+An argument implementing none of the four interfaces (including a lambda) throws `IllegalArgumentException`.
+For `UNKNOWN` marks it throws `IllegalStateException` advising regeneration (R-INS-18).
 
 **R-COL-23** *(D-121)* **`FieldIndex.resolve(names)`.** A `FieldIndex<M>` (`@Incubating`) holds a model's select fields,
 filter-only columns, sets, children, value children and map children under exact, case-sensitive keys (RFC 0006,
@@ -787,7 +798,7 @@ the planner must see as a literal (a partial index's predicate, a selective enum
 | AC-COL-19 | On every Tier-1 vendor, each factory returns the expected value and Java type: `coalesce` and `nullIf` over NULL and non-NULL; same-type and mixed `times` (`Integer × BigDecimal` gives `BigDecimal`); `dividedBy` over decimals; `concat` with a NULL operand (NULL); a CASE with column and value branches; a CASE whose every branch is a value with three decimal places, returned exactly; `function` with an `Expr.constant` mode argument. `MQ1501` to `MQ1507` each have a case (R-COL-17, R-COL-18). |
 | AC-COL-20 | A selected expression round-trips through `Row.get` for a class and a record model. Two equal expressions under different `named` properties are one selection, and each reads the value. The PostgreSQL statement log shows one rendering of an expression used in select, order and filter of one statement (R-COL-19, R-COL-20, R-COL-10). |
 | AC-COL-21 | `contains` is exact: a field equal by value is found, a column with another converter or table is not. Sets with the same fields in another order are equal and hash alike; `toString` reads `[OrderView.id, OrderView.status]` (R-COL-21). |
-| AC-COL-22 | `selectedIn` returns the selected subset in set order, `this` when all are selected, an empty set when none; it works on a scoped row and on a set of more than 64 fields, returns one shared instance for rows of one selection, and is correct under 8 threads with different selections (R-COL-22, INV-9). |
+| AC-COL-22 | `selectedIn` returns the selected subset in set order, empty when none, and `this` for a full unmarked set on an unmarked row. It works on scoped rows (including an unnamed join table) and sets over 64 fields. Repeated rows share the result for a selection within a plan, including a marked full selection. Eight threads with different selections and concurrent plans get correct results (R-COL-22, INV-9). |
 | AC-COL-23 | `resolve` returns known names' fields in input order with a set expanded in place and a repeated field once, children, value children and map children once each in input order, and unknown names distinct in input order; a filter-only name and `""` are unknown, a `null` element throws `NullPointerException`, an empty input gives an empty `select`, and the `Resolution` lists are copies. `select`, `filter`, `set`, `child`, `names()` and `filterNames()` agree with it (R-COL-23). |
 | AC-COL-24 | `only` narrows a kept set to the kept select fields and keeps filter-only columns and children by name; an unknown name, or a set left empty, throws `MQ1105` naming the name and the index's names (R-COL-24). |
 | AC-COL-25 | The builder derives each key as R-COL-23 says (property path, else attribute path; a filter-only column by its attribute path; a join set by its join's property path), keeps an equal field given twice once, and throws `IllegalStateException` for a different field under one key. |

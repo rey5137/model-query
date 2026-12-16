@@ -45,8 +45,10 @@ public final class RowSelection {
     private final Map<SelectField<?, ?>, String> aliases;
     private final Map<PathKey, String> byPath;
     private final Map<SelectField<?, ?>, String> identityAliases;
+    private final LoadMarks loadMarks;
 
     private RowSelection(Map<SelectField<?, ?>, String> aliases) {
+        this.loadMarks = LoadMarks.NONE;
         this.aliases = aliases;
         this.identityAliases = Collections.unmodifiableMap(new IdentityHashMap<>(aliases));
         var paths = new HashMap<PathKey, String>();
@@ -56,6 +58,21 @@ public final class RowSelection {
             }
         });
         this.byPath = Map.copyOf(paths);
+    }
+
+    private RowSelection(RowSelection selection, LoadMarks loadMarks) {
+        this.aliases = selection.aliases;
+        this.byPath = selection.byPath;
+        this.identityAliases = selection.identityAliases;
+        this.loadMarks = loadMarks;
+    }
+
+    /** A view for the executor mapping rows under {@code plan}, sharing this selection's aliases (R-INS-18). */
+    @EngineFacing
+    @Incubating
+    public RowSelection withPlan(FetchPlan<?> plan) {
+        LoadMarks marks = Objects.requireNonNull(plan, "plan").loadMarks();
+        return marks == loadMarks ? this : new RowSelection(this, marks);
     }
 
     /** A selection of {@code columns}, in order. */
@@ -110,7 +127,7 @@ public final class RowSelection {
 
     /** The row view of one tuple produced by {@link #selections(JoinContext)}. */
     public Row row(Tuple tuple) {
-        return new ValueRow(this, Objects.requireNonNull(tuple, "tuple"), null, null);
+        return new ValueRow(this, Objects.requireNonNull(tuple, "tuple"), null, null, loadMarks);
     }
 
     /**
@@ -125,7 +142,7 @@ public final class RowSelection {
                 byAlias.put(alias, values.apply(column));
             }
         });
-        return new ValueRow(this, null, byAlias::get, null);
+        return new ValueRow(this, null, byAlias::get, null, loadMarks);
     }
 
     /**
@@ -151,7 +168,7 @@ public final class RowSelection {
 
     /** A row reading each column's value by its alias from {@code values}: a tuple's, or values read elsewhere. */
     private record ValueRow(RowSelection selection,
-            Tuple tuple, Function<String, Object> values, Scopes scopes) implements Row {
+            Tuple tuple, Function<String, Object> values, Scopes scopes, LoadMarks loadMarks) implements Row {
 
         // Select-audit seams (D-241, R-INS-19): the agent instruments get, raw and alias by name; the audit
         // also reads the frame name "raw". Keep these signatures.
@@ -180,7 +197,7 @@ public final class RowSelection {
         public Row scoped(JoinScope scope) {
             // Inside a scope, the new scope's table and outer joins are the nested model's: the chain resolves them.
             return new ValueRow(selection, tuple, values,
-                    new Scopes(Objects.requireNonNull(scope, "scope"), scopes));
+                    new Scopes(Objects.requireNonNull(scope, "scope"), scopes), loadMarks.scoped(scope.table()));
         }
 
         private String alias(SelectField<?, ?> column) {

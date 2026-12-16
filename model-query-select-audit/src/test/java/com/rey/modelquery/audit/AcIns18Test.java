@@ -6,8 +6,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.rey.modelquery.audit.test.AuditOrderEntity;
 import com.rey.modelquery.audit.test.AuditOrderBean;
 import com.rey.modelquery.audit.test.AuditOrderView;
+import com.rey.modelquery.audit.test.AuditOrderWithLines;
 import com.rey.modelquery.audit.test.QAuditOrderBean;
 import com.rey.modelquery.audit.test.QAuditOrderView;
+import com.rey.modelquery.audit.test.QAuditOrderWithLines;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.SelectSet;
 import jakarta.persistence.EntityManager;
@@ -98,6 +100,24 @@ class AcIns18Test extends AuditTestBase {
         }
     }
 
+    static final class FinishedOrder extends AuditOrderWithLines {}
+
+    @Test
+    void ac_ins_18_inherited_child_on_a_finisher_result_suggests_loaded() {
+        try (EntityManager em = sessions.createEntityManager()) {
+            var query = QAuditOrderWithLines.query().select(SelectSet.of(QAuditOrderWithLines.ID))
+                    .finisher(order -> {
+                        var finished = new FinishedOrder();
+                        finished.setId(order.getId());
+                        return finished;
+                    }).build();
+            var model = orderExecutor(em).one(query, 1L).orElseThrow();
+            assertThatThrownBy(model::getLines).isInstanceOf(UnselectedColumnRead.class)
+                    .hasMessageContaining("load lines in the fetch plan")
+                    .hasMessageContaining("selected().loaded(...)");
+        }
+    }
+
     @Test
     void ac_ins_18_unselected_join_and_child_use_property_names_in_remedy() {
         try (EntityManager em = sessions.createEntityManager()) {
@@ -107,7 +127,8 @@ class AcIns18Test extends AuditTestBase {
             assertThatThrownBy(model::customer).isInstanceOf(UnselectedColumnRead.class)
                     .hasMessageContaining("add customer to the select set");
             assertThatThrownBy(model::lines).isInstanceOf(UnselectedColumnRead.class)
-                    .hasMessageContaining("add lines to the select set");
+                    .hasMessageContaining("load lines in the fetch plan")
+                    .hasMessageContaining("selected().loaded(...)");
         }
     }
 

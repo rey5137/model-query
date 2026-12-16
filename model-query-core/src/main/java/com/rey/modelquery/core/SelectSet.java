@@ -24,10 +24,16 @@ public final class SelectSet<M> {
     private record Memo<M>(long[] mask, SelectSet<M> subset) {}
 
     private final List<SelectField<M, ?>> fields;
+    private final LoadMarks loadMarks;
     private volatile Memo<M> memo;
 
     private SelectSet(Set<SelectField<M, ?>> columns) {
+        this(columns, LoadMarks.NONE);
+    }
+
+    private SelectSet(Set<SelectField<M, ?>> columns, LoadMarks loadMarks) {
         this.fields = List.copyOf(columns);
+        this.loadMarks = loadMarks;
     }
 
     /** A set of {@code columns}, in the given order; an empty set selects nothing (P-3). */
@@ -72,8 +78,27 @@ public final class SelectSet<M> {
     }
 
     /**
-     * The fields of this set that {@code row} selected, in set order; {@code this} when all are, never {@code null}. A
-     * row of the same selection gets the same instance (R-COL-22).
+     * Whether the plan fills {@code child}, even if no rows match. In {@code afterMap} and finishers this already
+     * answers true before the child is filled (R-COL-22, R-FCH-08).
+     *
+     * @throws IllegalArgumentException if the argument is not a keyed, correlated, value or map child
+     * @throws IllegalStateException if the mapping row could not report its load marks
+     */
+    @Incubating
+    public boolean loaded(ChildProperty<M> child) {
+        if (!(child instanceof ChildField<?, ?> || child instanceof CorrelatedChildField<?, ?>
+                || child instanceof ValueChildField<?, ?> || child instanceof MapChildField<?, ?, ?>)) {
+            throw new IllegalArgumentException("Expected a keyed, correlated, value or map child");
+        }
+        if (loadMarks == LoadMarks.UNKNOWN) {
+            throw new IllegalStateException("Row did not forward child load marks; regenerate the query model");
+        }
+        return loadMarks.loads(child.name());
+    }
+
+    /**
+     * The fields of this set that {@code row} selected, in set order, carrying the row's load marks. Returns
+     * {@code this} for a full selection when both are unmarked, never {@code null} (R-COL-22).
      */
     @Incubating
     public SelectSet<M> selectedIn(Row row) {
@@ -86,22 +111,33 @@ public final class SelectSet<M> {
                 selected++;
             }
         }
-        if (selected == fields.size()) {
+        LoadMarks marks = row.loadMarks();
+        if (marks == LoadMarks.UNKNOWN) {
+            return subset(mask, marks);
+        }
+        if (marks != LoadMarks.NONE) {
+            return marks.selected(this, mask);
+        }
+        if (selected == fields.size() && loadMarks == LoadMarks.NONE) {
             return this;
         }
         Memo<M> seen = memo;
         if (seen != null && Arrays.equals(seen.mask(), mask)) {
             return seen.subset();
         }
+        SelectSet<M> result = subset(mask, marks);
+        memo = new Memo<>(mask, result);
+        return result;
+    }
+
+    SelectSet<M> subset(long[] mask, LoadMarks marks) {
         var subset = new LinkedHashSet<SelectField<M, ?>>();
         for (int i = 0; i < fields.size(); i++) {
             if ((mask[i >>> 6] & (1L << i)) != 0) {
                 subset.add(fields.get(i));
             }
         }
-        var result = new SelectSet<M>(subset);
-        memo = new Memo<>(mask, result);
-        return result;
+        return new SelectSet<>(subset, marks);
     }
 
     /** Whether {@code other} is a set of the same selections, in any order (R-COL-21). */

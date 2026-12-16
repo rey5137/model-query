@@ -3940,6 +3940,13 @@ M42 (D-284), slices M43.0 to M43.5 (M43.3 at `opus` / `high`, the rest at `sonne
 M43 is verified; the freeze, M44, stays last.
 → `docs/plan/mvp-plan.md` §43, `delivery/62`.
 
+**D-292 — Bound the marked selection memo to one entry per plan (RFC 0033, 2026-12-16).** As in R-COL-22, keep
+one immutable entry, published through a volatile field. On a marked row its owner is the plan's `LoadMarks`.
+Check the source set's identity as well as the mask because the bits index that set's field order. This bounds
+retention even for a static plan called with arbitrary sets. Neither shared sentinel (`NONE`, `UNKNOWN`) caches
+sets. `RowSelection.withPlan` shares the alias maps, and scoped marks follow the table's full model property path.
+→ D-290, `api/10` R-COL-22.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

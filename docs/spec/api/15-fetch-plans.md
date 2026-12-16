@@ -365,7 +365,8 @@ nested model is put back by position, D-102). A result of another size, or with 
 children, joins and enrichers run in R-FCH-17's order; a nested plan's enrichers run before the outer plan's, and a
 join plan's enricher gets one entry per present nested model, duplicates included. The library never
 fills a `@Transient` field. `afterMap` and the mapper's finisher run per row before any plan, so they cannot see
-children (R-QRY-05).
+children (R-QRY-05). Both already see `selected().loaded(child)` as true for a planned child, while the
+field is still empty. A child filled only by an enricher through `with` answers false (R-COL-22).
 
 **R-FCH-15** *(D-114)* **An enricher over several keys per model.** `byKeys` routes each key's value to its own
 field:

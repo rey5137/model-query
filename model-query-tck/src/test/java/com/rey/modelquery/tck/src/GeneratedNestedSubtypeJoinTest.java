@@ -4,14 +4,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.rey.modelquery.annotations.Aggregate;
 import com.rey.modelquery.annotations.AggregateFunction;
+import com.rey.modelquery.annotations.Child;
 import com.rey.modelquery.annotations.GroupBy;
 import com.rey.modelquery.annotations.Join;
 import com.rey.modelquery.annotations.JoinSource;
 import com.rey.modelquery.annotations.PrimaryKey;
 import com.rey.modelquery.annotations.QueryModel;
+import com.rey.modelquery.annotations.Selected;
 import com.rey.modelquery.annotations.SourceColumn;
 import com.rey.modelquery.annotations.SourceModel;
 import com.rey.modelquery.annotations.Subtype;
+import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.jpa.ModelQueryConfig;
@@ -85,12 +88,7 @@ class GeneratedNestedSubtypeJoinTest {
     void ac_gen_45_a_subtype_below_a_nested_model_with_a_source_join_reads_the_registered_rows(TckDatabase db)
             throws SQLException {
         List<VisitView> rows = new ArrayList<>();
-        try (SessionFactory factory = new Configuration().addAnnotatedClass(Place.class)
-                .addAnnotatedClass(Campus.class).addAnnotatedClass(Holder.class).addAnnotatedClass(Visit.class)
-                .setProperty(AvailableSettings.JAKARTA_JDBC_URL, db.jdbcUrl())
-                .setProperty(AvailableSettings.JAKARTA_JDBC_USER, db.username())
-                .setProperty(AvailableSettings.JAKARTA_JDBC_PASSWORD, db.password())
-                .setProperty(AvailableSettings.HBM2DDL_AUTO, "create-drop").buildSessionFactory()) {
+        try (SessionFactory factory = factory(db)) {
             factory.inTransaction(this::seed);
             var query = QVisitView.query(QPlaceCount.source().where(f -> f.lte(QPlaceCount.ID, 2L)).build())
                     .select(SelectSet.of(QVisitView.ID, QVisitView.HOLDER_ID, QVisitView.HOLDER_PLACE_ID,
@@ -117,6 +115,50 @@ class GeneratedNestedSubtypeJoinTest {
         assertThat(rows.get(2).holder().orElseThrow().place().orElseThrow().rows()).isNull();
         assertThat(rows.get(3).holder().orElseThrow().place()).isEmpty();
         assertThat(rows.get(4).holder()).isEmpty();
+    }
+
+    @QueryModel(root = Holder.class)
+    public record HolderKey(@PrimaryKey Long id) {}
+
+    @QueryModel(root = Place.class)
+    public record LoadedPlace(@PrimaryKey Long id, @Subtype Class<? extends Place> kind,
+            @Child(foreignKey = "place.id") List<HolderKey> holders,
+            @Selected SelectSet<LoadedPlace> selected) {}
+
+    @QueryModel(root = Holder.class)
+    public record LoadedHolder(@PrimaryKey Long id, @Join Optional<LoadedPlace> place) {}
+
+    @QueryModel(root = Visit.class)
+    public record LoadedVisit(@PrimaryKey Long id, @Join Optional<LoadedHolder> holder) {}
+
+    @TckTest
+    void ac_ins_28_subtype_scope_uses_the_full_join_path_for_load_marks(TckDatabase db) {
+        try (SessionFactory factory = factory(db)) {
+            factory.inTransaction(this::seed);
+            factory.inSession(em -> {
+                var executor = ModelQueryExecutor.create((EntityManager) em, Visit.class, ModelQueryConfig.defaults());
+                // The type column stays out of the joined projection (MQ4016).
+                var place = FetchPlan.of(SelectSet.of(QLoadedPlace.ID));
+                for (boolean load : List.of(true, false)) {
+                    var nested = load ? place.child(QLoadedPlace.HOLDERS, FetchPlan.of(QHolderKey.ALL)) : place;
+                    var holder = FetchPlan.of(QLoadedHolder.ALL).join(QLoadedHolder.PLACE_JOIN, nested);
+                    var plan = FetchPlan.of(QLoadedVisit.ALL).join(QLoadedVisit.HOLDER_JOIN, holder);
+                    var visit = executor.one(QLoadedVisit.query().fetch(plan).build(), 101L).orElseThrow();
+                    var campus = visit.holder().orElseThrow().place().orElseThrow();
+                    assertThat(campus.selected().loaded(QLoadedPlace.HOLDERS)).isEqualTo(load);
+                    assertThat(campus.holders()).hasSize(load ? 1 : 0);
+                }
+            });
+        }
+    }
+
+    private static SessionFactory factory(TckDatabase db) {
+        return new Configuration().addAnnotatedClass(Place.class)
+                .addAnnotatedClass(Campus.class).addAnnotatedClass(Holder.class).addAnnotatedClass(Visit.class)
+                .setProperty(AvailableSettings.JAKARTA_JDBC_URL, db.jdbcUrl())
+                .setProperty(AvailableSettings.JAKARTA_JDBC_USER, db.username())
+                .setProperty(AvailableSettings.JAKARTA_JDBC_PASSWORD, db.password())
+                .setProperty(AvailableSettings.HBM2DDL_AUTO, "create-drop").buildSessionFactory();
     }
 
     private static String text(VisitView visit) {

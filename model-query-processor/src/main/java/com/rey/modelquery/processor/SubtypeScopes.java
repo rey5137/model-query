@@ -16,6 +16,7 @@ final class SubtypeScopes {
 
     private static final String CORE = "com.rey.modelquery.core";
     private static final ClassName ROW = ClassName.get(CORE, "Row");
+    private static final ClassName LOAD_MARKS = ClassName.get(CORE, "LoadMarks");
     private static final ClassName SELECT_FIELD = ClassName.get(CORE, "SelectField");
     private static final ClassName TABLE_FIELD = ClassName.get(CORE, "TableField");
     private static final ClassName JOIN_SCOPE = ClassName.get(CORE, "JoinScope");
@@ -65,6 +66,8 @@ final class SubtypeScopes {
             }
             adapter.addMethod(method.addStatement("return scoped.$L(column)", operation).build());
         }
+        adapter.addMethod(MethodSpec.methodBuilder("loadMarks").addAnnotation(Override.class)
+                .addModifiers(Modifier.PUBLIC).returns(LOAD_MARKS).addStatement("return scoped.loadMarks()").build());
         MethodSpec.Builder scope = MethodSpec.methodBuilder("scoped").addAnnotation(Override.class)
                 .addModifiers(Modifier.PUBLIC).returns(ROW)
                 .addParameter(ParameterizedTypeName.get(TABLE_FIELD, any, any), "join");

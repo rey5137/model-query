@@ -65,6 +65,43 @@ class FetchFieldTest {
     }
 
     @Test
+    void ac_gen_52_loaded_accepts_the_generated_child_only_on_its_parent_model() {
+        var line = source("shop.Line", SHOP_IMPORTS + """
+                @QueryModel(root = OrderEntity.class)
+                public record Line(@PrimaryKey Long id) {}
+                """);
+        var order = source("shop.Order", SHOP_IMPORTS + """
+                @QueryModel(root = OrderEntity.class)
+                public record Order(@PrimaryKey Long id, @Child(foreignKey = "id") List<Line> lines) {}
+                """);
+        var other = source("shop.Other", SHOP_IMPORTS + """
+                @QueryModel(root = OrderEntity.class)
+                public record Other(@PrimaryKey Long id, @Child(foreignKey = "id") List<Line> lines) {}
+                """);
+        String use = """
+                package shop;
+
+                import com.rey.modelquery.core.ChildProperty;
+                import com.rey.modelquery.core.SelectSet;
+
+                class Use {
+                    ChildProperty<Order> lines = QOrder.LINES;
+
+                    boolean loaded(SelectSet<Order> selected) {
+                        return selected.loaded(%s.LINES);
+                    }
+                }
+                """;
+        assertThat(compile(ShopSources.ADDRESS, ShopSources.ORDER_ENTITY, line, order, other,
+                source("shop.Use", use.formatted("QOrder")))).succeeded();
+        Compilation wrong = compile(ShopSources.ADDRESS, ShopSources.ORDER_ENTITY, line, order, other,
+                source("shop.Use", use.formatted("QOther")));
+        assertThat(wrong).failed();
+        assertThat(wrong).hadErrorContaining(
+                "cannot be converted to com.rey.modelquery.core.ChildProperty<shop.Order>");
+    }
+
+    @Test
     void ac_fch_10_a_record_and_a_class_with_children_and_joins_match_their_golden_files() {
         Compilation compilation = compile(invoiceSources(ShopSources.CUSTOMER_WITH_INVOICES));
 

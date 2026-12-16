@@ -414,6 +414,15 @@ one field per call and uses the no-op call scope without other hand-off work, so
 no model rows while no observer is installed; the default `NONE` observer costs no retained rows on these paths
 (D-228).
 
+Only the executor applies load marks, once per built query and plan through a marked `RowSelection`.
+`buildQuery` and `BuiltQuery.map` apply none. Each row carries the immutable marks interned lazily and
+thread-safely on its `FetchPlan` (INV-9). The root uses the query plan, child rows use their own plan and a
+scoped row follows the full join path by join field name, including levels skipped by a subtype adapter.
+If the scope has no property path, its table identifies the join plan (R-COL-22).
+The `@EngineFacing` default `Row.loadMarks()` answers `UNKNOWN` for adapters that do not forward it.
+A known unplanned row carries `NONE`. No plan, direct stream mapping and `persist` return rows therefore
+answer false. `loaded` reads only the marks, so it records no model read under the audit (R-COL-22).
+
 - **Where it is called.** The model a caller receives is not always the one the mapper built: a fetch plan's join
   plans and child loads replace a model through the generated `with` (R-GEN-25, R-GEN-26), and enrichers return new
   instances by position (R-FCH-08). The executor therefore calls the observer from one hand-off, **after** the fetch
@@ -484,7 +493,10 @@ as a failing test, not as engine reads counted as unselected reads.
 `UnselectedColumnRead`, an `AssertionError`, at the reading line. Its message names the property, reading line,
 query call site and selection, and suggests adding the property or ignoring the reader. Each unselected read is
 recorded; a read on a different thread is labelled as possibly not having failed a test (D-237).
-For join and child properties the suggested remedy uses the property name rather than a generated constant.
+A join remedy names the property. For a `@Child` read the remedy names the property to load in the fetch plan
+and suggests checking `selected().loaded(...)` before reading it. This includes inherited child properties.
+If the class file cannot be read to identify the child, the ordinary select-set suggestion applies and the
+failure policy stays the same.
 
 - Serializer reads of unselected properties warn and never fail; serializer reads of selected properties count.
   Classification skips JDK, hidden and generated frames and recognises Jackson 2 and 3 and JSON-B getter packages.
@@ -584,3 +596,4 @@ that class loader (D-242), so nothing attaches later.
 | AC-INS-25 | `values(field)` and `map(field)` pass for a value child (`List` and `Set`) and a map child the plan loads and assert their `maxPerParent` bounded and unbounded; a failure names the load (`the values of OrderView.tags`, `the map of OrderView.labels`) and its bound, keeps the query's description, and a field the plan doesn't load, or a query with no plan, fails naming the children, values and maps the plan loads (R-INS-06, D-257, D-263). Tested by `ValueChildAssertTest.ac_ins_25_*` and `MapChildAssertTest.ac_ins_25_*`. |
 | AC-INS-26 | With no `-javaagent` and the default `attach=auto`, the JUnit session attaches the agent from the jar when it opens, and an unread selected column is reported (R-INS-22, D-265). Tested by `SelfAttachRun.ac_ins_26_*` in its own Failsafe execution. |
 | AC-INS-27 | `attach` defaults to `auto` and `missingAgent` to `fail`; a system property wins over `junit-platform.properties`; another value fails naming the allowed ones; with `attach=startup` and no agent, `missingAgent=warn` and `missingAgent=off` run the session unaudited instead of failing (R-INS-22, D-265). Tested by `AuditSettingsTest.ac_ins_27_*`, `MissingAgentWarnRun` and `MissingAgentOffRun`. |
+| AC-INS-28 | Under full and partial selection, each executor path taking a plan reports a planned child loaded even with no matches, an unplanned one unloaded, for keyed, correlated (by name), value and map children on roots, joined models (including a subtype scope) and child models. `afterMap` and the finisher see true while the field is empty. Each unplanned path in R-INS-18, R-FCH-08 and R-GEN-31 carries no loads. The result agrees with the AC-INS-20 selected bit and records no audit read. The mapped set equals `SelectSet.of(...)` of the same fields (R-COL-21, R-COL-22). |

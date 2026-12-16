@@ -39,6 +39,8 @@ class SelectedPersistTest {
                     SelPersistView view = ModelQueryExecutor.create(em, InsPersistEntity.class,
                             ModelQueryConfig.defaults()).persist(persist, returning);
 
+                    // AC-INS-28: persist maps a returning row without a fetch plan.
+                    assertThat(view.selected().loaded(QSelPersistView.COPIES)).isFalse();
                     assertThat(view.id()).isNotNull();
                     assertThat(view.code()).isEqualTo("s1");
                     // The database default is not read back, so region is NULL, and selected all the same.

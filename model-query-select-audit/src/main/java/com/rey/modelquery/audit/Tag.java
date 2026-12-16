@@ -29,6 +29,7 @@ final class Tag {
     private final Map<String, String> constants;
     private final BitSet read = new BitSet();
     private final Set<String> mapped;
+    private final Set<String> children;
     private final List<String> requestedProperties;
     private final ReadEvents.CallSiteStats callSiteStats;
     private final Set<String> inheritedReads = ConcurrentHashMap.newKeySet();
@@ -55,6 +56,14 @@ final class Tag {
     Tag(String callSite, String method, SelectSet<?> select, String selectLabel, String modelName,
             BitSet selected, Map<String, Integer> propertyBits, Set<String> mapped, Map<String, String> constants,
             List<String> requestedProperties) {
+        this(callSite, method, select, selectLabel, modelName, selected, propertyBits, mapped, constants,
+                requestedProperties, Set.of());
+    }
+
+    Tag(String callSite, String method, SelectSet<?> select, String selectLabel, String modelName,
+            BitSet selected, Map<String, Integer> propertyBits, Set<String> mapped, Map<String, String> constants,
+            List<String> requestedProperties, Set<String> children) {
+        this.children = Set.copyOf(children);
         this.callSite = Objects.requireNonNull(callSite, "callSite");
         this.method = Objects.requireNonNull(method, "method");
         this.select = select;
@@ -67,6 +76,8 @@ final class Tag {
         this.requestedProperties = List.copyOf(requestedProperties);
         this.callSiteStats = ReadEvents.registerCallSite(this);
     }
+
+    boolean isChild(String property) { return children.contains(property); }
 
     String constant(String property) { return constants.getOrDefault(property, property); }
 
