@@ -55,6 +55,10 @@ class WindowFieldTest {
     @jakarta.persistence.Convert(attributeName = "inheritedPlain", disableConversion = true)
     static final class Entity extends Base {
         Long id;
+        Double amount;
+        Float rate;
+        LocalDateTime placedAt;
+        WindowFrame frame;
         String status;
         @jakarta.persistence.Convert(disableConversion = true)
         String plain;
@@ -187,6 +191,17 @@ class WindowFieldTest {
     }
 
     @Test
+    void ac_src_76_lag_total_has_one_definition_for_the_default_offset_and_a_distinct_fourth_row() {
+        var lag = WindowField.of(Source.class, LAG, BigDecimal.class, TOTAL, List.of(), List.of(ID.asc()), NONE);
+        var one = lag.withOffset(1);
+        var four = lag.withOffset(4);
+        assertThat(one).isEqualTo(lag).hasSameHashCodeAs(lag);
+        assertThat(one.name()).isEqualTo(lag.name()).isEqualTo("lag(total)");
+        assertThat(four).isNotEqualTo(lag);
+        assertThat(four.name()).isEqualTo("lag(total, 4)");
+    }
+
+    @Test
     void ac_src_76_offsets_and_defaults_are_part_of_the_definition() {
         var lag = WindowField.of(Source.class, LAG, Long.class, ID, List.of(), List.of(ID.asc()), NONE);
         assertThat(lag).isEqualTo(lag.withOffset(1)).hasSameHashCodeAs(lag.withOffset(1));
@@ -219,11 +234,55 @@ class WindowFieldTest {
         assertThatIllegalArgumentException().isThrownBy(() -> lag.withFallback(ID).withFallback(0L));
         assertThatIllegalArgumentException().isThrownBy(() -> lag.withFallback(0L).withFallback(ID));
         assertThatIllegalArgumentException().isThrownBy(() -> window(LAG, NONE).withFallback(1L));
-        refuseLiteral(Double.class, "amount", Double.NaN);
-        refuseLiteral(Float.class, "amount", Float.POSITIVE_INFINITY);
+        assertThatIllegalArgumentException().isThrownBy(() -> lag.withFallback((Long) null));
+        var mismatch = WindowField.of(Source.class, LAG, Long.class, STATUS, List.of(), List.of(), NONE);
+        assertThatIllegalArgumentException().isThrownBy(() -> mismatch.withFallback(ID));
+        assertThatIllegalArgumentException().isThrownBy(() -> mismatch.withFallback(1L));
         refuseLiteral(String.class, "converted", "missing");
+    }
+
+    @Test
+    void ac_src_76_double_fallback_must_be_finite() {
+        var amount = ColumnField.of(Source.class, ROOT, "amount", Double.class);
+        var lag = WindowField.of(Source.class, LAG, Double.class, amount, List.of(), List.of(), NONE);
+        lag.withFallback(1.5d);
+        assertThatIllegalArgumentException().isThrownBy(() -> lag.withFallback(Double.NaN));
+    }
+
+    @Test
+    void ac_src_76_float_fallback_must_be_finite() {
+        var rate = ColumnField.of(Source.class, ROOT, "rate", Float.class);
+        var lag = WindowField.of(Source.class, LAG, Float.class, rate, List.of(), List.of(), NONE);
+        lag.withFallback(1.5f);
+        assertThatIllegalArgumentException().isThrownBy(() -> lag.withFallback(Float.POSITIVE_INFINITY));
+    }
+
+    @Test
+    void ac_src_76_temporal_literal_is_unsupported_even_on_a_plain_path() {
+        var placedAt = ColumnField.of(Source.class, ROOT, "placedAt", LocalDateTime.class);
+        assertThat(WindowMapping.of(placedAt)).isEqualTo(WindowMapping.PLAIN);
         refuseLiteral(LocalDateTime.class, "placedAt", LocalDateTime.MIN);
+    }
+
+    @Test
+    void ac_src_76_enum_literal_is_unsupported_on_an_ordinal_path() {
+        var frame = ColumnField.of(Source.class, ROOT, "frame", WindowFrame.class);
+        assertThat(WindowMapping.of(frame).enumeration()).isEqualTo(jakarta.persistence.EnumType.ORDINAL);
         refuseLiteral(WindowFrame.class, "frame", NONE);
+    }
+
+    @Test
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    void ac_src_76_raw_lag_refuses_a_literal_of_another_type() {
+        WindowField lag = WindowField.of(Source.class, LAG, Long.class, ID, List.of(), List.of(), NONE);
+        assertThatIllegalArgumentException().isThrownBy(() -> lag.withFallback("wrong"));
+    }
+
+    @Test
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    void ac_src_76_raw_lag_refuses_a_field_of_another_type() {
+        WindowField lag = WindowField.of(Source.class, LAG, Long.class, ID, List.of(), List.of(), NONE);
+        assertThatIllegalArgumentException().isThrownBy(() -> lag.withFallback(STATUS));
     }
 
     @Test
