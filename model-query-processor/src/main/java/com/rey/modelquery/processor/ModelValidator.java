@@ -789,7 +789,7 @@ final class ModelValidator {
      * the root (an {@code @Aggregate} field or a group key in a grouped source), an argument where the function takes
      * none or none where it needs one, a field type that is not the function's result type (INV-3), an
      * order-sensitive function without {@code orderBy}, a missing frame, a {@code RANGE} frame on
-     * {@code FIRST_VALUE} or {@code LAST_VALUE}, or a frame on a function that takes none.
+     * {@code FIRST_VALUE}, {@code LAST_VALUE} or {@code NTH_VALUE}, or a frame on a function that takes none.
      */
     private void checkWindow(ModelDefinition model, ModelField field, String where, Diagnostics diagnostics) {
         WindowDefinition window = field.window();
@@ -863,28 +863,31 @@ final class ModelValidator {
         if (window.offset() != null && (!offset || window.offset() < 1)) {
             diagnostics.error(field.element(), DiagnosticCode.MQ3032, where + "offset must be positive on LAG or LEAD");
         }
-        if (fn.equals("NTILE") != (window.buckets() != null) || window.buckets() != null && window.buckets() < 1) {
+        if (invalidWindowTerm(fn.equals("NTILE"), window.buckets())) {
             diagnostics.error(field.element(), DiagnosticCode.MQ3032,
                     where + "buckets is required and positive for NTILE only");
         }
-        if (fn.equals("NTH_VALUE") != (window.nth() != null) || window.nth() != null && window.nth() < 1) {
+        if (invalidWindowTerm(fn.equals("NTH_VALUE"), window.nth())) {
             diagnostics.error(field.element(), DiagnosticCode.MQ3032,
                     where + "nth is required and positive for NTH_VALUE only");
         }
+        String fallbackPath = window.fallback();
         List<String> values = window.fallbackValue();
-        if (window.fallback() == null && values == null) {
+        if (fallbackPath == null && values == null) {
             return;
         }
-        if (!offset || window.fallback() != null && values != null) {
+        if (!offset || fallbackPath != null && values != null) {
             diagnostics.error(field.element(), DiagnosticCode.MQ3032,
                     where + "only LAG and LEAD take either fallback or fallbackValue");
-        } else if (window.fallback() != null) {
-            TypeMirror fallback = windowTerm(model, grouped, window.fallback(), "fallback", field, where, diagnostics);
-            if (argument != null && fallback != null && !types.isSameType(argument, fallback)) {
+        } else if (fallbackPath != null) {
+            TypeMirror fallback = windowTerm(model, grouped, fallbackPath, "fallback", field, where, diagnostics);
+            if (argument == null || fallback == null) {
+                return;
+            }
+            if (!types.isSameType(argument, fallback)) {
                 diagnostics.error(field.element(), DiagnosticCode.MQ3032,
                         where + "fallback must have the argument's type " + display(argument));
-            } else if (argument != null && fallback != null && !windowMapping(model, window.argument())
-                    .compatible(windowMapping(model, window.fallback()))) {
+            } else if (!windowMapping(model, window.argument()).compatible(windowMapping(model, fallbackPath))) {
                 diagnostics.error(field.element(), DiagnosticCode.MQ3032,
                         where + "fallback requires matching enum and temporal mappings and no converters");
             }
@@ -894,6 +897,10 @@ final class ModelValidator {
             diagnostics.error(field.element(), DiagnosticCode.MQ3032,
                     where + "fallbackValue takes at most one literal of an unmapped argument's type");
         }
+    }
+
+    private static boolean invalidWindowTerm(boolean required, Integer value) {
+        return required ? value == null || value < 1 : value != null;
     }
 
     private record WindowMapping(boolean converted, String enumeration, String temporal) {
@@ -966,21 +973,22 @@ final class ModelValidator {
             return false;
         }
         try {
-            return switch (type) {
-                case "java.lang.Byte", "java.lang.Short", "java.lang.Integer", LONG -> {
-                    long number = Long.parseLong(value);
-                    yield switch (type) {
-                        case "java.lang.Byte" -> (byte) number == number;
-                        case "java.lang.Short" -> (short) number == number;
-                        case "java.lang.Integer" -> (int) number == number;
-                        default -> true;
-                    };
+            switch (type) {
+                case "java.lang.Byte" -> Byte.parseByte(value);
+                case "java.lang.Short" -> Short.parseShort(value);
+                case "java.lang.Integer" -> Integer.parseInt(value);
+                case LONG -> Long.parseLong(value);
+                case "java.lang.Float" -> {
+                    return Float.isFinite(Float.parseFloat(value));
                 }
-                case "java.math.BigInteger", BIG_DECIMAL -> true;
-                case "java.lang.Float" -> Float.isFinite(Float.parseFloat(value));
-                case DOUBLE -> Double.isFinite(Double.parseDouble(value));
-                default -> false;
-            };
+                case DOUBLE -> {
+                    return Double.isFinite(Double.parseDouble(value));
+                }
+                default -> {
+                    return type.equals("java.math.BigInteger") || type.equals(BIG_DECIMAL);
+                }
+            }
+            return true;
         } catch (NumberFormatException outsideRange) {
             return false;
         }
