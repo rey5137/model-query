@@ -295,6 +295,52 @@ deduplicated: reached through a to-many path it fails with `MQ2601` on repeated 
 - A column a plan needs may not be read through a to-many join (`MQ1702`), and a plan that names a child or join
   twice fails with `MQ1703`.
 
+### Loaded or empty?
+
+Add `@Selected SelectSet<OrderLines> selected` to the `OrderLines` record above. Its generated
+`QOrderLines.ITEMS` constant is a `ChildProperty<OrderLines>`. Pass it to `SelectSet#loaded` to find out
+whether the plan loads the items. The same check works for correlated, value and map children.
+
+This example totals the quantities after the query returns. An empty result for a planned child gives zero.
+If you omit the child from the plan, the total is unknown (`null`) and the code skips the read.
+
+```java
+static Long totalQuantity(OrderLines order) {
+    return order.selected().loaded(QOrderLines.ITEMS)
+            ? order.items().stream().mapToLong(Line::quantity).sum()
+            : null;
+}
+```
+
+=== "Plain JPA"
+
+    ```java
+    var plan = FetchPlan.of(QOrderLines.ALL).child(QOrderLines.ITEMS, FetchPlan.of(QLine.ALL));
+    var q = QOrderLines.query().fetch(plan).orderBy(QOrderLines.ID.asc()).build();
+    for (OrderLines order : executor.list(q, Limit.of(100))) {
+        Long total = totalQuantity(order);
+    }
+    ```
+
+=== "Spring repository"
+
+    ```java
+    var plan = FetchPlan.of(QOrderLines.ALL).child(QOrderLines.ITEMS, FetchPlan.of(QLine.ALL));
+    var q = QOrderLines.query().fetch(plan).orderBy(QOrderLines.ID.asc()).build();
+    for (OrderLines order : orderRepository.findAll(q, Limit.of(100))) {
+        Long total = totalQuantity(order);
+    }
+    ```
+
+**Wait for the executor to return before reading the items.** In `afterMap` and the mapper's finisher,
+`loaded` already returns `true` for a planned child while its field is still empty. Child loads run later.
+The check also works on primary-key-first pages, keyset pages and each export page.
+
+`loaded` returns `false` without a plan, for rows returned by `persist` and for direct stream mapping
+(streams reject plans that load children). It also returns `false` when only an enricher fills the child
+through `with`. A copy rebuilt with `SelectSet.of(...)` loses the load marks and reports `false`.
+A copy rebuilt with a null selected set has no set to ask.
+
 ## Many-to-many children
 
 A many-to-many child has several parents, and each parent has several of it. It appears under every parent it belongs

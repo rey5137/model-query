@@ -137,8 +137,9 @@ A source over a polymorphic entity root can also declare treated columns and `@S
 ## Window fields
 
 `@Window` puts a window function in the source's CTE, so an outer model reads its value as a plain column. The field's
-type is the function's result type (`Long` for the ranking and counting functions, the argument's type for
-`LAG`, `LEAD`, `MIN` and `MAX`, and `@Aggregate`'s rule for `SUM` and `AVG`); a mismatch is `MQ3032`.
+type is the function's result type (`Long` for `ROW_NUMBER`, `RANK`, `DENSE_RANK` and `COUNT`, the argument's type
+for `LAG`, `LEAD`, `FIRST_VALUE`, `LAST_VALUE`, `MIN` and `MAX`, and `@Aggregate`'s rule for `SUM` and `AVG`).
+A mismatch is `MQ3032`.
 
 <!-- from WindowFieldExecutionTest#ac_src_05_every_window_function_reads_the_values_its_hand_written_sql_reads -->
 
@@ -176,16 +177,54 @@ var feed = QWindowFeed.query(QWindowSource.source().build()).select(QWindowFeed.
     List<WindowFeed> rows = sources.list(feed, Limit.unlimited());
     ```
 
-The window's `orderBy` is where its value comes from, and a window whose value depends on rows it cannot tie
-(`ROW_NUMBER`, `LAG`, `LEAD`, `FIRST_VALUE`, `LAST_VALUE`, an aggregate under a `ROWS` frame) is order-sensitive: the
-engine appends the source key's columns, ascending, after it, so every run gives a row the same value. A key column the
-window already orders by is not repeated. `RANK` and `DENSE_RANK` count peers, and an aggregate under a `RANGE` frame
-or no frame reads its whole partition, so their order is left as written.
+### Buckets, relative ranks and positions
 
-`frame = ...` writes one of the three `ROWS` frames or the two `RANGE` frames, or `NONE` for the database's default.
-A frame is rendered only for a function that takes one, so a frame on `ROW_NUMBER`, `RANK`, `DENSE_RANK`, `LAG` or
-`LEAD` is `MQ3032`, as is a missing frame on `FIRST_VALUE` or `LAST_VALUE`. In a grouped source a window term names a
-`@GroupBy` key or an `@Aggregate` field, so a source can rank its groups by their aggregate.
+These incubating functions all require `orderBy`. The first three take no `argument` or frame.
+
+- `NTILE` divides each partition into roughly equal groups. With `buckets = 4`, the first group gets
+  `1L`, the second gets `2L`, and so on. The result is a `Long`.
+- `PERCENT_RANK` returns the rank minus one divided by the partition size minus one, or zero for a single row.
+  `CUME_DIST` returns the fraction of rows up to and including the current row's peers. Both return `Double`.
+- `NTH_VALUE` reads `argument` at a one-based position in an explicit `ROWS` frame. With `nth = 2` and a frame
+  from the partition start through the current row, the first row gets null and subsequent rows get the
+  second row's value. The result has the argument's type.
+
+### Offsets and fallbacks
+
+`LAG` looks back and `LEAD` looks ahead by `offset` rows (default 1). Both require `argument` and `orderBy`.
+If the target row falls outside the partition, the result is null unless you supply one of these fallbacks.
+A null in an existing row stays null.
+
+- `fallback = "total"` reads the **current row's** total. Choose a non-window term of the argument's type
+  with matching enum and temporal mappings.
+- `fallbackValue = "0"` supplies a literal for an `Integer` or `Long` argument, for example. Use `"true"` or
+  `"false"` for `Boolean`. The array accepts at most one string. `{}` omits the fallback and `{""}` supplies
+  an empty `String`. Strings pass through unchanged. Integer types (including `Byte`, `Short` and `BigInteger`)
+  accept decimal digits with an optional minus sign in range. `Float`, `Double` and `BigDecimal` also accept a
+  fractional part. Exponents and non-finite values are invalid. Enum and temporal mappings cannot take literals.
+
+Use positive integers for `buckets`, `nth` and `offset`. Supply each only on its own function, even when
+writing a default explicitly. On a `WindowField`, use `withBuckets(4)`, `withNth(2)` or `withOffset(2)`.
+For a `Long` argument, `withFallback(0L)` supplies a typed literal. The `SelectField` overload accepts only a
+`ColumnField` or an `AggregateField` with a matching type and compatible mapping.
+
+With either fallback, a converter on the argument or fallback is invalid, even if both use the same converter.
+Visible conversions fail at compile time (`MQ3032`) or when calling `withFallback` (`IllegalArgumentException`).
+A converter known only to the provider fails at rendering (`MQ1508`).
+
+### Ties and frames
+
+For `ROW_NUMBER`, `NTILE`, `LAG`, `LEAD`, `FIRST_VALUE`, `LAST_VALUE`, `NTH_VALUE` and aggregates under `ROWS`,
+the engine appends missing source key columns in ascending order. Positions are stable only when the resulting
+order uniquely identifies each row in its partition. If two `UNION ALL` branches can share a key and sort value,
+add tie-breakers to `orderBy`, such as a branch identifier when keys are unique within each branch.
+
+`RANK`, `DENSE_RANK`, `PERCENT_RANK`, `CUME_DIST` and other aggregates keep the written order so peers stay together.
+
+`FIRST_VALUE`, `LAST_VALUE` and `NTH_VALUE` require a `ROWS` frame. Only aggregates accept `RANGE`.
+Ranking functions, `NTILE`, `PERCENT_RANK`, `CUME_DIST`, `LAG` and `LEAD` take no frame. A missing required frame
+or a misplaced frame is `MQ3032`. In a grouped source each term, including a fallback field, names a `@GroupBy`
+key or an `@Aggregate` field.
 
 ## Set operations
 

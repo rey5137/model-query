@@ -196,6 +196,16 @@ UnselectedColumnRead: OrderView.customerEmail was not selected
     - A read guarded by `order.selected().contains(QOrderView.NOTES)` needs no ignore entry, because it runs only when
       the column was selected.
 
+- **Ignoring a model property.** At read time, `modelquery.selectAudit.ignore` also treats every
+  `Class#method` entry as a `Model#property` rule. For example, `com.example.OrderView#notes` ignores an
+  unselected read of `notes` from any reader. Use the exact property name, even when the getter is
+  `getNotes()`. The binary class name must match the model or a superclass. Interfaces do not match.
+  An ignored unselected read neither fails nor appears in the report. Selected reads still count.
+  Review existing frame rules because `X#p` now also ignores property `p` on model `X`.
+- **Guarding a child read.** Like `selected().contains(...)` for a column,
+  [`order.selected().loaded(QOrderLines.ITEMS)`](fetch-plans.md#loaded-or-empty) checks the plan without
+  reading the child or recording an audit read. Read the child only if the check returns `true`.
+
 ## The report
 
 When the JUnit session closes, the listener writes a report to `target/model-query/select-audit-fork-<n>-<pid>.txt` (override
