@@ -1,7 +1,6 @@
 package com.rey.modelquery.audit;
 
-import com.rey.modelquery.core.ChildField;
-import com.rey.modelquery.core.ChildLoad;
+import com.rey.modelquery.core.ChildProperty;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.CorrelatedChildField;
 import com.rey.modelquery.core.FetchPlan;
@@ -66,8 +65,8 @@ final class ModelProperties {
     private final Map<String, Integer> propertyBits;
     private final Map<String, TableField<?, ?>> joins;
     /**
-     * The children the field index leaves out: the root model's correlated ones (R-FCH-25), and a joined model's keyed
-     * and correlated ones, which only its own generated class declares.
+     * The children the field index leaves out: the root model's correlated ones (R-FCH-25), and a joined model's
+     * children, which only its own generated class declares.
      */
     private final Set<String> children;
     private final Set<String> mapped;
@@ -228,15 +227,14 @@ final class ModelProperties {
     }
 
     /**
-     * The names of the keyed and correlated child constants that {@code modelClass}'s own generated class declares,
+     * The names of the child constants that {@code modelClass}'s own generated class declares,
      * found among the generated classes {@code qClass} reads from: a joined model's mapping and columns come from it.
      */
     private static Set<String> joinedChildren(Class<?> qClass, Class<?> modelClass) {
         Set<String> names = new HashSet<>();
         for (Class<?> generated : GENERATED.get(qClass)) {
             for (var field : generated.getFields()) {
-                boolean child = ChildField.class.isAssignableFrom(field.getType())
-                        || CorrelatedChildField.class.isAssignableFrom(field.getType());
+                boolean child = ChildProperty.class.isAssignableFrom(field.getType());
                 if (!Modifier.isStatic(field.getModifiers()) || !child
                         || !(field.getGenericType() instanceof ParameterizedType type)
                         || !(type.getActualTypeArguments()[0] instanceof Class<?> parent)
@@ -244,9 +242,7 @@ final class ModelProperties {
                     continue;
                 }
                 try {
-                    Object constant = field.get(null);
-                    names.add(constant instanceof ChildField<?, ?> keyed ? keyed.name()
-                            : ((CorrelatedChildField<?, ?>) constant).name());
+                    names.add(((ChildProperty<?>) field.get(null)).name());
                 } catch (IllegalAccessException e) {
                     throw new IllegalStateException("Cannot read child metadata in " + generated.getName(), e);
                 }
@@ -391,15 +387,17 @@ final class ModelProperties {
         return prefix;
     }
 
-    /** The child loads of the plan this model is read under: the query's own, or the join plan {@code prefix} names. */
-    private Stream<ChildLoad<?, ?>> childLoads(ModelQuery<?, ?, ?> query) {
+    /** Follow the prefix to the joined model's plan, or use the query's own plan at the root. */
+    private boolean loadsChild(ModelQuery<?, ?, ?> query, String property) {
         Stream<FetchPlan<?>> plans = query.fetch().stream().map(plan -> plan);
         String[] path = prefix.isEmpty() ? new String[0] : prefix.substring(0, prefix.length() - 1).split("\\.");
         for (String join : path) {
             plans = plans.<JoinPlan<?, ?>>flatMap(plan -> plan.joinPlans().stream())
                     .filter(plan -> plan.field().name().equals(join)).<FetchPlan<?>>map(JoinPlan::plan);
         }
-        return plans.<ChildLoad<?, ?>>flatMap(plan -> plan.childLoads().stream());
+        return plans.anyMatch(plan -> plan.childLoads().stream().anyMatch(load -> load.field().name().equals(property))
+                || plan.valueLoads().stream().anyMatch(load -> load.field().name().equals(property))
+                || plan.mapLoads().stream().anyMatch(load -> load.field().name().equals(property)));
     }
 
     BitSet selectionBitSet(ModelQuery<?, ?, ?> query, Row row) {
@@ -411,16 +409,10 @@ final class ModelProperties {
                 if (join.presenceKey().columns().stream().allMatch(scoped::isSelected)) {
                     selected.set(bit);
                 }
-            } else if (fields.child(prefix + property).isPresent() || children.contains(property)) {
-                if (childLoads(query).anyMatch(load -> load.field().name().equals(property))) {
-                    selected.set(bit);
-                }
-            } else if (prefix.isEmpty() && query.fetch().stream().flatMap(plan -> plan.valueLoads().stream())
-                    .anyMatch(load -> load.field().name().equals(property))) {
-                selected.set(bit); // a loaded value child (R-FCH-19); its elements have no getter to audit
-            } else if (prefix.isEmpty() && query.fetch().stream().flatMap(plan -> plan.mapLoads().stream())
-                    .anyMatch(load -> load.field().name().equals(property))) {
-                selected.set(bit); // a loaded map child (R-FCH-20)
+            } else if (fields.child(prefix + property).isPresent() || children.contains(property)
+                    || fields.valueChild(prefix + property).isPresent()
+                    || fields.mapChild(prefix + property).isPresent()) {
+                selected.set(bit, loadsChild(query, property));
             } else if (fields.select(prefix + property).filter(row::isSelected).isPresent()) {
                 selected.set(bit);
             }

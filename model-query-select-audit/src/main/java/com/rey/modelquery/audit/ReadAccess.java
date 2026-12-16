@@ -46,7 +46,7 @@ public final class ReadAccess {
                     tag.read(property);
                     return;
                 }
-                ReadSite.Site site = ReadSite.capture(model.getClass());
+                ReadSite.Site site = ReadSite.capture(model.getClass(), property);
                 if (site.ignored()) {
                     return;
                 }
