@@ -232,6 +232,16 @@ record ModelDefinition(
         return fields.stream().filter(field -> (field.column() || field.computed()) && field.groupBy()).toList();
     }
 
+    /** The constant usable for a window term, or null when the writer must read the underlying path directly. */
+    ModelField windowField(String term) {
+        if (groupKeys().isEmpty()) {
+            return fields.stream().filter(f -> f.column() && f.converter() == null && f.attribute().equals(term))
+                    .findFirst().orElse(null);
+        }
+        return aggregates().stream().filter(f -> f.name().equals(term)).findFirst()
+                .orElseGet(() -> groupKeys().stream().filter(f -> f.attribute().equals(term)).findFirst().orElse(null));
+    }
+
     /** The fields carrying {@code @Selected}, in declaration order: one in a valid model (R-PROC-25). */
     List<ModelField> selected() {
         return fields.stream().filter(ModelField::selected).toList();
@@ -515,10 +525,15 @@ record ModelDefinition(
      *     ranking function
      * @param partitionBy the paths written for {@code partitionBy}
      * @param orderBy the order terms written for {@code orderBy}, in order
+     * @param offset the written offset, null when omitted
+     * @param buckets the written bucket count, null when omitted
+     * @param nth the written position, null when omitted
+     * @param fallback the written fallback path, null when omitted
+     * @param fallbackValue the written literals, null when omitted
      * @param frame the frame's name: {@code NONE}, a {@code ROWS_*} or a {@code RANGE_*} constant
      */
     record WindowDefinition(String function, String argument, List<String> partitionBy, List<WindowOrder> orderBy,
-            String frame) {
+            String frame, Integer offset, Integer buckets, Integer nth, String fallback, List<String> fallbackValue) {
 
         WindowDefinition {
             partitionBy = List.copyOf(partitionBy);

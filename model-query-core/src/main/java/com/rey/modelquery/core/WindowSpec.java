@@ -16,37 +16,66 @@ import java.util.Objects;
  * clause.
  *
  * @param function the window function
- * @param argument the expression the function reads, or {@code null} for {@code ROW_NUMBER}, {@code RANK} and
- *     {@code DENSE_RANK}
+ * @param argument the expression the function reads, or {@code null} for a ranking function
  * @param partitionBy the expressions that split the rows, in order; empty for one partition
  * @param orderBy the order terms, in order; empty for an unordered window
  * @param frame the frame, or {@link WindowFrame#NONE} for the database's default
+ * @param term the offset, bucket count or position, zero for none
+ * @param fallback the LAG or LEAD default expression, null for none
  * @implSpec R-SRC-04, R-PROC-36
  */
 @EngineFacing
 @Incubating
 public record WindowSpec(WindowFunction function, Expression<?> argument, List<Expression<?>> partitionBy,
-        List<Order> orderBy, WindowFrame frame) {
+        List<Order> orderBy, WindowFrame frame, @Incubating int term, @Incubating Expression<?> fallback) {
 
     /** Validates the components. */
+    @Incubating
     public WindowSpec {
         Objects.requireNonNull(function, "function");
         partitionBy = List.copyOf(partitionBy);
         orderBy = List.copyOf(orderBy);
         Objects.requireNonNull(frame, "frame");
+        boolean ranking = switch (function) {
+            case ROW_NUMBER, RANK, DENSE_RANK, NTILE, PERCENT_RANK, CUME_DIST -> true;
+            default -> false;
+        };
+        boolean offset = function == WindowFunction.LAG || function == WindowFunction.LEAD;
+        boolean indexed = offset || function == WindowFunction.NTILE || function == WindowFunction.NTH_VALUE;
+        if (ranking != (argument == null)) {
+            throw new IllegalArgumentException(function + (ranking ? " takes no argument" : " needs an argument"));
+        }
+        if (indexed ? term < 1 : term != 0) {
+            throw new IllegalArgumentException(function + ": invalid integer term " + term);
+        }
+        if (!offset && fallback != null) {
+            throw new IllegalArgumentException(function + " takes no fallback");
+        }
+        if (ranking || offset) {
+            if (frame != WindowFrame.NONE) {
+                throw new IllegalArgumentException(function + " takes no frame");
+            }
+        } else if (function == WindowFunction.FIRST_VALUE || function == WindowFunction.LAST_VALUE
+                || function == WindowFunction.NTH_VALUE) {
+            if (!frame.name().startsWith("ROWS_")) {
+                throw new IllegalArgumentException(function + " requires a ROWS frame");
+            }
+        } else if (!orderBy.isEmpty() && frame == WindowFrame.NONE) {
+            throw new IllegalArgumentException(function + " needs an explicit frame with orderBy");
+        }
     }
 
     /**
      * Whether the window's order must be made total before it runs, so that every run of the source gives a row the
      * same value (R-SRC-04): {@code ROW_NUMBER}, {@code LAG}, {@code LEAD}, {@code FIRST_VALUE}, {@code LAST_VALUE},
-     * and an aggregate over a {@code ROWS} frame. {@code RANK}, {@code DENSE_RANK} and an aggregate over a
+     * {@code NTILE}, {@code NTH_VALUE} and an aggregate over a {@code ROWS} frame. Peer ranks and an aggregate over a
      * {@code RANGE} frame or no frame are deterministic as written, and keep their order unchanged: appending the key
      * would turn {@code RANK} into {@code ROW_NUMBER}.
      */
     public boolean orderSensitive() {
         return switch (function) {
-            case ROW_NUMBER, LAG, LEAD, FIRST_VALUE, LAST_VALUE -> true;
-            case RANK, DENSE_RANK -> false;
+            case ROW_NUMBER, LAG, LEAD, FIRST_VALUE, LAST_VALUE, NTILE, NTH_VALUE -> true;
+            case RANK, DENSE_RANK, PERCENT_RANK, CUME_DIST -> false;
             case SUM, AVG, MIN, MAX, COUNT -> switch (frame) {
                 case ROWS_UNBOUNDED_PRECEDING_TO_CURRENT_ROW,
                         ROWS_UNBOUNDED_PRECEDING_TO_UNBOUNDED_FOLLOWING,
@@ -61,6 +90,6 @@ public record WindowSpec(WindowFunction function, Expression<?> argument, List<E
     public WindowSpec withOrder(List<Order> extra) {
         var all = new ArrayList<>(orderBy);
         all.addAll(extra);
-        return new WindowSpec(function, argument, partitionBy, all, frame);
+        return new WindowSpec(function, argument, partitionBy, all, frame, term, fallback);
     }
 }

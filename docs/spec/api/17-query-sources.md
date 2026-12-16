@@ -268,18 +268,24 @@ public record RankedOrder(
 **R-SRC-04** A `@Window` field of a source is a window function over the source's rows, rendered in the source's CTE
 so an outer model reads its value as a plain column (R-GEN-38, R-PROC-36):
 
-- **The value.** The field's type is the function's result type (INV-3): `Long` for `ROW_NUMBER`, `RANK`, `DENSE_RANK`
-  and `COUNT`; the argument's own type for `LAG`, `LEAD`, `FIRST_VALUE`, `LAST_VALUE`, `MIN` and `MAX`; `SUM`'s and
-  `AVG`'s rule as `@Aggregate` states it. `LAG` and `LEAD` read one row back and forward: there is no offset to write.
-- **The determinism.** A window whose value depends on the order of rows it cannot tie is order-sensitive:
-  `ROW_NUMBER`, `LAG`, `LEAD`, `FIRST_VALUE`, `LAST_VALUE`, and an aggregate under a `ROWS` frame. The engine appends
-  the source key's columns, ascending, after the window's own `orderBy`, so every run of the same source gives a row the
-  same value (R-SRC-02); a key column the window already orders by is not repeated. `RANK` and `DENSE_RANK` count peers,
-  and an aggregate under a `RANGE` frame or no frame reads its whole partition, so their order is left as written: a key
-  appended to `RANK` would turn it into `ROW_NUMBER`.
-- **The frame.** `WindowFrame` writes one of the three `ROWS` frames or the two `RANGE` frames, or `NONE` for the
-  database's default. The frame is rendered **only** for a function that takes one: `ROW_NUMBER`, `RANK`, `DENSE_RANK`,
-  `LAG` and `LEAD` take none, and H2 rejects one, so `MQ3032` refuses it as well.
+- **The value.** R-PROC-36 defines the result types (INV-3). `NTILE` returns a one-based `Long` bucket,
+  `PERCENT_RANK` and `CUME_DIST` return `Double`, and `NTH_VALUE` reads the one-based position in the frame.
+  `LAG` and `LEAD` look backward and forward by `offset` rows (default 1). A literal or current-row term replaces
+  only an absent row outside the partition. A null in an existing row stays null.
+- **The definition.** The integer and fallback participate in equality, hashing and the expression name.
+  Offset 1 equals an omitted offset. A fallback field joins the read fields, source vocabulary and the argument's
+  `AGGREGATE` treat check. Withers throw `IllegalArgumentException` for misplaced or nonpositive integers, misplaced
+  or conflicting fallbacks, or violations of the type, literal and visible mapping rules in R-PROC-36.
+- **The determinism.** Append missing source key columns ascending (R-SRC-02) for `ROW_NUMBER`, `NTILE`, `LAG`,
+  `LEAD`, `FIRST_VALUE`, `LAST_VALUE`, `NTH_VALUE` and aggregates under `ROWS`. Keep the written order for `RANK`,
+  `DENSE_RANK`, `PERCENT_RANK`, `CUME_DIST` and other aggregates so peers stay together.
+- **The frame.** Render only the frames allowed by R-PROC-36. At construction `WindowSpec` rejects missing or
+  extraneous arguments, invalid integer terms, misplaced fallbacks and incompatible frames.
+- **The rendering.** `WindowSpec` retains its integer term (zero when absent) and fallback expression (null when
+  absent) through `withOrder`. Render every component or throw. Use `Integer` Criteria literals for integer terms.
+  Omit offset 1 when there is no fallback. Hibernate registers `mq_ntile` to render `ntile` with a `Long` result.
+  With a fallback, check `OperandBinder.typesBy` before `converts` on each supported operand (R-VND-24).
+  A provider-only converter on the argument or fallback term raises `MQ1508` (D-290).
 - **The group.** In a grouped source a window term names a `@GroupBy` key or an `@Aggregate` field, and an aggregate
   term renders that aggregate's own expression, so a source can rank its groups (`rank() over (order by sum(total))`).
   A window is a select item of the CTE: `where` and `having` do not accept one, since SQL forbids a window function in

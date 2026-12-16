@@ -8,7 +8,8 @@ import java.util.stream.Collectors;
 /** The source-over-source restrictions and inherited key metadata (R-SRC-16, R-PROC-40). */
 final class SourceModelChecks {
 
-    private static final Set<String> NON_NULL_WINDOWS = Set.of("ROW_NUMBER", "RANK", "DENSE_RANK", "COUNT");
+    private static final Set<String> NON_NULL_WINDOWS = Set.of("ROW_NUMBER", "RANK", "DENSE_RANK", "COUNT",
+            "NTILE", "PERCENT_RANK", "CUME_DIST");
 
     private final EntityMetamodel metamodel;
     private final List<ModelDefinition> sources;

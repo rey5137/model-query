@@ -86,8 +86,9 @@ final class ModelValidator {
     /** What {@code Agg.sumAsLong} sums; the database returns a {@code Long} (api/13 R-AGG-03). */
     private static final Set<String> INTEGRAL = Set.of("java.lang.Integer", "java.lang.Short", "java.lang.Byte");
 
-    /** The window functions that take no argument, whose result is a {@code Long} (R-PROC-36). */
-    private static final Set<String> WINDOW_RANKING = Set.of("ROW_NUMBER", "RANK", "DENSE_RANK");
+    /** The window functions that take no argument (R-PROC-36). */
+    private static final Set<String> WINDOW_RANKING = Set.of("ROW_NUMBER", "RANK", "DENSE_RANK",
+            "NTILE", "PERCENT_RANK", "CUME_DIST");
 
     /** The window functions that aggregate a value; every other one orders the window and needs an {@code orderBy}. */
     private static final Set<String> WINDOW_AGGREGATES = Set.of("SUM", "AVG", "MIN", "MAX", "COUNT");
@@ -795,6 +796,7 @@ final class ModelValidator {
         String fn = window.function();
         boolean aggregate = WINDOW_AGGREGATES.contains(fn);
         boolean ranking = WINDOW_RANKING.contains(fn);
+        boolean valueFunction = fn.equals("FIRST_VALUE") || fn.equals("LAST_VALUE") || fn.equals("NTH_VALUE");
         boolean hasFrame = !window.frame().equals("NONE");
 
         // Condition 2: an argument exactly where one is needed.
@@ -819,22 +821,23 @@ final class ModelValidator {
             windowTerm(model, grouped, order.path(), "orderBy", field, where, diagnostics);
         }
 
+        checkWindowTerms(model, field, grouped, argumentType, where, diagnostics);
+
         // Condition 4: a function that orders the window, or an aggregate over a ROWS frame, must say how.
         if ((!aggregate || window.frame().startsWith("ROWS_")) && window.orderBy().isEmpty()) {
             diagnostics.error(field.element(), DiagnosticCode.MQ3032,
                     where + fn + " is order-sensitive; add orderBy");
         }
 
-        // Condition 5: FIRST_VALUE, LAST_VALUE and an ordered aggregate need an explicit frame.
-        if (!hasFrame && (fn.equals("FIRST_VALUE") || fn.equals("LAST_VALUE")
-                || aggregate && !window.orderBy().isEmpty())) {
+        // Condition 5: Value functions and ordered aggregates need an explicit frame.
+        if (!hasFrame && (valueFunction || aggregate && !window.orderBy().isEmpty())) {
             diagnostics.error(field.element(), DiagnosticCode.MQ3032, where + fn
                     + " needs an explicit frame; with the database's default frame "
                     + (fn.equals("LAST_VALUE") ? "LAST_VALUE returns the current row" : "the window is unspecified"));
         }
 
         // Condition 6: a RANGE frame would make every row its own peer group for a value function.
-        if (window.frame().startsWith("RANGE_") && (fn.equals("FIRST_VALUE") || fn.equals("LAST_VALUE"))) {
+        if (window.frame().startsWith("RANGE_") && valueFunction) {
             diagnostics.error(field.element(), DiagnosticCode.MQ3032,
                     where + fn + " takes only a ROWS frame; a RANGE frame would make every row its own peer group");
         }
@@ -852,6 +855,137 @@ final class ModelValidator {
         }
     }
 
+    private void checkWindowTerms(ModelDefinition model, ModelField field, boolean grouped, TypeMirror argument,
+            String where, Diagnostics diagnostics) {
+        WindowDefinition window = field.window();
+        String fn = window.function();
+        boolean offset = fn.equals("LAG") || fn.equals("LEAD");
+        if (window.offset() != null && (!offset || window.offset() < 1)) {
+            diagnostics.error(field.element(), DiagnosticCode.MQ3032, where + "offset must be positive on LAG or LEAD");
+        }
+        if (fn.equals("NTILE") != (window.buckets() != null) || window.buckets() != null && window.buckets() < 1) {
+            diagnostics.error(field.element(), DiagnosticCode.MQ3032,
+                    where + "buckets is required and positive for NTILE only");
+        }
+        if (fn.equals("NTH_VALUE") != (window.nth() != null) || window.nth() != null && window.nth() < 1) {
+            diagnostics.error(field.element(), DiagnosticCode.MQ3032,
+                    where + "nth is required and positive for NTH_VALUE only");
+        }
+        List<String> values = window.fallbackValue();
+        if (window.fallback() == null && values == null) {
+            return;
+        }
+        if (!offset || window.fallback() != null && values != null) {
+            diagnostics.error(field.element(), DiagnosticCode.MQ3032,
+                    where + "only LAG and LEAD take either fallback or fallbackValue");
+        } else if (window.fallback() != null) {
+            TypeMirror fallback = windowTerm(model, grouped, window.fallback(), "fallback", field, where, diagnostics);
+            if (argument != null && fallback != null && !types.isSameType(argument, fallback)) {
+                diagnostics.error(field.element(), DiagnosticCode.MQ3032,
+                        where + "fallback must have the argument's type " + display(argument));
+            } else if (argument != null && fallback != null && !windowMapping(model, window.argument())
+                    .compatible(windowMapping(model, window.fallback()))) {
+                diagnostics.error(field.element(), DiagnosticCode.MQ3032,
+                        where + "fallback requires matching enum and temporal mappings and no converters");
+            }
+        } else if (values.size() > 1 || argument != null && !values.isEmpty()
+                && (!windowMapping(model, window.argument()).equals(WindowMapping.PLAIN)
+                        || !literal(qualified(argument), values.get(0)))) {
+            diagnostics.error(field.element(), DiagnosticCode.MQ3032,
+                    where + "fallbackValue takes at most one literal of an unmapped argument's type");
+        }
+    }
+
+    private record WindowMapping(boolean converted, String enumeration, String temporal) {
+        static final WindowMapping PLAIN = new WindowMapping(false, null, null);
+        static final WindowMapping CONVERTED = new WindowMapping(true, null, null);
+
+        boolean compatible(WindowMapping other) {
+            return !converted && equals(other);
+        }
+    }
+
+    private WindowMapping windowMapping(ModelDefinition model, String path) {
+        // Ungrouped terms read the root attribute before any projection conversion.
+        return fieldMapping(model, model.groupKeys().isEmpty() ? null : model.windowField(path), path);
+    }
+
+    private WindowMapping fieldMapping(ModelDefinition model, ModelField field, String path) {
+        if (field != null) {
+            if (field.aggregate() != null) {
+                var aggregate = field.aggregate();
+                if (!Set.of("MIN", "MAX", "FIRST_BY").contains(aggregate.fn())
+                        || aggregate.expression() != null) {
+                    return WindowMapping.PLAIN;
+                }
+                path = aggregate.attribute();
+            } else if (field.window() != null) {
+                var window = field.window();
+                return switch (window.function()) {
+                    case "LAG", "LEAD", "FIRST_VALUE", "LAST_VALUE", "NTH_VALUE", "MIN", "MAX" ->
+                            windowMapping(model, window.argument());
+                    default -> WindowMapping.PLAIN;
+                };
+            } else if (field.column()) {
+                if (field.converter() != null) {
+                    return WindowMapping.CONVERTED;
+                }
+                path = field.attribute();
+            } else {
+                return WindowMapping.PLAIN;
+            }
+        }
+        if (model.readsSource()) {
+            ModelField inner = model.sourceField(path);
+            return inner == null ? WindowMapping.PLAIN : fieldMapping(model.source(), inner, path);
+        }
+        EntityAttribute attribute = metamodel.resolve(model.root(), path).attribute();
+        if (attribute == null) {
+            return WindowMapping.PLAIN;
+        }
+        if (field != null && builtIns.between(field.type(), attribute.type()) != null) {
+            return WindowMapping.CONVERTED;
+        }
+        String enumeration = attribute.enumType();
+        if (enumeration == null && attribute.type() instanceof DeclaredType type
+                && type.asElement().getKind() == javax.lang.model.element.ElementKind.ENUM) {
+            enumeration = "ORDINAL";
+        }
+        return new WindowMapping(metamodel.converted(model.root(), path), enumeration, attribute.temporal());
+    }
+
+    private static boolean literal(String type, String value) {
+        if (type.equals("java.lang.String")) {
+            return true;
+        }
+        if (type.equals("java.lang.Boolean")) {
+            return value.equals("true") || value.equals("false");
+        }
+        boolean decimal = type.equals("java.lang.Float") || type.equals(DOUBLE) || type.equals(BIG_DECIMAL);
+        if (!value.matches(decimal ? "-?[0-9]+([.][0-9]+)?" : "-?[0-9]+")) {
+            return false;
+        }
+        try {
+            return switch (type) {
+                case "java.lang.Byte", "java.lang.Short", "java.lang.Integer", LONG -> {
+                    long number = Long.parseLong(value);
+                    yield switch (type) {
+                        case "java.lang.Byte" -> (byte) number == number;
+                        case "java.lang.Short" -> (short) number == number;
+                        case "java.lang.Integer" -> (int) number == number;
+                        default -> true;
+                    };
+                }
+                case "java.math.BigInteger", BIG_DECIMAL -> true;
+                case "java.lang.Float" -> Float.isFinite(Float.parseFloat(value));
+                case DOUBLE -> Double.isFinite(Double.parseDouble(value));
+                default -> false;
+            };
+        } catch (NumberFormatException outsideRange) {
+            return false;
+        }
+    }
+
     /**
      * The type of a window term: its attribute's type, or an {@code @Aggregate} field's type in a grouped source.
      * {@code MQ3032} when it names no attribute of the root, is an association, or in a grouped source is neither a
@@ -860,15 +994,9 @@ final class ModelValidator {
     private TypeMirror windowTerm(ModelDefinition model, boolean grouped, String term, String kind, ModelField field,
             String where, Diagnostics diagnostics) {
         if (grouped) {
-            ModelField aggregate = model.aggregates().stream()
-                    .filter(each -> each.name().equals(term)).findFirst().orElse(null);
-            if (aggregate != null) {
-                return boxed(aggregate.type());
-            }
-            ModelField groupKey = model.groupKeys().stream()
-                    .filter(each -> each.attribute().equals(term)).findFirst().orElse(null);
-            if (groupKey != null) {
-                return boxed(groupKey.type());
+            ModelField declared = model.windowField(term);
+            if (declared != null) {
+                return boxed(declared.type());
             }
             diagnostics.error(field.element(), DiagnosticCode.MQ3032, where + kind + " '" + term
                     + "' is neither a group key nor an @Aggregate of this grouped source; name one of GROUP_KEYS or "
@@ -908,10 +1036,10 @@ final class ModelValidator {
      */
     private void checkWindowType(String fn, TypeMirror argumentType, ModelField field, String where,
             Diagnostics diagnostics) {
-        // Only a ranking function reaches this without an argument: it returns Long whatever it reads.
         String expected;
         switch (fn) {
-            case "ROW_NUMBER", "RANK", "DENSE_RANK", "COUNT" -> expected = LONG;
+            case "ROW_NUMBER", "RANK", "DENSE_RANK", "COUNT", "NTILE" -> expected = LONG;
+            case "PERCENT_RANK", "CUME_DIST" -> expected = DOUBLE;
             case "SUM" -> {
                 if (isOneOf(argumentType, SUMMABLE)) {
                     expected = qualified(argumentType);

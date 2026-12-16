@@ -30,11 +30,31 @@ public @interface Window {
 
     /**
      * The attribute path the function reads, or the field name of an {@link Aggregate} of the same model. Omitted for
-     * the ranking functions {@code ROW_NUMBER}, {@code RANK} and {@code DENSE_RANK}, which read no argument.
+     * ranking functions, which read no argument.
      *
      * @return the argument, or {@code ""} for none
      */
     String argument() default "";
+
+    /** @return the positive distance for LAG or LEAD */
+    @Incubating
+    int offset() default 1;
+
+    /** @return the positive number of buckets, required for NTILE */
+    @Incubating
+    int buckets() default 0;
+
+    /** @return the one-based position, required for NTH_VALUE */
+    @Incubating
+    int nth() default 0;
+
+    /** @return the current row's term when the LAG or LEAD row is outside the partition */
+    @Incubating
+    String fallback() default "";
+
+    /** @return one literal instead of a fallback term, never a replacement for a null in an existing row */
+    @Incubating
+    String[] fallbackValue() default {};
 
     /**
      * The attribute paths that split the rows into partitions; each entry is {@code "path"}. No entries means one

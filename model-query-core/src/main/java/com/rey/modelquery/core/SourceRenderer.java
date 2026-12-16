@@ -129,9 +129,9 @@ public interface SourceRenderer {
 
     /**
      * Joins {@code source}, a CTE registered on {@code outer}'s statement, to {@code outer} with {@code kind}
-     * (an inner or a left join, the only two a source takes), applies {@code on} over the new join as its {@code ON} condition, and returns
-     * the join, whose columns the statement reads by the source's field aliases (R-SRC-21, R-SRC-22). The engine
-     * builds the predicate over standard Criteria and never calls {@code Join#on} itself, since the type a provider
+     * (an inner or a left join, the only two a source takes), applies {@code on} over the new join as its {@code ON}
+     * condition, and returns the join, whose columns use the source's field aliases (R-SRC-21, R-SRC-22).
+     * The engine uses standard Criteria and never calls {@code Join#on} itself, since the type a provider
      * joins a CTE with need not be a {@code Join}. Called once per statement, for each source the query joins.
      */
     @Incubating
@@ -143,7 +143,7 @@ public interface SourceRenderer {
     /**
      * Renders {@code spec} as a window function with an {@code OVER (...)} clause, over {@code cb}'s criteria. The
      * provider's typed window methods are used where it has them, and {@code windowFunction(name, ...)} otherwise
-     * (R-SRC-04).
+     * (R-SRC-04). Render every component of the specification or throw.
      */
     default Expression<?> window(CriteriaBuilder cb, WindowSpec spec) {
         throw unsupported("window functions");

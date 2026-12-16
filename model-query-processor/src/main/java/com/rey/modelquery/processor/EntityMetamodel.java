@@ -717,39 +717,74 @@ final class EntityMetamodel {
     }
 
     private TypeMirror converterFor(Element member, String attributeName) {
-        for (AnnotationMirror mirror : member.getAnnotationMirrors()) {
-            if (isNamed(mirror, JPA + "Convert")) {
-                TypeMirror conv = checkConvert(mirror, attributeName);
-                if (conv != null) {
-                    return conv;
-                }
-            } else if (isNamed(mirror, JPA + "Converts")) {
-                Object val = value(mirror, "value");
-                if (val instanceof List<?> list) {
-                    for (Object item : list) {
-                        if (item instanceof AnnotationValue av && av.getValue() instanceof AnnotationMirror nested) {
-                            TypeMirror conv = checkConvert(nested, attributeName);
-                            if (conv != null) {
-                                return conv;
-                            }
-                        }
-                    }
-                }
+        for (AnnotationMirror mirror : conversions(member)) {
+            String name = conversionPath(mirror);
+            if ((name.equals(attributeName) || (attributeName.equals("value") && name.isEmpty()))
+                    && value(mirror, "converter") instanceof TypeMirror converter) {
+                return converter;
             }
         }
         return null;
     }
 
-    private static TypeMirror checkConvert(AnnotationMirror mirror, String attributeName) {
-        Object attr = value(mirror, "attributeName");
-        String name = attr instanceof String s ? s : "";
-        if (name.equals(attributeName) || (attributeName.equals("value") && name.isEmpty())) {
-            Object conv = value(mirror, "converter");
-            if (conv instanceof TypeMirror tm) {
-                return tm;
+    /** An outer override, including disableConversion, takes precedence over the embedded or inherited mapping. */
+    boolean converted(TypeElement root, String path) {
+        DeclaredType owner = (DeclaredType) root.asType();
+        boolean property = false;
+        while (true) {
+            List<DeclaredType> chain = hierarchy(owner);
+            for (int i = chain.size() - 1; i >= 0; i--) {
+                Boolean override = conversion(chain.get(i).asElement(), path);
+                if (override != null) {
+                    return override;
+                }
+            }
+            property = defaultsToProperty(chain, property);
+            int dot = path.indexOf('.');
+            String name = dot < 0 ? path : path.substring(0, dot);
+            PersistentMember member = persistentMembers(chain, property).get(name);
+            if (member == null) {
+                return false;
+            }
+            path = dot < 0 ? "" : path.substring(dot + 1);
+            Boolean override = conversion(member.element(), path);
+            if (override != null) {
+                return override;
+            }
+            if (dot < 0 || !(member.type() instanceof DeclaredType next)) {
+                return false;
+            }
+            owner = next;
+        }
+    }
+
+    private Boolean conversion(Element member, String path) {
+        for (AnnotationMirror mirror : conversions(member)) {
+            if (conversionPath(mirror).equals(path)) {
+                return !Boolean.TRUE.equals(value(mirror, "disableConversion"));
             }
         }
         return null;
+    }
+
+    private static String conversionPath(AnnotationMirror mirror) {
+        return value(mirror, "attributeName") instanceof String name ? name : "";
+    }
+
+    private List<AnnotationMirror> conversions(Element member) {
+        var result = new ArrayList<AnnotationMirror>();
+        for (AnnotationMirror mirror : member.getAnnotationMirrors()) {
+            if (isNamed(mirror, JPA + "Convert")) {
+                result.add(mirror);
+            } else if (isNamed(mirror, JPA + "Converts") && value(mirror, "value") instanceof List<?> list) {
+                for (Object item : list) {
+                    if (item instanceof AnnotationValue av && av.getValue() instanceof AnnotationMirror nested) {
+                        result.add(nested);
+                    }
+                }
+            }
+        }
+        return result;
     }
 
     private DeclaredType implemented(TypeMirror type, String name) {

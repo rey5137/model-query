@@ -19,9 +19,13 @@ import static com.rey.modelquery.annotations.WindowFunction.RANK;
 import static com.rey.modelquery.annotations.WindowFunction.ROW_NUMBER;
 import static com.rey.modelquery.annotations.WindowFunction.SUM;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 import com.rey.modelquery.annotations.WindowFrame;
 import com.rey.modelquery.annotations.WindowFunction;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Order;
 import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
@@ -36,7 +40,38 @@ import org.junit.jupiter.api.Test;
  */
 class WindowFieldTest {
 
-    static final class Entity {}
+    static class Base {
+        String inherited;
+        @jakarta.persistence.Convert
+        String inheritedPlain;
+    }
+
+    static class Address {
+        String street;
+        String city;
+    }
+
+    @jakarta.persistence.Convert(attributeName = "inherited")
+    @jakarta.persistence.Convert(attributeName = "inheritedPlain", disableConversion = true)
+    static final class Entity extends Base {
+        Long id;
+        String status;
+        @jakarta.persistence.Convert(disableConversion = true)
+        String plain;
+        @jakarta.persistence.Convert(attributeName = "street")
+        Address address;
+        @jakarta.persistence.Enumerated(jakarta.persistence.EnumType.STRING)
+        WindowFrame text;
+        @jakarta.persistence.Enumerated
+        WindowFrame ordinal;
+        @jakarta.persistence.Temporal(jakarta.persistence.TemporalType.DATE)
+        java.util.Date day;
+        @jakarta.persistence.Temporal(jakarta.persistence.TemporalType.TIME)
+        java.util.Date time;
+
+        @jakarta.persistence.Convert
+        String converted;
+    }
 
     static final class Source {}
 
@@ -56,8 +91,269 @@ class WindowFieldTest {
                 frame).named("w");
     }
 
+    static class PropertyEntity {
+        private WindowFrame text;
+        private WindowFrame ordinal;
+
+        @jakarta.persistence.Id
+        public Long getId() { return 1L; }
+
+        @jakarta.persistence.Enumerated(jakarta.persistence.EnumType.STRING)
+        public WindowFrame getText() { return text; }
+
+        @jakarta.persistence.Enumerated
+        public WindowFrame getOrdinal() { return ordinal; }
+    }
+
+    @Test
+    void ac_src_76_property_access_uses_the_persistent_getter() {
+        var table = TableField.root(PropertyEntity.class);
+        var text = ColumnField.of(Source.class, table, "text", WindowFrame.class);
+        var ordinal = ColumnField.of(Source.class, table, "ordinal", WindowFrame.class);
+        var lag = WindowField.of(Source.class, LAG, WindowFrame.class, text, List.of(), List.of(), NONE);
+        lag.withFallback(text);
+        assertThatIllegalArgumentException().isThrownBy(() -> lag.withFallback(ordinal));
+    }
+
+    @jakarta.persistence.Access(jakarta.persistence.AccessType.PROPERTY)
+    static class MixedAccess {
+        @jakarta.persistence.Access(jakarta.persistence.AccessType.FIELD)
+        @jakarta.persistence.Convert
+        String encoded;
+
+        public String getEncoded() { return encoded; }
+
+        public String getPlain() { return ""; }
+    }
+
+    @Test
+    void ac_src_76_member_access_overrides_class_access_and_missing_paths_are_unsafe() {
+        var table = TableField.root(MixedAccess.class);
+        var plain = ColumnField.of(Source.class, table, "plain", String.class);
+        var lag = WindowField.of(Source.class, LAG, String.class, plain, List.of(), List.of(), NONE);
+        lag.withFallback("x");
+        for (String path : List.of("encoded", "missing")) {
+            var column = ColumnField.of(Source.class, table, path, String.class);
+            assertThatIllegalArgumentException().isThrownBy(() -> lag.withFallback(column));
+            assertThatIllegalArgumentException().isThrownBy(() -> WindowField.of(Source.class, LAG,
+                    String.class, column, List.of(), List.of(), NONE).withFallback("x"));
+        }
+    }
+
+    @Test
+    void ac_src_76_source_aliases_retain_the_mapping_of_columns_and_windows() {
+        var table = TableField.source(Source.class);
+        var text = ColumnField.of(Source.class, ROOT, "text", WindowFrame.class).named("label");
+        var ordinal = ColumnField.of(Source.class, ROOT, "ordinal", WindowFrame.class).named("number");
+        var inner = WindowField.of(Source.class, LAG, WindowFrame.class, text, List.of(), List.of(), NONE);
+        var label = ColumnField.over(Entity.class, table, text).named("renamed");
+        var number = ColumnField.over(Entity.class, table, ordinal);
+        var lag = WindowField.of(Entity.class, LAG, WindowFrame.class, label, List.of(), List.of(), NONE);
+        lag.withFallback(ColumnField.over(Entity.class, table, inner.named("previous")));
+        assertThatIllegalArgumentException().isThrownBy(() -> lag.withFallback(number));
+    }
+
+    @Test
+    void ac_src_76_first_by_keeps_the_selected_mapping() {
+        var encoded = ColumnField.of(Source.class, ROOT, "converted", String.class);
+        var first = Agg.firstBy(encoded, ID.asc());
+        var lag = WindowField.of(Source.class, LAG, String.class, first, List.of(), List.of(), NONE);
+        assertThatIllegalArgumentException().isThrownBy(() -> lag.withFallback("x"));
+    }
+
+    private static Expression<?> operand() {
+        return (Expression<?>) Proxy.newProxyInstance(Expression.class.getClassLoader(),
+                new Class<?>[] {Expression.class}, (proxy, method, args) -> Long.class);
+    }
+
+    @Test
+    void ac_src_76_spec_refuses_ignored_or_missing_components() {
+        var value = operand();
+        var tile = WindowFunction.NTILE;
+        assertThatIllegalArgumentException().isThrownBy(() ->
+                new WindowSpec(tile, value, List.of(), List.of(), NONE, 4, null));
+        assertThatIllegalArgumentException().isThrownBy(() ->
+                new WindowSpec(tile, null, List.of(), List.of(), NONE, 0, null));
+        assertThatIllegalArgumentException().isThrownBy(() ->
+                new WindowSpec(RANK, null, List.of(), List.of(), NONE, 1, null));
+        assertThatIllegalArgumentException().isThrownBy(() ->
+                new WindowSpec(LAG, null, List.of(), List.of(), NONE, 1, null));
+        assertThatIllegalArgumentException().isThrownBy(() ->
+                new WindowSpec(LEAD, value, List.of(), List.of(), NONE, -1, null));
+        assertThatIllegalArgumentException().isThrownBy(() ->
+                new WindowSpec(SUM, value, List.of(), List.of(), NONE, 0, value));
+        assertThatIllegalArgumentException().isThrownBy(() ->
+                new WindowSpec(SUM, value, List.of(), List.of(order("id")), NONE, 0, null));
+    }
+
+    @Test
+    void ac_src_76_offsets_and_defaults_are_part_of_the_definition() {
+        var lag = WindowField.of(Source.class, LAG, Long.class, ID, List.of(), List.of(ID.asc()), NONE);
+        assertThat(lag).isEqualTo(lag.withOffset(1)).hasSameHashCodeAs(lag.withOffset(1));
+        assertThat(lag.name()).isEqualTo("lag(id)");
+        assertThat(lag.withOffset(4)).isNotEqualTo(lag);
+        assertThat(lag.withOffset(4).name()).isEqualTo("lag(id, 4)");
+        assertThat(lag.withFallback(ID).name()).isEqualTo("lag(id, 1, id)");
+        assertThat(lag.withFallback(0L).withOffset(4).name()).isEqualTo("lag(id, 4, 0)");
+        assertThat(lag.withFallback(0L)).isNotEqualTo(lag.withFallback(1L)).isNotEqualTo(lag.withFallback(ID));
+        assertThat(lag.withFallback(ID).named("previous").readFields()).containsExactly(ID, ID, ID);
+        assertThat(spec(WindowFunction.NTILE, NONE).orderSensitive()).isTrue();
+        assertThat(spec(WindowFunction.NTH_VALUE, ROWS_CURRENT_ROW_TO_UNBOUNDED_FOLLOWING).orderSensitive()).isTrue();
+        assertThat(spec(WindowFunction.PERCENT_RANK, NONE).orderSensitive()).isFalse();
+        assertThat(spec(WindowFunction.CUME_DIST, NONE).orderSensitive()).isFalse();
+    }
+
+    @Test
+    void ac_src_76_withers_refuse_wrong_functions_bad_positions_and_conflicting_defaults() {
+        var lag = WindowField.of(Source.class, LEAD, Long.class, ID, List.of(), List.of(), NONE);
+        var first = WindowField.of(Source.class, FIRST_VALUE, Long.class, ID, List.of(), List.of(ID.asc()),
+                ROWS_UNBOUNDED_PRECEDING_TO_CURRENT_ROW);
+        assertThatIllegalArgumentException().isThrownBy(() -> first.withOffset(1));
+        assertThatIllegalArgumentException().isThrownBy(() -> first.withNth(1));
+        assertThatIllegalArgumentException().isThrownBy(() -> first.withBuckets(1));
+        assertThatIllegalArgumentException().isThrownBy(() -> first.withFallback(1L));
+        assertThatIllegalArgumentException().isThrownBy(() -> first.withFallback(ID));
+        assertThatIllegalArgumentException().isThrownBy(() -> lag.withOffset(0));
+        assertThatIllegalArgumentException().isThrownBy(() -> window(WindowFunction.NTILE, NONE).withBuckets(0));
+        assertThatIllegalArgumentException().isThrownBy(() -> window(WindowFunction.NTH_VALUE, NONE).withNth(-1));
+        assertThatIllegalArgumentException().isThrownBy(() -> lag.withFallback(ID).withFallback(0L));
+        assertThatIllegalArgumentException().isThrownBy(() -> lag.withFallback(0L).withFallback(ID));
+        assertThatIllegalArgumentException().isThrownBy(() -> window(LAG, NONE).withFallback(1L));
+        refuseLiteral(Double.class, "amount", Double.NaN);
+        refuseLiteral(Float.class, "amount", Float.POSITIVE_INFINITY);
+        refuseLiteral(String.class, "converted", "missing");
+        refuseLiteral(LocalDateTime.class, "placedAt", LocalDateTime.MIN);
+        refuseLiteral(WindowFrame.class, "frame", NONE);
+    }
+
+    @Test
+    void ac_src_76_field_fallbacks_require_compatible_source_terms() {
+        var lag = WindowField.of(Source.class, LAG, String.class, STATUS, List.of(), List.of(), NONE);
+        var converted = ColumnField.of(Source.class, ROOT, "converted", String.class);
+        assertThatIllegalArgumentException().isThrownBy(() -> lag.withFallback(converted));
+        assertThatIllegalArgumentException().isThrownBy(() -> WindowField.of(Source.class, LEAD, String.class,
+                converted, List.of(), List.of(), NONE).withFallback(STATUS));
+        var text = ColumnField.of(Source.class, ROOT, "text", WindowFrame.class);
+        var ordinal = ColumnField.of(Source.class, ROOT, "ordinal", WindowFrame.class);
+        var previous = WindowField.of(Source.class, LAG, WindowFrame.class, text, List.of(), List.of(), NONE);
+        assertThatIllegalArgumentException().isThrownBy(() -> previous.withFallback(ordinal));
+        previous.withFallback(text);
+        var day = ColumnField.of(Source.class, ROOT, "day", java.util.Date.class);
+        var time = ColumnField.of(Source.class, ROOT, "time", java.util.Date.class);
+        assertThatIllegalArgumentException().isThrownBy(() -> WindowField.of(Source.class, LAG, java.util.Date.class,
+                day, List.of(), List.of(), NONE).withFallback(time));
+    }
+
+    @Test
+    void ac_src_76_extrema_keep_the_mapped_operand_and_count_does_not() {
+        var converted = ColumnField.of(Source.class, ROOT, "converted", String.class);
+        for (var term : List.of(Agg.min(converted), Agg.max(converted))) {
+            var lag = WindowField.of(Source.class, LAG, String.class, term, List.of(), List.of(), NONE);
+            assertThatIllegalArgumentException().isThrownBy(() -> lag.withFallback("missing"));
+        }
+        var count = Agg.count(converted);
+        WindowField.of(Source.class, LAG, Long.class, count, List.of(), List.of(), NONE).withFallback(0L);
+    }
+
+    @Test
+    void ac_src_76_a_window_cannot_be_a_fallback() {
+        var lag = WindowField.of(Source.class, LAG, Long.class, ID, List.of(), List.of(), NONE);
+        assertThatIllegalArgumentException().isThrownBy(() -> lag.withFallback(lag));
+    }
+
+    @Test
+    void ac_src_76_conversion_applies_to_the_named_path_only() {
+        refuseLiteral(String.class, "inherited", "missing");
+        refuseLiteral(String.class, "address.street", "missing");
+        acceptLiteral("address.city");
+    }
+
+    @Test
+    void ac_src_76_disabled_conversion_allows_literals() {
+        acceptLiteral("plain");
+        acceptLiteral("inheritedPlain");
+    }
+
+    private static void acceptLiteral(String path) {
+        var column = ColumnField.of(Source.class, ROOT, path, String.class);
+        WindowField.of(Source.class, LAG, String.class, column, List.of(), List.of(), NONE).withFallback("missing");
+    }
+
+    @Test
+    void ac_src_76_handwritten_windows_enforce_frame_rules() {
+        assertThatIllegalArgumentException().isThrownBy(() -> spec(WindowFunction.NTH_VALUE, NONE));
+        assertThatIllegalArgumentException().isThrownBy(() -> spec(WindowFunction.NTH_VALUE,
+                RANGE_UNBOUNDED_PRECEDING_TO_CURRENT_ROW));
+        for (var fn : List.of(WindowFunction.NTILE, WindowFunction.PERCENT_RANK, WindowFunction.CUME_DIST)) {
+            assertThatIllegalArgumentException().isThrownBy(() -> spec(fn, ROWS_UNBOUNDED_PRECEDING_TO_CURRENT_ROW));
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void ac_src_76_only_ask_for_conversion_on_supported_expressions() {
+        var loader = getClass().getClassLoader();
+        var binder = (OperandBinder) Proxy.newProxyInstance(loader, new Class<?>[] {OperandBinder.class},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("typesBy")) {
+                        return false;
+                    }
+                    throw new AssertionError(method);
+                });
+        var expression = (Expression<Long>) Proxy.newProxyInstance(loader, new Class<?>[] {Expression.class},
+                (proxy, method, args) -> Long.class);
+        var cb = (CriteriaBuilder) Proxy.newProxyInstance(loader, new Class<?>[] {CriteriaBuilder.class},
+                (proxy, method, args) -> expression);
+        var ctx = JoinContext.rootless(cb, RenderOptions.portable().withOperandBinder(binder));
+        var count = Agg.<Source, Long>of("count", Long.class, (joins, builder) -> expression);
+        var lag = WindowField.of(Source.class, LAG, Long.class, count, List.of(), List.of(), NONE);
+        assertThat(lag.withFallback(0L).spec(ctx).fallback()).isSameAs(expression);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void ac_src_76_a_converter_on_only_the_fallback_is_also_refused() {
+        var loader = getClass().getClassLoader();
+        var plain = (Expression<Long>) Proxy.newProxyInstance(loader, new Class<?>[] {Expression.class},
+                (proxy, method, args) -> Long.class);
+        var converted = (Expression<Long>) Proxy.newProxyInstance(loader, new Class<?>[] {Expression.class},
+                (proxy, method, args) -> Long.class);
+        var binder = (OperandBinder) Proxy.newProxyInstance(loader, new Class<?>[] {OperandBinder.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "typesBy" -> args[0] == converted;
+                    case "converts" -> {
+                        assertThat(args[0]).isSameAs(converted);
+                        yield true;
+                    }
+                    default -> throw new AssertionError(method);
+                });
+        var cb = (CriteriaBuilder) Proxy.newProxyInstance(loader, new Class<?>[] {CriteriaBuilder.class},
+                (proxy, method, args) -> plain);
+        var ctx = JoinContext.rootless(cb, RenderOptions.portable().withOperandBinder(binder));
+        var first = Agg.<Source, Long>of("first", Long.class, (joins, builder) -> plain);
+        var second = Agg.<Source, Long>of("second", Long.class, (joins, builder) -> converted);
+        var lag = WindowField.of(Source.class, LAG, Long.class, first, List.of(), List.of(), NONE);
+        assertThatExceptionOfType(ModelQueryDefinitionException.class)
+                .isThrownBy(() -> lag.withFallback(second).spec(ctx))
+                .satisfies(error -> assertThat(error.code()).isEqualTo(MqCode.MQ1508));
+    }
+
+    private static <C> void refuseLiteral(Class<C> type, String path, C value) {
+        var column = ColumnField.of(Source.class, ROOT, path, type);
+        var lag = WindowField.of(Source.class, LAG, type, column, List.of(), List.of(), NONE);
+        assertThatIllegalArgumentException().isThrownBy(() -> lag.withFallback(value));
+    }
+
     private static WindowSpec spec(WindowFunction function, WindowFrame frame) {
-        return new WindowSpec(function, null, List.of(), List.of(), frame);
+        Expression<?> argument = switch (function) {
+            case ROW_NUMBER, RANK, DENSE_RANK, NTILE, PERCENT_RANK, CUME_DIST -> null;
+            default -> operand();
+        };
+        int term = switch (function) {
+            case LAG, LEAD, NTILE, NTH_VALUE -> 1;
+            default -> 0;
+        };
+        return new WindowSpec(function, argument, List.of(), List.of(), frame, term, null);
     }
 
     @Test
@@ -69,11 +365,14 @@ class WindowFieldTest {
 
     @Test
     void ac_src_05_the_functions_that_read_a_row_offset_always_take_the_key() {
-        for (WindowFrame frame : List.of(NONE, ROWS_UNBOUNDED_PRECEDING_TO_CURRENT_ROW)) {
-            assertThat(spec(LAG, frame).orderSensitive()).isTrue();
-            assertThat(spec(LEAD, frame).orderSensitive()).isTrue();
-            assertThat(spec(FIRST_VALUE, frame).orderSensitive()).isTrue();
-            assertThat(spec(LAST_VALUE, frame).orderSensitive()).isTrue();
+        for (var function : List.of(LAG, LEAD)) {
+            assertThat(spec(function, NONE).orderSensitive()).isTrue();
+            assertThatIllegalArgumentException()
+                    .isThrownBy(() -> spec(function, ROWS_UNBOUNDED_PRECEDING_TO_CURRENT_ROW));
+        }
+        for (var function : List.of(FIRST_VALUE, LAST_VALUE)) {
+            assertThat(spec(function, ROWS_UNBOUNDED_PRECEDING_TO_CURRENT_ROW).orderSensitive()).isTrue();
+            assertThatIllegalArgumentException().isThrownBy(() -> spec(function, NONE));
         }
     }
 
@@ -93,7 +392,8 @@ class WindowFieldTest {
     void ac_src_05_the_key_is_appended_after_the_window_own_order_and_leaves_it_unchanged() {
         Order own = order("placedAt");
         Order key = order("id");
-        WindowSpec spec = new WindowSpec(SUM, null, List.of(), List.of(own), NONE);
+        WindowSpec spec = new WindowSpec(SUM, operand(), List.of(), List.of(own),
+                ROWS_UNBOUNDED_PRECEDING_TO_CURRENT_ROW, 0, null);
 
         WindowSpec withKey = spec.withOrder(List.of(key));
 
