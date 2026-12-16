@@ -3972,6 +3972,84 @@ stays `non-sealed` for generated, engine and hand-written implementations. This 
 implementations at compile time. A new child kind requires changing the permits list.
 → D-290, `api/10` R-COL-22, `processor/31` R-GEN-29, AC-GEN-52.
 
+**D-296 — Parameter diagnostics, source composition hardening and set-operation docs adopted (RFC 0034).**
+`MQ1512` narrows to an unbound read, naming the read site and the binder; two params with one name are `MQ1513`; a
+param whose boxed attribute type (R-COL-14) differs from the operand its factory ties it to is `MQ1514` at the
+factory call, with no converter precondition, at every factory tying two operands to one type variable (arithmetic
+included); a custom operator's right side is checked against its `valueType()`, or the left side when that is null;
+untyped positions are not checked. A typed param can't meet a converted column, and no param can meet a shipped
+`Timestamp` converter (R-COL-14), recorded and not fixed. A second `bind` and an unread
+binding stay allowed. The four untested source compositions get database tests on both lines and every Tier-1
+vendor. D-298 fixes nullable keyset reachability separately. D-299 streams the validated client-side group count
+with the same total and bounded memory where the profile streams. D-300..D-302 settle the source key fixtures.
+H2 2.2.224 runs nightly and on release tags with the checked-tree refusal (D-303) and oracle and harness corrections
+(D-304). D-305 records the breaking cases. A source differential catalogue with a stated oracle joins the RFC 0029
+runner. Set operations keep their design. Part C fills the documentation and database test gaps.
+→ RFC 0034 A–C, R-COL-40, AC-COL-61, AC-COL-74, AC-SRC-07, AC-SRC-77..81.
+
+**D-297 — RFC 0034 is M44 in 0.20.0 and the freeze moves to M45 (2026-12-16, user decision).**
+M44.3 runs at `opus` / `high` for the count path and keyset expectations. The other implementation slices use
+`sonnet` / `medium`. The freeze stays last.
+→ `docs/plan/mvp-plan.md` §44, `delivery/62`.
+
+**D-298 — Reach nullable primary keys before refusing them (RFC 0034).**
+On `main`, an entity with nullable `Integer k`, `PrimaryKey.of(k)`, `k.asc()`, `.keyset()`, rows `[1, 2, NULL]`
+and page size one can finish early on PostgreSQL. `Keyset.java:104–118,134–138,554–567` exempts keys from the
+NULL branch before the executor can validate them. In both directions on every provider, keyset pages and exports
+keep that branch for every possibly nullable ordered or appended key component. Reserve the fast path for proven
+non-null components. Validate every row including look-ahead. Implicit default-fail validation precedes identity
+extraction so H2 and MySQL also raise `MQ2202` where they gave `MQ2201` (`Keyset.java:345–357`,
+`DefaultModelQueryExecutor.java:2033–2079,4444–4515`). This source-independent fix ships separately on `main`
+before M44 and carries the amendments to D-30, D-35 and R-PRF-09.
+→ INV-4/5/6, R-PAG-03/05/22, AC-PAG-04/07/17, AC-SRC-03.
+
+**D-299 — Stream separate grouped counts over chained sources on every provider (RFC 0034).**
+Hibernate 6.6 loses `cte0` counting a grouped outer query over a plain chain. With or without checks, share B.2's
+client-side route with the warning guard. Close the validated stream, preserving key-join and recursion checks,
+carrier removal and zero-group totals (`DefaultModelQueryExecutor.java:1371–1407,5568–5578,5691–5711`).
+M44 amends R-EXE-15 to admit the proven plain-chain inline window despite the separate count route.
+→ AC-SRC-77, R-EXE-03/15, D-192.
+
+**D-300 — Explicit NULL precedence preserves non-null cursor identity (RFC 0034).**
+`NULLS FIRST` and `NULLS LAST` order nullable sort values. A NULL primary key still raises `MQ2201` in keyset
+reads and exports, even with the null-keys option (`Keys.java:48–69`). Require full traversal only for non-null
+identities. Nullable cursor identity would need its own RFC.
+→ AC-SRC-80, R-PAG-18, D-143, R-REL-14.
+
+**D-301 — Primary-key-first raises `MQ2201` only when the key step reads NULL (RFC 0034).**
+With `NULLS FIRST` and `whenOffsetAbove(0)`, offset zero remains ordinary content under the strict
+`offset > threshold` test. Later key steps can miss that NULL entirely (`PrimaryKeyFirst.java:19–24`,
+`DefaultModelQueryExecutor.java:3833–3843,4009–4014,4047`).
+→ AC-SRC-80, R-PAG-07, AC-PAG-04.
+
+**D-302 — Test inherited computed group keys and reject direct computed primary keys (RFC 0034).**
+M44 clarifies R-SRC-02/16. Runtime nullability checking applies to a mapped group-key column inherited from an
+inner computed projection (`SourceModelChecks.java:79–85`). Use that two-source fixture for AC-SRC-80.
+Direct `@Computed @PrimaryKey` stays a negative processor test (`MQ3019`,
+`ModelValidator.java:1327–1330,1506–1509`).
+→ R-PROC-21/35/40, AC-DIAG-08, AC-PROC-31.
+
+**D-303 — Refuse checked tree reads on H2 before 2.3 (RFC 0034).**
+On 2.2.224 step 4 silently lost rows 2, 4 and 5 inside one statement at both READ COMMITTED and REPEATABLE READ.
+Gate `tree(...)`, including joined trees, before SQL with `MQ4019` through version-keyed
+`SourceFeature.CHECKED_TREE_READ`. Unknown H2 versions answer false. Custom profiles inherit their `RECURSIVE`
+answer. Keep the existing `MQ4018` gate for recursive derived reads.
+M44.2 amends R-SRC-11 and AC-SRC-70 so direct joined `recursive(...)` walks remain allowed on H2 before 2.3
+while direct joined `tree(...)` reads raise `MQ4019`.
+→ D-269, R-SRC-11, R-SRC-15, AC-SRC-19, AC-SRC-70, INV-6.
+
+**D-304 — Correct the H2 2.2 reference SQL and test discovery (RFC 0034).**
+The AC-SRC-28 oracle failed where the library succeeded. On 2.2 explicitly alias the reference projections
+`branch` and `label` and omit the CTE column list. Exclude both `DifferentialDatabasesTest.ac_qa_08_create_failure_*`
+methods and `KeyJoinProofTest.ac_src_75_partial_expression_*` at discovery on the H2-only leg. Keep container coverage.
+→ RFC 0034 B.3, R-QA-08/09.
+
+**D-305 — Ship `MQ1514` as a breaking change (RFC 0034).**
+Use a `!` commit and list the 146 previously successful JDBC matches by operation in the breaking section of the
+release notes, plus both wrong results. On Hibernate 7.4 with MySQL 8.0.31 and 8.4.13, integer division by an
+unchecked `String` param returned 0 instead of 0.5.
+→ R-REL-08, R-COL-40, `rfc/0034-spike-results.md` step 1.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

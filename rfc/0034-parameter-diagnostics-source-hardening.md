@@ -1,26 +1,26 @@
 # RFC 0034 — Parameter diagnostics, typed sources hardened across providers, and set operations documented
 
-- **Status:** draft (2026-12-16), revised after two architect reviews (findings folded in below). Scope set by D-289:
+- **Status:** accepted (2026-12-16, D-296..D-305). Scope set by D-289:
   RFCs 0034 to 0038 go to 0.20.0, each through its own RFC and milestone before the freeze.
 - **Affects:**
   - **`api/10`:** R-COL-40 (a param's attribute type checked against the operand it is tied to, at the factory call;
     `MQ1512` names the read site and the binder); R-COL-14 (the converted-column note: a typed param can't meet a
     library-converted column); AC-COL-61 extended; new AC-COL-74.
   - **`reference/90`:** `MQ1512` narrowed to "read but not bound"; new `MQ1513` (two params with one name), new
-    `MQ1514` (a param's attribute type differs from the operand it is tied to).
-  - **`api/17`:** R-SRC-15 (what READ COMMITTED and REPEATABLE READ guarantee on H2 2.2); new AC-SRC-77 to AC-SRC-81;
-    AC-SRC-07 extended.
+    `MQ1514` (a param's attribute type differs from the operand it is tied to) and
+    `MQ4019` (unsupported checked tree read).
+  - **`api/17`:** R-SRC-02/16 (inherited computed keys), R-SRC-15 (checked trees), AC-SRC-77 to AC-SRC-81,
+    AC-SRC-07 extended. M44.2 amends R-SRC-11 and AC-SRC-70 for checked trees.
   - **`engine/20`:** the client-side group count streams through the stream path's check site instead of listing
-    (R-EXE-03).
-  - **`vendor/40`, `vendor/41`:** the three Tier-1 CI cells say which versions run per PR and which nightly; any H2 2.2
-    answer the spike adds, version-keyed in the H2 profile (the D-269 pattern).
+    (R-EXE-03). R-EXE-15 admits the plain-chain inline window (D-299).
+  - **`vendor/40`, `vendor/41`:** Tier-1 PR and nightly versions and the H2 checked-tree gate (D-303).
   - **`delivery/60`:** R-QA-08 and R-QA-09 (an H2 2.2.224 nightly leg, which the release run inherits); R-QA-12 and
     R-QA-16 (a differential catalogue with a non-switch oracle).
-  - **`delivery/61`:** the breaking notes (`MQ1514` and any B.2 refusal).
-  - **`reference/92`:** D-296 (this RFC's decision), D-297 (milestone).
-  - **`model-query-core`:** `MqCode` gains `MQ1513` and `MQ1514`; the factories in A.3 check the param's attribute
+  - **`delivery/61`:** breaking notes for `MQ1514` and the H2 checked-tree refusal.
+  - **`reference/92`:** D-296..D-305.
+  - **`model-query-core`:** `MQ1513`, `MQ1514`, `MQ4019`. A.3 checks the param’s attribute
     type; `ParamReads` carries the binder label.
-  - **`model-query-jpa`:** the client-side count (B.2), and any route the composition tests force.
+  - **`model-query-jpa`:** the streamed count (B.2), `SourceFeature.CHECKED_TREE_READ` and its preflight (B.3).
   - **`model-query-tck`:** the composition tests, the H2 2.2.224 leg, the source differential catalogue, the
     set-operation tests.
   - **`.github/workflows/nightly.yml`:** the H2 2.2.224 leg.
@@ -35,8 +35,7 @@ Three small parts, all correctness and evidence, none an optimisation.
 
 **Part A — parameter diagnostics (#14).** A param met against an operand of another type is refused where the
 definition is written (`MQ1514`), and the one code that covers six causes is split so each message says what to do.
-Execution is unchanged for every correctly typed definition; an unchecked mismatch that may run today is refused (the
-spike says whether any does, and the release notes list it).
+A.3 rejects 148 previously executable mismatches, including two that returned wrong results (D-305).
 
 **Part B — typed sources hardened across providers (#12).** Four source compositions that no test executes get
 database tests on both Hibernate lines and every Tier-1 vendor, H2 2.2.224 becomes a real TCK leg, and a seeded
@@ -78,10 +77,9 @@ provider gap to close. A survey of the TCK found compositions with no database t
    and the tree chain run).
 
 And CI runs H2 2.5.252 only, while the support table lists H2 2.2+. H2 2.2 is faked by a version string in three tests
-(`MQ4018`), and the one known 2.2 defect (`ac_src_19` raising `MQ2703` after a concurrent tree move at READ
-COMMITTED, D-269) is recorded but not pinned. That defect sits against R-SRC-15, which calls REPEATABLE READ the full
-guarantee: a concurrent move that duplicates a node fails loudly, but one that moves a subtree out of the walk could
-skip rows silently, and nothing tests that direction.
+(`MQ4018`, D-269). On H2 2.2.224 AC-SRC-19 expects `MQ2703` at READ COMMITTED after a concurrent move duplicates
+a node. The export also raised it at REPEATABLE READ, violating R-SRC-15. In the opposite direction, detaching a
+subtree silently lost rows 2, 4 and 5 inside a single statement at both isolation levels (spike step 4).
 
 **Part C.** The set-operation section of `source-models.md` has one `UNION` example. It doesn't show `INTERSECT`,
 `EXCEPT` or nesting, doesn't say which operator over which branches is unique (the reason a keyset export over a
@@ -115,7 +113,8 @@ The labels come from state each site already has: the key-groups row from `keyGr
 branch row from the source's `shape`, the root and source rows from the builder. The child-load label stays in
 `ChildLoad`, which rewraps the `MQ1512` it receives; the message prefix it parses is kept as is. An `MQ1513` names
 both params and both read sites. `ParamReads.checkBound` checks duplicate names in one pass before any unbound read,
-so the code raised doesn't depend on read order. The engine-built-statement fallback (`JoinContext#bound`) keeps `MQ1512` and its
+so the code raised doesn't depend on read order. The engine-built-statement fallback (`JoinContext#bound`) keeps
+`MQ1512` and its
 current user-facing wording: M44.1 lists every path that reaches it, and only if each is refused earlier does the
 message call it a library bug.
 
@@ -140,8 +139,12 @@ A `Correlated` correlation is plain `Filters` calls, so it is covered by the row
 The compared type is the **attribute type** (`ConditionGroup#attributeType`, R-COL-14), boxed: for a column with a
 `ColumnConverter<C, F>` it is `F`, the type the provider binds. Unlike `MQ1001`, `MQ1514` has **no converter
 precondition**: the motivating case (`QueryParam<Integer>` against an unconverted `Long` column) involves none. Both
-boxed attribute types must be equal; the spike lists any widening a vendor needs, which would then be named here. On a
-converted operand `MQ1001` keeps priority, so a handler matching its released meaning sees no change.
+boxed attribute types must be equal. On a converted operand `MQ1001` keeps priority. At a tied mismatch `MQ1514`
+precedes `MQ1503`, `MQ1507` and `MQ1313`.
+
+**Breaking change (D-305).** Use a `!` commit under R-REL-08. The breaking section of the release notes lists the
+[146 JDBC matches by operation](0034-spike-results.md#breaking-section-for-r-rel-08) and both wrong results.
+On Hibernate 7.4 with MySQL 8.0.31 and 8.4.13, integer division by an unchecked `String` param returned 0 for 0.5.
 
 Not checked, because nothing gives them an operand type: `function` arguments, a `ScalarField<M, ?>`, select items,
 order keys and group keys. Not reachable: `between` and `like` take values, not fields, so a param can only be their
@@ -170,10 +173,14 @@ inline-count window (D-177, its own SQL shape), keyset next and backward pages, 
 - **AC-SRC-79** a fetch plan with a keyed child, a join plan and an enricher over a chained source and over a query
   joining one, with offset and keyset parent pages.
 - **AC-SRC-80** keyset and primary-key-first over a source on a discriminated set-operation shape and over a grouped
-  source, forward and backward, against the rows an offset traversal returns. A grouped source with a `@Computed`
-  group key that is NULL for some rows never skips a row: keyset without an explicit null precedence raises
-  `MQ2202`; keyset with the null-keys option visits the NULL group exactly once, in both null orders;
-  primary-key-first raises `MQ2201`.
+  source, forward and backward. Require full traversal against offset rows for non-null identities only.
+  Group a mapped column from an inner computed projection (D-302, R-SRC-02/16). Check nullability at runtime.
+  Direct `@Computed @PrimaryKey` stays a negative processor test (R-PROC-21/35).
+  With a NULL group, implicit default-fail keyset raises `MQ2202` before identity extraction (D-298).
+  Explicit `NULLS FIRST` or `NULLS LAST` orders nullable sort values. A NULL identity still raises `MQ2201` in keyset
+  reads and exports, even with the null-keys option. Nullable cursor identity needs its own RFC (D-300).
+  Primary-key-first raises `MQ2201` only if the key step reads NULL. With `whenOffsetAbove(0)` and `NULLS FIRST`,
+  offset zero reads ordinary content because the test is strictly `offset > threshold` (D-301).
 
 **B.2 What a failing composition gets.** Routed by its **shape, on every provider**: D-192 rejected per-line routes,
 and a vendor test belongs only in a profile (INV-6). In order of preference:
@@ -197,8 +204,9 @@ and a vendor test belongs only in a profile (INV-6). In order of preference:
    it is refused at `build()` with a new `MQ19xx` code allocated in the route's `D-n`, as `MQ1901` refuses a non-unique
    keyset, not at execution. Not `MQ1910`, which means a join shape the library refuses (INV-10).
 
-Each route is a `D-n` naming the shape. A per-line database count where 7.4 renders it (D-192's open optimisation) is
-out of scope: it is an optimisation and needs its own benchmark claim.
+**AC-SRC-77 (D-299)** takes route 2 for the separate count of a grouped outer query over a chained source,
+with or without checks, on every provider. Hibernate 6.6 loses `cte0`. M44 amends R-EXE-15 to retain the proven
+plain-chain inline count window. Preserve empty totals and the D-269 gate. No new definition refusal is needed.
 
 **B.3 H2 2.2.224 as a real leg.** One H2 jar fits a classpath, so 2.2.224 is its own leg in `nightly.yml` (an
 `-Dh2.version=2.2.224` run of the TCK on H2 only, without the Testcontainers vendors); the release run reuses
@@ -207,21 +215,23 @@ PostgreSQL 17 and MySQL 8.4 run per PR: the three CI cells of `vendor/41` §1 ar
 14 to 17 nightly", "8.4 every PR; 8.0.31 and 8.4 nightly", "2.5.252 every PR; 2.2.224 nightly").
 
 On 2.2.224 the positive recursive-through-source tests raise `MQ4018` (D-269), so their expectations key on the
-reported version. The faked-version tests stay as fast unit cover. Every further failure the spike finds on 2.2.224
-becomes a version-keyed answer in the H2 profile, refused before any statement (the D-269 pattern); the floor stays
-2.2. The surface is the existing `VendorProfile#sources(SourceFeature, Optional<String>)`, so vendor behaviour stays in
-the profile (INV-6). Each answer is a new `SourceFeature` constant named in its `D-n`, with the default mapping D-269
-gave `RECURSIVE_DERIVED_READ`, so a custom profile written before it doesn't start refusing; an unknown H2 version is
-answered as `RECURSIVE_DERIVED_READ` answers it, so the two features never disagree on one connection.
+reported version. Keep the faked-version unit tests and the 2.2 support floor.
 
-**`ac_src_19` and R-SRC-15.** The spike runs both directions of a concurrent tree move on 2.2.224 at READ COMMITTED
-and REPEATABLE READ: one that duplicates a node (today `MQ2703`, a loud refusal) and one that moves a subtree out of
-the walk. The oracle separates defect from design: a move landing between two statements at READ COMMITTED is
-recomputed per statement on every vendor (R-SRC-15) and is not a defect. A defect is a skip **inside one `list` or
-`count` statement**, at either level, or any skip at REPEATABLE READ. If the second direction shows one, R-SRC-15's
-guarantee doesn't hold on that version (INV-4, INV-5), and a tree read on H2 before 2.3 is refused by a version-keyed
-profile answer, as `MQ4018` is. If it fails loudly, both
-directions are pinned and documented in `vendors.md` beside `MQ4018`, with "upgrade to 2.3.232".
+**Checked trees (D-303, R-SRC-15, AC-SRC-19).** On 2.2.224 the duplicate move raised `MQ2703`. Detaching a subtree
+silently lost rows 2, 4 and 5 inside one list or count statement at both READ COMMITTED and REPEATABLE READ.
+Between statements READ COMMITTED permits recomputation. REPEATABLE READ also lost rows between statements.
+Refuse checked `tree(...)` reads, including joined trees, before SQL with `MQ4019` on H2 before 2.3. Under D-269,
+`VendorProfile#sources(SourceFeature, Optional<String>)` answers false for `SourceFeature.CHECKED_TREE_READ`
+on unknown H2 versions. Custom profiles inherit their `RECURSIVE` answer. Document both moves and the upgrade to
+2.3.232 in `vendors.md`. M44.2 amends R-SRC-11 and AC-SRC-70. On H2 before 2.3, direct joined
+`recursive(...)` walks remain allowed while direct joined `tree(...)` reads raise `MQ4019`. Keep `MQ4018` for
+recursive derived reads.
+
+**Oracle and harness (D-304).** Only library failures warrant profile refusals. The AC-SRC-28 handwritten SQL
+failed on 2.2 while the library returned correct rows. Alias `branch` and `label` explicitly in the reference
+projections and omit the CTE column list there. At discovery on the H2-only leg exclude the two
+`DifferentialDatabasesTest.ac_qa_08_create_failure_*` methods and `KeyJoinProofTest.ac_src_75_partial_expression_*`.
+Keep all three on their container targets.
 
 **B.4 Source differential catalogue.** A seeded catalogue in `tck/differential` builds random chains (one to three
 levels over plain, grouped, set-operation and recursive inners), joined sources and walks. A source chain has no
@@ -263,7 +273,7 @@ form; `MQ4016` and the MySQL 8.0.31 floor in place. Every runnable snippet has J
 gains one line: Blaze-Persistence offers set-operation builders with precedence and per-operand limits; model-query
 offers typed same-shape branches whose uniqueness it proves, which is what lets a set-operation feed be paged by key.
 
-## New ids (numbers placeholders)
+## New ids
 
 - **AC-COL-61** (extended) two params with one name are `MQ1513`, not `MQ1512`; each `MQ1512` site's message names
   the read site and the binder per the A.2 table.
@@ -273,9 +283,9 @@ offers typed same-shape branches whose uniqueness it proves, which is what lets 
   still builds; `MQ1001` keeps priority on a converted operand; the untyped positions build unchecked; every
   AC-COL-59..63 case builds unchanged.
 - **AC-SRC-77 to AC-SRC-80** as in B.1; **AC-SRC-81** and AC-SRC-07 (extended) as in C.2.
-- **Codes:** `MQ1513`, `MQ1514`; `MQ1512`'s text narrows.
+- **Codes:** `MQ1513`, `MQ1514`, `MQ4019` (checked tree read unsupported). `MQ1512` narrows.
 
-## Proposed decision
+## Accepted decision
 
 **D-296 — Parameter diagnostics, source composition hardening and set-operation docs adopted (RFC 0034).**
 `MQ1512` narrows to an unbound read, naming the read site and the binder; two params with one name are `MQ1513`; a
@@ -285,28 +295,33 @@ included); a custom operator's right side is checked against its `valueType()`, 
 untyped positions are not checked. A typed param can't meet a converted column, and no param can meet a shipped
 `Timestamp` converter (R-COL-14), recorded and not fixed. A second `bind` and an unread
 binding stay allowed. The four untested source compositions get database tests on both lines and every Tier-1
-vendor; one that fails is routed by shape on every provider (a rendering fix, the client-side count, or a build-time
-`MQ19xx` refusal), each a `D-n`, and the client-side group count streams through the stream path's check site (same
-total; bounded memory where the profile streams). H2 2.2.224 runs the full TCK
-nightly and on the release tag; each 2.2 failure becomes a version-keyed profile refusal, and a silent row skip under
-a concurrent tree move refuses tree reads before 2.3. A source differential catalogue with a stated oracle joins the
-RFC 0029 runner. Set operations keep their design; their docs and database tests fill the gaps in Part C.
+vendor. D-298 fixes nullable keyset reachability separately. D-299 streams the validated client-side group count
+with the same total and bounded memory where the profile streams. D-300..D-302 settle the source key fixtures.
+H2 2.2.224 runs nightly and on release tags with the checked-tree refusal (D-303) and oracle and harness corrections
+(D-304). D-305 records the breaking cases. A source differential catalogue with a stated oracle joins the RFC 0029
+runner. Set operations keep their design. Part C fills the documentation and database test gaps.
+
 **D-297** places it as M44 in 0.20.0 and moves the freeze to M45.
 
 ## Milestone sketch (M44)
 
+Before M44, D-298 ships independently on `main` with its spec amendments to D-30, D-35 and R-PRF-09. In keyset
+reads and exports on every provider, retain the NULL seek branch in both directions for each possibly nullable
+primary-key component, ordered or appended. Validate every row including look-ahead before identity extraction.
+Only proven non-null components qualify for the fast path.
+
 | Slice | Content | Tier |
 |---|---|---|
 | M44.1 | Part A: `MQ1513`, `MQ1514`, the `MQ1512` messages; AC-COL-61, AC-COL-74 | `sonnet` / `medium` |
-| M44.2 | B.3: the H2 2.2.224 nightly leg; version-keyed expectations and profile answers; `ac_src_19`; `vendors.md`, `vendor/41` | `sonnet` / `medium` |
-| M44.3 | B.1 and B.2: AC-SRC-77 to AC-SRC-80, the streamed client-side count, any route they force | `opus` / `high` (a count path) |
+| M44.2 | B.3 (D-303, D-304): the H2 2.2.224 nightly leg; R-SRC-11 and AC-SRC-70 amendments, version-keyed expectations, `MQ4019` and oracle fixes; `ac_src_19`; `vendors.md`, `vendor/41` | `sonnet` / `medium` |
+| M44.3 | B.1 and B.2 (D-299..D-302): AC-SRC-77 to AC-SRC-80, the streamed client-side count, keyset expectations | `opus` / `high` (a count path) |
 | M44.4 | B.4: the source differential catalogue | `sonnet` / `medium` |
 | M44.5 | Part C: set-operation tests and docs, the `comparison.md` line | `sonnet` / `medium` |
 
 ## Acceptance spike
 
-On a local branch, before acceptance, on Hibernate 6.6 and 7.4 × H2 2.2.224 and 2.5.252, PostgreSQL 14 and 17,
-MySQL 8.0.31 and 8.4:
+Completed 2026-12-16. See [Spike results](0034-spike-results.md). The local probes ran on Hibernate 6.6 and 7.4 ×
+H2 2.2.224 and 2.5.252, PostgreSQL 14.25 and 17.12, and MySQL 8.0.31 and 8.4.13 (12 targets).
 
 1. **Unchecked param type mismatch.** A `QueryParam<Integer>` against a `Long` column, a `QueryParam<String>` against
    an `Integer` column and a `QueryParam<LocalDate>` against a `LocalDateTime` column, through `compare`, `in`, the
@@ -316,10 +331,8 @@ MySQL 8.0.31 and 8.4:
    each cell today: provider exception, coercion with the right rows, or wrong rows. A cell that runs today is a
    breaking change: it goes in the release notes' breaking section, with a `!` commit (R-REL-08); R-COL-40 is
    `@Incubating` (D-198).
-2. **The four compositions of B.1**, each statement kind: green, provider exception or wrong rows. A failing cell
-   gets its B.2 route before acceptance.
-3. **The full TCK on H2 2.2.224:** every failure beyond `MQ4018` and `ac_src_19`, each assigned its version-keyed
-   answer.
+2. **The four compositions of B.1** across statement kinds (D-298..D-302).
+3. **The full TCK on H2 2.2.224** including the AC-SRC-28 reference control (D-304).
 4. **Both directions of a concurrent tree move** on H2 2.2.224 at READ COMMITTED and REPEATABLE READ (B.3).
 
 No benchmark: nothing here is an optimisation (R-REL-16). The streamed count's memory claim is checked by a test on
@@ -329,13 +342,13 @@ benchmark. The spike's `src/main` changes, if any, reach
 
 ## Compatibility
 
-No public signature changes. Code changes only for misuse: a definition reading two params with one name now raises
+No public signature changes. A definition reading two params with one name now raises
 `MQ1513` where it raised `MQ1512` (a handler matching `MQ1512` for it must match both), and an unchecked param tied
 to an operand of another attribute type now raises `MQ1514` at the factory call; an arithmetic mismatch that raises
-`MQ1507` today may raise `MQ1514` instead. If the spike finds such a definition that runs today, it is listed in the
-breaking section. A B.2 refusal, or an H2 2.2 version-keyed refusal, of a shape
-that returned rows today is listed there too, with its `D-n`. No correctly typed definition changes its SQL or
-snapshot. The streamed count returns the same totals.
+`MQ1507` today may raise `MQ1514` instead. The streamed count preserves totals.
+
+On H2 before 2.3, a correctly typed checked tree read that previously succeeded now raises `MQ4019` before SQL,
+including a direct joined tree. List this break (D-303) alongside the parameter changes (D-305) in the release notes.
 
 ## Alternatives
 
@@ -367,5 +380,4 @@ snapshot. The streamed count returns the same totals.
 
 ## Unresolved questions
 
-None. The acceptance spike's cells decide each B.2 route and each H2 2.2 answer before acceptance; each becomes a
-`D-n` in this RFC.
+None.

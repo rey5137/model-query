@@ -1,0 +1,318 @@
+item	pair	site	status	exception	detail
+1	Integer vs Long	COMPARE	right rows		1
+1	Integer vs Long	IN	right rows		1
+1	Integer vs Long	SUB_SELECT_IN	right rows		12
+1	Integer vs Long	COALESCE	right rows		12
+1	Integer vs Long	PLUS	right rows		12
+1	Integer vs Long	DIVIDED_BY	MQ1503	com.rey.modelquery.core.ModelQueryDefinitionException	MQ1503: dividedBy(Result.referrerId, param(referrer)): an integral division truncates on PostgreSQL and H2 and not on MySQL; divide decimals, or multiply by a decimal first
+1	Integer vs Long	OP_TYPED	right rows		1
+1	Integer vs Long	OP_UNTYPED	right rows		1
+1	String vs Integer	COMPARE	provider exception	org.hibernate.query.SemanticException	Cannot compare left expression of type 'java.lang.Integer' with right expression of type 'java.lang.String'
+1	String vs Integer	IN	provider exception	org.hibernate.query.SemanticException	Cannot compare left expression of type 'java.lang.Integer' with right expression of type 'java.lang.String'
+1	String vs Integer	SUB_SELECT_IN	provider exception	org.hibernate.query.SemanticException	Cannot compare left expression of type 'java.lang.String' with right expression of type 'java.lang.Integer'
+1	String vs Integer	COALESCE	right rows		12
+1	String vs Integer	PLUS	MQ1507	com.rey.modelquery.core.ModelQueryDefinitionException	MQ1507: (sortInt + param(number)): declared Integer, the provider resolves String; declare the type the database returns, or cast the operands
+1	String vs Integer	DIVIDED_BY	MQ1507	com.rey.modelquery.core.ModelQueryDefinitionException	MQ1507: (sortInt / param(number)): declared Integer, the provider resolves String; declare the type the database returns, or cast the operands
+1	String vs Integer	OP_TYPED	MQ1313	com.rey.modelquery.core.ModelQueryDefinitionException	MQ1313: Result.sortInt: op(typed)'s renderer threw org.hibernate.query.SemanticException: Cannot compare left expression of type 'java.lang.Integer' with right expression of type 'java.lang.String'
+1	String vs Integer	OP_UNTYPED	MQ1313	com.rey.modelquery.core.ModelQueryDefinitionException	MQ1313: Result.sortInt: op(untyped)'s renderer threw org.hibernate.query.SemanticException: Cannot compare left expression of type 'java.lang.Integer' with right expression of type 'java.lang.String'
+1	LocalDate vs LocalDateTime	COMPARE	provider exception	org.hibernate.query.QueryArgumentException	Argument [2020-01-03] of type [java.time.LocalDate] did not match parameter type [java.time.LocalDateTime (n/a)]
+1	LocalDate vs LocalDateTime	IN	provider exception	org.hibernate.query.QueryArgumentException	Argument [2020-01-03] of type [java.time.LocalDate] did not match parameter type [java.time.LocalDateTime (n/a)]
+1	LocalDate vs LocalDateTime	SUB_SELECT_IN	right rows		12
+1	LocalDate vs LocalDateTime	COALESCE	right rows		12
+1	LocalDate vs LocalDateTime	PLUS	MQ1507	com.rey.modelquery.core.ModelQueryDefinitionException	MQ1507: (sortTs + param(day)): declared LocalDateTime, the provider resolves Duration; declare the type the database returns, or cast the operands
+1	LocalDate vs LocalDateTime	DIVIDED_BY	MQ1507	com.rey.modelquery.core.ModelQueryDefinitionException	MQ1507: (sortTs / param(day)): declared LocalDateTime, the provider resolves Duration; declare the type the database returns, or cast the operands
+1	LocalDate vs LocalDateTime	OP_TYPED	provider exception	org.hibernate.query.QueryArgumentException	Argument [2020-01-03] of type [java.time.LocalDate] did not match parameter type [java.time.LocalDateTime (n/a)]
+1	LocalDate vs LocalDateTime	OP_UNTYPED	provider exception	org.hibernate.query.QueryArgumentException	Argument [2020-01-03] of type [java.time.LocalDate] did not match parameter type [java.time.LocalDateTime (n/a)]
+1	Integer vs Long converted to Integer	COMPARE	right rows		1
+1	Integer vs Long converted to Integer	IN	right rows		1
+1	Integer vs Long converted to Integer	SUB_SELECT_IN	right rows		12
+1	Integer vs Long converted to Integer	COALESCE	MQ1501	com.rey.modelquery.core.ModelQueryDefinitionException	MQ1501: Result.sortInt: an expression reads a column with a ColumnConverter, which the database computes over without applying the converter; aggregate or filter the attribute instead
+1	Integer vs Long converted to Integer	PLUS	MQ1501	com.rey.modelquery.core.ModelQueryDefinitionException	MQ1501: Result.sortInt: an expression reads a column with a ColumnConverter, which the database computes over without applying the converter; aggregate or filter the attribute instead
+1	Integer vs Long converted to Integer	DIVIDED_BY	MQ1501	com.rey.modelquery.core.ModelQueryDefinitionException	MQ1501: Result.sortInt: an expression reads a column with a ColumnConverter, which the database computes over without applying the converter; aggregate or filter the attribute instead
+1	Integer vs Long converted to Integer	OP_TYPED	right rows		1
+1	Integer vs Long converted to Integer	OP_UNTYPED	right rows		1
+2	AC-SRC-77 plain	content	green		sql=1
+2	AC-SRC-77 plain	count	provider exception	org.hibernate.query.sqm.InterpretationException	sql=0 Error interpreting query [Could not find CTE for name 'cte0'!]
+2	AC-SRC-77 plain	offset NO_COUNT	green		sql=2
+2	AC-SRC-77 plain	offset COUNT	provider exception	org.hibernate.query.sqm.InterpretationException	sql=0 Error interpreting query [Could not find CTE for name 'cte0'!]
+2	AC-SRC-77 plain	offset INLINE_COUNT	green		sql=2 window
+2	AC-SRC-77 plain	stream	green		sql=1
+2	AC-SRC-77 plain	export	green		sql=3
+2	AC-SRC-77 checked	content	green		sql=1
+2	AC-SRC-77 checked	count	green		sql=1
+2	AC-SRC-77 checked	offset NO_COUNT	green		sql=2
+2	AC-SRC-77 checked	offset COUNT	green		sql=4
+2	AC-SRC-77 checked	offset INLINE_COUNT	green		sql=4
+2	AC-SRC-77 checked	stream	green		sql=1
+2	AC-SRC-77 checked	export	green		sql=2
+2	AC-SRC-78 plain LEFT	content	green		sql=1
+2	AC-SRC-78 plain LEFT	count	green		sql=1
+2	AC-SRC-78 plain LEFT	offset NO_COUNT	green		sql=6
+2	AC-SRC-78 plain LEFT	offset COUNT	green		sql=12
+2	AC-SRC-78 plain LEFT	offset INLINE_COUNT	green		sql=6 window
+2	AC-SRC-78 plain LEFT	stream	green		sql=1
+2	AC-SRC-78 plain LEFT	export	green		sql=7
+2	AC-SRC-78 plain LEFT	one	green		sql=1
+2	AC-SRC-78 plain LEFT	byKeys	green		sql=6
+2	AC-SRC-78 plain LEFT	keyset forward	green		sql=6
+2	AC-SRC-78 plain LEFT	PK-first forward	green		sql=11
+2	AC-SRC-78 plain LEFT	keyset backward	green		sql=11
+2	AC-SRC-78 plain LEFT	PK-first backward	green		sql=11
+2	AC-SRC-78 plain LEFT	export keyset	green		sql=7
+2	AC-SRC-78 plain LEFT	export PK-first	green		sql=12
+2	AC-SRC-78 plain LEFT filtered	content	green		sql=1
+2	AC-SRC-78 plain LEFT filtered	count	green		sql=1
+2	AC-SRC-78 plain LEFT filtered	offset NO_COUNT	green		sql=4
+2	AC-SRC-78 plain LEFT filtered	offset COUNT	green		sql=8
+2	AC-SRC-78 plain LEFT filtered	offset INLINE_COUNT	green		sql=4 window
+2	AC-SRC-78 plain LEFT filtered	stream	green		sql=1
+2	AC-SRC-78 plain LEFT filtered	export	green		sql=4
+2	AC-SRC-78 plain LEFT filtered	one	green		sql=1
+2	AC-SRC-78 plain LEFT filtered	byKeys	green		sql=4
+2	AC-SRC-78 plain LEFT filtered	keyset forward	green		sql=4
+2	AC-SRC-78 plain LEFT filtered	PK-first forward	green		sql=7
+2	AC-SRC-78 plain LEFT filtered	keyset backward	green		sql=7
+2	AC-SRC-78 plain LEFT filtered	PK-first backward	green		sql=7
+2	AC-SRC-78 plain LEFT filtered	export keyset	green		sql=4
+2	AC-SRC-78 plain LEFT filtered	export PK-first	green		sql=7
+2	AC-SRC-78 grouped LEFT	content	green		sql=1
+2	AC-SRC-78 grouped LEFT	count	green		sql=1
+2	AC-SRC-78 grouped LEFT	offset NO_COUNT	green		sql=6
+2	AC-SRC-78 grouped LEFT	offset COUNT	green		sql=12
+2	AC-SRC-78 grouped LEFT	offset INLINE_COUNT	green		sql=6 window
+2	AC-SRC-78 grouped LEFT	stream	green		sql=1
+2	AC-SRC-78 grouped LEFT	export	green		sql=7
+2	AC-SRC-78 grouped LEFT	one	green		sql=1
+2	AC-SRC-78 grouped LEFT	byKeys	green		sql=6
+2	AC-SRC-78 grouped LEFT	keyset forward	green		sql=6
+2	AC-SRC-78 grouped LEFT	PK-first forward	green		sql=11
+2	AC-SRC-78 grouped LEFT	keyset backward	green		sql=11
+2	AC-SRC-78 grouped LEFT	PK-first backward	green		sql=11
+2	AC-SRC-78 grouped LEFT	export keyset	green		sql=7
+2	AC-SRC-78 grouped LEFT	export PK-first	green		sql=12
+2	AC-SRC-78 grouped LEFT filtered	content	green		sql=1
+2	AC-SRC-78 grouped LEFT filtered	count	green		sql=1
+2	AC-SRC-78 grouped LEFT filtered	offset NO_COUNT	green		sql=5
+2	AC-SRC-78 grouped LEFT filtered	offset COUNT	green		sql=10
+2	AC-SRC-78 grouped LEFT filtered	offset INLINE_COUNT	green		sql=5 window
+2	AC-SRC-78 grouped LEFT filtered	stream	green		sql=1
+2	AC-SRC-78 grouped LEFT filtered	export	green		sql=5
+2	AC-SRC-78 grouped LEFT filtered	one	green		sql=1
+2	AC-SRC-78 grouped LEFT filtered	byKeys	green		sql=5
+2	AC-SRC-78 grouped LEFT filtered	keyset forward	green		sql=5
+2	AC-SRC-78 grouped LEFT filtered	PK-first forward	green		sql=9
+2	AC-SRC-78 grouped LEFT filtered	keyset backward	green		sql=9
+2	AC-SRC-78 grouped LEFT filtered	PK-first backward	green		sql=9
+2	AC-SRC-78 grouped LEFT filtered	export keyset	green		sql=5
+2	AC-SRC-78 grouped LEFT filtered	export PK-first	green		sql=9
+2	AC-SRC-78 set LEFT	content	green		sql=1
+2	AC-SRC-78 set LEFT	count	green		sql=1
+2	AC-SRC-78 set LEFT	offset NO_COUNT	green		sql=6
+2	AC-SRC-78 set LEFT	offset COUNT	green		sql=12
+2	AC-SRC-78 set LEFT	offset INLINE_COUNT	green		sql=6 window
+2	AC-SRC-78 set LEFT	stream	green		sql=1
+2	AC-SRC-78 set LEFT	export	green		sql=7
+2	AC-SRC-78 set LEFT	one	green		sql=1
+2	AC-SRC-78 set LEFT	byKeys	green		sql=6
+2	AC-SRC-78 set LEFT	keyset forward	green		sql=6
+2	AC-SRC-78 set LEFT	PK-first forward	green		sql=11
+2	AC-SRC-78 set LEFT	keyset backward	green		sql=11
+2	AC-SRC-78 set LEFT	PK-first backward	green		sql=11
+2	AC-SRC-78 set LEFT	export keyset	green		sql=7
+2	AC-SRC-78 set LEFT	export PK-first	green		sql=12
+2	AC-SRC-78 set LEFT filtered	content	green		sql=1
+2	AC-SRC-78 set LEFT filtered	count	green		sql=1
+2	AC-SRC-78 set LEFT filtered	offset NO_COUNT	green		sql=3
+2	AC-SRC-78 set LEFT filtered	offset COUNT	green		sql=6
+2	AC-SRC-78 set LEFT filtered	offset INLINE_COUNT	green		sql=3 window
+2	AC-SRC-78 set LEFT filtered	stream	green		sql=1
+2	AC-SRC-78 set LEFT filtered	export	green		sql=3
+2	AC-SRC-78 set LEFT filtered	one	green		sql=1
+2	AC-SRC-78 set LEFT filtered	byKeys	green		sql=3
+2	AC-SRC-78 set LEFT filtered	keyset forward	green		sql=3
+2	AC-SRC-78 set LEFT filtered	PK-first forward	green		sql=5
+2	AC-SRC-78 set LEFT filtered	keyset backward	green		sql=5
+2	AC-SRC-78 set LEFT filtered	PK-first backward	green		sql=5
+2	AC-SRC-78 set LEFT filtered	export keyset	green		sql=3
+2	AC-SRC-78 set LEFT filtered	export PK-first	green		sql=5
+2	AC-SRC-78 plain INNER	content	green		sql=1
+2	AC-SRC-78 plain INNER	count	green		sql=1
+2	AC-SRC-78 plain INNER	offset NO_COUNT	green		sql=4
+2	AC-SRC-78 plain INNER	offset COUNT	green		sql=8
+2	AC-SRC-78 plain INNER	offset INLINE_COUNT	green		sql=4 window
+2	AC-SRC-78 plain INNER	stream	green		sql=1
+2	AC-SRC-78 plain INNER	export	green		sql=5
+2	AC-SRC-78 plain INNER	one	green		sql=1
+2	AC-SRC-78 plain INNER	byKeys	green		sql=4
+2	AC-SRC-78 plain INNER	keyset forward	green		sql=4
+2	AC-SRC-78 plain INNER	PK-first forward	green		sql=7
+2	AC-SRC-78 plain INNER	keyset backward	green		sql=7
+2	AC-SRC-78 plain INNER	PK-first backward	green		sql=7
+2	AC-SRC-78 plain INNER	export keyset	green		sql=5
+2	AC-SRC-78 plain INNER	export PK-first	green		sql=8
+2	AC-SRC-78 plain INNER filtered	content	green		sql=1
+2	AC-SRC-78 plain INNER filtered	count	green		sql=1
+2	AC-SRC-78 plain INNER filtered	offset NO_COUNT	green		sql=4
+2	AC-SRC-78 plain INNER filtered	offset COUNT	green		sql=8
+2	AC-SRC-78 plain INNER filtered	offset INLINE_COUNT	green		sql=4 window
+2	AC-SRC-78 plain INNER filtered	stream	green		sql=1
+2	AC-SRC-78 plain INNER filtered	export	green		sql=4
+2	AC-SRC-78 plain INNER filtered	one	green		sql=1
+2	AC-SRC-78 plain INNER filtered	byKeys	green		sql=4
+2	AC-SRC-78 plain INNER filtered	keyset forward	green		sql=4
+2	AC-SRC-78 plain INNER filtered	PK-first forward	green		sql=7
+2	AC-SRC-78 plain INNER filtered	keyset backward	green		sql=7
+2	AC-SRC-78 plain INNER filtered	PK-first backward	green		sql=7
+2	AC-SRC-78 plain INNER filtered	export keyset	green		sql=4
+2	AC-SRC-78 plain INNER filtered	export PK-first	green		sql=7
+2	AC-SRC-78 grouped INNER	content	green		sql=1
+2	AC-SRC-78 grouped INNER	count	green		sql=1
+2	AC-SRC-78 grouped INNER	offset NO_COUNT	green		sql=5
+2	AC-SRC-78 grouped INNER	offset COUNT	green		sql=10
+2	AC-SRC-78 grouped INNER	offset INLINE_COUNT	green		sql=5 window
+2	AC-SRC-78 grouped INNER	stream	green		sql=1
+2	AC-SRC-78 grouped INNER	export	green		sql=5
+2	AC-SRC-78 grouped INNER	one	green		sql=1
+2	AC-SRC-78 grouped INNER	byKeys	green		sql=5
+2	AC-SRC-78 grouped INNER	keyset forward	green		sql=5
+2	AC-SRC-78 grouped INNER	PK-first forward	green		sql=9
+2	AC-SRC-78 grouped INNER	keyset backward	green		sql=9
+2	AC-SRC-78 grouped INNER	PK-first backward	green		sql=9
+2	AC-SRC-78 grouped INNER	export keyset	green		sql=5
+2	AC-SRC-78 grouped INNER	export PK-first	green		sql=9
+2	AC-SRC-78 grouped INNER filtered	content	green		sql=1
+2	AC-SRC-78 grouped INNER filtered	count	green		sql=1
+2	AC-SRC-78 grouped INNER filtered	offset NO_COUNT	green		sql=5
+2	AC-SRC-78 grouped INNER filtered	offset COUNT	green		sql=10
+2	AC-SRC-78 grouped INNER filtered	offset INLINE_COUNT	green		sql=5 window
+2	AC-SRC-78 grouped INNER filtered	stream	green		sql=1
+2	AC-SRC-78 grouped INNER filtered	export	green		sql=5
+2	AC-SRC-78 grouped INNER filtered	one	green		sql=1
+2	AC-SRC-78 grouped INNER filtered	byKeys	green		sql=5
+2	AC-SRC-78 grouped INNER filtered	keyset forward	green		sql=5
+2	AC-SRC-78 grouped INNER filtered	PK-first forward	green		sql=9
+2	AC-SRC-78 grouped INNER filtered	keyset backward	green		sql=9
+2	AC-SRC-78 grouped INNER filtered	PK-first backward	green		sql=9
+2	AC-SRC-78 grouped INNER filtered	export keyset	green		sql=5
+2	AC-SRC-78 grouped INNER filtered	export PK-first	green		sql=9
+2	AC-SRC-78 set INNER	content	green		sql=1
+2	AC-SRC-78 set INNER	count	green		sql=1
+2	AC-SRC-78 set INNER	offset NO_COUNT	green		sql=3
+2	AC-SRC-78 set INNER	offset COUNT	green		sql=6
+2	AC-SRC-78 set INNER	offset INLINE_COUNT	green		sql=3 window
+2	AC-SRC-78 set INNER	stream	green		sql=1
+2	AC-SRC-78 set INNER	export	green		sql=4
+2	AC-SRC-78 set INNER	one	green		sql=1
+2	AC-SRC-78 set INNER	byKeys	green		sql=3
+2	AC-SRC-78 set INNER	keyset forward	green		sql=3
+2	AC-SRC-78 set INNER	PK-first forward	green		sql=5
+2	AC-SRC-78 set INNER	keyset backward	green		sql=5
+2	AC-SRC-78 set INNER	PK-first backward	green		sql=5
+2	AC-SRC-78 set INNER	export keyset	green		sql=4
+2	AC-SRC-78 set INNER	export PK-first	green		sql=6
+2	AC-SRC-78 set INNER filtered	content	green		sql=1
+2	AC-SRC-78 set INNER filtered	count	green		sql=1
+2	AC-SRC-78 set INNER filtered	offset NO_COUNT	green		sql=3
+2	AC-SRC-78 set INNER filtered	offset COUNT	green		sql=6
+2	AC-SRC-78 set INNER filtered	offset INLINE_COUNT	green		sql=3 window
+2	AC-SRC-78 set INNER filtered	stream	green		sql=1
+2	AC-SRC-78 set INNER filtered	export	green		sql=3
+2	AC-SRC-78 set INNER filtered	one	green		sql=1
+2	AC-SRC-78 set INNER filtered	byKeys	green		sql=3
+2	AC-SRC-78 set INNER filtered	keyset forward	green		sql=3
+2	AC-SRC-78 set INNER filtered	PK-first forward	green		sql=5
+2	AC-SRC-78 set INNER filtered	keyset backward	green		sql=5
+2	AC-SRC-78 set INNER filtered	PK-first backward	green		sql=5
+2	AC-SRC-78 set INNER filtered	export keyset	green		sql=3
+2	AC-SRC-78 set INNER filtered	export PK-first	green		sql=5
+2	AC-SRC-79 chain	content	green		sql=2
+2	AC-SRC-79 chain	count	green		sql=1
+2	AC-SRC-79 chain	offset NO_COUNT	green		sql=8
+2	AC-SRC-79 chain	offset COUNT	green		sql=12
+2	AC-SRC-79 chain	offset INLINE_COUNT	green		sql=8 window
+2	AC-SRC-79 chain	stream	MQ2605	com.rey.modelquery.core.ModelQueryExecutionException	sql=0 expected
+2	AC-SRC-79 chain	export	green		sql=9
+2	AC-SRC-79 chain	one	green		sql=2
+2	AC-SRC-79 chain	byKeys	green		sql=8
+2	AC-SRC-79 chain	keyset forward	green		sql=8
+2	AC-SRC-79 chain	PK-first forward	green		sql=11
+2	AC-SRC-79 chain	keyset backward	green		sql=14
+2	AC-SRC-79 chain	PK-first backward	green		sql=11
+2	AC-SRC-79 chain	export keyset	green		sql=9
+2	AC-SRC-79 chain	export PK-first	green		sql=12
+2	AC-SRC-79 joined	content	green		sql=2
+2	AC-SRC-79 joined	count	green		sql=1
+2	AC-SRC-79 joined	offset NO_COUNT	green		sql=8
+2	AC-SRC-79 joined	offset COUNT	green		sql=12
+2	AC-SRC-79 joined	offset INLINE_COUNT	green		sql=8 window
+2	AC-SRC-79 joined	stream	MQ2605	com.rey.modelquery.core.ModelQueryExecutionException	sql=0 expected
+2	AC-SRC-79 joined	export	green		sql=9
+2	AC-SRC-79 joined	one	green		sql=2
+2	AC-SRC-79 joined	byKeys	green		sql=8
+2	AC-SRC-79 joined	keyset forward	green		sql=8
+2	AC-SRC-79 joined	PK-first forward	green		sql=11
+2	AC-SRC-79 joined	keyset backward	green		sql=14
+2	AC-SRC-79 joined	PK-first backward	green		sql=11
+2	AC-SRC-79 joined	export keyset	green		sql=9
+2	AC-SRC-79 joined	export PK-first	green		sql=12
+2	AC-SRC-80 grouped	content	green		sql=1
+2	AC-SRC-80 grouped	count	green		sql=1
+2	AC-SRC-80 grouped	offset NO_COUNT	green		sql=3
+2	AC-SRC-80 grouped	offset COUNT	green		sql=6
+2	AC-SRC-80 grouped	offset INLINE_COUNT	green		sql=3 window
+2	AC-SRC-80 grouped	stream	green		sql=1
+2	AC-SRC-80 grouped	export	green		sql=4
+2	AC-SRC-80 grouped	one	green		sql=1
+2	AC-SRC-80 grouped	byKeys	green		sql=3
+2	AC-SRC-80 grouped	keyset forward	green		sql=3
+2	AC-SRC-80 grouped	PK-first forward	green		sql=5
+2	AC-SRC-80 grouped	keyset backward	green		sql=5
+2	AC-SRC-80 grouped	PK-first backward	green		sql=5
+2	AC-SRC-80 grouped	export keyset	green		sql=4
+2	AC-SRC-80 grouped	export PK-first	green		sql=6
+2	AC-SRC-80 set	content	green		sql=1
+2	AC-SRC-80 set	count	green		sql=1
+2	AC-SRC-80 set	offset NO_COUNT	green		sql=16
+2	AC-SRC-80 set	offset COUNT	green		sql=32
+2	AC-SRC-80 set	offset INLINE_COUNT	green		sql=16 window
+2	AC-SRC-80 set	stream	green		sql=1
+2	AC-SRC-80 set	export	green		sql=17
+2	AC-SRC-80 set	one	green		sql=1
+2	AC-SRC-80 set	byKeys	green		sql=16
+2	AC-SRC-80 set	keyset forward	green		sql=16
+2	AC-SRC-80 set	PK-first forward	green		sql=31
+2	AC-SRC-80 set	keyset backward	green		sql=31
+2	AC-SRC-80 set	PK-first backward	green		sql=31
+2	AC-SRC-80 set	export keyset	green		sql=17
+2	AC-SRC-80 set	export PK-first	green		sql=32
+2	AC-SRC-80 null implicit	keyset	MQ2201	com.rey.modelquery.core.ModelQueryExecutionException	sql=1 MQ2201: SpikeGroup: primary-key column mq_band is null in a row; export and primary-key-first paging need a key that identifies every row
+2	AC-SRC-80 null first	content	green		sql=1
+2	AC-SRC-80 null first	count	green		sql=1
+2	AC-SRC-80 null first	offset NO_COUNT	green		sql=5
+2	AC-SRC-80 null first	offset COUNT	green		sql=10
+2	AC-SRC-80 null first	offset INLINE_COUNT	green		sql=5 window
+2	AC-SRC-80 null first	stream	green		sql=1
+2	AC-SRC-80 null first	export	MQ2201	com.rey.modelquery.core.ModelQueryExecutionException	sql=1 expected
+2	AC-SRC-80 null first	one	green		sql=1
+2	AC-SRC-80 null first	byKeys	green		sql=5
+2	AC-SRC-80 null first	keyset forward	MQ2201	com.rey.modelquery.core.ModelQueryExecutionException	sql=1 MQ2201: SpikeGroup: primary-key column mq_band is null in a row; export and primary-key-first paging need a key that identifies every row
+2	AC-SRC-80 null first	PK-first forward	missing refusal		sql=9 expected MQ2201 got 10 rows
+2	AC-SRC-80 null first	keyset backward	MQ2201	com.rey.modelquery.core.ModelQueryExecutionException	sql=1 MQ2201: SpikeGroup: primary-key column mq_band is null in a row; export and primary-key-first paging need a key that identifies every row
+2	AC-SRC-80 null first	PK-first backward	missing refusal		sql=9 expected MQ2201 got 10 rows
+2	AC-SRC-80 null first	export keyset	MQ2201	com.rey.modelquery.core.ModelQueryExecutionException	sql=1 expected
+2	AC-SRC-80 null first	export PK-first	MQ2201	com.rey.modelquery.core.ModelQueryExecutionException	sql=1 expected
+2	AC-SRC-80 null last	content	green		sql=1
+2	AC-SRC-80 null last	count	green		sql=1
+2	AC-SRC-80 null last	offset NO_COUNT	green		sql=5
+2	AC-SRC-80 null last	offset COUNT	green		sql=10
+2	AC-SRC-80 null last	offset INLINE_COUNT	green		sql=5 window
+2	AC-SRC-80 null last	stream	green		sql=1
+2	AC-SRC-80 null last	export	MQ2201	com.rey.modelquery.core.ModelQueryExecutionException	sql=5 expected
+2	AC-SRC-80 null last	one	green		sql=1
+2	AC-SRC-80 null last	byKeys	green		sql=5
+2	AC-SRC-80 null last	keyset forward	MQ2201	com.rey.modelquery.core.ModelQueryExecutionException	sql=5 MQ2201: SpikeGroup: primary-key column mq_band is null in a row; export and primary-key-first paging need a key that identifies every row
+2	AC-SRC-80 null last	PK-first forward	MQ2201	com.rey.modelquery.core.ModelQueryExecutionException	sql=8 expected
+2	AC-SRC-80 null last	keyset backward	MQ2201	com.rey.modelquery.core.ModelQueryExecutionException	sql=5 MQ2201: SpikeGroup: primary-key column mq_band is null in a row; export and primary-key-first paging need a key that identifies every row
+2	AC-SRC-80 null last	PK-first backward	MQ2201	com.rey.modelquery.core.ModelQueryExecutionException	sql=1 expected
+2	AC-SRC-80 null last	export keyset	MQ2201	com.rey.modelquery.core.ModelQueryExecutionException	sql=5 expected
+2	AC-SRC-80 null last	export PK-first	MQ2201	com.rey.modelquery.core.ModelQueryExecutionException	sql=8 expected
