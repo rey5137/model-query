@@ -211,11 +211,15 @@ class AcIns20Test extends AuditTestBase {
             assertThat(tag.isSelected("recent")).isFalse();
             agrees(tag, customer.selected(), QAuditChildCustomerView.LINES);
             assertThat(tag.isSelected("lines")).isFalse();
+            agrees(tag, customer.selected(), QAuditChildCustomerView.TAGS);
+            agrees(tag, customer.selected(), QAuditChildCustomerView.LABELS);
+            assertThatThrownBy(customer::tags).isInstanceOf(UnselectedColumnRead.class);
+            assertThatThrownBy(customer::labels).isInstanceOf(UnselectedColumnRead.class);
             assertThatThrownBy(customer::recent).isInstanceOf(UnselectedColumnRead.class)
                     .hasMessageContaining("AuditChildCustomerView.recent was not selected");
             assertThatThrownBy(customer::lines).isInstanceOf(UnselectedColumnRead.class)
                     .hasMessageContaining("AuditChildCustomerView.lines was not selected");
-            assertThat(tag.unselectedReads()).hasSize(2);
+            assertThat(tag.unselectedReads()).hasSize(4);
             assertThat(tag.inheritedReads()).isEmpty();
         }
     }
@@ -300,11 +304,14 @@ class AcIns20Test extends AuditTestBase {
             assertThat(customer.selected().loaded(QAuditChildCustomerView.RECENT)).isTrue();
             assertThat(customer.lines()).isEmpty();
             assertThat(customer.recent()).isEmpty();
-            // M43.4: audit bit fixed there
+            agrees(tag, customer.selected(), QAuditChildCustomerView.TAGS);
+            agrees(tag, customer.selected(), QAuditChildCustomerView.LABELS);
             assertThat(customer.selected().loaded(QAuditChildCustomerView.TAGS)).isTrue();
             assertThat(customer.selected().loaded(QAuditChildCustomerView.LABELS)).isTrue();
-            assertThat(tag.wasRead("tags")).isFalse();
-            assertThat(tag.wasRead("labels")).isFalse();
+            assertThat(customer.tags()).isEmpty();
+            assertThat(customer.labels()).isEmpty();
+            assertThat(tag.wasRead("tags")).isTrue();
+            assertThat(tag.wasRead("labels")).isTrue();
             assertThat(tag.unselectedReads()).isEmpty();
         }
     }

@@ -171,7 +171,7 @@ final class Tag {
         if (!inheritedReads.add(read)) {
             return;
         }
-        ReadSite.Site site = ReadSite.capture(modelClass);
+        ReadSite.Site site = ReadSite.capture(modelClass, property);
         if (site.ignored()) {
             inheritedReads.remove(read);
             return;

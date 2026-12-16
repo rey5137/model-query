@@ -11,7 +11,7 @@ final class ReadSite {
             "jakarta.json.", "javax.json.");
     private static volatile Rules cachedRules = new Rules("", List.of());
 
-    private record Rules(String config, List<String> entries) {}
+    private record Rules(String config, List<Rule> entries) {}
 
     record Site(String location, boolean serializer, boolean ignored) {}
 
@@ -20,15 +20,20 @@ final class ReadSite {
 
     private ReadSite() {}
 
-    static Site capture(Class<?> model) {
-        CAPTURES.increment();
+    static Site capture(Class<?> model, String property) {
         String config = System.getProperty("modelquery.selectAudit.ignore", "");
         Rules rules = cachedRules;
         if (!rules.config().equals(config)) {
             rules = new Rules(config, Arrays.stream(config.split(",")).map(String::trim)
-                    .filter(s -> !s.isEmpty()).toList());
+                    .filter(s -> !s.isEmpty()).map(Rule::parse).toList());
             cachedRules = rules;
         }
+        for (Rule rule : rules.entries()) {
+            if (rule.matchesProperty(model, property)) {
+                return new Site("", false, true);
+            }
+        }
+        CAPTURES.increment();
         var frame = WALKER.walk(frames -> frames.filter(candidate -> {
             String name = candidate.getClassName();
             Class<?> declaring = candidate.getDeclaringClass();
@@ -39,7 +44,7 @@ final class ReadSite {
         }).findFirst().orElse(null));
         if (frame != null) {
             String name = frame.getClassName();
-            if (rules.entries().stream().anyMatch(rule -> matches(rule, name, frame.getMethodName()))) {
+            if (rules.entries().stream().anyMatch(rule -> rule.matchesFrame(name, frame.getMethodName()))) {
                 return new Site("", false, true);
             }
             boolean serializer = SERIALIZERS.stream().anyMatch(name::startsWith);
@@ -52,17 +57,35 @@ final class ReadSite {
         return new Site("unknown reader", false, false);
     }
 
-    private static boolean matches(String rule, String className, String method) {
-        int separator = rule.indexOf('#');
-        if (separator < 0) {
-            return className.startsWith(rule);
+    private record Rule(String owner, String member) {
+        static Rule parse(String rule) {
+            int separator = rule.indexOf('#');
+            return separator < 0 ? new Rule(rule, null)
+                    : new Rule(rule.substring(0, separator), rule.substring(separator + 1));
         }
-        if (!rule.substring(0, separator).equals(className)) {
+
+        boolean matchesProperty(Class<?> model, String property) {
+            if (!property.equals(member)) {
+                return false;
+            }
+            for (Class<?> type = model; type != null; type = type.getSuperclass()) {
+                if (type.getName().equals(owner)) {
+                    return true;
+                }
+            }
             return false;
         }
-        String namedMethod = rule.substring(separator + 1);
-        String lambda = "lambda$" + namedMethod + "$";
-        return method.equals(namedMethod) || (method.startsWith(lambda) && method.length() > lambda.length()
-                && method.substring(lambda.length()).chars().allMatch(Character::isDigit));
+
+        boolean matchesFrame(String className, String method) {
+            if (member == null) {
+                return className.startsWith(owner);
+            }
+            if (!owner.equals(className)) {
+                return false;
+            }
+            String lambda = "lambda$" + member + "$";
+            return method.equals(member) || (method.startsWith(lambda) && method.length() > lambda.length()
+                    && method.substring(lambda.length()).chars().allMatch(Character::isDigit));
+        }
     }
 }
