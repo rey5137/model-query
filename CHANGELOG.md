@@ -8,8 +8,9 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Changed
 
-- **Breaking change for H2 before 2.3 (D-303).** A checked `tree(...)` read that previously succeeded now raises
-  `MQ4019` before SQL, including a directly joined tree. Upgrade to H2 2.3.232 or later.
+- **Breaking change for H2 before 2.3 or with an unknown version (D-303).** A checked `tree(...)` read, including
+  a directly joined tree, now raises `MQ4019` before SQL if H2 is too old or version metadata is unavailable.
+  Upgrade to H2 2.3.232 or later and ensure the provider reports the database version.
 
 - **Breaking change to field-form `in` and `notIn` (R-FLT-19).** When a converter makes two different attribute
   types look like the same model type, the filter factory now raises `MQ1001` even without a `QueryParam`.

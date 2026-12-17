@@ -16,6 +16,7 @@ import com.rey.modelquery.core.PageSpec;
 import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.Slice;
+import com.rey.modelquery.core.SourceQuery;
 import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
@@ -217,6 +218,21 @@ class ExecutionTest {
         assertThat(counts).containsExactly(groups(db, false), groups(db, true));
         assertThat(counts.get(0)).isEqualTo(TckFixture.CUSTOMERS);
         assertThat(counts.get(1)).isPositive().isLessThan(counts.get(0));
+    }
+
+    @TckTest
+    void ac_exe_03_grouped_source_root_counts_without_a_provider_warning(TckDatabase db) {
+        var id = ID.named("id");
+        var source = SourceQuery.builder(OrderRow.class, ORDERS, SelectSet.of(id), PrimaryKey.of(id)).build();
+        var root = TableField.source(OrderRow.class);
+        var key = ColumnField.over(Long.class, root, id);
+        var grouped = ModelQuery.builder(root, row -> row.get(key), source).select(SelectSet.of(key))
+                .groupBy(key).build();
+        inSession(db, em -> {
+            var executor = ModelQueryExecutor.create(em, OrderRow.class, ModelQueryConfig.defaults());
+            var warnings = capturingWarnings(() -> assertThat(executor.count(grouped)).isEqualTo(TckFixture.ORDERS));
+            assertThat(warnings).noneMatch(w -> w.contains("counts its rows in memory"));
+        });
     }
 
     @TckTest

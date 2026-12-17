@@ -5816,8 +5816,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         boolean source = q.source().isPresent();
         if (built.hasKeyJoinChecks()) {
             // Count the groups within the payload, so even an erased last group leaves the key flags readable.
-            if (!source && inlineCounts && checks.isEmpty() && clientSide.isEmpty() && switches.groupedCount()
-                    && !query.isDistinct()) {
+            if (!source && !q.joinsSource() && inlineCounts && checks.isEmpty() && clientSide.isEmpty()
+                    && switches.groupedCount() && !query.isDistinct()) {
                 return new Counting<>(built, null, CountRoute.DATABASE, Optional.empty(), Optional.empty(),
                         selectInlineTotal(built), null);
             }
@@ -5834,7 +5834,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     Optional.of("the reference switch counts the group rows client-side"), -1, null);
         }
         CountRoute route = count.statement() != null ? CountRoute.DATABASE
-                : plain && !source && vendor.providerSupport().isEmpty()
+                : plain && !source && !count.window()
+                        && (switches.groupedCount() || vendor.providerSupport().isEmpty())
                         ? CountRoute.MISSING_PROVIDER : CountRoute.STREAM;
         Optional<String> notWindowed = count.window() ? Optional.empty()
                 : Optional.of("COUNT counts the groups client-side: " + (clientSide.isPresent()

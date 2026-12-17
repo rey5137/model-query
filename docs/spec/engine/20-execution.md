@@ -97,8 +97,8 @@ never meets `FOR UPDATE`. `ONLY_COUNT`, `count(q)` and exports are unchanged.
 **R-EXE-03** *(was R6)* `count` over a **grouped** query counts groups, not rows:
 `select count(*) from (<grouped query>)`, built with Hibernate's `JpaCriteriaQuery#createCountQuery()` when
 `model-query-hibernate` is present, as its `ProviderSupport#countQuery` (D-34), and run by the executor like any
-other statement, so the configured timeout applies (R-EXE-11). The portable fallback counts rows
-client-side and logs a warning, because a correct-but-slow total is better than a wrong one (INV-5). A grouped query
+other statement, so the configured timeout applies (R-EXE-11). If no provider is present or its `countQuery` returns
+empty, the portable fallback counts rows client-side and logs one warning per count (INV-5). A grouped query
 over a **source that carries checks** takes the client-side path even when `model-query-hibernate` is present, with the
 source's check columns selected beside the group keys: `createCountQuery()` moves the source's CTE into its derived
 table, out of the checks' reach (RFC 0014 §3). It counts the group rows it reads, logs no warning — no provider
@@ -477,7 +477,11 @@ returning clause, compose into one statement.
 | AC-EXE-30 | A filter through an element collection, on a basic element, a converted one, an embeddable element's attribute, a map's value and an embeddable map value's attribute, alone or in an `or` with a root term, renders one `exists` and no outer join, and `list` and `count` return each root once though it holds a matching element twice; `exists(TAGS_TABLE, …)`, a bare `exists(TAGS_TABLE)` and `notExists` over the generated constant return the roots with such elements; a statement selecting `ColumnField.element(...)` keeps the join, a row per element, and `count` counts them; an element column on a join of embeddables is `MQ1002`; keyset paging and an offset export ordered by an element column are `MQ2204` (R-PAG-13) (R-EXE-16, R-EXE-04, D-249, D-258). Tested by `ElementFilterTest.ac_exe_30_*` and `ElementColumnTest.ac_exe_30_*`. |
 
 **AC-EXE-03.** A grouped count with a checked key join raises `MQ2213` even when `HAVING` erases the sole group
-(R-SRC-27). Run `KeyJoinExecutionTest.ac_exe_03_*`.
+(R-SRC-27). With a joined source, separate and inline-requested totals stream the checked groups (AC-SRC-52).
+An ordinary grouped entity count warns once when the provider inherits the empty `countQuery` default or when
+no provider is present, even with the reference switch off in the latter case. A source root stays silent.
+Run `KeyJoinExecutionTest.ac_exe_03_*`, `KeyJoinExecutionTest.ac_src_52_*`, `ExecutionTest.ac_exe_03_*` and
+the JPA module's `InlineCountTest.ac_exe_03_*`.
 
 **AC-EXE-04.** The statement check is separate from the payload's distinct-root count. A duplicate target key
 raises `MQ2213` even when the customizer's to-many join uses distinct-root counting (R-SRC-27).

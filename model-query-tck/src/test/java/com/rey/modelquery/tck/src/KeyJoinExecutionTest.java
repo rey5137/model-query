@@ -948,6 +948,51 @@ class KeyJoinExecutionTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("targets")
+    void ac_src_52_checked_join_streams_groups_and_keeps_the_statement_check(TckTarget target) throws SQLException {
+        var statements = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = recordingFactory(scratch.database(), statements)) {
+            seed(factory);
+            var builder = ModelQuery.builder(LINES, row -> new Row(row.get(ID), null, null))
+                    .joinSource(SOURCE, KEYS).joinEntity(byTargetName(KeyJoinValidation.CHECK))
+                    .select(SelectSet.of(ID)).groupBy(ID).orderBy(ID.asc());
+            var grouped = builder.build();
+            var single = builder.where(f -> f.eq(ID, 2L)).having(h -> h.eq(Agg.count(ID), 1L)).build();
+            factory.inSession(session -> {
+                var executor = ModelQueryExecutor.create(session, OrderLine.class, ModelQueryConfig.defaults());
+                long groups = executor.list(grouped, Limit.unlimited()).size();
+                assertThat(groups).isGreaterThan(1);
+                statements.clear();
+                assertThat(executor.count(grouped)).isEqualTo(groups);
+                assertStreamedGroups(statements);
+                for (var mode : List.of(CountMode.COUNT, CountMode.INLINE_COUNT)) {
+                    statements.clear();
+                    var page = executor.page(grouped, PageSpec.of(0, 1), mode);
+                    assertThat(page.total()).hasValue(groups);
+                    assertThat(page.content()).hasSize(1);
+                    assertThat(statements).hasSize(2);
+                    assertStreamedGroups(statements.subList(0, 1));
+                }
+                assertThat(executor.count(single)).isOne();
+            });
+            duplicateTargetNames(factory);
+            factory.inSession(session -> {
+                var executor = ModelQueryExecutor.create(session, OrderLine.class, ModelQueryConfig.defaults());
+                assertStatementDuplicate("skuByName", "name", () -> executor.count(single));
+                for (var mode : List.of(CountMode.COUNT, CountMode.INLINE_COUNT)) {
+                    assertStatementDuplicate("skuByName", "name", () -> executor.page(single, PageSpec.of(0, 1), mode));
+                }
+            });
+        }
+    }
+
+    private static void assertStreamedGroups(List<String> statements) {
+        assertCountDistinctCheck(statements);
+        assertThat(statements.get(0)).contains("group by").doesNotContain("count(1) over");
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("targets")
     void ac_exe_03_count_over_groups_checks_even_when_having_erases_the_only_group(TckTarget target)
             throws SQLException {
         var statements = new ArrayList<String>();

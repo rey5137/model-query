@@ -448,12 +448,40 @@ class InlineCountTest {
         return sessions;
     }
 
+    @Test
+    void ac_exe_03_partial_provider_warns_once_when_it_inherits_the_empty_group_count() {
+        try (SessionFactory sessions = factory("partial-count", WITHOUT_SOURCES)) {
+            withExecutor(sessions, InlineCountTest::assertGroupWarning);
+        }
+    }
+
+    @Test
+    void ac_exe_03_no_provider_warns_once_even_with_grouped_count_switched_off() {
+        try (SessionFactory sessions = factory("portable-count", null);
+                EntityManager em = sessions.createEntityManager()) {
+            var executor = new DefaultModelQueryExecutor<>(em, KeysetRowEntity.class, ModelQueryConfig.defaults());
+            var switches = new EngineSwitches(true, false, true, true, true, true, true);
+            assertGroupWarning(executor.withSwitches(switches, options -> options));
+        }
+    }
+
+    private static void assertGroupWarning(ModelQueryExecutor<KeysetRowEntity> executor) {
+        var warnings = new ArrayList<String>();
+        capturingLines(warnings, Level.WARNING, "no ProviderSupport counts groups",
+                () -> assertThat(executor.count(GROUPED)).isEqualTo(2));
+        assertThat(warnings).hasSize(1);
+    }
+
     /** Collects the executor's {@code DEBUG} lines that report an {@code INLINE_COUNT} fallback. */
     private static void capturingFallbackLines(List<String> lines, Runnable work) {
+        capturingLines(lines, Level.FINE, "INLINE_COUNT runs COUNT's statements", work);
+    }
+
+    private static void capturingLines(List<String> lines, Level wanted, String message, Runnable work) {
         Handler handler = new Handler() {
             @Override
             public void publish(LogRecord r) {
-                if (r.getLevel() == Level.FINE && r.getMessage().contains("INLINE_COUNT runs COUNT's statements")) {
+                if (r.getLevel() == wanted && r.getMessage().contains(message)) {
                     lines.add(r.getMessage());
                 }
             }
