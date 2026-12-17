@@ -3,22 +3,31 @@ package com.rey.modelquery.tck.src;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.rey.modelquery.annotations.JoinKind;
+import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.CountMode;
 import com.rey.modelquery.core.ExportOptions;
 import com.rey.modelquery.core.FetchPlan;
-import com.rey.modelquery.core.KeysetSpec;
 import com.rey.modelquery.core.KeysetSlice;
+import com.rey.modelquery.core.KeysetSpec;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelQuery;
+import com.rey.modelquery.core.ModelQueryConfigurationException;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.ModelQueryException;
 import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.PageSpec;
+import com.rey.modelquery.core.PrimaryKey;
+import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.Slice;
+import com.rey.modelquery.core.SourceJoin;
 import com.rey.modelquery.core.SourceQuery;
+import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
+import com.rey.modelquery.jpa.spi.SourceFeature;
 import com.rey.modelquery.tck.col.JoinTestSupport;
+import com.rey.modelquery.tck.col.OrderEntity;
 import com.rey.modelquery.tck.harness.InlineValueHandling;
 import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckFixture;
@@ -49,6 +58,68 @@ class SetOperationExecutionTest {
     private static final SourceQuery<DispatchFeed> DISJOINT = LIVE.union(SHELVED);
 
     // ---- AC-SRC-07
+
+    @TckTest
+    void ac_src_07_nulls_match_across_branches_and_counts_include_copies(TckDatabase db) {
+        // TckFixture seeds a NULL sort_text on every seventh row.
+        var a = QNullableBranch.source().where(f -> f.eq(QNullableBranch.ID, 7L)).build();
+        var b = QNullableBranch.source().build();
+        withExecutor(db, NullableBranch.class, executor -> {
+            var shared = new NullableFeed(7L, null);
+            assertThat(counted(executor, a.union(b))).hasSize(TckFixture.NULLABLE_SORT_ROWS)
+                    .containsOnlyOnce(shared);
+            assertThat(counted(executor, a.unionAll(b))).hasSize(TckFixture.NULLABLE_SORT_ROWS + 1)
+                    .filteredOn(shared::equals).hasSize(2);
+            assertThat(counted(executor, a.intersect(b))).containsExactly(shared);
+            assertThat(counted(executor, a.except(b))).isEmpty();
+            assertThat(counted(executor, b.except(a))).hasSize(TckFixture.NULLABLE_SORT_ROWS - 1)
+                    .contains(new NullableFeed(14L, null)).extracting(NullableFeed::id).doesNotContain(7L);
+        });
+    }
+
+    private static List<NullableFeed> counted(ModelQueryExecutor<NullableBranch> executor,
+            SourceQuery<NullableBranch> source) {
+        var query = QNullableFeed.query(source).select(QNullableFeed.ALL).orderBy(QNullableFeed.ID.asc()).build();
+        var result = executor.list(query, Limit.unlimited());
+        assertThat(executor.count(query)).isEqualTo(result.size());
+        return result;
+    }
+
+    @TckTest
+    void ac_src_07_nested_operations_follow_call_order(TckDatabase db) throws SQLException {
+        String live = "select 'live', id, status from orders";
+        String shelved = "select 'shelved', id, sort_text from nullable_sort_rows";
+        var intersection = rows(db, "select * from (" + live + " union all " + shelved + ") u intersect " + shelved);
+        var union = rows(db, "select * from (" + live + " except " + live + ") e union " + shelved);
+        withExecutor(db, DispatchFeed.class, executor -> {
+            var first = rows(LIVE.unionAll(SHELVED).intersect(SHELVED));
+            var second = rows(LIVE.except(LIVE).union(SHELVED));
+            assertThat(dispatch(executor.list(first, Limit.unlimited())))
+                    .containsExactlyInAnyOrderElementsOf(intersection);
+            assertThat(dispatch(executor.list(second, Limit.unlimited()))).containsExactlyInAnyOrderElementsOf(union);
+        });
+    }
+
+    @TckTest
+    void ac_src_07_unsupported_operations_are_mq4015_before_any_statement(TckDatabase db) {
+        for (var feature : List.of(SourceFeature.INTERSECT, SourceFeature.EXCEPT)) {
+            var config = ModelQueryConfig.defaults().vendorProfiles(List.of(
+                    SourceQueryExecutionTest.withoutSourceFeature(db, feature)));
+            var query = rows(feature == SourceFeature.INTERSECT ? LIVE.intersect(SHELVED) : LIVE.except(SHELVED));
+            List<String> sql = SqlSnapshots.capture(db, ds -> {
+                try (SessionFactory sf = JoinTestSupport.sessionFactory(ds)) {
+                    sf.inSession(em -> {
+                        var executor = ModelQueryExecutor.create(em, DispatchFeed.class, config);
+                        assertThatThrownBy(() -> executor.list(query, Limit.unlimited()))
+                                .isInstanceOfSatisfying(ModelQueryConfigurationException.class,
+                                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ4015))
+                                .hasMessageContaining("SourceFeature." + feature);
+                    });
+                }
+            });
+            assertThat(sql).isEmpty();
+        }
+    }
 
     @TckTest
     void ac_src_07_a_union_renders_the_distinct_sql_and_removes_the_rows_both_branches_yield(TckDatabase db)
@@ -112,6 +183,91 @@ class SetOperationExecutionTest {
         assertThat(dispatch(rows)).containsExactlyInAnyOrderElementsOf(rows(db,
                 "(select 'live', id, status from orders union select 'shelved', id, sort_text from nullable_sort_rows)"
                         + " except select 'shelved', id, sort_text from nullable_sort_rows"));
+    }
+
+    // ---- AC-SRC-81
+
+    @TckTest
+    void ac_src_81_unique_set_results_support_every_keyed_read(TckDatabase db) {
+        var paid = QPaidDispatchFeed.source().where(f -> f.eq(QPaidDispatchFeed.ID, 1L)).build();
+        var fifth = QPaidDispatchFeed.source().where(f -> f.eq(QPaidDispatchFeed.ID, 5L)).build();
+        var both = QPaidDispatchFeed.source().where(f -> f.lte(QPaidDispatchFeed.ID, 5L)
+                .eq(QPaidDispatchFeed.LABEL, "PAID")).build();
+        var shipped = QShippedDispatchFeed.source().where(f -> f.eq(QShippedDispatchFeed.ID, 2L)).build();
+        var first = new DispatchRow("PAID", 1L, "PAID");
+        var next = new DispatchRow("PAID", 5L, "PAID");
+        var other = new DispatchRow("SHIPPED", 2L, "SHIPPED");
+        assertKeyedReads(db, both.intersect(paid), List.of(first), next);
+        assertKeyedReads(db, both.except(fifth), List.of(first), next);
+        assertKeyedReads(db, paid.union(shipped), List.of(first, other), next);
+        assertKeyedReads(db, paid.union(fifth), List.of(first, next), other);
+        assertKeyedReads(db, paid.union(shipped).except(paid), List.of(other), first);
+
+        withExecutor(db, DispatchFeed.class, executor -> {
+            var query = QDispatchRow.query(paid.union(SHELVED)).select(QDispatchRow.ALL)
+                    .orderBy(QDispatchRow.BRANCH.asc(), QDispatchRow.ID.asc()).keyset().build();
+            var page = executor.page(query, KeysetSpec.first(1));
+            assertThat(page.content()).containsExactly(first);
+            var after = KeysetSpec.after(page.nextCursor().orElseThrow(), 1);
+            assertThat(executor.page(query, after).content()).containsExactly(new DispatchRow("shelved", 1L, "t01"));
+            assertThat(executor.one(query, List.of("shelved", 3000L)))
+                    .contains(new DispatchRow("shelved", 3000L, "t00"));
+        });
+    }
+
+    private static List<Object> key(DispatchRow row) {
+        return List.of(row.branch(), row.id());
+    }
+
+    private static void assertKeyedReads(TckDatabase db, SourceQuery<DispatchFeed> source,
+            List<DispatchRow> expected, DispatchRow excluded) {
+        withExecutor(db, DispatchFeed.class, executor -> {
+            var query = QDispatchRow.query(source).select(QDispatchRow.ALL)
+                    .orderBy(QDispatchRow.BRANCH.asc(), QDispatchRow.ID.asc()).keyset().build();
+            var page = executor.page(query, KeysetSpec.first(1));
+            assertThat(page.content()).containsExactly(expected.get(0));
+            if (expected.size() == 2) {
+                page = executor.page(query, KeysetSpec.after(page.nextCursor().orElseThrow(), 1));
+                assertThat(page.content()).containsExactly(expected.get(1));
+            }
+            assertThat(page.hasNext()).isFalse();
+            var keys = Stream.concat(expected.stream(), Stream.of(excluded))
+                    .map(SetOperationExecutionTest::key).toList();
+            var found = executor.byKeys(query, keys);
+            assertThat(found).hasSize(expected.size()).doesNotContainKey(key(excluded));
+            for (var row : expected) {
+                assertThat(found).containsEntry(key(row), row);
+                assertThat(executor.one(query, key(row))).contains(row);
+            }
+            assertThat(executor.one(query, key(excluded))).isEmpty();
+
+            var plan = FetchPlan.of(QDispatchItems.ALL).child(QDispatchItems.ITEMS, FetchPlan.of(QOrderItemLine.ALL));
+            var parent = QDispatchItems.query(source).orderBy(QDispatchItems.BRANCH.asc(), QDispatchItems.ID.asc())
+                    .fetch(plan).build();
+            var parents = executor.list(parent, Limit.of(3));
+            assertThat(parents).extracting(row -> new DispatchRow(row.branch(), row.id(), row.label()))
+                    .containsExactlyElementsOf(expected);
+            for (var row : parents) {
+                if (row.id() == 1L) {
+                    assertThat(row.items()).extracting(OrderItemLine::id)
+                            .containsExactlyInAnyOrder(1L, 5001L, 10001L, 15001L);
+                } else {
+                    assertThat(row.items()).isNotEmpty();
+                }
+            }
+        });
+
+        var orders = TableField.root(OrderEntity.class);
+        var id = ColumnField.of(DispatchRow.class, orders, "id", Long.class);
+        var status = ColumnField.of(DispatchRow.class, orders, "status", String.class);
+        var join = SourceJoin.of("dispatch", DispatchFeed.class, JoinKind.INNER,
+                List.of(SourceJoin.on(status, QDispatchFeed.BRANCH), SourceJoin.on(id, QDispatchFeed.ID)));
+        var label = ColumnField.over(DispatchRow.class, join.root(), QDispatchFeed.LABEL);
+        var joined = ModelQuery.builder(orders, row -> new DispatchRow(row.get(status), row.get(id), row.get(label)))
+                .joinSource(join, source).select(SelectSet.of(status, id, label)).primaryKey(PrimaryKey.of(id))
+                .orderBy(id.asc()).build();
+        withExecutor(db, OrderEntity.class, executor ->
+                assertThat(executor.list(joined, Limit.unlimited())).containsExactlyElementsOf(expected));
     }
 
     // ---- AC-SRC-08

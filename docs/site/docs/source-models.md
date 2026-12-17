@@ -247,34 +247,129 @@ public record ShelvedDispatchFeed(
         @Discriminator("shelved") @PrimaryKey String branch,
         @PrimaryKey Long id,
         @Column(attribute = "sortText") String label) {}
-
-SourceQuery<DispatchFeed> live = QDispatchFeed.source().build();
-SourceQuery<DispatchFeed> shelved = QShelvedDispatchFeed.source().build();
-var feed = QDispatchRow.query(live.union(shelved)).select(QDispatchRow.ALL)
-        .orderBy(QDispatchRow.BRANCH.asc(), QDispatchRow.ID.asc()).build();
 ```
+
+The outer model keeps both key components when it projects the combined rows.
+
+```java
+@QueryModel(root = DispatchFeed.class)
+public record DispatchRow(@PrimaryKey String branch, @PrimaryKey Long id, String label) {}
+```
+
+### Export a discriminated feed
+
+The key is the pair of branch and id. Order 7 and shelved row 7 can both appear, even on opposite sides of a
+page boundary. Use both columns in the keyset order. Here `exported` collects the rows for inspection (AC-SRC-08).
 
 === "Plain JPA"
 
     ```java
-    List<DispatchRow> rows = executor.list(feed, Limit.unlimited());
+    SourceQuery<DispatchFeed> live = QDispatchFeed.source().build();
+    SourceQuery<DispatchFeed> shelved = QShelvedDispatchFeed.source().build();
+    var feed = QDispatchRow.query(live.union(shelved)).select(QDispatchRow.ALL)
+            .orderBy(QDispatchRow.BRANCH.asc(), QDispatchRow.ID.asc()).keyset().build();
+    List<DispatchRow> exported = new ArrayList<>();
+    long count = executor.export(feed, ExportOptions.of(500), page -> page, exported::add);
     ```
 
 === "Spring repository"
 
     ```java
-    ModelQueryExecutor<DispatchFeed> dispatch = ModelQueryExecutor.create(em, DispatchFeed.class, config);
-    List<DispatchRow> rows = dispatch.list(feed, Limit.unlimited());
+    var executor = ModelQueryExecutor.create(em, DispatchFeed.class, config);
+    SourceQuery<DispatchFeed> live = QDispatchFeed.source().build();
+    SourceQuery<DispatchFeed> shelved = QShelvedDispatchFeed.source().build();
+    var feed = QDispatchRow.query(live.union(shelved)).select(QDispatchRow.ALL)
+            .orderBy(QDispatchRow.BRANCH.asc(), QDispatchRow.ID.asc()).keyset().build();
+    List<DispatchRow> exported = new ArrayList<>();
+    long count = executor.export(feed, ExportOptions.of(500), page -> page, exported::add);
     ```
 
-`union`, `unionAll`, `intersect` and `except` take another `SourceQuery` of the same shape, so a branch of another
-shape does not compile, and they nest in the order they are called: `a.union(b).except(c)` is
-`(a union b) except c`. A row belongs to an `intersect` or an `except` result only if every column matches.
+### Which results have unique keys?
 
-`@Discriminator("...")` fixes a branch's value for one column and must be part of the key: that is what keeps branches
-apart. Two branches of one `union` or `unionAll` fixing the same value are `MQ1904` where the operation is built, since
-the union would quietly lose key uniqueness. A distinct `union` whose branches all read one branch model is unique too:
-every root row yields the same columns, so a row reached by both branches collapses to one.
+Model Query checks each node of a nested expression separately (R-SRC-05, R-SRC-06). A proven unique key
+allows keyset paging, export, `byKeys`, `one(q, key)`, child fetch plans and joining the result with `joinSource`.
+A non-unique result refuses those operations. See [Non-unique sources](#non-unique-sources) for the diagnostics.
+
+| Operator | Branches | Result |
+|---|---|---|
+| `union`, `unionAll` | Both unique with disjoint discriminator values in the key | Unique |
+| `union` | Both unique, one ungrouped, window-free model and the same discriminator if present | Unique |
+| `union`, `unionAll` | Other accepted combinations | Non-unique |
+| `intersect` | At least one unique side | Unique |
+| `intersect` | Neither side unique | Non-unique |
+| `except` | Unique left side | Unique |
+| `except` | Non-unique left side | Non-unique |
+
+SQL `UNION` removes duplicate **whole rows**. Two rows with id 7 and different labels survive, so deduplication
+alone cannot prove a unique application key. Reusing a discriminator value across a union raises `MQ1904` at
+construction, except for a distinct `union` of one ungrouped, window-free branch model with the same
+discriminator value.
+
+### Combine filters on one model
+
+Build each branch from the same plain model. A paid order in the first ten ids has identical projected values in
+both branches, so their `union` can page by id. Their `intersect` keeps that overlap. Their `except` keeps paid
+orders outside the first ten ids. Both operators compare every column, including NULLs (AC-SRC-07).
+
+=== "Plain JPA"
+
+    ```java
+    var paid = QOrderSource.source().where(f -> f.eq(QOrderSource.STATUS, "PAID")).build();
+    var early = QOrderSource.source().where(f -> f.lte(QOrderSource.ID, 10L)).build();
+    var shared = paid.intersect(early);
+    var remaining = paid.except(early);
+    var nested = paid.except(early).union(shared);
+    var query = QOrderFeed.query(paid.union(early)).select(QOrderFeed.ALL)
+            .orderBy(QOrderFeed.ID.asc()).keyset().build();
+    var page = executor.page(query, KeysetSpec.first(50));
+    ```
+
+=== "Spring repository"
+
+    ```java
+    var executor = ModelQueryExecutor.create(em, OrderSource.class, config);
+    var paid = QOrderSource.source().where(f -> f.eq(QOrderSource.STATUS, "PAID")).build();
+    var early = QOrderSource.source().where(f -> f.lte(QOrderSource.ID, 10L)).build();
+    var shared = paid.intersect(early);
+    var remaining = paid.except(early);
+    var nested = paid.except(early).union(shared);
+    var query = QOrderFeed.query(paid.union(early)).select(QOrderFeed.ALL)
+            .orderBy(QOrderFeed.ID.asc()).keyset().build();
+    var page = executor.page(query, KeysetSpec.first(50));
+    ```
+
+Calls nest left to right. The nested example adds the shared orders back after subtraction. To subtract a union,
+pass it as the argument, as in `a.except(b.union(c))`. Explicit grouping covers both cases without precedence rules.
+
+### Limit each branch with a window
+
+A branch has no local `ORDER BY` or `LIMIT`. Each page recomputes the source, so a cutoff through tied rows could
+change membership between pages. Use the window model above to rank rows within each status, then filter the
+rank in the outer query (R-SRC-04). The source key breaks ties in the window order.
+
+=== "Plain JPA"
+
+    ```java
+    var top = QWindowFeed.query(QWindowSource.source().build()).select(QWindowFeed.ALL)
+            .where(f -> f.lte(QWindowFeed.ROW_INDEX, 5L)).orderBy(QWindowFeed.ID.asc()).build();
+    var rows = executor.list(top, Limit.unlimited());
+    ```
+
+=== "Spring repository"
+
+    ```java
+    var executor = ModelQueryExecutor.create(em, WindowSource.class, config);
+    var top = QWindowFeed.query(QWindowSource.source().build()).select(QWindowFeed.ALL)
+            .where(f -> f.lte(QWindowFeed.ROW_INDEX, 5L)).orderBy(QWindowFeed.ID.asc()).build();
+    var rows = executor.list(top, Limit.unlimited());
+    ```
+
+### Provider limits
+
+MySQL requires **8.0.31** for `INTERSECT` and `EXCEPT`. A profile refusing either operation raises `MQ4015`
+before SQL. If a treated branch needs a hidden root id, adding it would change whole-row comparisons.
+Hibernate refuses that combination with `MQ4016` before SQL when any node uses `union`, `intersect` or `except`.
+A pure `unionAll` does no such comparison.
 
 A union can also combine models rooted at different subtypes of a polymorphic entity hierarchy into a single shape;
 see [Inheritance roots](inheritance-roots.md#union-of-subtype-models-through-a-source-shape).
@@ -282,8 +377,8 @@ see [Inheritance roots](inheritance-roots.md#union-of-subtype-models-through-a-s
 ### Non-unique sources
 
 A source is **non-unique** when its key does not identify a row: a `unionAll` of one model with itself, an `except`
-whose left branch is non-unique, a `union` of branches that are not disjoint by key, or any recursive source. On a
-query over one, every feature that identifies a row by its key is refused before any statement:
+whose left branch is non-unique, a `union` of branches that are not disjoint by key, or a plain `recursive(...)` source.
+On a query over one, every feature that identifies a row by its key is refused before any statement:
 
 | Feature | Refused at | Code |
 |---|---|---|
