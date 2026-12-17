@@ -464,7 +464,21 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         SourceRenderer renderer = support.get();
         Optional<String> databaseVersion = vendor.providerSupport()
                 .flatMap(provider -> provider.dialectVersion(em.getEntityManagerFactory()));
-        return options.withSourceRenderer(new SourceRenderer() {
+        return options.withSourceRenderer(gatedSources(renderer, databaseVersion, query -> {}));
+    }
+
+    private interface GatedSources extends SourceRenderer {
+        SourceRenderer observingChains(Consumer<AbstractQuery<?>> observer);
+    }
+
+    private GatedSources gatedSources(SourceRenderer renderer, Optional<String> databaseVersion,
+            Consumer<AbstractQuery<?>> chainedRoot) {
+        return new GatedSources() {
+            @Override
+            public SourceRenderer observingChains(Consumer<AbstractQuery<?>> observer) {
+                return gatedSources(renderer, databaseVersion, observer);
+            }
+
             @Override
             public void checkTreeRead() {
                 if (vendor.profile().sources(SourceFeature.RECURSIVE)
@@ -516,6 +530,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
 
             @Override
             public Root<Tuple> from(AbstractQuery<?> query, CteHandle inner) {
+                chainedRoot.accept(query);
                 return renderer.from(query, inner);
             }
 
@@ -600,7 +615,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 }
                 return renderer.combine(cb, operation, left, right);
             }
-        });
+        };
     }
 
     @Override
@@ -1358,6 +1373,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         // Precondition first, so a refusal runs no statement. The profile decides the size from the configured one,
         // and the provider's support opens the stream with it (R-EXE-08, R-QRY-15, R-VND-12).
         vendor.profile().checkStreamingPreconditions(em);
+        if (vendor.providerSupport().isEmpty()) {
+            warnOfUnsetFetchSize();
+        }
         int fetchSize = vendor.profile().streamingFetchSize(streamFetchSize);
         // Rows are mapped one at a time as body pulls them; closing the mapped stream closes the result stream under
         // it, whether body returns, stops early or throws (R-EXE-07, R-EXE-09). The check site reads a recursive
@@ -1380,46 +1398,48 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     }
 
     /**
-     * {@code built}'s rows, streamed by the factory's provider support, or portably with a warning when none, its
+     * {@code built}'s rows, streamed by the factory's provider support, or portably when none, its
      * source's checks read from the first row before that row is handed on (R-SRC-08, AC-SRC-25).
      */
     private <M> Stream<Tuple> resultStream(Object label, BuiltQuery<M> built, TypedQuery<Tuple> query,
             int fetchSize, CheckedKeyStatement validation) {
         auditTrustedKeys(built, null);
         Optional<ProviderSupport> support = vendor.providerSupport();
-        Stream<Tuple> tuples;
-        if (support.isPresent()) {
-            tuples = support.get().resultStream(query, fetchSize);
-        } else {
-            warnOfUnsetFetchSize();
-            tuples = query.getResultStream();
-        }
-        if (validation == null && built.hasKeyJoinChecks()) {
-            // A filter keeps terminal operations such as count() from skipping validation of consumed rows.
-            tuples = tuples.filter(tuple -> {
-                built.checkKeyJoinRow(label, tuple);
-                return true;
-            });
-        }
-        if (built.recursionChecks().isEmpty() && validation == null) {
-            return tuples;
-        }
-        // The first row is read here, before the stream is handed on, so no terminal operation of the caller's,
-        // a count() a sized stream answers without a row included, can pass it unchecked; it is put back in front
-        // of the rest, and closing the returned stream closes the provider's (R-SRC-08, AC-SRC-25).
-        Spliterator<Tuple> rest = tuples.spliterator();
-        List<Tuple> first = new ArrayList<>(1);
-        try {
-            rest.tryAdvance(first::add);
+        Consumer<Tuple> each = validation == null && built.hasKeyJoinChecks()
+                ? tuple -> built.checkKeyJoinRow(label, tuple) : null;
+        Consumer<List<Tuple>> checkFirst = built.recursionChecks().isEmpty() && validation == null ? null : first -> {
             if (validation != null && !hasCheckedPayload(label, validation, first)) {
                 first.clear();
             }
             SourceChecks.checkRecursion(label, built, first);
-        } catch (RuntimeException e) {
-            tuples.close();
-            throw e;
+        };
+        Stream<Tuple> provider = support.isPresent()
+                ? support.get().resultStream(query, fetchSize) : query.getResultStream();
+        return checkedStream(provider, each, checkFirst);
+    }
+
+    /** The caller takes ownership only once all checks and close handlers have been installed (R-SRC-08). */
+    static Stream<Tuple> checkedStream(Stream<Tuple> provider, Consumer<Tuple> each, Consumer<List<Tuple>> checkFirst) {
+        try {
+            // A filter prevents count() on a sized stream from skipping validation of consumed rows.
+            Stream<Tuple> tuples = each == null ? provider : provider.filter(tuple -> {
+                each.accept(tuple);
+                return true;
+            });
+            if (checkFirst == null) {
+                return tuples;
+            }
+            // Check the first row before any terminal operation can skip it, then put the payload back in front.
+            Spliterator<Tuple> rest = tuples.spliterator();
+            List<Tuple> first = new ArrayList<>(1);
+            rest.tryAdvance(first::add);
+            checkFirst.accept(first);
+            return Stream.concat(first.stream(), StreamSupport.stream(rest, false)).onClose(provider::close);
+        } catch (RuntimeException | Error failure) {
+            try (provider) {
+                throw failure;
+            }
         }
-        return Stream.concat(first.stream(), StreamSupport.stream(rest, false)).onClose(tuples::close);
     }
 
     /** Warns once per factory that, with no provider support to set the fetch size, the driver may buffer. */
@@ -5657,15 +5677,12 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             auditTrustedKeys(built, null);
             return single(q, query);
         }
-        if (counting.inMemory()) {
+        if (counting.route() != CountRoute.DATABASE) {
             if (counting.refusal().isPresent()) {
                 LOG.log(System.Logger.Level.WARNING, "count over the grouped query on {0} runs it and counts its "
                         + "rows in memory, because the treat renderer refuses the count of its groups: {1} (R-EXE-03)",
                         rootEntity.getSimpleName(), counting.refusal().get());
-            } else if (validation == null && !counting.referenceGroups() && built.recursionChecks().isEmpty()
-                    && !q.joinsSource()) {
-                // A query that joins a source, like one whose source carries checks, is counted here on every
-                // provider (D-192), so adding one would not help.
+            } else if (counting.route() == CountRoute.MISSING_PROVIDER) {
                 LOG.log(System.Logger.Level.WARNING, "count over the grouped query on {0} runs it and counts its "
                         + "rows in memory, because no ProviderSupport counts groups for this persistence provider; "
                         + "add model-query-hibernate for a count in the database (R-EXE-03)",
@@ -5673,7 +5690,15 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             }
             // Read through the check site: the group rows carry the checks, and no group carries none (R-SRC-08).
             var query = validation == null ? create(q, built) : create(q, built, validation);
-            return rows(q, built, query, validation, null).size();
+            int fetchSize = vendor.profile().streamingFetchSize(streamFetchSize);
+            long start = System.nanoTime();
+            try (Stream<Tuple> tuples = resultStream(q, built, query, fetchSize, validation)) {
+                long count = tuples.count();
+                traceTimed(q, count + (count == 1 ? " row" : " rows"), start);
+                return count;
+            } catch (PersistenceException e) {
+                throw timeoutCancellation(e);
+            }
         }
         if (validation != null) {
             return ((Number) rows(q, built, create(q, built, validation), validation, null).get(0).get(0)).longValue();
@@ -5681,21 +5706,24 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         return ((Number) single(q, built, create(q, built)).get(0)).longValue();
     }
 
+    private enum CountRoute {
+        DATABASE, STREAM, MISSING_PROVIDER
+    }
+
     /**
      * A count's statement, built and not run: {@code built}'s own, or {@code groups}, the provider's count over a
-     * grouped statement; {@code inMemory} when a grouped statement's rows are counted client-side, with the treat
-     * renderer's {@code refusal} when it refused the count of the groups (D-159). {@code notWindowed} says why a
+     * grouped statement. The route says whether to stream groups and whether provider support would help. The treat
+     * renderer's {@code refusal} explains its fallback (D-159). {@code notWindowed} says why a
      * window on the content statement would not count what this counts, and is empty where it would: the content
      * statement with its selection replaced by {@code count(root)} or {@code count(1)}, or the database's count of its
-     * groups (R-EXE-15). {@code referenceGroups} marks a provider count bypassed by the reference switch.
+     * groups or the groups of a plain chain (R-EXE-15).
      */
-    private record Counting<M>(BuiltQuery<M> built, CriteriaQuery<Long> groups, boolean inMemory,
-            Optional<String> refusal, Optional<String> notWindowed, boolean referenceGroups, int groupTotalSlot,
+    private record Counting<M>(BuiltQuery<M> built, CriteriaQuery<Long> groups, CountRoute route,
+            Optional<String> refusal, Optional<String> notWindowed, int groupTotalSlot,
             CheckedKeyStatement validation) {
 
         Counting<M> withValidation(CheckedKeyStatement checked) {
-            return new Counting<>(built, groups, inMemory, refusal, notWindowed, referenceGroups, groupTotalSlot,
-                    checked);
+            return new Counting<>(built, groups, route, refusal, notWindowed, groupTotalSlot, checked);
         }
 
         /** The statement the count runs. */
@@ -5717,15 +5745,23 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             // Built fresh and counting the root id: the content statement with its selection replaced would lose the
             // rows a select-only or order-only treat narrows away, and count(root) those a null-accepting predicate
             // keeps (R-COL-35, R-EXE-05). A grouped query keeps its count of groups below.
-            return new Counting<>(q.buildRootIdCount(cb, renderOptions), null, false, Optional.empty(),
-                    Optional.of("COUNT counts a treated, ungrouped root on a freshly built statement"), false, -1,
-                    null);
+            return new Counting<>(q.buildRootIdCount(cb, renderOptions), null, CountRoute.DATABASE,
+                    Optional.empty(),
+                    Optional.of("COUNT counts a treated, ungrouped root on a freshly built statement"), -1, null);
         }
-        BuiltQuery<M> built = q.buildQuery(cb, Phase.MODEL, renderOptions);
+        // A single CTE uses cte(); a chained root uses from() on the outer statement (R-SRC-18).
+        // Observe only this build, and ignore roots in the CTE bodies themselves.
+        RenderOptions options = renderOptions;
+        List<AbstractQuery<?>> chains = new ArrayList<>();
+        if (q.isGrouped() && q.source().isPresent()
+                && options.sourceRenderer().orElse(null) instanceof GatedSources sources) {
+            options = options.withSourceRenderer(sources.observingChains(chains::add));
+        }
+        BuiltQuery<M> built = q.buildQuery(cb, Phase.MODEL, options);
         CriteriaQuery<Tuple> query = built.query();
         query.orderBy(List.<Order>of()); // the count needs no order (R-EXE-05)
         if (q.isGrouped()) {
-            return groupCounting(q, built, clientSide);
+            return groupCounting(q, built, clientSide, chains.stream().anyMatch(root -> root == query));
         }
         // Every predicate and join stays, since one can change the number of rows; only the selection is replaced.
         // This drops select-only correlated sub-queries but keeps those in WHERE (R-EXE-05).
@@ -5751,14 +5787,15 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 : !built.recursionChecks().isEmpty()
                         ? Optional.of("COUNT selects the recursive source's checks beside its count")
                         : Optional.empty();
-        return new Counting<>(built, null, false, Optional.empty(), notWindowed, false, -1, null);
+        return new Counting<>(built, null, CountRoute.DATABASE, Optional.empty(), notWindowed, -1, null);
     }
 
     /**
      * {@code count(*)} over the groups: in the database when the provider support can, else client-side, as when
      * {@code clientSide} holds the renderer's refusal of the count of the groups (D-159).
      */
-    private <M> Counting<M> groupCounting(ModelQuery<E, ?, M> q, BuiltQuery<M> built, Optional<String> clientSide) {
+    private <M> Counting<M> groupCounting(ModelQuery<E, ?, M> q, BuiltQuery<M> built, Optional<String> clientSide,
+            boolean chained) {
         CriteriaQuery<Tuple> query = built.query();
         // A source's own checks are part of every statement's selection and a count keeps them (R-EXE-05, R-SRC-08).
         List<Selection<?>> checks = built.recursionChecks();
@@ -5780,33 +5817,38 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             // Count the groups within the payload, so even an erased last group leaves the key flags readable.
             if (inlineCounts && checks.isEmpty() && clientSide.isEmpty() && switches.groupedCount()
                     && !query.isDistinct()) {
-                return new Counting<>(built, null, false, Optional.empty(), Optional.empty(), false,
+                return new Counting<>(built, null, CountRoute.DATABASE, Optional.empty(), Optional.empty(),
                         selectInlineTotal(built), null);
             }
-            return new Counting<>(built, null, true, clientSide,
-                    Optional.of("COUNT reads groups with a statement key check"), !switches.groupedCount(), -1, null);
+            return new Counting<>(built, null, CountRoute.STREAM, clientSide,
+                    Optional.of("COUNT reads groups with a statement key check"), -1, null);
         }
-        // A count over groups over a source that carries checks counts client-side: whatever the provider's
-        // createCountQuery() projects, the grouped query's CTE ends up inside its derived table, out of the checks'
-        // reach, and with zero groups no row carries them (R-EXE-03, RFC 0014 §3). The provider support only builds
-        // the count; it runs here, so the configured timeout applies (R-EXE-11).
-        // A renderer that refuses the count of the groups (GROUPED_COUNT) has them counted client-side too (D-159).
-        // So does a query that joins a source: Hibernate's createCountQuery() loses the joined CTE on 6.6 and on 7.4
-        // with H2 (D-192, R-SRC-22). The copy keeps a column-anchored entity join, so that one counts here (D-197).
-        Optional<CriteriaQuery<Long>> count = checks.isEmpty() && clientSide.isEmpty() && !q.joinsSource()
-                ? vendor.providerSupport().flatMap(p -> p.countQuery(query))
-                : Optional.empty();
-        boolean referenceGroups = !switches.groupedCount() && count.isPresent();
-        if (referenceGroups) {
-            return new Counting<>(built, null, true, clientSide,
-                    Optional.of("the reference switch counts the group rows client-side"), true, -1, null);
+        // The count copy hides the checks' CTE (R-EXE-03) or loses a joined or chained CTE (D-192, D-299).
+        // Only a plain chain still admits the window on the original statement.
+        boolean plain = checks.isEmpty() && clientSide.isEmpty() && !q.joinsSource();
+        GroupCount count = plain && (!chained || inlineCounts)
+                ? GroupCount.plan(vendor.providerSupport(), query, chained) : new GroupCount(null, false);
+        if (!switches.groupedCount() && count.window()) {
+            return new Counting<>(built, null, CountRoute.STREAM, clientSide,
+                    Optional.of("the reference switch counts the group rows client-side"), -1, null);
         }
-        Optional<String> notWindowed = count.isPresent() ? Optional.empty()
+        CountRoute route = count.statement() != null ? CountRoute.DATABASE
+                : plain && !chained && vendor.providerSupport().isEmpty()
+                        ? CountRoute.MISSING_PROVIDER : CountRoute.STREAM;
+        Optional<String> notWindowed = count.window() ? Optional.empty()
                 : Optional.of("COUNT counts the groups client-side: " + (clientSide.isPresent()
                         ? "the treat renderer refuses their count" : !checks.isEmpty()
                         ? "the source carries checks" : q.joinsSource()
                         ? "the query joins a source" : "no ProviderSupport counts groups"));
-        return new Counting<>(built, count.orElse(null), count.isEmpty(), clientSide, notWindowed, false, -1, null);
+        return new Counting<>(built, count.statement(), route, clientSide, notWindowed, -1, null);
+    }
+
+    /** A plain chain needs grouped-count support for the window, but cannot run the count copy (D-299). */
+    record GroupCount(CriteriaQuery<Long> statement, boolean window) {
+        static GroupCount plan(Optional<ProviderSupport> support, CriteriaQuery<?> query, boolean chained) {
+            var copy = support.flatMap(p -> p.countQuery(query));
+            return new GroupCount(chained ? null : copy.orElse(null), copy.isPresent());
+        }
     }
 
     private static boolean hasToManyJoin(From<?, ?> from) {

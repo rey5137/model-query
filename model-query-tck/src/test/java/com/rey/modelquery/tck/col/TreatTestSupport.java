@@ -123,6 +123,10 @@ public final class TreatTestSupport {
 
         @Override
         public <T> Stream<T> resultStream(TypedQuery<T> query, int fetchSize) {
+            // Both the inline fallback and a refused GROUPED_COUNT stream the groups (R-EXE-03).
+            if (Boolean.TRUE.equals(RENDERS_SOURCES.get()) || Boolean.TRUE.equals(COUNTS_GROUPS.get())) {
+                return new HibernateProviderSupport().resultStream(query, fetchSize);
+            }
             throw new AssertionError("no statement is executed");
         }
 

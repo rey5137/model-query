@@ -44,14 +44,17 @@ NONE))` (`api/17` R-SRC-04) and gated by `ProviderSupport#inlineCounts(emf)` and
 R-VND-27). The page statement carries it only when it returns exactly the rows `COUNT` counts: when the `Counting` that
 `page` builds for `COUNT` (after the customizer, so a customizer's `distinct()` or to-many join is seen) is the content
 statement itself with its selection replaced by `count(root)` or `count(1)`, or is the database-side count of its
-groups (R-EXE-03). Any other shape falls back, so a shape added later falls back until it is admitted.
+groups (R-EXE-03). A grouped outer query over a plain chain also admits the window when the provider supplies a
+grouped count via `countQuery()` (D-299). The content statement retains every CTE even though the separate count
+reads the groups client-side. Other shapes fall back.
 
 The fallback reads the total from `COUNT`'s statements. It applies:
 
 1. with `inlineCounts(emf)` false or `sources()` empty (no `model-query-hibernate`, a dialect without window
    functions, or a provider without a window renderer);
 2. on a `DISTINCT` statement;
-3. where `COUNT` counts client-side (R-EXE-03: no grouped count support, a source carrying checks, a refused
+3. where `COUNT` counts client-side for any reason besides the plain chain alone (R-EXE-03: no grouped count
+   support, a source carrying checks, a joined source, a refused
    `GROUPED_COUNT` treat site), conservatively, even where the content statement would count correctly; an ungrouped
    query over a source carrying checks falls back too, since `COUNT`'s one row reads the checks where an empty page
    leaves them unread (R-SRC-08);
@@ -101,7 +104,16 @@ table, out of the checks' reach (RFC 0014 §3). It counts the group rows it read
 support could count these groups — and reads the checks off the first of them, so a too-deep tree is `MQ2701` and a
 cyclic graph `MQ2702` (R-SRC-08). Zero groups leave the checks unread, as `list` is on an empty result. A grouped
 query that **joins a source** (`api/17` R-SRC-22) takes the same client-side path with no warning: `createCountQuery()`
-loses the joined CTE on 6.6 and on 7.4 with H2 (D-192). A grouped
+loses the joined CTE on 6.6 and on 7.4 with H2 (D-192). A grouped outer query over a **chained source** also
+counts client-side without a missing-provider warning on every provider: 6.6 loses the inner CTE (D-299). The
+recursive derived-read gate still applies before execution (D-269).
+
+Client-side counts close the result stream after counting the validated rows. Per-row key checks, first-row
+recursion checks and removal of the check-only row apply as for a stream. This internal read uses the profile's
+streaming fetch size with provider support, without the user stream's transaction precondition or unset-fetch-size
+warning (R-EXE-08). The driver may still buffer rows, including on PostgreSQL outside a transaction.
+
+A grouped
 query whose count of groups the `TreatRenderer` refuses as a `GROUPED_COUNT` statement (`vendor/40` R-VND-26) takes
 the client-side path too, even when `model-query-hibernate` is present: its sites are checked as `GROUPED` instead
 (`MQ4016` when refused there), its statement is preflighted as `GROUPED`, and each such count logs a warning with the

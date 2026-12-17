@@ -62,9 +62,10 @@ or `@EmbeddedId` id gives the source one key column per id attribute, and a key 
 `MQ3031` still (D-149). Each group-key column must be non-nullable in its own mapping
 — an id, a primitive, `nullable = false` or `optional = false` — because a NULL group key surfaces as `MQ2201` or
 `MQ2202` in the middle of an export. A group key read through a to-one is nullable by that rule, since its id form
-reads the LEFT-joined row (MQ3029), and is `MQ3031` too. A group key that is a `@Computed` expression has no mapping
-to read, so its nullability is left to the runtime's `MQ2201`/`MQ2202`. A source model's fields may not read through a to-many join,
-which is `MQ3031` too.
+reads the LEFT-joined row (MQ3029), and is `MQ3031` too. The processor rejects `@Computed` on a `@PrimaryKey`
+field with `MQ3019` (R-PROC-21). A grouped source may instead map an inner source's computed projection and group
+that column. Its nullability is checked at execution (`MQ2201`/`MQ2202`, R-SRC-16, D-302). A source model's fields
+may not read through a to-many join, which is `MQ3031` too.
 
 **R-SRC-03** What that uniqueness buys, and what keeps it:
 
@@ -508,8 +509,11 @@ An ungrouped source's `@PrimaryKey` fields must map exactly to `X`'s key fields,
 its full `@GroupBy` set. A mismatch is `MQ3031`, whose message names the inner source and its key. Group keys must be
 non-nullable: a mapped field inherits the inner field's nullability; a shape field is nullable if any branch's
 corresponding field is nullable, considering branches within the compilation, including deferred models.
-`@Depth`, `@Discriminator`, ranking windows and `COUNT` are non-nullable; other windows and aggregates are nullable. `@Computed` nullability is checked at execution (`MQ2201`/`MQ2202`), as for an
-entity-rooted source. An ungrouped source inherits its inner source's uniqueness; grouping establishes uniqueness
+`@Depth`, `@Discriminator`, ranking windows and `COUNT` are non-nullable. Other windows and aggregates are nullable.
+When the mapped column comes from an inner `@Computed` field, the processor has no mapping to prove nullability.
+The outer source can mark that column `@GroupBy @PrimaryKey`. Runtime checks apply to the projected value
+(`MQ2201`/`MQ2202`, D-302). Declaring the key itself `@Computed` still raises `MQ3019` (R-SRC-02).
+An ungrouped source inherits its inner source's uniqueness. Grouping establishes uniqueness
 on the whole group key even over a non-unique walk or set operation (R-SRC-09). An aggregate over a walk counts
 paths; over a checked tree it counts nodes.
 
@@ -1007,6 +1011,27 @@ Duplicate trusted keys can duplicate or skip rows.
 | AC-SRC-74 | Trusted joins retain the id-join SQL shape and log once per definition, including across factories. Inspection records evidence, when available, and unguarded validation. First-use audits cache clean and duplicate outcomes per factory, definition and bound target filter. They exclude null keys, cover the whole filtered target even with a `when`, and run after support preflight. The resource-local scan sees only committed data, and the offline dry run reaches the model statement without a scan or cache entry (R-SRC-28). |
 | AC-SRC-75 | A catalog-proved key on PostgreSQL or MySQL needs neither check (R-SRC-27, R-VND-34). |
 | AC-SRC-76 | Ties keep positions and peers. Check boxed reads, fixed types, written orders and withers (R-SRC-04). |
+| AC-SRC-77 | Count outer groups over plain and checked chains, including zero groups (R-EXE-03/15, D-299). |
+| AC-SRC-78 | Read, filter, page and count LEFT and INNER joins over all three chain shapes below (R-SRC-21). |
+| AC-SRC-79 | Fetch children, join and enrich both chain parents below. Streams refuse the plan with `MQ2605`. |
+| AC-SRC-80 | Traverse grouped and discriminated source keys and check NULL handling below (D-298, D-300..D-302). |
+
+Compare AC-SRC-77..80 with independently ordered SQL on both Hibernate lines and each Tier-1 vendor. Exercise
+each admitted R-SRC-12 read, including offset pages with and without counts, the inline request, streams, every
+export page, keyed lookups, each `byKeys` chunk and both directions of keyset and primary-key-first paging.
+
+- AC-SRC-77 compares separate and page totals with the groups listed. A plain chain keeps the inline window.
+  A checked chain uses the separate count where supported. Apply the recursive derived-read gate first (D-269).
+- AC-SRC-78 joins a chain over a plain source, a grouped source and a discriminated `UNION ALL` whose branches
+  share ids. Check each join kind with and without a filter on the projected column.
+- AC-SRC-79 reads a chain directly and through a join. Check offset and keyset parent pages, a keyed child with
+  its own join plan, and enrichment from parent and child values. Both stream refusals precede SQL.
+- AC-SRC-80 requires full traversal for non-null identities. Group an inner projection of `sortInt + sortInt`
+  into ten groups from eleven rows, with two rows in the NULL group. Direct `@Computed @PrimaryKey` raises
+  `MQ3019`. Implicit default-fail keyset reads raise `MQ2202` before identity extraction. Explicit `NULLS FIRST`
+  and `NULLS LAST` order nullable values, but a NULL identity still raises `MQ2201` in keyset reads and exports
+  even with null keys enabled. Primary-key-first raises `MQ2201` only when the key step reads NULL. With
+  `whenOffsetAbove(0)` and `NULLS FIRST`, offset zero reads ordinary content and later key steps miss the NULL.
 
 AC-SRC-05 includes `LAG` and `LEAD` with offsets, current-row terms and literal fallbacks for `Integer`, `Long`,
 `Boolean`, `BigDecimal` and `String`. An existing row's null stays null. With only the original renderer hook,
