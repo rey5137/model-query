@@ -9,9 +9,9 @@ gives correct-looking results with the wrong limits.
 
 | Tier | Database | Versions | Tested |
 |---|---|---|---|
-| 1 | H2 | 2.2+, native mode; 2.3.232 recommended | every pull request |
-| 1 | PostgreSQL | 14, 15, 16, 17 | every pull request (Testcontainers) |
-| 1 | MySQL | 8.0, 8.4 | every pull request (Testcontainers) |
+| 1 | H2 | 2.2+, native mode; 2.3.232 recommended | 2.5.252 every PR; 2.2.224 nightly |
+| 1 | PostgreSQL | 14, 15, 16, 17 | 17 every PR; 14 to 17 nightly |
+| 1 | MySQL | 8.0.31, 8.4 | 8.4 every PR; 8.0.31 and 8.4 nightly |
 | 3 (community) | Oracle, SQL Server, others | | profile contributions welcome |
 
 A Tier-1 release needs the whole compatibility suite to pass on every Tier-1 version. A Tier-3 profile is
@@ -90,7 +90,14 @@ list is declared.
 ## H2
 
 H2 before 2.3 cannot reliably read a recursive source through another source. Those queries, including a joined
-grouped source over a recursive walk, fail before execution with `MQ4018`. Upgrade to H2 2.3.232 or later.
+grouped source over a recursive walk, fail before execution with `MQ4018`. A checked `tree(...)` read,
+including a directly joined tree, fails before SQL with `MQ4019` when H2 is older than 2.3 or its version is unknown.
+The derived-read check runs first. Plain `recursive(...)` walks need no checked-tree support.
+
+On H2 2.2.224, moving node 200 under node 2 made it reachable twice and triggered `MQ2703`. Detaching node 2
+silently dropped nodes 2, 4 and 5 from a single list or count statement at both READ COMMITTED and REPEATABLE READ.
+Upgrade to H2 2.3.232 or later.
+
 If Hibernate JDBC metadata access is disabled, set `jakarta.persistence.database-product-version` or keep metadata
 access enabled: otherwise Hibernate reports its H2 dialect minimum and may refuse a newer database.
 

@@ -17,6 +17,7 @@ import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
 import com.rey.modelquery.tck.col.JoinTestSupport;
 import com.rey.modelquery.tck.harness.TckDatabase;
+import com.rey.modelquery.tck.vnd.VendorSources;
 import com.rey.modelquery.tck.harness.TckFixture;
 import com.rey.modelquery.tck.harness.TckTest;
 import com.rey.modelquery.tck.sql.SqlSnapshots;
@@ -122,6 +123,13 @@ class SourceReadExecutionTest {
                 new FolderNode(3L, 1L, "node-3", 1), new FolderNode(4L, 2L, "node-4", 2),
                 new FolderNode(5L, 2L, "node-5", 2), new FolderNode(6L, 3L, "node-6", 2));
 
+        if (VendorSources.refusesCheckedTreeRead(db)) {
+            assertThat(SqlSnapshots.capture(db, ds -> withExecutor(ds, FolderNode.class, executor -> {
+                assertCode(() -> executor.list(query, Limit.unlimited()), MqCode.MQ4019);
+                assertCode(() -> executor.count(query), MqCode.MQ4019);
+            }))).isEmpty();
+            return;
+        }
         SqlSnapshots.capture(db, ds -> withExecutor(ds, FolderNode.class, executor -> {
             assertThat(executor.list(query, Limit.unlimited())).containsExactlyElementsOf(expected);
             assertThat(executor.count(query)).isEqualTo(6L);
@@ -150,6 +158,13 @@ class SourceReadExecutionTest {
                 new RankedFolderNode(3L, 1L, "node-3", 1, 5L), new RankedFolderNode(4L, 2L, "node-4", 2, 1L),
                 new RankedFolderNode(5L, 2L, "node-5", 2, 2L), new RankedFolderNode(6L, 3L, "node-6", 2, 3L));
 
+        if (VendorSources.refusesCheckedTreeRead(db)) {
+            assertThat(SqlSnapshots.capture(db, ds -> withExecutor(ds, RankedFolderNode.class, executor -> {
+                assertCode(() -> executor.list(query, Limit.unlimited()), MqCode.MQ4018);
+                assertCode(() -> executor.count(query), MqCode.MQ4018);
+            }))).isEmpty();
+            return;
+        }
         SqlSnapshots.capture(db, ds -> withExecutor(ds, RankedFolderNode.class, executor -> {
             assertThat(executor.count(query)).isEqualTo(6L);
             assertThat(executor.one(query, 1L)).contains(expected.get(0));
@@ -176,6 +191,13 @@ class SourceReadExecutionTest {
         assertThat(query.primaryKey()).contains(QSubtreeSize.Rows.KEY);
         List<SubtreeSize> expected = List.of(new SubtreeSize(0, 1L), new SubtreeSize(1, 2L), new SubtreeSize(2, 3L));
 
+        if (VendorSources.refusesCheckedTreeRead(db)) {
+            assertThat(SqlSnapshots.capture(db, ds -> withExecutor(ds, SubtreeSize.class, executor -> {
+                assertCode(() -> executor.list(query, Limit.unlimited()), MqCode.MQ4018);
+                assertCode(() -> executor.count(query), MqCode.MQ4018);
+            }))).isEmpty();
+            return;
+        }
         SqlSnapshots.capture(db, ds -> withExecutor(ds, SubtreeSize.class, executor -> {
             assertThat(executor.list(query, Limit.unlimited())).containsExactlyElementsOf(expected);
             assertThat(executor.count(query)).isEqualTo(3L);

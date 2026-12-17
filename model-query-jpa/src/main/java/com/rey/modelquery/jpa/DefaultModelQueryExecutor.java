@@ -466,8 +466,21 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 .flatMap(provider -> provider.dialectVersion(em.getEntityManagerFactory()));
         return options.withSourceRenderer(new SourceRenderer() {
             @Override
+            public void checkTreeRead() {
+                if (vendor.profile().sources(SourceFeature.RECURSIVE)
+                        && !vendor.profile().sources(SourceFeature.CHECKED_TREE_READ, databaseVersion)) {
+                    throw new ModelQueryConfigurationException(MqCode.MQ4019, rootEntity.getSimpleName()
+                            + ": " + vendor.detectedVendor() + " version " + databaseVersion.orElse("unknown")
+                            + " cannot run a checked tree read (SourceFeature.CHECKED_TREE_READ); set "
+                            + "jakarta.persistence.database-product-version or keep Hibernate JDBC metadata access "
+                            + "enabled, or upgrade H2 to 2.3.232");
+                }
+            }
+
+            @Override
             public void checkRecursiveSourceRead() {
-                if (!vendor.profile().sources(SourceFeature.RECURSIVE_DERIVED_READ, databaseVersion)) {
+                if (vendor.profile().sources(SourceFeature.RECURSIVE)
+                        && !vendor.profile().sources(SourceFeature.RECURSIVE_DERIVED_READ, databaseVersion)) {
                     throw new ModelQueryConfigurationException(MqCode.MQ4018, rootEntity.getSimpleName()
                             + ": " + vendor.detectedVendor() + " version " + databaseVersion.orElse("unknown")
                             + " cannot read a recursive source through another source "

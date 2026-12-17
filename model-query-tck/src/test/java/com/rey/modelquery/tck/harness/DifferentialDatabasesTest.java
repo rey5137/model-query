@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Timeout;
 @Timeout(60)
 class DifferentialDatabasesTest {
     @Test
+    @org.junit.jupiter.api.condition.DisabledIfSystemProperty(named = "tck.h2-only", matches = "(?i)true")
     void ac_qa_08_create_failure_after_commit_reclaims_database() throws SQLException {
         var target = TckTarget.postgresql("17");
         var creation = new SQLException("planted failure after successful CREATE DATABASE");
@@ -30,6 +31,7 @@ class DifferentialDatabasesTest {
     }
 
     @Test
+    @org.junit.jupiter.api.condition.DisabledIfSystemProperty(named = "tck.h2-only", matches = "(?i)true")
     void ac_qa_08_create_failure_preserves_cleanup_error() throws SQLException {
         var target = TckTarget.postgresql("17");
         var creation = new SQLException("planted failure after successful CREATE DATABASE");
@@ -54,6 +56,7 @@ class DifferentialDatabasesTest {
     }
 
     @Test
+    @org.junit.jupiter.api.condition.DisabledIfSystemProperty(named = "tck.h2-only", matches = "(?i)true")
     void ac_qa_08_close_retries_after_the_last_session_leaves() throws SQLException {
         try (var scratch = DifferentialDatabases.open(TckTarget.postgresql("17"))) {
             try (var connection = scratch.database().getConnection()) {

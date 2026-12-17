@@ -16,6 +16,8 @@ import com.rey.modelquery.core.KeysetSpec;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
+import com.rey.modelquery.core.ModelQueryConfigurationException;
+import com.rey.modelquery.tck.vnd.VendorSources;
 import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.OrderedColumnField;
 import com.rey.modelquery.core.PageSpec;
@@ -293,6 +295,13 @@ class SourceOnEntityJoinExecutionTest {
         var query = ModelQuery.builder(folders, row -> new Leveled(row.get(id), row.get(level)))
                 .joinSource(nodes, walk).joinEntity(parent).select(SelectSet.of(id, level))
                 .primaryKey(PrimaryKey.of(id)).where(f -> f.lte(id, 15L)).orderBy(id.asc()).build();
+        if (VendorSources.refusesCheckedTreeRead(db)) {
+            assertThat(SqlSnapshots.capture(db, ds -> run(ds, FolderNodeEntity.class, x ->
+                    assertThatThrownBy(() -> x.list(query, Limit.unlimited()))
+                            .isInstanceOfSatisfying(ModelQueryConfigurationException.class,
+                                    e -> assertThat(e.code()).isEqualTo(MqCode.MQ4019))))).isEmpty();
+            return;
+        }
         List<Leveled> rows = new ArrayList<>();
         long[] counted = new long[1];
         List<String> sql = SqlSnapshots.capture(db, ds -> run(ds, FolderNodeEntity.class, x -> {

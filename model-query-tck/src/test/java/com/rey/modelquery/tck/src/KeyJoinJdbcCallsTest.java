@@ -96,6 +96,7 @@ class KeyJoinJdbcCallsTest {
     }
 
     @Test
+    @org.junit.jupiter.api.condition.DisabledIfSystemProperty(named = "tck.h2-only", matches = "(?i)true")
     void ac_src_75_failed_probe_rolls_back_logs_once_and_caches_negative_across_executors() throws SQLException {
         var jdbc = new JdbcCalls();
         var warnings = new ArrayList<LogRecord>();
@@ -144,6 +145,7 @@ class KeyJoinJdbcCallsTest {
     }
 
     @Test
+    @org.junit.jupiter.api.condition.DisabledIfSystemProperty(named = "tck.h2-only", matches = "(?i)true")
     void ac_pag_12_primary_key_first_refuses_to_many_selection_before_the_first_catalog_probe() throws SQLException {
         var jdbc = new JdbcCalls();
         var target = TckTarget.postgresql("17");

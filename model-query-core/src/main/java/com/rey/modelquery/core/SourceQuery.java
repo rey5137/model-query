@@ -981,11 +981,11 @@ public final class SourceQuery<S> {
         }
         RenderOptions own = options.withBindings(bindings); // the body's own params, never the outer query's
         if (inner != null) {
-            SourceRenderer.CteHandle handle = inner.register(
-                    Objects.requireNonNull(top, "top"), cb, options, renderer, outerModel, checks, bodies);
             if (inner.recursiveSource() != null) {
                 renderer.checkRecursiveSourceRead();
             }
+            SourceRenderer.CteHandle handle = inner.register(
+                    Objects.requireNonNull(top, "top"), cb, options, renderer, outerModel, checks, bodies);
             CriteriaQuery<Tuple> query = cb.createTupleQuery();
             Root<Tuple> from = renderer.from(query, handle);
             JoinContext joins = JoinContext.sourceOf(from, root.rootEntity(), inner.keyColumns(), cb, query, own);
@@ -1012,6 +1012,9 @@ public final class SourceQuery<S> {
             List<JoinContext> bodies) {
         Recursion recursion = Objects.requireNonNull(this.recursion, "recursion");
         RenderOptions options = given.withBindings(bindings); // the seed's and the term's own params (R-COL-40)
+        if (recursion.tree()) {
+            renderer.checkTreeRead();
+        }
         return new RecursiveSpec(cb, select(cb, options, renderer, cb.literal(0), bodies),
                 term(cb, options, renderer, bodies),
                 key.columns().get(0).type(), keyAliases(), alias(recursion.depth()), MARK_ALIAS,

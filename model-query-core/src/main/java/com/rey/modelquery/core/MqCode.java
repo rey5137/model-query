@@ -700,7 +700,11 @@ public enum MqCode {
 
     /** A recursive source cannot be read through another source on this database version (D-269). */
     @Incubating
-    MQ4018("The database version cannot read a recursive source through another source");
+    MQ4018("The database version cannot read a recursive source through another source"),
+
+    /** Checked tree reads can silently lose rows on this database version (D-303). */
+    @Incubating
+    MQ4019("The database version cannot run a checked tree read");
 
     private final String defaultMessage;
 

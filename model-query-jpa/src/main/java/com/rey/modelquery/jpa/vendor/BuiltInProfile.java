@@ -69,7 +69,7 @@ enum BuiltInProfile implements VendorProfile {
 
         @Override
         public boolean sources(SourceFeature feature, Optional<String> databaseVersion) {
-            if (feature == SourceFeature.RECURSIVE_DERIVED_READ) {
+            if (feature == SourceFeature.RECURSIVE_DERIVED_READ || feature == SourceFeature.CHECKED_TREE_READ) {
                 return databaseVersion.map(BuiltInProfile::h2RecursiveDerivedRead).orElse(false);
             }
             return sources(feature);
@@ -265,7 +265,8 @@ enum BuiltInProfile implements VendorProfile {
      */
     private static boolean recursiveSource(SourceFeature feature) {
         return feature == SourceFeature.RECURSIVE_COMPOSITE_KEY
-                || feature == SourceFeature.RECURSIVE_DERIVED_READ || tier1Source(feature);
+                || feature == SourceFeature.RECURSIVE_DERIVED_READ || feature == SourceFeature.CHECKED_TREE_READ
+                || tier1Source(feature);
     }
 
     private static boolean h2RecursiveDerivedRead(String version) {

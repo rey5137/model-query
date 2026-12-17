@@ -342,9 +342,13 @@ original `window` hook. That hook still serves all other windows, including offs
 
 `RECURSIVE_DERIVED_READ` is the ability to read a recursive source through another source (D-269).
 `sources(feature, Optional<String> databaseVersion)` defaults to `sources(RECURSIVE)` for this feature and
-`sources(feature)` otherwise, preserving older third-party profiles. H2 answers true for this feature only at
-version 2.3 or later; PostgreSQL and MySQL answer true.
+`CHECKED_TREE_READ`, and to `sources(feature)` otherwise, preserving older third-party profiles.
+H2 supports recursive derived reads only at version 2.3 or later; PostgreSQL and MySQL answer true.
 The executor supplies the existing `ProviderSupport#dialectVersion` result. False is `MQ4018` before any statement.
+
+`CHECKED_TREE_READ` covers checked trees at the root and in joins (D-303). H2 requires a known version of at least
+2.3. PostgreSQL and MySQL answer true. A false answer on a recursive-capable profile raises `MQ4019` before SQL.
+For a recursive derived read the executor checks `RECURSIVE_DERIVED_READ` first.
 
 **R-VND-22** A database's own recursion ceiling is a profile fact (D-143). `VendorProfile` gains `@Incubating
 int maxRecursionDepth()`, `Integer.MAX_VALUE` by default, meaning the database sets no ceiling this library knows of.

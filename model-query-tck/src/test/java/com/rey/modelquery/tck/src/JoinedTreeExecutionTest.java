@@ -140,6 +140,14 @@ class JoinedTreeExecutionTest {
 
     @TckTest
     void ac_src_48_a_left_joined_tree_filters_its_walk_in_the_on_and_selects_its_three_checks(TckDatabase db) {
+        if (VendorSources.refusesCheckedTreeRead(db)) {
+            assertThat(SqlSnapshots.capture(db, ds -> withExecutor(ds, executor -> {
+                var query = leveled(NODES, tree(3, 1L)).build();
+                refusal(() -> executor.list(query, Limit.unlimited()), MqCode.MQ4019);
+                refusal(() -> executor.count(query), MqCode.MQ4019);
+            }))).isEmpty();
+            return;
+        }
         List<Leveled> rows = new ArrayList<>();
         long[] counted = new long[1];
         List<String> sql = SqlSnapshots.assertMatches(db, "src-48-joined-tree", ds -> withExecutor(ds, executor -> {
@@ -169,11 +177,12 @@ class JoinedTreeExecutionTest {
 
     @TckTest
     void ac_src_49_every_statement_kind_raises_mq2701_mq2702_and_mq2703_through_a_joined_tree(TckDatabase db) {
+        boolean refused = VendorSources.refusesCheckedTreeRead(db);
         record Shape(SourceQuery<FolderNode> walk, MqCode code, String message) {}
         List<Shape> shapes = List.of(new Shape(tree(1, 1L), MqCode.MQ2701, "maxDepth(1)"),
                 new Shape(tree(5, 100L), MqCode.MQ2702, "cycle"),
                 new Shape(tree(3, 1L, 2L), MqCode.MQ2703, "key id=2 twice"));
-        SqlSnapshots.capture(db, ds -> withTransaction(ds, executor -> {
+        var sql = SqlSnapshots.capture(db, ds -> withTransaction(ds, executor -> {
             for (Shape shape : shapes) {
                 var plain = leveled(NODES, shape.walk()).build();
                 var keyset = leveled(NODES, shape.walk()).keyset().build();
@@ -216,17 +225,25 @@ class JoinedTreeExecutionTest {
                     }
                 });
                 for (int read = 0; read < reads.size(); read++) {
+                    if (refused) {
+                        refusal(reads.get(read), MqCode.MQ4019);
+                        continue;
+                    }
                     assertThat(refusal(reads.get(read), shape.code())).as("read %d of %s", read, shape.code())
                             .hasMessageContaining("join 'nodes' of FolderNode")
                             .hasMessageContaining(shape.message());
                 }
             }
         }));
+        if (refused) {
+            assertThat(sql).isEmpty();
+        }
     }
 
     @TckTest
     void ac_src_49_a_left_joined_row_the_walk_never_reached_still_raises_and_an_empty_inner_reads_nothing(
             TckDatabase db) {
+        Assumptions.assumeFalse(VendorSources.refusesCheckedTreeRead(db), "Requires checked tree support");
         SqlSnapshots.capture(db, ds -> withExecutor(ds, executor -> {
             // Node 15 is on the chain, which the walk from 1 never reaches: under LEFT it is a row, and checked.
             var unreached = leveled(NODES, tree(1, 1L)).where(f -> f.eq(L_ID, 15L)).build();
@@ -241,6 +258,7 @@ class JoinedTreeExecutionTest {
 
     @TckTest
     void ac_src_49_the_duplicate_check_precedes_mq2003_mq2005_and_mq2202(TckDatabase db) {
+        Assumptions.assumeFalse(VendorSources.refusesCheckedTreeRead(db), "Requires checked tree support");
         SqlSnapshots.capture(db, ds -> withExecutor(ds, executor -> {
             // A healthy walk: one(q) over many rows, and a keyset over a NULL order value, refuse as without a join.
             refusal(() -> executor.one(leveled(NODES, tree(3, 1L)).build()), MqCode.MQ2003);
@@ -270,6 +288,7 @@ class JoinedTreeExecutionTest {
 
     @TckTest
     void ac_src_49_a_count_of_a_left_joined_tree_is_0_for_a_node_it_does_not_reach(TckDatabase db) {
+        Assumptions.assumeFalse(VendorSources.refusesCheckedTreeRead(db), "Requires checked tree support");
         var id = ColumnField.of(Reached.class, FOLDERS, "id", Long.class).named("id");
         var nodes = SourceJoin.of("nodes", FolderNode.class, JoinKind.LEFT, List.of(SourceJoin.on(id, QFolderNode.ID)));
         AggregateField<Reached, Long> reached = Agg.count(nodes.root());
@@ -371,6 +390,12 @@ class JoinedTreeExecutionTest {
             }
         });
 
+        if (VendorSources.refusesCheckedTreeRead(db)) {
+            assertThat(refusal[0]).isInstanceOfSatisfying(ModelQueryConfigurationException.class,
+                    e -> assertThat(e.code()).isEqualTo(MqCode.MQ4019));
+            assertThat(sql).isEmpty();
+            return;
+        }
         assertThat(refusal[0]).isInstanceOfSatisfying(ModelQueryConfigurationException.class,
                 e -> assertThat(e.code()).isEqualTo(MqCode.MQ4015));
         assertThat(refusal[0]).hasMessageContaining("RECURSIVE_COMPOSITE_KEY");
