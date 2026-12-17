@@ -215,11 +215,38 @@ class OrEmptyTest {
     }
 
     @TckTest
-    void ac_qry_18_ordering_alone_skips_the_join_presence_key_and_accessor(TckDatabase db) {
+    void ac_qry_18_grouping_by_id_skips_the_unselected_join(TckDatabase db) {
+        withExecutor(JoinTestSupport.dataSource(db), OrderEntity.class, executor -> {
+            var query = QSelOrder.query().select(SelectSet.of(QSelOrder.ID)).groupBy(QSelOrder.ID).build();
+            var order = executor.first(query).orElseThrow();
+            assertThat(order.selected().contains(QSelOrder.REFERRER_ID)).isFalse();
+            assertThat(order.selected().orEmpty(QSelOrder.REFERRER_JOIN, OrEmptyTest::unread)).isEmpty();
+        });
+    }
+
+    @TckTest
+    void ac_qry_18_ordering_by_the_presence_key_reads_the_join_once(TckDatabase db) {
+        withExecutor(JoinTestSupport.dataSource(db), OrderEntity.class, executor -> {
+            var query = QSelOrder.query().select(SelectSet.of(QSelOrder.ID))
+                    .orderBy(QSelOrder.REFERRER_ID.asc()).build();
+            var order = executor.first(query).orElseThrow();
+            assertThat(order.selected().contains(QSelOrder.REFERRER_ID)).isTrue();
+            int[] calls = {0};
+            assertThat(order.selected().orEmpty(QSelOrder.REFERRER_JOIN, () -> {
+                calls[0]++;
+                return order.referrer();
+            })).isEqualTo(order.referrer());
+            assertThat(calls[0]).isEqualTo(1);
+        });
+    }
+
+    @TckTest
+    void ac_qry_18_ordering_by_a_non_key_column_skips_the_join_presence_key_and_accessor(TckDatabase db) {
         withExecutor(JoinTestSupport.dataSource(db), OrderEntity.class, executor -> {
             var query = QSelOrder.query().select(SelectSet.of(QSelOrder.ID))
                     .orderBy(QSelOrder.REFERRER_NAME.asc()).build();
             var order = executor.first(query).orElseThrow();
+            assertThat(order.selected().contains(QSelOrder.REFERRER_NAME)).isTrue();
             assertThat(order.selected().contains(QSelOrder.REFERRER_ID)).isFalse();
             assertThat(order.selected().orEmpty(QSelOrder.REFERRER_JOIN, OrEmptyTest::unread)).isEmpty();
         });

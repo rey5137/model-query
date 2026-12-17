@@ -7,6 +7,7 @@ import com.rey.modelquery.annotations.Join;
 import com.rey.modelquery.annotations.JoinKind;
 import com.rey.modelquery.annotations.PrimaryKey;
 import com.rey.modelquery.annotations.QueryModel;
+import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.CountMode;
 import com.rey.modelquery.core.KeysetSlice;
 import com.rey.modelquery.core.KeysetSpec;
@@ -31,6 +32,30 @@ import org.hibernate.cfg.Configuration;
 
 /** Generated downcast, upcast and treated-root joins on every inheritance strategy (AC-COL-47). */
 public class GeneratedTreatJoinTest {
+
+    @TckTest
+    void ac_qry_18_id_only_skips_the_downcast_join(TckDatabase db) {
+        var hierarchy = new Hierarchy<>(CellEntities.StPayment.class, CellEntities.StCard.class,
+                CellEntities.StBank.class, CellEntities.StPremium.class, CellEntities.StHolder.class);
+        try (SessionFactory factory = hierarchy.schema(db)) {
+            factory.inTransaction(hierarchy::seed);
+            factory.inSession(em -> {
+                var executor = ModelQueryExecutor.create((EntityManager) em, CellEntities.StHolder.class,
+                        ModelQueryConfig.defaults());
+                var fields = SelectSet.of(QStHolderView.ID, QStHolderView.LEFT_ID);
+                var query = QStHolderView.query()
+                        .select(SelectSet.of(QStHolderView.ID))
+                        .afterMap((model, row) -> {
+                            var selected = fields.selectedIn(row);
+                            assertThat(selected.contains(QStHolderView.LEFT_ID)).isFalse();
+                            assertThat(selected.orEmpty(QStHolderView.LEFT_JOIN, () -> {
+                                throw new AssertionError("unselected join");
+                            })).isEmpty();
+                        }).build();
+                assertThat(executor.first(query)).isPresent();
+            });
+        }
+    }
 
     @TckTest
     void ac_qry_18_downcast_join_uses_the_treated_presence_key(TckDatabase db) {

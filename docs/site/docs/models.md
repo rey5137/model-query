@@ -108,8 +108,9 @@ condition goes through `Join#on`, so a `LEFT` join still keeps the rows that mis
 For the `LEFT` join on `customer` above, add `@Selected SelectSet<OrderView> selected` to the record.
 Use `CUSTOMER` to select the joined columns and `CUSTOMER_JOIN` to read the result. The `@Incubating`
 method `SelectSet#orEmpty` returns the customer on a match and an empty `Optional` on a miss.
-If the selection reads no column of the join, the join's presence key is not selected, so `orEmpty` skips
-`customer()` and returns an empty `Optional`. Ordering by a customer column does not count as reading it.
+Without the full presence key, `orEmpty` skips `customer()` and returns an empty `Optional`.
+Ordering by a non-key customer column alone does not select the presence key. Ordering by every column
+of the presence key selects the full key, so `orEmpty` calls `customer()`.
 
 === "Plain JPA"
 
@@ -344,7 +345,8 @@ to tell them apart.
 
 What the set holds is what the row selected, so it can hold more than the caller's own `SelectSet`: the primary key and
 the ordering, group, fetch-plan and join-presence columns the engine adds are in it, because the field holds them.
-Ordering by a mapped column adds that column without pulling in the join's presence key. The set excludes
+Ordering by a mapped non-key column of a join adds that column without selecting the join's presence key.
+Ordering by all columns of the presence key adds the full key, so `orEmpty` reads the join. The set excludes
 columns used only in filters and filter-only ordering columns because no model field holds them. A
 nested `@Join` or `@Child` model with its own `@Selected` field fills it from its own row, and a LEFT-join miss builds no
 nested model, so there is nothing to fill. Every row of one query shares one set instance.

@@ -85,6 +85,27 @@ class GeneratedNestedSubtypeJoinTest {
     public record VisitView(@PrimaryKey Long id, @Join Optional<HolderView> holder) {}
 
     @TckTest
+    void ac_qry_18_id_only_skips_the_nested_source_join(TckDatabase db) {
+        try (SessionFactory factory = factory(db)) {
+            factory.inTransaction(this::seed);
+            var fields = SelectSet.of(QVisitView.ID, QVisitView.HOLDER_ID);
+            var query = QVisitView.query(QPlaceCount.source().build())
+                    .select(SelectSet.of(QVisitView.ID))
+                    .afterMap((model, row) -> {
+                        var selected = fields.selectedIn(row);
+                        assertThat(selected.contains(QVisitView.HOLDER_ID)).isFalse();
+                        assertThat(selected.orEmpty(QVisitView.HOLDER_JOIN, () -> {
+                            throw new AssertionError("unselected join");
+                        })).isEmpty();
+                    }).build();
+            factory.inSession(em -> {
+                var executor = ModelQueryExecutor.create((EntityManager) em, Visit.class, ModelQueryConfig.defaults());
+                assertThat(executor.first(query)).isPresent();
+            });
+        }
+    }
+
+    @TckTest
     void ac_qry_18_joined_source_within_a_field_keeps_the_outer_presence_key(TckDatabase db) {
         try (SessionFactory factory = factory(db)) {
             factory.inTransaction(this::seed);
