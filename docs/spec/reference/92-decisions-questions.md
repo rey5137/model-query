@@ -4064,6 +4064,13 @@ each export page and write round. If provider support is absent or uncertain, re
 checks the SQM tree on both lines, so a plain customizer preserves the existing id seek SQL.
 → INV-4/5/7, R-VND-36, R-PAG-05, AC-PAG-34/35.
 
+**D-307 — Stream grouped counts over any source root (RFC 0034, M44.4).**
+Seed 29 of the source catalogue exposed the single-CTE case. Hibernate 6.6 loses `cte0` in the count copy on H2
+and PostgreSQL. On H2, 7.4 reports `Can't emulate lateral join for query spec with group by clause` over a grouped
+inner. Extend D-299's validated stream to every source root. Only a plain chain retains the proven inline window.
+We accept losing the in-database count of groups over a single source on PostgreSQL with Hibernate 7.4.
+→ R-EXE-03/15, AC-SRC-77.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.
