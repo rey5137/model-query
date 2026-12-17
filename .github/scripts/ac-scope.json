@@ -29,7 +29,7 @@
     "M25": { "files": ["api/17-query-sources"] },
     "M40": { "ids": ["AC-QA-06", "AC-QA-07", "AC-QA-08", "AC-QA-09", "AC-QA-10"] },
     "M44": { "ids": ["AC-QA-11"] },
-    "M45": { "ids": ["AC-QRY-17", "AC-QRY-18", "AC-QRY-19", "AC-INS-30"] }
+    "M45": { "ids": ["AC-QRY-17", "AC-QRY-18", "AC-QRY-19", "AC-INS-30", "AC-EXE-31"] }
   },
   "build_proven": {
     "AC-REL-01": "The build produces exactly the modules in delivery/61 section 1 and 'mvnw verify' is green: proven by the CI build job, which fails otherwise.",
