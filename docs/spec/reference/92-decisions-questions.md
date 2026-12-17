@@ -4098,6 +4098,34 @@ independent of it. An ungrouped source inherits the result. Grouping establishes
 
 → R-SRC-06/09/16/21, AC-SRC-81, INV-4/5.
 
+**D-310 — `SelectSet#orEmpty` is a guard, not an audit exemption (RFC 0035, 2026-12-17, user decision).**
+`SelectSet<M>` gains three `@Incubating` overloads, `orEmpty(ChildProperty<M>, Supplier<V>)`,
+`orEmpty(JoinField<M, N>, Supplier<Optional<N>>)` and `orEmpty(SelectField<M, V>, Supplier<V>)`. Each calls the
+accessor at most once, only when the set says the part is filled, and otherwise returns the part's empty value. The
+select audit (RFC 0026) never sees an unselected read through it, so `model-query-select-audit` does not change and
+no ignore rule is added. A column's selected `NULL` and an unselected column both return empty; `contains` still
+tells them apart. A generated reader class per model and guarded getters on the constants were rejected.
+→ `api/11` R-QRY-18, AC-QRY-17..19, `api/16` AC-INS-30.
+
+**D-311 — `orEmpty` on a `@Join` tests its re-rooted presence key in the set (RFC 0035).**
+The key is `join.table().presenceKey()`, each column re-rooted under `join.table()` for `join.model()` (as the
+processor builds the parent's nested columns). The join is filled when the set contains every re-rooted column: the
+select audit's rule (R-INS-18) on the set instead of the row, which agrees since `SELECTED_FIELDS` holds every joined
+column constant (R-GEN-29). A `JoinField` whose table has no presence key throws `IllegalArgumentException`.
+→ `api/11` R-QRY-18, AC-QRY-18.
+
+**D-312 — A value child says whether it is a `Set` (RFC 0035).**
+`ValueChildField` gains `@EngineFacing default boolean isSet()` returning `false`; the processor overrides it for a
+`Set<E>` field so `orEmpty` returns `Set.of()` rather than `List.of()`. Unloaded children's empties are `List.of()`
+or `Optional.empty()` (keyed and correlated, by `isToMany()`), `Set.of()` or `List.of()` (value) and `Map.of()` (map),
+the values the mapper assigns. A `Q` class from an older processor answers `false` until regenerated.
+→ `processor/31` R-GEN-26, `api/11` AC-QRY-17.
+
+**D-313 — RFC 0035 is M45 in 0.20.0 and the freeze moves to M46 (2026-12-17, user decision).**
+Both slices run at `sonnet` / `medium`; an `architect-review` at the gate covers the `SelectSet` signatures and the
+`isSet()` seam. 0.20.0 ships M44 and M45. The freeze stays last.
+→ `docs/plan/mvp-plan.md` §45, `delivery/62`.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

@@ -1,6 +1,6 @@
 # RFC 0035 — `SelectSet.orEmpty`: audit-safe reads of optional selections
 
-- **Status:** draft
+- **Status:** accepted (2026-12-17, D-310..D-313).
 - **Affects:**
   - **`api/11`:** new R-QRY-18 next to R-QRY-05 (`SelectSet#orEmpty`); new AC-QRY-17 to AC-QRY-19.
   - **`api/15`:** R-FCH-08's "loaded or empty" note points to `orEmpty` for a child read.
@@ -8,7 +8,7 @@
   - **`processor/31`:** R-GEN-26 gains one line: a value child declared as a `Set<E>` overrides
     `ValueChildField#isSet()`, and the mapper's empties for value and map children (`Set.of()`, `Map.of()`) are
     written down next to the keyed ones.
-  - **`reference/92`:** D-310..D-312.
+  - **`reference/92`:** D-310..D-313.
   - **`model-query-core`:** three `@Incubating` `SelectSet#orEmpty` overloads; `@EngineFacing default boolean
     ValueChildField#isSet()` (false).
   - **`model-query-processor`:** the `isSet()` override on a `Set` value child.
@@ -152,7 +152,7 @@ No overload changes what a query selects or loads, and none touches the mapper, 
 
 ## Milestone sketch (M45)
 
-M45 goes to 0.20.0 with M44; the freeze moves to M46. Model: one `architect-review` at the gate, scoped to the
+M45 goes to 0.20.0 with M44; the freeze moves to M46 (D-313). Model: one `architect-review` at the gate, scoped to the
 `SelectSet` signatures and the `isSet()` engine seam (public API shape).
 
 | Slice | Content | Tier |
@@ -187,4 +187,4 @@ constant does.
 
 ## Unresolved questions
 
-None. D-310..D-312 settle the shape, the `@Join` rule and the value-child empty.
+None. D-310..D-312 settle the shape, the `@Join` rule and the value-child empty; D-313 the milestone.
