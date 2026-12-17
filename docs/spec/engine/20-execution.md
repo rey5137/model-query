@@ -198,7 +198,7 @@ rows when a selected column is read through one, as R-EXE-04). A treated column 
 absent from it. The customizer runs on it as on `MODEL`. A grouped query keeps its count of groups. A direct `count(q)` on a query with an `orderBy` logs one `WARNING`
 per definition (D-201), `<Model>: count(query) ignores the query's orderBy`; the count `page` runs for its total logs
 nothing, since `page` uses the order (D-126). `count` refuses a locked query with `MQ2211` (R-EXE-14): a count returns
-no row to lock.
+no row to lock. An unread to-one `LEFT` join stays in the Criteria statement of the count and is omitted from the SQL by the provider; an `INNER` one stays (D-315).
 
 ## 4. Limits and validation
 
@@ -477,6 +477,7 @@ returning clause, compose into one statement.
 | AC-EXE-28 | Two caller keys converting to one value but grouping differently are read once, grouped by the first, with no `MQ2213` (R-EXE-18). |
 | AC-EXE-29 | With `groupWhen`, `byKeys` whose rule returns `false` runs R-EXE-13's chunks with `all`'s values bound and no re-read, and one whose rule returns `true` runs per group, with the same map on both branches when rows lie in their group; the rule isn't called for one group, for keys whose ungrouped chunks equal the grouped rounds, or for no keys; a `null` group value is `MQ1502` and the rule's exception propagates unwrapped, both before any statement; `MQ1708` at `build()` for an `EQ`-read group param; at the `KeyGroups` terminal call, `MQ1502` for a `null` or mistyped catch-all value and `MQ1708` for `verifyMissing(all)` unequal to `groupWhen`'s `all`; `minKeysPerGroup(0)` and `maxGroups(0)` throw `IllegalArgumentException` (R-EXE-18, `api/15` R-FCH-18). |
 | AC-EXE-30 | A filter through an element collection, on a basic element, a converted one, an embeddable element's attribute, a map's value and an embeddable map value's attribute, alone or in an `or` with a root term, renders one `exists` and no outer join, and `list` and `count` return each root once though it holds a matching element twice; `exists(TAGS_TABLE, …)`, a bare `exists(TAGS_TABLE)` and `notExists` over the generated constant return the roots with such elements; a statement selecting `ColumnField.element(...)` keeps the join, a row per element, and `count` counts them; an element column on a join of embeddables is `MQ1002`; keyset paging and an offset export ordered by an element column are `MQ2204` (R-PAG-13) (R-EXE-16, R-EXE-04, D-249, D-258). Tested by `ElementFilterTest.ac_exe_30_*` and `ElementColumnTest.ac_exe_30_*`. |
+| AC-EXE-31 | The count of a query selecting a column through a to-one `LEFT` path renders no join to the target, the key step of a primary-key-first page renders none and its row step renders the `LEFT` join, and the count keeps an `INNER` to-one join, on every Tier-1 target; the test fails if a provider renders the unread join (R-EXE-05, R-QRY-09, D-315). Tested by `UnreadToOneJoinTest.ac_exe_31_*`. |
 
 **AC-EXE-03.** A grouped count with a checked key join raises `MQ2213` even when `HAVING` erases the sole group
 (R-SRC-27). With a joined source, separate and inline-requested totals stream the checked groups (AC-SRC-52).

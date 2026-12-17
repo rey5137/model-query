@@ -4133,6 +4133,16 @@ agent against H2 on both lines, following AC-INS-18. The agent criterion verifie
 Database-specific selection and join-presence behaviour stays covered by the Tier-1 TCK.
 → R-QA-08, AC-QA-02, AC-INS-30, D-310, D-311.
 
+**D-315 — Candidate #11 (join elimination beyond counts) is closed without an RFC (2026-12-18).**
+An ordinary to-one join is created only when a selected column, order, group key or filter reads it. Two statements
+still carry one nothing in them reads: the ordinary count (R-EXE-05) and the primary-key-first key step (R-QRY-09),
+which resolve every model column for their joins. Both keep an unread to-one `LEFT` join in the Criteria statement,
+and Hibernate 6.6 and 7.4 omit it from the SQL on H2, PostgreSQL and MySQL. The library relies on that, and AC-EXE-31
+pins it, so a provider that ever renders the join fails the test. If one does, the fix is a library-side drop under
+RFC 0028 Part C's proof rule (`rfc/0028-grouped-counts-in-the-database.md`), not an RFC. An `INNER` to-one join stays
+in the count, since it can change the rows. Entity joins stay rendered on purpose (R-SRC-24, D-193).
+→ R-EXE-05, R-QRY-09, AC-EXE-31.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.
