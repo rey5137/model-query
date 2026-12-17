@@ -253,6 +253,27 @@ class SourcePortabilityTest {
     }
 
     @Test
+    void ac_src_07_intersect_and_except_report_mq4015_offline_only_on_the_refusing_target() {
+        var live = QDispatchFeed.source().build();
+        var shelved = QShelvedDispatchFeed.source().build();
+        for (var feature : List.of(SourceFeature.INTERSECT, SourceFeature.EXCEPT)) {
+            var source = feature == SourceFeature.INTERSECT ? live.intersect(shelved) : live.except(shelved);
+            var feed = QDispatchRow.query(source).select(QDispatchRow.ALL).orderBy(QDispatchRow.BRANCH.asc()).build();
+            var config = ModelQueryConfig.defaults().vendorProfiles(List.of(mysqlWithout(feature)));
+            var lines = report(check(config).targets(H2, POSTGRESQL, MYSQL)
+                    .call("DISPATCH", DispatchFeed.class, x -> x.list(feed, Limit.of(10))));
+            assertThat(lines).hasSize(4);
+            for (Target target : List.of(H2, POSTGRESQL)) {
+                assertThat(lines).anySatisfy(line -> assertThat(line)
+                        .startsWith("DISPATCH on " + target + ": REACHED"));
+            }
+            assertThat(lines).anySatisfy(line -> assertThat(line)
+                    .startsWith("DISPATCH on " + MYSQL + ": REFUSED MQ4015")
+                    .contains("SourceFeature." + feature));
+        }
+    }
+
+    @Test
     void ac_src_16_a_vendor_without_the_union_feature_reports_mq4015_on_its_target_alone() {
         var feed = QDispatchRow.query(QDispatchFeed.source().build().union(QShelvedDispatchFeed.source().build()))
                 .select(QDispatchRow.ALL).orderBy(QDispatchRow.BRANCH.asc()).build();

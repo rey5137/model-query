@@ -941,7 +941,7 @@ Duplicate trusted keys can duplicate or skip rows.
 | AC-SRC-04 | A source whose `where` crosses a to-many join is `MQ1906`, and the `Filters.exists` form of the same predicate returns the rows the hand-written SQL returns (R-SRC-03). |
 | AC-SRC-05 | All windows match hand-written SQL on Tier 1 and both lines, with vendor snapshots (R-SRC-04). |
 | AC-SRC-06 | A top-N source paged by keyset and by primary-key-first over tied timestamps loses and repeats no row (R-SRC-04). |
-| AC-SRC-07 | Each set operation renders the SQL it is written as, pinned per vendor (R-SRC-05, R-SRC-06). |
+| AC-SRC-07 | Set SQL per vendor, NULL matches, counts, nesting and feature refusal (R-SRC-05, R-SRC-06). |
 | AC-SRC-08 | A discriminated feed is exported by keyset without a repeated key (R-SRC-05). |
 | AC-SRC-09 | An "owned `union` shared" list read from one branch model is paged by keyset (R-SRC-06). |
 | AC-SRC-10 | Offset pages over a non-unique `unionAll` with duplicate keys and tied order values lose no row (R-SRC-09). |
@@ -1015,6 +1015,13 @@ Duplicate trusted keys can duplicate or skip rows.
 | AC-SRC-78 | Read, filter, page and count LEFT and INNER joins over all three chain shapes below (R-SRC-21). |
 | AC-SRC-79 | Fetch children, join and enrich both chain parents below. Streams refuse the plan with `MQ2605`. |
 | AC-SRC-80 | Traverse grouped and discriminated source keys and check NULL handling below (D-298, D-300..D-302). |
+| AC-SRC-81 | Unique set results support all keyed reads (R-SRC-05, R-SRC-06, R-SRC-09, R-SRC-21). |
+
+- **AC-SRC-07** Each operator renders the SQL written, pinned per vendor. For equal rows with a NULL non-key
+  column, `union` keeps one, `unionAll` both, `intersect` one and `except` neither. Direct `count` equals the list
+  size for each, including non-unique `unionAll`. `a.unionAll(b).intersect(c)` and `a.except(b).union(c)` match
+  left-nested SQL. A profile refusing `INTERSECT` or `EXCEPT` raises `MQ4015` before any statement for that operation.
+  A database-free `PortabilityCheck` reports `MQ4015` only for the target refusing that operation.
 
 Compare AC-SRC-77..80 with independently ordered SQL on both Hibernate lines and each Tier-1 vendor. Exercise
 each admitted R-SRC-12 read, including offset pages with and without counts, the inline request, streams, every
@@ -1033,6 +1040,9 @@ export page, keyed lookups, each `byKeys` chunk and both directions of keyset an
   and `NULLS LAST` order nullable values, but a NULL identity still raises `MQ2201` in keyset reads and exports
   even with null keys enabled. Primary-key-first raises `MQ2201` only when the key step reads NULL. With
   `whenOffsetAbove(0)` and `NULLS FIRST`, offset zero reads ordinary content and later key steps miss the NULL.
+- AC-SRC-81 checks a keyset page, `byKeys`, `one(q, key)`, a fetch plan with a child and `joinSource` for each
+  unique result: an `intersect`, an `except` with a unique left side, a discriminated `union`, a one-model
+  `union` and a nested operation whose uniqueness is computed per node.
 
 AC-SRC-05 includes `LAG` and `LEAD` with offsets, current-row terms and literal fallbacks for `Integer`, `Long`,
 `Boolean`, `BigDecimal` and `String`. An existing row's null stays null. With only the original renderer hook,

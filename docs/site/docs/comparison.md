@@ -160,6 +160,10 @@ Blaze-Persistence is the closest in intent and is more powerful. It excels at cr
 transformations, and updatable Entity Views for mutating entire view hierarchies in place. If you need criteria-level
 CTE manipulation or two-way updatable views, it is the better choice.
 
+Blaze-Persistence offers set-operation builders with precedence and per-operand limits. Model Query combines typed
+branches of the same shape and proves key uniqueness so you can page a
+[set-operation feed](source-models.md#set-operations) by key.
+
 Model Query trades that reach for a smaller surface:
 
 - **Records instead of view interfaces.** A model is a plain record or class with a few annotations. Your service
