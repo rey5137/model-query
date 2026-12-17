@@ -6,6 +6,12 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-17
+
+0.20.0 adds parameter diagnostics and source hardening (RFC 0034, M44) and `SelectSet#orEmpty` for audit-safe reads
+of optional selections (RFC 0035, M45). It breaks incubating query parameters, field-form `in`/`notIn` over
+converted types and checked tree reads on old H2: read the breaking entries under Changed.
+
 ### Added (incubating)
 
 - `SelectSet#orEmpty` reads a loaded child, selected join or selected column through its accessor and otherwise
