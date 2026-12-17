@@ -41,6 +41,12 @@ class SelectSetLoadedTest {
     }
 
     @Test
+    void ac_qry_17_legacy_value_child_defaults_to_an_empty_list() {
+        Object empty = ALL.orEmpty(new LegacyTags("tags"), SelectSetLoadedTest::unread);
+        assertThat(empty).isEqualTo(List.of());
+    }
+
+    @Test
     void ac_qry_17_unloaded_children_use_the_declared_empty() {
         assertThat(ALL.<List<View>>orEmpty(CHILDREN, SelectSetLoadedTest::unread)).isEmpty();
         assertThat(ALL.<Optional<View>>orEmpty(new Children("one", false), SelectSetLoadedTest::unread)).isEmpty();
@@ -147,7 +153,7 @@ class SelectSetLoadedTest {
     }
 
     @Test
-    void ac_ins_28_only_loaded_refuses_conflicting_unnamed_owners_in_either_order() {
+    void ac_ins_28_loaded_and_child_or_empty_refuse_conflicting_unnamed_owners_in_either_order() {
         var summary = new Parent("summary", UNNAMED);
         var detail = new Parent("detail", TableField.join(ROOT, "owner", LEFT));
         var tags = BASE.values(TAGS);
@@ -162,6 +168,7 @@ class SelectSetLoadedTest {
             assertThat(scoped.get(ID)).isEqualTo(7L);
             var selected = ALL.selectedIn(scoped);
             assertThat(selected.fields()).containsExactly(ID);
+            assertThat(selected.orEmpty(ID, () -> 7L)).contains(7L);
             assertAmbiguous(selected);
             assertAmbiguous(ALL.selectedIn(scoped.scoped(PARENT)));
             assertAmbiguous(ALL.selectedIn(scoped.scoped(UNNAMED)));
@@ -175,6 +182,10 @@ class SelectSetLoadedTest {
     private static void assertAmbiguous(SelectSet<View> selected) {
         assertThatThrownBy(() -> selected.loaded(TAGS)).isInstanceOfSatisfying(ModelQueryDefinitionException.class,
                 e -> assertThat(e.code()).isEqualTo(MqCode.MQ1703))
+                .hasMessageContainingAll("View.", "summary", "detail", "distinct aliases", "property paths");
+        assertThatThrownBy(() -> selected.orEmpty(TAGS, SelectSetLoadedTest::unread))
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ1703))
                 .hasMessageContainingAll("View.", "summary", "detail", "distinct aliases", "property paths");
     }
 
@@ -350,6 +361,18 @@ class SelectSetLoadedTest {
     }
 
     private record Tags(String name, boolean isSet) implements ValueChildField<View, String> {
+        public ColumnField<View, ?, ?> key() { return ID; }
+        public TableField<?, ?> owner() { return ROOT; }
+        public String attribute() { return name; }
+        public Class<String> elementType() { return String.class; }
+        public boolean isOrdered() { return false; }
+        public boolean ordersByValue() { return false; }
+        public View with(View v, List<String> tags) {
+            return new View(v.id(), v.parent(), v.children(), tags, v.labels());
+        }
+    }
+
+    private record LegacyTags(String name) implements ValueChildField<View, String> {
         public ColumnField<View, ?, ?> key() { return ID; }
         public TableField<?, ?> owner() { return ROOT; }
         public String attribute() { return name; }

@@ -20,10 +20,7 @@ import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
 import com.rey.modelquery.tck.harness.TckDatabase;
-import com.rey.modelquery.tck.harness.TckDatabases;
-import com.rey.modelquery.tck.harness.TckTarget;
 import com.rey.modelquery.tck.harness.TckTest;
-import org.junit.jupiter.api.Test;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Id;
@@ -87,9 +84,9 @@ class GeneratedNestedSubtypeJoinTest {
     @QueryModel(root = Visit.class)
     public record VisitView(@PrimaryKey Long id, @Join Optional<HolderView> holder) {}
 
-    @Test
-    void ac_qry_18_joined_source_within_a_field_keeps_the_outer_presence_key() {
-        try (SessionFactory factory = factory(TckDatabases.get(TckTarget.h2()))) {
+    @TckTest
+    void ac_qry_18_joined_source_within_a_field_keeps_the_outer_presence_key(TckDatabase db) {
+        try (SessionFactory factory = factory(db)) {
             factory.inTransaction(this::seed);
             var holders = new ArrayList<Optional<Long>>();
             var places = new ArrayList<Optional<Long>>();

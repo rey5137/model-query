@@ -4127,6 +4127,12 @@ Both slices run at `sonnet` / `medium`; an `architect-review` at the gate covers
 `isSet()` seam. 0.20.0 ships M44 and M45. The freeze stays last.
 → `docs/plan/mvp-plan.md` §45, `delivery/62`.
 
+**D-314 — M45 verification scope (2026-12-17, M45 gate).**
+AC-QRY-17..19 run against every Tier-1 target on both Hibernate lines. AC-INS-30 runs under the select-audit
+agent against H2 on both lines, following AC-INS-18. The agent criterion verifies accessor observation.
+Database-specific selection and join-presence behaviour stays covered by the Tier-1 TCK.
+→ R-QA-08, AC-QA-02, AC-INS-30, D-310, D-311.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

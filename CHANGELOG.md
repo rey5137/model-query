@@ -12,7 +12,8 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
   returns the corresponding empty value without calling the accessor (RFC 0035, D-310..D-312, R-QRY-18).
 - `ValueChildField#isSet()` reports whether a value child uses a set, so `orEmpty` can return an empty set
   for an unloaded set (D-312, R-GEN-26). **Regenerate your Q classes when upgrading.** With an older generated
-  Q class, `orEmpty` returns `List.of()` for an unloaded `Set<...>` value child.
+  Q class, `orEmpty` returns `List.of()` for an unloaded `Set<...>` value child. This can cause
+  `ClassCastException` at the call site until you regenerate the Q class.
 
 ### Changed
 

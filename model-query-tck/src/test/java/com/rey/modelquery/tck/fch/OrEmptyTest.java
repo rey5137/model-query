@@ -34,8 +34,7 @@ import com.rey.modelquery.tck.col.OrderEntity;
 import com.rey.modelquery.tck.col.TaggedCardEntity;
 import com.rey.modelquery.tck.fch.LoadedChildrenTest.LoadedCard;
 import com.rey.modelquery.tck.harness.TckDatabase;
-import com.rey.modelquery.tck.harness.TckDatabases;
-import com.rey.modelquery.tck.harness.TckTarget;
+import com.rey.modelquery.tck.harness.TckTest;
 import com.rey.modelquery.tck.sel.QSelCustomer;
 import com.rey.modelquery.tck.sel.QSelOrder;
 import com.rey.modelquery.tck.sel.SelOrder;
@@ -43,11 +42,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
-import org.junit.jupiter.api.Test;
 
 class OrEmptyTest {
-    private static final TckDatabase DB = TckDatabases.get(TckTarget.h2());
-
     @QueryModel(root = TaggedCardEntity.class)
     public record SetCard(@PrimaryKey Long id, @Child(through = "tags") Set<String> tags,
             @Selected SelectSet<SetCard> selected) {}
@@ -70,9 +66,9 @@ class OrEmptyTest {
         }
     }
 
-    @Test
-    void ac_qry_17_empty_children_are_read_only_when_loaded() {
-        withExecutor(JoinTestSupport.dataSource(DB), TaggedCardEntity.class, executor -> {
+    @TckTest
+    void ac_qry_17_empty_children_are_read_only_when_loaded(TckDatabase db) {
+        withExecutor(JoinTestSupport.dataSource(db), TaggedCardEntity.class, executor -> {
             for (boolean load : List.of(true, false)) {
                 var held = FetchPlan.of(QHeldCard.ALL);
                 var plan = FetchPlan.of(SelectSet.of(ID));
@@ -94,9 +90,9 @@ class OrEmptyTest {
         });
     }
 
-    @Test
-    void ac_qry_17_to_one_miss_is_read_only_when_loaded() {
-        withExecutor(JoinTestSupport.dataSource(DB), OrderEntity.class, executor -> {
+    @TckTest
+    void ac_qry_17_to_one_miss_is_read_only_when_loaded(TckDatabase db) {
+        withExecutor(JoinTestSupport.dataSource(db), OrderEntity.class, executor -> {
             for (boolean load : List.of(true, false)) {
                 var plan = FetchPlan.of(SelectSet.of(QSelOrder.ID, QSelOrder.REFERRER_KEY));
                 if (load) {
@@ -109,9 +105,9 @@ class OrEmptyTest {
         });
     }
 
-    @Test
-    void ac_qry_17_populated_collections_return_the_loaded_values() {
-        withExecutor(JoinTestSupport.dataSource(DB), TaggedCardEntity.class, executor -> {
+    @TckTest
+    void ac_qry_17_populated_collections_return_the_loaded_values(TckDatabase db) {
+        withExecutor(JoinTestSupport.dataSource(db), TaggedCardEntity.class, executor -> {
             var held = FetchPlan.of(QHeldCard.ALL);
             var plan = FetchPlan.of(SelectSet.of(ID)).child(HELD, held).child(LATER, held,
                     (f, outer) -> f.compare(QHeldCard.ID, Op.GT, outer.column(ID)), ChildQuery::unbounded)
@@ -132,9 +128,9 @@ class OrEmptyTest {
         });
     }
 
-    @Test
-    void ac_qry_17_matching_referrer_returns_the_loaded_to_one() {
-        withExecutor(JoinTestSupport.dataSource(DB), OrderEntity.class, executor -> {
+    @TckTest
+    void ac_qry_17_matching_referrer_returns_the_loaded_to_one(TckDatabase db) {
+        withExecutor(JoinTestSupport.dataSource(db), OrderEntity.class, executor -> {
             var plan = FetchPlan.of(SelectSet.of(QSelOrder.ID, QSelOrder.REFERRER_KEY))
                     .child(QSelOrder.REFERRER_CHILD, FetchPlan.of(QSelCustomer.ALL));
             var query = QSelOrder.query().fetch(plan).orderBy(QSelOrder.ID.asc()).build();
@@ -144,9 +140,9 @@ class OrEmptyTest {
         });
     }
 
-    @Test
-    void ac_qry_17_matching_correlated_to_one_returns_the_loaded_value() {
-        withExecutor(JoinTestSupport.dataSource(DB), OrderEntity.class, executor -> {
+    @TckTest
+    void ac_qry_17_matching_correlated_to_one_returns_the_loaded_value(TckDatabase db) {
+        withExecutor(JoinTestSupport.dataSource(db), OrderEntity.class, executor -> {
             var plan = FetchPlan.of(QOrderPeers.ALL).child(QOrderPeers.NEXT, FetchPlan.of(QOrderRef.ALL),
                     (f, outer) -> f.compare(QOrderRef.ID, Op.EQ, outer.column(QOrderPeers.ID)),
                     q -> q.maxPerParent(1));
@@ -166,14 +162,14 @@ class OrEmptyTest {
         public LoadedCard with(LoadedCard parent, LoadedCard nested) { throw new AssertionError(); }
     }
 
-    @Test
-    void ac_qry_17_ambiguous_and_unknown_marks_fail_before_reading() {
+    @TckTest
+    void ac_qry_17_ambiguous_and_unknown_marks_fail_before_reading(TckDatabase db) {
         TableField<TaggedCardEntity, TaggedCardEntity> table =
                 TableField.join(ROOT, "holder", jakarta.persistence.criteria.JoinType.LEFT);
         var base = FetchPlan.of(SelectSet.of(ID));
         var plan = base.join(new Link("first", table), base.values(TAGS)).join(new Link("second", table), base);
         jakarta.persistence.Tuple tuple;
-        try (var factory = JoinTestSupport.sessionFactory(JoinTestSupport.dataSource(DB))) {
+        try (var factory = JoinTestSupport.sessionFactory(JoinTestSupport.dataSource(db))) {
             tuple = factory.fromSession(em -> em.createNativeQuery("select id from tagged_cards",
                     jakarta.persistence.Tuple.class).setMaxResults(1).getSingleResult());
         }
@@ -192,9 +188,9 @@ class OrEmptyTest {
         assertThatThrownBy(() -> unknown.orEmpty(TAGS, OrEmptyTest::unread)).isInstanceOf(IllegalStateException.class);
     }
 
-    @Test
-    void ac_qry_18_left_join_and_grouped_join_use_the_joined_key() {
-        withExecutor(JoinTestSupport.dataSource(DB), OrderEntity.class, executor -> {
+    @TckTest
+    void ac_qry_18_left_join_and_grouped_join_use_the_joined_key(TckDatabase db) {
+        withExecutor(JoinTestSupport.dataSource(db), OrderEntity.class, executor -> {
             var fields = SelectSet.of(QSelOrder.ID, QSelOrder.REFERRER_NAME);
             for (boolean grouped : List.of(false, true)) {
                 var query = QSelOrder.query().select(fields).orderBy(QSelOrder.ID.asc());
@@ -218,9 +214,20 @@ class OrEmptyTest {
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("missing");
     }
 
-    @Test
-    void ac_qry_19_selected_null_and_omitted_columns_both_return_empty() {
-        withExecutor(JoinTestSupport.dataSource(DB), OrderEntity.class, executor -> {
+    @TckTest
+    void ac_qry_18_ordering_alone_skips_the_join_presence_key_and_accessor(TckDatabase db) {
+        withExecutor(JoinTestSupport.dataSource(db), OrderEntity.class, executor -> {
+            var query = QSelOrder.query().select(SelectSet.of(QSelOrder.ID))
+                    .orderBy(QSelOrder.REFERRER_NAME.asc()).build();
+            var order = executor.first(query).orElseThrow();
+            assertThat(order.selected().contains(QSelOrder.REFERRER_ID)).isFalse();
+            assertThat(order.selected().orEmpty(QSelOrder.REFERRER_JOIN, OrEmptyTest::unread)).isEmpty();
+        });
+    }
+
+    @TckTest
+    void ac_qry_19_selected_null_and_omitted_columns_both_return_empty(TckDatabase db) {
+        withExecutor(JoinTestSupport.dataSource(db), OrderEntity.class, executor -> {
             var query = QSelOrder.query().select(SelectSet.of(QSelOrder.ID, QSelOrder.REFERRER_KEY))
                     .orderBy(QSelOrder.ID.asc()).build();
             SelOrder row = executor.first(query).orElseThrow();

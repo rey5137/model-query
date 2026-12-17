@@ -1191,12 +1191,13 @@ Spec: D-310..D-313, `rfc/0035` (accepted; no spike: no execution path changes). 
 
 | Slice | Content | Done when |
 |---|---|---|
-| M45.1 | Parts A–C in core (`orEmpty` overloads, D-311 presence-key check), `ValueChildField#isSet()` in core and the processor; core unit tests; TCK tests on H2; R-QRY-18, R-GEN-26 | AC-QRY-17..19 green on both lines |
+| M45.1 | Parts A–C in core (`orEmpty` overloads, D-311 presence-key check), `ValueChildField#isSet()` in core and the processor; core unit tests; TCK tests on every Tier-1 target; R-QRY-18, R-GEN-26 | AC-QRY-17..19 green on both lines |
 | M45.2 | AC-INS-30 under the select-audit agent; docs (`models.md`, `fetch-plans.md` §Loaded or empty?, `select-audit.md`) with JPA and Spring tabs (CC-DOC-01); `CHANGELOG.md` entries | AC-INS-30 green; docs build; AC audit green |
 
 M45.2 follows M45.1.
 
-**Exit:** the M45 rows' criteria green on Tier 1 and both Hibernate lines.
+**Exit:** AC-QRY-17..19 green on every Tier-1 target and AC-INS-30 green under the select-audit agent
+on H2, all on both Hibernate lines (D-314). Docs build and AC audit green.
 
 ## 46. M46 — Freeze → 1.0.0
 

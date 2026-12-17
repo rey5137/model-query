@@ -358,6 +358,10 @@ when the plan omits the items and when the load finds no matches.
     }
     ```
 
+Pass the child accessor itself to `orEmpty`, for example `order::items`. A supplier such as
+`() -> order.items().size()` compiles but can throw `ClassCastException` when the child is unloaded.
+Call `size()` on the list returned by `orEmpty` instead.
+
 **Wait for the executor to return before reading the items.** In `afterMap` and the mapper's finisher,
 `loaded` already returns `true` for a planned child while its field is still empty. In both callbacks,
 `orEmpty` calls the accessor and returns the still-empty child. Child loads run later (R-FCH-08).

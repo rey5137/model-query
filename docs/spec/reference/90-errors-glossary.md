@@ -110,7 +110,7 @@ aggregates, `MQ15xx` expressions (D-115), `MQ16xx` bulk writes, `MQ17xx` fetch p
 | `MQ1613` | A write's `setExpression(column, ExpressionField)` whose expression reads a column or binds a parameter, or is a `Correlated.*` value (at the call); or an insert-values with one where `InsertSupport.computedValuesRendered` is false (on each execution, before the flush, D-132; the default of the six-argument `insertValues` throws it instead of building the statement) | `api/14` R-WRT-53, `vendor/40` R-VND-14, D-130, D-132 |
 | `MQ1701` | A join plan whose join ends up with no selected column | `api/15` R-FCH-07 |
 | `MQ1702` | A column a fetch plan needs (a child's key, an enricher's column) is read through a to-many join; checked on first execution (`count` logs a `WARNING` instead) | `api/15` R-FCH-02 |
-| `MQ1703` | A fetch plan names the same child or join twice, or `loaded` or `orEmpty` is called through an unnamed join shared by properties with different load marks | `api/15` R-FCH-01, `api/10` R-COL-22 |
+| `MQ1703` | A fetch plan names the same child or join twice, or `loaded` or the child overload of `orEmpty` is called through an unnamed join shared by properties with different load marks | `api/15` R-FCH-01, `api/10` R-COL-22 |
 | `MQ1704` | A fetch plan with a child, at any join depth, on a grouped query | `api/15` R-FCH-10 |
 | `MQ1705` | A join plan selects an `AggregateField` or an expression, which cannot be re-rooted under the join | `api/15` R-FCH-07 |
 | `MQ1706` | `Enricher.byKeys(…).reading(…)` with no `key(…)` | `api/15` R-FCH-15, D-114 |

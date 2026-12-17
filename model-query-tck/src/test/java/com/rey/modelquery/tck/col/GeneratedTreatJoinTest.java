@@ -18,10 +18,7 @@ import com.rey.modelquery.core.PageSpec;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
 import com.rey.modelquery.tck.harness.TckDatabase;
-import com.rey.modelquery.tck.harness.TckDatabases;
-import com.rey.modelquery.tck.harness.TckTarget;
 import com.rey.modelquery.tck.harness.TckTest;
-import org.junit.jupiter.api.Test;
 import com.rey.modelquery.tck.inheritance.CellEntities;
 import jakarta.persistence.EntityManager;
 import java.util.ArrayList;
@@ -35,11 +32,11 @@ import org.hibernate.cfg.Configuration;
 /** Generated downcast, upcast and treated-root joins on every inheritance strategy (AC-COL-47). */
 public class GeneratedTreatJoinTest {
 
-    @Test
-    void ac_qry_18_downcast_join_uses_the_treated_presence_key() {
+    @TckTest
+    void ac_qry_18_downcast_join_uses_the_treated_presence_key(TckDatabase db) {
         var hierarchy = new Hierarchy<>(CellEntities.StPayment.class, CellEntities.StCard.class,
                 CellEntities.StBank.class, CellEntities.StPremium.class, CellEntities.StHolder.class);
-        try (SessionFactory factory = hierarchy.schema(TckDatabases.get(TckTarget.h2()))) {
+        try (SessionFactory factory = hierarchy.schema(db)) {
             factory.inTransaction(hierarchy::seed);
             factory.inSession(em -> {
                 var executor = ModelQueryExecutor.create((EntityManager) em, CellEntities.StHolder.class,

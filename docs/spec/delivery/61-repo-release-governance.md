@@ -210,6 +210,10 @@ exhaustive switches. Implement the new `@Incubating SourceRenderer#extendedWindo
 can now raise `MQ3032` for the fixed type and order rules in R-SRC-04. Regenerate subtype adapters before
 relying on `SelectSet#loaded`. The 0.19.0 changelog and gate commit must identify the break and migration.
 
+M45 (0.20.0, D-312) adds `ValueChildField#isSet()`. Regenerate Q classes before using `SelectSet#orEmpty`
+with set-valued children. Older Q classes inherit the default `false`, so an unloaded `Set` value child returns
+`List.of()` and can cause `ClassCastException` at the call site.
+
 The tree-source members (`api/17` R-SRC-13, R-SRC-14, D-147) are `@Incubating` through 1.0 too:
 `SourceQuery.Builder#tree`, `RecursiveSpec.tree`, `RecursiveCte.duplicateKey`, `BuiltQuery.RECURSION_DUPLICATE_KEY`,
 `BuiltQuery#sourceKeyColumns()`. The records have only their canonical
