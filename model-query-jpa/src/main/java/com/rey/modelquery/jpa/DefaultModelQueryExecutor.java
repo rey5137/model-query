@@ -5753,7 +5753,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         // Observe only this build, and ignore roots in the CTE bodies themselves.
         RenderOptions options = renderOptions;
         List<AbstractQuery<?>> chains = new ArrayList<>();
-        if (q.isGrouped() && q.source().isPresent()
+        if (inlineCounts && q.isGrouped() && q.source().isPresent()
                 && options.sourceRenderer().orElse(null) instanceof GatedSources sources) {
             options = options.withSourceRenderer(sources.observingChains(chains::add));
         }
@@ -5813,9 +5813,10 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             keys.addAll(checks);
             query.multiselect(keys);
         }
+        boolean source = q.source().isPresent();
         if (built.hasKeyJoinChecks()) {
             // Count the groups within the payload, so even an erased last group leaves the key flags readable.
-            if (inlineCounts && checks.isEmpty() && clientSide.isEmpty() && switches.groupedCount()
+            if (!source && inlineCounts && checks.isEmpty() && clientSide.isEmpty() && switches.groupedCount()
                     && !query.isDistinct()) {
                 return new Counting<>(built, null, CountRoute.DATABASE, Optional.empty(), Optional.empty(),
                         selectInlineTotal(built), null);
@@ -5823,23 +5824,24 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             return new Counting<>(built, null, CountRoute.STREAM, clientSide,
                     Optional.of("COUNT reads groups with a statement key check"), -1, null);
         }
-        // The count copy hides the checks' CTE (R-EXE-03) or loses a joined or chained CTE (D-192, D-299).
+        // The count copy hides the checks' CTE (R-EXE-03) or loses a source CTE (D-192, D-299, D-307).
         // Only a plain chain still admits the window on the original statement.
         boolean plain = checks.isEmpty() && clientSide.isEmpty() && !q.joinsSource();
-        GroupCount count = plain && (!chained || inlineCounts)
+        GroupCount count = plain && (!source || chained && inlineCounts)
                 ? GroupCount.plan(vendor.providerSupport(), query, chained) : new GroupCount(null, false);
         if (!switches.groupedCount() && count.window()) {
             return new Counting<>(built, null, CountRoute.STREAM, clientSide,
                     Optional.of("the reference switch counts the group rows client-side"), -1, null);
         }
         CountRoute route = count.statement() != null ? CountRoute.DATABASE
-                : plain && !chained && vendor.providerSupport().isEmpty()
+                : plain && !source && vendor.providerSupport().isEmpty()
                         ? CountRoute.MISSING_PROVIDER : CountRoute.STREAM;
         Optional<String> notWindowed = count.window() ? Optional.empty()
                 : Optional.of("COUNT counts the groups client-side: " + (clientSide.isPresent()
                         ? "the treat renderer refuses their count" : !checks.isEmpty()
                         ? "the source carries checks" : q.joinsSource()
-                        ? "the query joins a source" : "no ProviderSupport counts groups"));
+                        ? "the query joins a source" : source
+                        ? "the query reads a source" : "no ProviderSupport counts groups"));
         return new Counting<>(built, count.statement(), route, clientSide, notWindowed, -1, null);
     }
 

@@ -1011,7 +1011,7 @@ Duplicate trusted keys can duplicate or skip rows.
 | AC-SRC-74 | Trusted joins retain the id-join SQL shape and log once per definition, including across factories. Inspection records evidence, when available, and unguarded validation. First-use audits cache clean and duplicate outcomes per factory, definition and bound target filter. They exclude null keys, cover the whole filtered target even with a `when`, and run after support preflight. The resource-local scan sees only committed data, and the offline dry run reaches the model statement without a scan or cache entry (R-SRC-28). |
 | AC-SRC-75 | A catalog-proved key on PostgreSQL or MySQL needs neither check (R-SRC-27, R-VND-34). |
 | AC-SRC-76 | Ties keep positions and peers. Check boxed reads, fixed types, written orders and withers (R-SRC-04). |
-| AC-SRC-77 | Count outer groups over plain and checked chains, including zero groups (R-EXE-03/15, D-299). |
+| AC-SRC-77 | Stream group counts over single and chained sources, including zero groups (R-EXE-03/15, D-299, D-307). |
 | AC-SRC-78 | Read, filter, page and count LEFT and INNER joins over all three chain shapes below (R-SRC-21). |
 | AC-SRC-79 | Fetch children, join and enrich both chain parents below. Streams refuse the plan with `MQ2605`. |
 | AC-SRC-80 | Traverse grouped and discriminated source keys and check NULL handling below (D-298, D-300..D-302). |
@@ -1020,8 +1020,9 @@ Compare AC-SRC-77..80 with independently ordered SQL on both Hibernate lines and
 each admitted R-SRC-12 read, including offset pages with and without counts, the inline request, streams, every
 export page, keyed lookups, each `byKeys` chunk and both directions of keyset and primary-key-first paging.
 
-- AC-SRC-77 compares separate and page totals with the groups listed. A plain chain keeps the inline window.
-  A checked chain uses the separate count where supported. Apply the recursive derived-read gate first (D-269).
+- AC-SRC-77 compares separate and page totals with the groups listed. Single plain and grouped sources use
+  the separate count, as does a checked chain where supported. A plain chain keeps the inline window.
+  Apply the recursive derived-read gate first (D-269).
 - AC-SRC-78 joins a chain over a plain source, a grouped source and a discriminated `UNION ALL` whose branches
   share ids. Check each join kind with and without a filter on the projected column.
 - AC-SRC-79 reads a chain directly and through a join. Check offset and keyset parent pages, a keyed child with

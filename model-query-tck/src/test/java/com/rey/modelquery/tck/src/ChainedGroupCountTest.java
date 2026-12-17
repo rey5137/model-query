@@ -42,6 +42,32 @@ class ChainedGroupCountTest {
     private record Group(Object key, Long count) {}
 
     @TckTest
+    void ac_src_77_single_plain_source_streams_outer_groups(TckDatabase db) throws SQLException {
+        var orders = QOrderSource.source().where(f -> f.lte(QOrderSource.ID, 8L)).build();
+        var root = TableField.source(OrderSource.class);
+        var status = ColumnField.over(Group.class, root, QOrderSource.STATUS);
+        var count = Agg.<Group>count(ColumnField.over(Group.class, root, QOrderSource.ID));
+        var query = ModelQuery.builder(root, row -> new Group(row.get(status), row.get(count)), orders)
+                .select(SelectSet.of(status, count)).groupBy(status).orderBy(status.asc());
+        var expected = rows(db, "select status,count(*) from orders where id<=8 group by status order by status");
+        check(db, OrderSource.class, query.build(), expected, false, false);
+        check(db, OrderSource.class, query.where(f -> f.eq(status, "absent")).build(), List.of(), false, false);
+    }
+
+    @TckTest
+    void ac_src_77_single_grouped_source_streams_outer_groups(TckDatabase db) throws SQLException {
+        var quantities = QQuantitySource.source().where(f -> f.lte(QQuantitySource.QUANTITY, 6)).build();
+        var items = TableField.source(QuantitySource.class);
+        var quantity = ColumnField.over(Group.class, items, QQuantitySource.QUANTITY);
+        var total = Agg.<Group>count(quantity);
+        var grouped = ModelQuery.builder(items, row -> new Group(row.get(quantity), row.get(total)), quantities)
+                .select(SelectSet.of(quantity, total)).groupBy(quantity).orderBy(quantity.asc());
+        var groups = rows(db, "select distinct quantity,1 from order_items where quantity<=6 order by quantity");
+        assertThat(groups.size()).isGreaterThan(SIZE);
+        check(db, QuantitySource.class, grouped.build(), groups, false, false);
+    }
+
+    @TckTest
     void ac_src_77_plain_chain_streams_the_separate_count_and_keeps_the_inline_window(TckDatabase db)
             throws SQLException {
         var orders = QRankedOrderSource.source(
@@ -135,17 +161,30 @@ class ChainedGroupCountTest {
         }
     }
 
+    private record Statement(String sql, boolean streamed) {
+        static Statement observed(String sql) {
+            boolean streamed = StackWalker.getInstance().walk(frames -> frames.anyMatch(frame ->
+                    frame.getClassName().equals("com.rey.modelquery.jpa.DefaultModelQueryExecutor")
+                            && frame.getMethodName().equals("resultStream")));
+            return new Statement(sql, streamed);
+        }
+    }
+
     private static <E, M> void check(TckDatabase db, Class<E> root, ModelQuery<E, ?, M> query,
             List<String> expected, boolean window, boolean refused) {
-        List<String> sql = new ArrayList<>();
+        List<Statement> sql = new ArrayList<>();
         var ds = ProxyDataSourceBuilder.create(JoinTestSupport.dataSource(db))
-                .afterQuery((info, queries) -> queries.forEach(q -> sql.add(q.getQuery()))).build();
+                .afterQuery((info, queries) -> queries.forEach(q -> sql.add(Statement.observed(q.getQuery())))).build();
         try (SessionFactory factory = JoinTestSupport.sessionFactory(ds)) {
             factory.inTransaction(em -> {
                 var executor = ModelQueryExecutor.create(em, root, ModelQueryConfig.defaults());
                 sql.clear();
                 read(refused, () -> executor.list(query, Limit.unlimited()), expected);
+                if (!refused) sql.clear();
                 read(refused, () -> executor.count(query), (long) expected.size());
+                if (!refused) {
+                    assertThat(sql).singleElement().extracting(Statement::streamed).isEqualTo(true);
+                }
                 for (var mode : List.of(CountMode.NO_COUNT, CountMode.COUNT, CountMode.INLINE_COUNT)) {
                     read(refused, () -> pages(executor, query, mode, expected.size(), window, sql), expected);
                 }
@@ -179,7 +218,7 @@ class ChainedGroupCountTest {
     }
 
     private static <E, M> List<M> pages(ModelQueryExecutor<E> executor, ModelQuery<E, ?, M> query, CountMode mode,
-            int size, boolean window, List<String> sql) {
+            int size, boolean window, List<Statement> sql) {
         List<M> rows = new ArrayList<>();
         for (int start = 0; start < size + SIZE; start += SIZE) {
             int before = sql.size();
@@ -191,8 +230,11 @@ class ChainedGroupCountTest {
             }
             boolean inline = window && mode == CountMode.INLINE_COUNT;
             var statements = sql.subList(before, sql.size());
-            assertThat(statements.stream().anyMatch(s -> s.toLowerCase(Locale.ROOT)
+            assertThat(statements.stream().anyMatch(s -> s.sql().toLowerCase(Locale.ROOT)
                     .matches("(?s).*count\\([^)]*\\) over.*"))).isEqualTo(inline);
+            if (mode == CountMode.COUNT || mode == CountMode.INLINE_COUNT && !inline) {
+                assertThat(statements).filteredOn(Statement::streamed).hasSize(1);
+            }
             if (start < size) {
                 assertThat(statements).hasSize(inline || mode == CountMode.NO_COUNT ? 1 : 2);
             }
