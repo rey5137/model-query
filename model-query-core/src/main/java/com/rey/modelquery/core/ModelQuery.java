@@ -2195,7 +2195,7 @@ public final class ModelQuery<E, K, M> {
             if (fetch != null) {
                 LOG.log(System.Logger.Level.WARNING, "{0}: select(...) after fetch(...) discards the fetch plan, so "
                         + "no child, join plan or enricher of it runs; call fetch(...) last, with the selection in "
-                        + "its FetchPlan.of(...)", modelName(fetch.select(), primaryKey, root.rootEntity()));
+                        + "its FetchPlan.of(...)", modelName(fetch.select()));
             }
             return new Builder<>(root, mapper, select, primaryKey, orderBy, keyset, primaryKeyFirst, afterMap,
                     finisher, customizer, where, groupBy, having, null, lock, source, joinedSources, entityJoins,
@@ -2341,8 +2341,7 @@ public final class ModelQuery<E, K, M> {
             var keys = new ArrayList<ScalarField<M, ?>>();
             for (SelectField<M, ?> column : Objects.requireNonNull(columns, "columns").fields()) {
                 if (column instanceof AggregateField<?, ?>) {
-                    throw new ModelQueryDefinitionException(MqCode.MQ1404,
-                            modelName(columns, primaryKey, root.rootEntity()) + "."
+                    throw new ModelQueryDefinitionException(MqCode.MQ1404, modelName(columns) + "."
                             + column.name() + ": groupBy(...) takes columns; an aggregate cannot be a group key");
                 }
                 keys.add(groupKey(column));
@@ -2459,7 +2458,7 @@ public final class ModelQuery<E, K, M> {
                     vocabulary.filters(having.filters());
                 }
             }
-            String model = modelName(selection, primaryKey, root.rootEntity());
+            String model = modelName(selection);
             checkJoinedSources(model);
             checkEntityJoins(model);
             if (!joinFilters.isEmpty()) {
@@ -2612,7 +2611,7 @@ public final class ModelQuery<E, K, M> {
         private ModelQuery<E, K, M> unchecked() {
             SelectSet<M> selection = selection();
             // The params the plan's selection reads are this request's, so they are checked on every copy.
-            checkParams(modelName(selection, primaryKey, root.rootEntity()), selection, needed());
+            checkParams(modelName(selection), selection, needed());
             return new ModelQuery<>(this, selection, needed(), isGrouped(selection), null);
         }
 
@@ -2678,7 +2677,7 @@ public final class ModelQuery<E, K, M> {
          */
         Builder<E, K, M> perRound(KeyGroups<?, ?> groups, Object owner, boolean toMany) {
             SelectSet<M> selection = selection();
-            reads(modelName(selection, primaryKey, root.rootEntity()), selection, needed())
+            reads(modelName(selection), selection, needed())
                     .checkKeyGroups(String.valueOf(owner), groups, bindings, toMany);
             return new Builder<>(root, mapper, columns, primaryKey, orderBy, keyset, primaryKeyFirst, afterMap,
                     finisher, customizer, where, groupBy, having, fetch, lock, source, joinedSources, entityJoins,
@@ -2878,6 +2877,10 @@ public final class ModelQuery<E, K, M> {
                     throw AggregateField.redefined(model, field);
                 }
             }
+        }
+
+        private String modelName(SelectSet<?> columns) {
+            return modelName(columns, primaryKey, root.rootEntity());
         }
 
         private static String modelName(SelectSet<?> columns, PrimaryKey<?, ?> primaryKey, Class<?> entity) {

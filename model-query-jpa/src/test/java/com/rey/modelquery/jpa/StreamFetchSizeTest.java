@@ -140,7 +140,7 @@ class StreamFetchSizeTest {
     }
 
     @Test
-    void ac_src_77_support_without_a_count_query_streams_groups_without_a_missing_provider_warning() {
+    void ac_exe_03_support_without_a_count_query_streams_groups_with_one_missing_provider_warning() {
         var groups = ModelQuery.builder(ROOT, row -> new Row(row.get(ID)))
                 .select(SelectSet.of(ID)).groupBy(ID).build();
         List<String> warnings = new ArrayList<>();
@@ -151,7 +151,9 @@ class StreamFetchSizeTest {
                 assertThat(executor.count(groups)).isZero();
             }));
             assertThat(APPLIED).containsExactly(37);
-            assertThat(warnings).isEmpty();
+            // An inherited empty countQuery() is a missing count capability, so the count warns once (R-EXE-03).
+            assertThat(warnings).singleElement().asString().contains("add model-query-hibernate")
+                    .doesNotContain("fetch size");
         }
     }
 
