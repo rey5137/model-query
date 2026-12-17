@@ -68,11 +68,13 @@ public final class SourceQuery<S> {
     private final Recursion recursion;
     /** The value each {@link QueryParam} the body reads is bound to, by param identity (R-COL-40, INV-9). */
     private final Map<QueryParam<?>, Object> bindings;
+    /** Whether the same key can yield different columns across branches of one model (R-SRC-06, D-309). */
+    private final boolean branchDependentProjection;
 
     private SourceQuery(Class<?> model, Class<?> shape, TableField<?, ?> root, SelectSet<?> fields,
             PrimaryKey<?, ?> key, SelectSet<?> groupKeys, List<Filter> where, HavingGroup.Clause having,
             Discriminator discriminator, Recursion recursion, SourceQuery<?> inner,
-            Map<QueryParam<?>, Object> bindings) {
+            Map<QueryParam<?>, Object> bindings, boolean projectionReadsParam) {
         this.model = model;
         this.bindings = bindings;
         this.inner = inner;
@@ -86,6 +88,8 @@ public final class SourceQuery<S> {
         this.discriminator = discriminator;
         this.operation = null;
         this.recursion = recursion;
+        this.branchDependentProjection = projectionReadsParam || computesOverRows()
+                || inner != null && inner.branchDependentProjection;
     }
 
     /**
@@ -104,6 +108,7 @@ public final class SourceQuery<S> {
         this.having = null;
         this.discriminator = null;
         this.operation = new Combined(operation, left, right);
+        this.branchDependentProjection = left.branchDependentProjection || right.branchDependentProjection;
         this.bindings = Map.of(); // each branch's body binds its own (R-COL-40)
         // A branch cannot recurse (MQ3034), so no combined source carries a recursion.
         this.recursion = null;
@@ -394,6 +399,8 @@ public final class SourceQuery<S> {
             String owner = model.getSimpleName();
             var reads = new ParamReads(shape == null ? owner : owner + " (branch of " + shape.getSimpleName() + ")");
             fields.fields().forEach(reads::field);
+            // A filter can change which rows survive without changing their columns (D-309).
+            boolean projectionReadsParam = reads.readsAny();
             key.columns().forEach(reads::field);
             if (groupKeys != null) {
                 groupKeys.fields().forEach(reads::field);
@@ -407,7 +414,7 @@ public final class SourceQuery<S> {
             // The shape is the model itself unless shape(...) named another one, which makes this a branch (R-PROC-38).
             return new SourceQuery<>(model, shape == null ? model : shape, root, (SelectSet<S>) fields,
                     (PrimaryKey<S, ?>) key, (SelectSet<S>) groupKeys, where, having, settings.discriminator(),
-                    recursion, inner, settings.bindings());
+                    recursion, inner, settings.bindings(), projectionReadsParam);
         }
     }
 
@@ -610,7 +617,8 @@ public final class SourceQuery<S> {
             case INTERSECT -> operation.left.unique() || operation.right.unique();
             case UNION, UNION_ALL -> operation.left.unique() && operation.right.unique()
                     && (disjoint(operation.left, operation.right)
-                            || operation.operation == SetOperation.UNION && sameModel(branches(this)));
+                            || operation.operation == SetOperation.UNION && !branchDependentProjection
+                                    && sameModel(branches(this)));
         };
     }
 
@@ -635,20 +643,20 @@ public final class SourceQuery<S> {
         return allBranches(source.operation.left, source.operation.right);
     }
 
-    /**
-     * Whether every branch is built from the same branch model, whose rows collapse under a distinct union. A grouped
-     * or windowed model doesn't qualify: its aggregates and windows are computed over the branch's own filtered
-     * rows, so one key can carry different columns in two branches and the rows would not collapse.
-     */
     private String discriminatorValue() {
         return discriminator == null ? null : discriminator.value();
     }
 
+    /** Aggregates and windows depend on the branch's own filtered rows (R-SRC-06). */
+    private boolean computesOverRows() {
+        return grouped() || fields.fields().stream().anyMatch(field -> field instanceof WindowField<?, ?>);
+    }
+
+    /** The discriminator clash exemption at combine time. Uniqueness also needs equal projections (D-309). */
     private static boolean sameModel(List<SourceQuery<?>> branches) {
         return branches.stream().allMatch(leaf -> leaf.model == branches.get(0).model
                 && Objects.equals(leaf.discriminatorValue(), branches.get(0).discriminatorValue())
-                && (leaf.groupKeys == null || leaf.groupKeys.fields().isEmpty())
-                && leaf.fields.fields().stream().noneMatch(field -> field instanceof WindowField<?, ?>));
+                && !leaf.computesOverRows());
     }
 
     /**

@@ -216,23 +216,24 @@ for the operation's `SourceFeature` is `MQ4015`, before any statement (R-SRC-11)
   `except` L. The `MQ1904` clash check compares the two sides' sets, and uniqueness needs them disjoint; the clash check
   is skipped for a distinct `union` whose leaves all read one model. Two sides whose fields differ in order, property,
   type or converter are `MQ1904` where `combine` is built, since their rows would not compare as the same shape.
-- **By one branch model.** A distinct `union` whose branches all read one ungrouped branch model with no `@Window`
-  field and one discriminator value: each root row yields the same columns in every branch, so a row two branches reach
-  collapses to one. A grouped or windowed model computes its values over each branch's own rows, so it is non-unique
-  there (R-SRC-09). This covers "owned `union` shared", where the rows a customer owns are unioned with the rows they
-  share.
+- **By one branch model (D-309).** A distinct `union` of one model with the same discriminator value, if any,
+  needs identical columns for each key the branches share. Only then does SQL collapse overlapping rows.
+  A projected expression that reads a param in any branch or inner source rules this out, even for equal
+  bindings. Grouped and windowed projections at any level depend on each branch's own rows and also rule it out.
+  Params used only to filter rows preserve the shortcut when the projections are identical, as in an
+  "owned `union` shared" list. Disjoint discriminator keys qualify independently.
 
 **R-SRC-09** A source over a source inherits uniqueness when ungrouped and establishes it on its group key when
-grouped (R-SRC-16). A source that R-SRC-05 doesn't make unique, and that is not unique by construction, is
-**non-unique** —
-as is a plain `recursive(...)` source (M25.5). A `tree(...)` source is unique under R-SRC-13 (M26.3); the set-operation
-rules in R-SRC-05 and R-SRC-06 are unchanged. On a query over a non-unique source, every feature that identifies a row
-by its key is refused before any statement:
+grouped (R-SRC-16). A source without a unique key by construction or by R-SRC-05 is **non-unique**. This includes
+a plain `recursive(...)` source and a one-model `union` with overlapping keys and branch-local projected params
+(D-309). A `tree(...)` source is unique under R-SRC-13. On a query over a non-unique source, every feature that
+identifies a row by its key is refused before any statement:
 
 | Feature | Where | Code |
 |---|---|---|
 | `keyset()`, `primaryKeyFirst(...)` | the outer `build()` | `MQ1901` |
 | `export`, `byKeys`, `one(q, key)`, a fetch plan with a child, join plan or enricher | the executor call | `MQ2212` |
+| `joinSource` (R-SRC-21) | the outer `build()` | `MQ1910` |
 
 `list`, `count`, `first`, `stream` and offset `page` work. For a recursive source, the `MQ1901` and `MQ2212` messages
 name `tree(...)` as the opt-in for a checked recursive walk.
@@ -469,12 +470,14 @@ SourceQuery<CategoryNode> tree = QCategoryNode.source()
   (R-SRC-21) needs the same features as a source root: `CTE`, `false` on `OTHER` and so `MQ4015` there, and for a
   joined walk `RECURSIVE`, `RECURSIVE_COMPOSITE_KEY` and the `maxRecursionDepth()` ceiling of R-SRC-08, checked as its
   chain registers; `PortabilityCheck` reports each per target (AC-SRC-47, AC-SRC-50).
-- **A recursive source read through another source.** `SourceFeature.RECURSIVE_DERIVED_READ` is checked against the
-  provider-reported database version; false is `MQ4018` before any statement, including for a joined grouped source
-  over a walk. H2 reporting a version before 2.3 refuses it; the version gate allows direct plain walks (D-269).
+- **A recursive source read through another source.** On a profile supporting `RECURSIVE`, the executor checks
+  `SourceFeature.RECURSIVE_DERIVED_READ` against the provider-reported database version. False is `MQ4018` before
+  any statement, including for a joined grouped source over a walk. H2 requires a known version of at least 2.3
+  (D-269).
 - **Checked trees.** For a root or joined `tree(...)`, check `SourceFeature.CHECKED_TREE_READ` against the reported
   version. H2 before 2.3 or with an unknown version raises `MQ4019` before SQL. Portability reports it per target.
-  For a derived read, `MQ4018` takes precedence. Neither version gate applies to a direct `recursive(...)` walk.
+  Both version gates require `RECURSIVE` support and precede the composite key check. For a derived read,
+  `MQ4018` takes precedence. Neither version gate applies to a direct `recursive(...)` walk.
   The join still requires a unique source under R-SRC-21 (D-303).
 - **A row lock.** `withLock(...)` over a source, or on a query that joins one (R-SRC-21), is `MQ1903` before any
   statement: the source's rows come from a common table expression, which a locking clause cannot follow (kept for 1.0,
@@ -513,9 +516,10 @@ corresponding field is nullable, considering branches within the compilation, in
 When the mapped column comes from an inner `@Computed` field, the processor has no mapping to prove nullability.
 The outer source can mark that column `@GroupBy @PrimaryKey`. Runtime checks apply to the projected value
 (`MQ2201`/`MQ2202`, D-302). Declaring the key itself `@Computed` still raises `MQ3019` (R-SRC-02).
-An ungrouped source inherits its inner source's uniqueness. Grouping establishes uniqueness
-on the whole group key even over a non-unique walk or set operation (R-SRC-09). An aggregate over a walk counts
-paths; over a checked tree it counts nodes.
+An ungrouped source inherits its inner source's uniqueness, including a non-unique `union` (D-309). When two
+such sources are themselves combined by `union`, R-SRC-06 checks their inner projections too. Grouping establishes
+uniqueness on the whole group key even over a non-unique walk or set operation (R-SRC-09). An aggregate counts
+paths over a walk and nodes over a checked tree.
 
 The generated factory is `source(SourceQuery<X> inner)`, replacing `source()` (R-GEN-39). The ungrouped and grouped
 `SourceQuery.builder(...)` overloads take the inner source after the key or group keys. Missing or wrong-shaped
@@ -955,7 +959,7 @@ Duplicate trusted keys can duplicate or skip rows.
 | AC-SRC-18 | Overlapping seeds and a link-table diamond raise `MQ2703` on every R-SRC-15 statement kind: content, count, count over groups, `one(q, key)`, each `byKeys` chunk, keyset page, both primary-key-first steps, deep offset page, offset and keyset export pages, and fetch-plan parent read. It names the model and first column of the smallest duplicated key, precedes keyset's `MQ2202` or `MQ2205` and `byKeys`'s `MQ2005` or `MQ2003`, and is checked again on later chunks and primary-key-first step 2 after a concurrent break; a cycle stays `MQ2702` (R-SRC-14, R-SRC-15). `one(query)` is covered by AC-SRC-22; the `recursive(...)` count-over-groups depth and cycle checks are AC-SRC-13. |
 | AC-SRC-19 | A duplicate made between two export pages on a second connection at READ COMMITTED is `MQ2703` on the next offset or keyset page, before any repeated-row `MQ2205`; pages already delivered stay delivered. At REPEATABLE READ the export visits every node once. H2 before 2.3 refuses the checked tree with `MQ4019` before SQL (R-SRC-15, D-303). |
 | AC-SRC-20 | Offset `page` over a tree orders by the definition's order plus the key only, pinned as an SQL snapshot per vendor and both Hibernate lines. A plain `recursive(...)` source keeps `MQ1901`, `MQ2212` and the every-column tie-breakers; the messages name `tree(...)`. `MQ1902` for a `@Depth` model built without a step names `recursive(...)` and `tree(...)` (R-SRC-09, R-SRC-13). |
-| AC-SRC-21 | A `recursive(...)` or `tree(...)` source over a composite node key is `MQ4015` naming `RECURSIVE_COMPOSITE_KEY` before any statement on H2, and `PortabilityCheck` reports it for an H2 target with no database (the feature guard lands with M26.1, the tree call with M26.2; R-SRC-07, R-SRC-11, R-VND-21). On PostgreSQL and MySQL a tree is checked on the whole key, and `MQ2703` says it names the key's first column (the check half lands with M26.2; R-SRC-14). |
+| AC-SRC-21 | Composite node keys follow the version checks below (R-SRC-07/11/14, R-VND-21, D-303). |
 | AC-SRC-22 | `one(query)` and `one(q, key)` over a tree that reaches a node twice raise `MQ2703` before the single-row `MQ2003` check (R-SRC-14, R-SRC-15). |
 | AC-SRC-23 | Over a tree that reaches a node twice, an outer filter matching no row gives an empty `list`, `MQ2703` from `page`'s count, and an empty count-free page. A count over groups matching no group returns `0`; one matching a group is `MQ2703` (R-SRC-14, R-SRC-15). |
 | AC-SRC-24 | A `SourceRenderer` returning a `RecursiveCte` without a duplicate check for a tree source is `MQ4014` before any statement, and `PortabilityCheck` reports the no-check reason per declared target with no database. The same renderer still serves `recursive(...)`; a renderer returning a duplicate check for `recursive(...)` leaves its SQL snapshot unchanged (M26.2; R-SRC-14). |
@@ -984,7 +988,7 @@ Duplicate trusted keys can duplicate or skip rows.
 | AC-SRC-47 | A profile without `SourceFeature.CTE` is `MQ4015` before any statement, and `PortabilityCheck` reports `MQ4015` on an `OTHER` target alone (R-SRC-11). |
 | AC-SRC-48 | Per vendor and Hibernate line, a SQL snapshot of a `LEFT`-joined tree: `with recursive` on H2 too, the walk filter in the join's `on`, the depth, cycle and duplicate-key sub-selects in the selection, and every outer row kept (R-SRC-22). |
 | AC-SRC-49 | Through a joined tree, `MQ2701`, `MQ2702` and `MQ2703` name the join on content, count, count over groups, offset, primary-key-first and keyset pages, both `one` calls, `byKeys`, every export, a stream, a fetch plan's parent read and a `through` child load; an unreached `LEFT` row still raises, an empty `INNER` read returns empty; `MQ2703` precedes `MQ2003`, `MQ2005` and `MQ2202`; `Agg.count` over the `LEFT` join is `0` for an unreached node (R-SRC-14, R-SRC-15, R-SRC-22). |
-| AC-SRC-50 | A grouped source over a `recursive(...)` walk, joined, aggregates levels 0 to `maxDepth` with its filter in the grouped body and raises `MQ2701` and `MQ2702`; a second walk is `MQ1910`; a joined tree over a composite node key is `MQ4015` on H2 and read on PostgreSQL and MySQL, and `PortabilityCheck` reports it and MySQL's `maxDepth` 999 ceiling per target (R-SRC-11, R-SRC-18, R-SRC-21). |
+| AC-SRC-50 | Joined walks and version checks for joined composite trees below (R-SRC-11/18/21, D-303). |
 | AC-SRC-51 | A hand-written `on(...)` pair whose source key field has a converter, or whose outer column and key differ in boxed attribute type (a converted outer column, `Long` against `Integer`), is `MQ1910` before any statement; `int` against `Integer` is accepted (R-SRC-21, D-191). |
 | AC-SRC-52 | `count` and a counted page of a grouped query that joins a source return the number of groups on every vendor and Hibernate line, counted client-side with no warning (R-SRC-22, `engine/20` R-EXE-03, D-192). |
 | AC-SRC-53 | On Tier 1, a LEFT entity join matches native SQL; unmatched source and entity rows yield null joined columns; two names joining the same entity remain independent; to-one paths below the entity retain their declared join kind (R-SRC-23). The processor-generated form is covered by `GeneratedEntityJoinExecutionTest.ac_src_53_ac_proc_48_generated_left_entity_joins_match_native_sql`. |
@@ -1015,13 +1019,23 @@ Duplicate trusted keys can duplicate or skip rows.
 | AC-SRC-78 | Read, filter, page and count LEFT and INNER joins over all three chain shapes below (R-SRC-21). |
 | AC-SRC-79 | Fetch children, join and enrich both chain parents below. Streams refuse the plan with `MQ2605`. |
 | AC-SRC-80 | Traverse grouped and discriminated source keys and check NULL handling below (D-298, D-300..D-302). |
-| AC-SRC-81 | Unique set results support all keyed reads (R-SRC-05, R-SRC-06, R-SRC-09, R-SRC-21). |
+| AC-SRC-81 | Keyed reads follow uniqueness and projection equivalence (R-SRC-05/06/09/16/21, D-309). |
 
 - **AC-SRC-07** Each operator renders the SQL written, pinned per vendor. For equal rows with a NULL non-key
   column, `union` keeps one, `unionAll` both, `intersect` one and `except` neither. Direct `count` equals the list
   size for each, including non-unique `unionAll`. `a.unionAll(b).intersect(c)` and `a.except(b).union(c)` match
   left-nested SQL. A profile refusing `INTERSECT` or `EXCEPT` raises `MQ4015` before any statement for that operation.
   A database-free `PortabilityCheck` reports `MQ4015` only for the target refusing that operation.
+
+- **AC-SRC-21** For a composite node key, check the following refusals before SQL and in `PortabilityCheck`
+  without a database. On H2 before 2.3 or with an unknown version, a direct `tree(...)` raises `MQ4019` and a
+  derived recursive read raises `MQ4018`. On H2 2.3.232 both reach `MQ4015` naming `RECURSIVE_COMPOSITE_KEY`.
+  A direct plain `recursive(...)` walk reaches that composite key refusal on all three targets. PostgreSQL and
+  MySQL check the whole tree key and `MQ2703` says it names the key's first column.
+- **AC-SRC-50** A joined composite tree follows AC-SRC-21's direct tree precedence on H2 (`MQ4019` before
+  `MQ4015`). PostgreSQL and MySQL read it. Check each target and MySQL's `maxDepth` 999 ceiling with
+  `PortabilityCheck`. A joined grouped source over a `recursive(...)` walk aggregates levels 0 to `maxDepth`
+  with its filter in the grouped body and raises `MQ2701` and `MQ2702`. A second walk raises `MQ1910`.
 
 Compare AC-SRC-77..80 with independently ordered SQL on both Hibernate lines and each Tier-1 vendor. Exercise
 each admitted R-SRC-12 read, including offset pages with and without counts, the inline request, streams, every
@@ -1043,6 +1057,10 @@ export page, keyed lookups, each `byKeys` chunk and both directions of keyset an
 - AC-SRC-81 checks a keyset page, `byKeys`, `one(q, key)`, a fetch plan with a child and `joinSource` for each
   unique result: an `intersect`, an `except` with a unique left side, a discriminated `union`, a one-model
   `union` and a nested operation whose uniqueness is computed per node.
+  Project two bound labels for one key. Check both rows by `list`, `count` and one-row offset pages, then
+  `MQ1901` for keyset and primary-key-first, `MQ2212` for export, `byKeys`, keyed `one` and a child fetch plan,
+  and `MQ1910` for `joinSource` before SQL. Check equal bindings, inner projections, grouped and windowed inputs,
+  and inheritance through an ungrouped source. Filter-only params and disjoint discriminator keys retain keyed reads.
 
 AC-SRC-05 includes `LAG` and `LEAD` with offsets, current-row terms and literal fallbacks for `Integer`, `Long`,
 `Boolean`, `BigDecimal` and `String`. An existing row's null stays null. With only the original renderer hook,

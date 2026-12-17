@@ -7,6 +7,7 @@ import com.rey.modelquery.annotations.JoinKind;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.CountMode;
 import com.rey.modelquery.core.ExportOptions;
+import com.rey.modelquery.core.Expr;
 import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.KeysetSlice;
 import com.rey.modelquery.core.KeysetSpec;
@@ -16,8 +17,11 @@ import com.rey.modelquery.core.ModelQueryConfigurationException;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.ModelQueryException;
 import com.rey.modelquery.core.MqCode;
+import com.rey.modelquery.core.Op;
 import com.rey.modelquery.core.PageSpec;
 import com.rey.modelquery.core.PrimaryKey;
+import com.rey.modelquery.core.PrimaryKeyFirst;
+import com.rey.modelquery.core.QueryParam;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.Slice;
 import com.rey.modelquery.core.SourceJoin;
@@ -44,6 +48,7 @@ import java.util.function.Consumer;
 import java.util.stream.Stream;
 import javax.sql.DataSource;
 import org.hibernate.SessionFactory;
+import org.junit.jupiter.api.Test;
 
 /**
  * Set operations over sources: {@code union}, {@code unionAll}, {@code intersect} and {@code except}, the key
@@ -213,6 +218,132 @@ class SetOperationExecutionTest {
             assertThat(executor.one(query, List.of("shelved", 3000L)))
                     .contains(new DispatchRow("shelved", 3000L, "t00"));
         });
+    }
+
+    private static final QueryParam<String> LABEL = QueryParam.of("label", String.class);
+
+    private static SourceQuery<DispatchFeed> labelled(String branch, long id, String value) {
+        var label = Expr.<PaidDispatchFeed, String>param(LABEL).named("label");
+        return SourceQuery.builder(PaidDispatchFeed.class, QPaidDispatchFeed.ROOT,
+                        SelectSet.of(QPaidDispatchFeed.BRANCH, QPaidDispatchFeed.ID, label), QPaidDispatchFeed.KEY)
+                .shape(DispatchFeed.class).discriminator(QPaidDispatchFeed.BRANCH, branch)
+                .where(f -> f.eq(QPaidDispatchFeed.ID, id)).bind(LABEL, value).build();
+    }
+
+    @TckTest
+    void ac_src_81_branch_labels_keep_both_rows_and_refuse_keyed_reads_before_sql(TckDatabase db) {
+        var source = labelled("PAID", 1L, "A").union(labelled("PAID", 1L, "B"));
+        var query = QDispatchRow.query(source).select(QDispatchRow.ALL)
+                .orderBy(QDispatchRow.BRANCH.asc(), QDispatchRow.ID.asc()).build();
+        var a = new DispatchRow("PAID", 1L, "A");
+        var b = new DispatchRow("PAID", 1L, "B");
+        try (SessionFactory sf = JoinTestSupport.sessionFactory(JoinTestSupport.dataSource(db))) {
+            sf.inTransaction(em -> {
+                var executor = ModelQueryExecutor.create(em, DispatchFeed.class, ModelQueryConfig.defaults());
+                assertThat(executor.list(query, Limit.unlimited())).containsExactlyInAnyOrder(a, b);
+                assertThat(executor.count(query)).isEqualTo(2);
+                assertThat(executor.first(query).orElseThrow()).isIn(a, b);
+                var streamed = executor.stream(query, Limit.unlimited(), Stream::toList);
+                assertThat(streamed).containsExactlyInAnyOrder(a, b);
+                assertThat(executor.page(query, PageSpec.of(0, 1), CountMode.NO_COUNT).content()).containsExactly(a);
+                assertThat(executor.page(query, PageSpec.of(1, 1), CountMode.NO_COUNT).content()).containsExactly(b);
+            });
+        }
+
+        var plan = FetchPlan.of(QDispatchItems.ALL).child(QDispatchItems.ITEMS, FetchPlan.of(QOrderItemLine.ALL));
+        var parent = QDispatchItems.query(source).fetch(plan).build();
+        List<String> sql = SqlSnapshots.capture(db, ds -> withExecutor(ds, DispatchFeed.class, executor -> {
+            assertRefusal(MqCode.MQ1901, () -> rowsBuilder(source).keyset().build());
+            assertRefusal(MqCode.MQ1901, () -> rowsBuilder(source)
+                    .primaryKeyFirst(PrimaryKeyFirst.whenOffsetAbove(0)).build());
+            assertRefusal(MqCode.MQ2212, () -> executor.export(query, ExportOptions.of(1), page -> page, row -> { }));
+            assertRefusal(MqCode.MQ2212, () -> executor.byKeys(query, List.of(key(a))));
+            assertRefusal(MqCode.MQ2212, () -> executor.one(query, key(a)));
+            assertRefusal(MqCode.MQ2212, () -> executor.list(parent, Limit.of(1)));
+            var root = TableField.root(OrderEntity.class);
+            var id = ColumnField.of(DispatchRow.class, root, "id", Long.class);
+            var status = ColumnField.of(DispatchRow.class, root, "status", String.class);
+            var join = SourceJoin.of("dispatch", DispatchFeed.class, JoinKind.INNER,
+                    List.of(SourceJoin.on(status, QDispatchFeed.BRANCH), SourceJoin.on(id, QDispatchFeed.ID)));
+            var label = ColumnField.over(DispatchRow.class, join.root(), QDispatchFeed.LABEL);
+            assertRefusal(MqCode.MQ1910, () -> ModelQuery.builder(root, row -> new DispatchRow(
+                            row.get(status), row.get(id), row.get(label)))
+                    .joinSource(join, source).select(SelectSet.of(status, id, label)).build());
+        }));
+        assertThat(sql).isEmpty();
+    }
+
+    private static void assertRefusal(MqCode code, Runnable call) {
+        assertThatThrownBy(call::run).isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                e -> assertThat(e.code()).isEqualTo(code));
+    }
+
+    @TckTest
+    void ac_src_81_filter_params_and_disjoint_discriminators_keep_keyed_reads(TckDatabase db) {
+        var max = QueryParam.of("max", Long.class);
+        var paid = QPaidDispatchFeed.source().where(f -> f.eq(QPaidDispatchFeed.LABEL, "PAID")
+                .compare(QPaidDispatchFeed.ID, Op.LTE, Expr.param(max)));
+        var other = new DispatchRow("SHIPPED", 2L, "SHIPPED");
+        assertKeyedReads(db, paid.bind(max, 1L).build().union(paid.bind(max, 5L).build()),
+                List.of(new DispatchRow("PAID", 1L, "PAID"), new DispatchRow("PAID", 5L, "PAID")), other);
+        assertKeyedReads(db, labelled("PAID", 1L, "A").union(labelled("SHIPPED", 2L, "B")),
+                List.of(new DispatchRow("PAID", 1L, "A"), new DispatchRow("SHIPPED", 2L, "B")),
+                new DispatchRow("PAID", 5L, "A"));
+    }
+
+    private static SourceQuery<DispatchRow> projected(SourceQuery<DispatchFeed> inner) {
+        return SourceQuery.builder(DispatchRow.class, QDispatchRow.ROOT, QDispatchRow.ALL, QDispatchRow.KEY, inner)
+                .build();
+    }
+
+    @Test
+    void ac_src_81_one_model_union_checks_inner_projections_and_propagates_uniqueness_per_node() {
+        var a = labelled("PAID", 1L, "A");
+        var b = labelled("PAID", 1L, "B");
+        var both = a.union(b);
+        assertThat(a.union(a).unique()).isFalse();
+        assertThat(projected(a).unique()).isTrue();
+        assertThat(projected(a).union(projected(b)).unique()).isFalse();
+        assertThat(projected(both).unique()).isFalse();
+        assertThat(projected(LIVE).union(projected(LIVE)).unique()).isTrue();
+        assertThat(projected(a.intersect(b)).union(projected(LIVE)).unique()).isFalse();
+        var grouped = SourceQuery.builder(DispatchRow.class, QDispatchRow.ROOT, QDispatchRow.ALL,
+                PrimaryKey.composite(QDispatchRow.BRANCH, QDispatchRow.ID, QDispatchRow.LABEL),
+                QDispatchRow.ALL, both).build();
+        assertThat(grouped.unique()).isTrue();
+        assertThat(both.except(a).unique()).isFalse();
+        assertThat(a.except(both).unique()).isTrue();
+        assertThat(both.intersect(a).unique()).isTrue();
+        assertThat(both.intersect(both).unique()).isFalse();
+        var shipped = labelled("SHIPPED", 2L, "B");
+        assertThat(both.union(shipped).unique()).isFalse();
+        assertThat(shipped.unionAll(both).unique()).isFalse();
+    }
+
+    @Test
+    void ac_src_81_a_nested_param_excludes_the_shortcut_without_a_discriminator() {
+        var status = Expr.concat(QOrderSource.STATUS, Expr.param(LABEL)).named("status");
+        var orders = SourceQuery.builder(OrderSource.class, QOrderSource.ROOT,
+                SelectSet.of(QOrderSource.ID, status, QOrderSource.TOTAL), QOrderSource.KEY);
+        var a = orders.bind(LABEL, "A").build();
+        var b = orders.bind(LABEL, "B").build();
+        assertThat(a.union(b).unique()).isFalse();
+    }
+
+    @Test
+    void ac_src_81_grouped_and_windowed_inputs_keep_their_keys_but_not_the_one_model_shortcut() {
+        var grouped = QQuantitySource.source().build();
+        var quantities = SourceQuery.builder(QuantityFeed.class, QQuantityFeed.ROOT, QQuantityFeed.ALL,
+                QQuantityFeed.KEY, grouped).build();
+        assertThat(grouped.unique()).isTrue();
+        assertThat(quantities.unique()).isTrue();
+        assertThat(quantities.union(quantities).unique()).isFalse();
+
+        var ranked = QRankedActivity.source(LIVE).build();
+        var activities = SourceQuery.builder(RankedActivityRow.class, QRankedActivityRow.ROOT, QRankedActivityRow.ALL,
+                QRankedActivityRow.KEY, ranked).build();
+        assertThat(activities.unique()).isTrue();
+        assertThat(activities.union(activities).unique()).isFalse();
     }
 
     private static List<Object> key(DispatchRow row) {

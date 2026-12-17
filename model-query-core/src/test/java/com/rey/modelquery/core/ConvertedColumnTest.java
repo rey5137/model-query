@@ -185,6 +185,20 @@ class ConvertedColumnTest {
     }
 
     @Test
+    void ac_flt_20_field_sets_check_converted_attribute_types_even_without_params() {
+        var other = ColumnField.of(OrderView.class, ROOT, "other", Long.class, Integer.class, new CentsConverter());
+        var plain = ColumnField.of(OrderView.class, ROOT, "plain", Long.class);
+        assertThatThrownBy(() -> FilterGroup.<OrderView>collect(f -> f.in(CENTS, other, plain)))
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ1001));
+        assertThatThrownBy(() -> FilterGroup.<OrderView>collect(f -> f.notIn(CENTS, other, other, plain)))
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ1001));
+        assertThat(FilterGroup.<OrderView>collect(f -> f.in(CENTS, other, other).notIn(CENTS, other, other)))
+                .hasSize(2);
+    }
+
+    @Test
     void ac_col_11_comparing_a_converted_column_with_one_of_another_attribute_type_throws_mq1001() {
         assertThatThrownBy(() -> FilterGroup.<OrderView>collect(f -> f.compare(CODE, Op.EQ, STATUS_TEXT)))
                 .isInstanceOf(ModelQueryDefinitionException.class)
