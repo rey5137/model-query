@@ -208,8 +208,9 @@ var query = ROWS.bind(MIN_ID, minId).bind(TAG, tag).build();
     ```
 
 A param that an expression the query renders reads and the query does not bind is `MQ1512` at `build()`, naming the
-param and where it is read, before any statement. So is one name shared by two different params, even when both are
-bound; a bound param that nothing reads is allowed. Every statement binds each param it renders once, so a param only
+param and where it is read, before any statement. Two different params read under one name raise
+`MQ1513`, even when both are bound. This check runs before the check for missing bindings. A bound param that
+nothing reads is allowed. Every statement binds each param it renders once, so a param only
 a select column reads is absent from the count and is not bound there. Under inline value handling it stays a bound
 `?`, with the same SQL text and binds as the default mode.
 

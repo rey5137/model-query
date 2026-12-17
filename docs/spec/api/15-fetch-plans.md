@@ -158,9 +158,11 @@ a `static final` constant (INV-9), and is compared by identity, as its functions
   D-138): `MQ1708` when `keyType` isn't the attribute type of the child's `foreignKey`, or of the parent's `key` for
   `through`, naming both; when a param the groups bind is read by nothing the child renders, or is also bound by the
   child model's own `bind`; and when `verifyMissing` binds nothing. A param the child reads that neither its model nor
-  the groups bind stays `MQ1512` (R-COL-40). A child model's own `ModelQuery.Builder#keyGroups` doesn't apply to its child loads, only
-  `ChildQuery#keyGroups` does: a param those groups bind and nothing else does is this `MQ1512`, its message saying so
-  (D-212). A to-many child (one matched on its `foreignKey`, or a `List` child loaded
+  the groups bind raises `MQ1512` at plan build (R-COL-40). The message names the child model, param, read site and
+  the child model's `ModelQuery.Builder#bind`, with `ChildQuery#keyGroups` as an option for eligible predicates.
+  The child model's own `ModelQuery.Builder#keyGroups` applies only to its `byKeys` and
+  `one(q, key)`. If those groups bind the missing param, the message also explains that scope (D-212).
+  A to-many child (one matched on its `foreignKey`, or a `List` child loaded
   `through`, D-209) has no key unique per row, so a short list never shows as a missing key: `verifyMissing` there is
   `MQ1708`, and a group param may be read only bare on one side of a `compare` against a column in the child's `where`,
   as that column's lower bound (`GT` / `GTE` with the param on the right, `LT` / `LTE` with it on the left) or with

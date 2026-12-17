@@ -49,6 +49,7 @@ public final class Expr {
     public static <M, C> ExpressionField<M, C> coalesce(ScalarField<M, C> first, ScalarField<M, C> second) {
         checkFields(first);
         checkFields(second);
+        ConditionGroup.checkParamTypes("coalesce", first, second);
         return new ExpressionField<>(new ExpressionField.Coalesce(first, second, ColumnField.boxed(first.type())),
                 first.type(),
                 null);
@@ -57,7 +58,12 @@ public final class Expr {
     /** {@code coalesce(first, fallback)}: {@code first} when it is not NULL, else the bound {@code fallback}. */
     public static <M, C> ExpressionField<M, C> coalesce(ScalarField<M, C> first, C fallback) {
         checkFields(first);
-        checkValue(fallback);
+        if (fallback instanceof ScalarField<?, ?> field) {
+            checkFields(field);
+            ConditionGroup.checkParamTypes("coalesce", first, field);
+        } else {
+            checkValue(fallback);
+        }
         return new ExpressionField<>(new ExpressionField.Coalesce(first, fallback, ColumnField.boxed(first.type())),
                 first.type(),
                 null);
@@ -76,6 +82,7 @@ public final class Expr {
 
     /** {@code a + b}, of the operands' type, which must be one numeric type. */
     public static <M, C extends Number> ExpressionField<M, C> plus(ScalarField<M, C> a, ScalarField<M, C> b) {
+        checkArithmetic("plus", a, b);
         return arithmetic(ExpressionField.ArithKind.SUM, a, b, null);
     }
 
@@ -92,6 +99,7 @@ public final class Expr {
 
     /** {@code a - b}, of the operands' type, which must be one numeric type. */
     public static <M, C extends Number> ExpressionField<M, C> minus(ScalarField<M, C> a, ScalarField<M, C> b) {
+        checkArithmetic("minus", a, b);
         return arithmetic(ExpressionField.ArithKind.DIFF, a, b, null);
     }
 
@@ -108,6 +116,7 @@ public final class Expr {
 
     /** {@code a * b}, of the operands' type, which must be one numeric type. */
     public static <M, C extends Number> ExpressionField<M, C> times(ScalarField<M, C> a, ScalarField<M, C> b) {
+        checkArithmetic("times", a, b);
         return arithmetic(ExpressionField.ArithKind.PROD, a, b, null);
     }
 
@@ -129,6 +138,7 @@ public final class Expr {
      *     on PostgreSQL and H2 and not on MySQL
      */
     public static <M, C extends Number> ExpressionField<M, C> dividedBy(ScalarField<M, C> a, ScalarField<M, C> b) {
+        checkArithmetic("dividedBy", a, b);
         dividedByCheck(a, b);
         return arithmetic(ExpressionField.ArithKind.QUOT, a, b, null);
     }
@@ -430,6 +440,12 @@ public final class Expr {
                 || type.isAnnotationPresent(jakarta.persistence.Entity.class);
     }
 
+    private static void checkArithmetic(String operation, ScalarField<?, ?> a, ScalarField<?, ?> b) {
+        checkFields(a);
+        checkFields(b);
+        ConditionGroup.checkParamTypes(operation, a, b);
+    }
+
     private static void dividedByCheck(ScalarField<?, ?> a, ScalarField<?, ?> b) {
         checkFields(a);
         checkFields(b);
@@ -465,12 +481,12 @@ public final class Expr {
 
         /** The first WHEN, with a field result. */
         public When<M, R> when(UnaryOperator<Filters<M>> condition, ScalarField<M, R> result) {
-            return new When<>(type, List.of(branch(condition, result)));
+            return new When<>(type, List.of(branch(condition, result, type)));
         }
 
         /** The first WHEN, with a bound value result. */
         public When<M, R> when(UnaryOperator<Filters<M>> condition, R result) {
-            return new When<>(type, List.of(branch(condition, result)));
+            return new When<>(type, List.of(branch(condition, result, type)));
         }
     }
 
@@ -497,13 +513,11 @@ public final class Expr {
 
         /** The CASE, with a field as its {@code ELSE}. */
         public ExpressionField<M, R> otherwise(ScalarField<M, R> result) {
-            checkFields(result);
             return build(result, false);
         }
 
         /** The CASE, with a bound value as its {@code ELSE}. */
         public ExpressionField<M, R> otherwise(R result) {
-            checkValue(result);
             return build(result, false);
         }
 
@@ -514,18 +528,31 @@ public final class Expr {
 
         private List<ExpressionField.CaseBranch> append(UnaryOperator<Filters<M>> condition, Object result) {
             var all = new ArrayList<>(branches);
-            all.add(branch(condition, result));
+            all.add(branch(condition, result, type));
             return List.copyOf(all);
         }
 
         private ExpressionField<M, R> build(Object otherwise, boolean otherwiseNull) {
+            if (!otherwiseNull) {
+                checkResult("otherwise", otherwise, type);
+            }
             return new ExpressionField<>(new ExpressionField.Case(branches, otherwise, otherwiseNull, type), type,
                     null);
         }
     }
 
+    private static void checkResult(String operation, Object result, Class<?> type) {
+        if (result instanceof ScalarField<?, ?> field) {
+            checkFields(field);
+            ConditionGroup.checkParamType(operation, field, type);
+        } else {
+            checkValue(result);
+        }
+    }
+
     /** Records and validates one WHEN: {@code MQ1504} with no filter, {@code MQ1505} for a forbidden operator. */
-    private static <M> ExpressionField.CaseBranch branch(UnaryOperator<Filters<M>> condition, Object result) {
+    private static <M> ExpressionField.CaseBranch branch(UnaryOperator<Filters<M>> condition, Object result,
+            Class<?> type) {
         List<Filter> filters = FilterGroup.collect(Objects.requireNonNull(condition, "condition"));
         List<Condition> conditions = ConditionGroup.conditions(filters);
         if (conditions.isEmpty()) {
@@ -535,11 +562,7 @@ public final class Expr {
         for (Condition recorded : conditions) {
             checkCaseCondition(recorded);
         }
-        if (result instanceof ScalarField<?, ?> field) {
-            checkFields(field);
-        } else {
-            checkValue(result);
-        }
+        checkResult("when", result, type);
         return new ExpressionField.CaseBranch(filters, conditions, result);
     }
 

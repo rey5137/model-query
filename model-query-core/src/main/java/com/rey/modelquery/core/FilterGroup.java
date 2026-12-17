@@ -407,6 +407,7 @@ final class FilterGroup<M> extends ConditionGroup<M, Filters<M>> implements Filt
                     operator, column, values, attributeType(column).getSimpleName(),
                     attributeType(selected).getSimpleName()));
         }
+        checkParamTypes(operator, column, selected);
     }
 
     // ---- strings

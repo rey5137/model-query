@@ -93,14 +93,11 @@ public final class ChildLoad<M, C> {
         try {
             this.query = builder.build();
         } catch (ParamReads.Unbound e) {
-            if (!field.query().keyGroupsBind(e.param())) {
-                throw e;
-            }
-            // The child model's own key groups group its byKeys and one(q, key) only, so the param they bind is
-            // unbound here.
+            String hint = field.query().keyGroupsBind(e.param())
+                    ? "; the child model's keyGroups apply only to its byKeys and one(q, key)" : "";
             throw new ModelQueryDefinitionException(MqCode.MQ1512, e.getMessage().substring(
-                    MqCode.MQ1512.code().length() + 2) + "; the child model's keyGroups apply only to its byKeys and "
-                    + "one(q, key), so set ChildQuery#keyGroups for the child load", e);
+                    MqCode.MQ1512.code().length() + 2) + hint + "; use the child model's "
+                    + "ModelQuery.Builder#bind or, for eligible predicates, ChildQuery#keyGroups", e);
         }
         if (through != null && query.isGrouped()) {
             // The parent's key would need a GROUP BY of its own (MQ3406, MQ3407).
@@ -146,7 +143,7 @@ public final class ChildLoad<M, C> {
         var reads = new ParamReads(toString());
         ConditionGroup.conditions(correlation).forEach(reads::condition);
         if (reads.readsAny()) {
-            // A parent call's bindings don't reach the child's statement; a param there is not a supported shape (D-288).
+            // The child statement cannot use the parent call's bindings (D-288).
             refuseCorrelation("its correlation reads a QueryParam, which a correlation does not support");
         }
         this.query = field.query().forChildren(plan, load.filters(), load.order()).build();

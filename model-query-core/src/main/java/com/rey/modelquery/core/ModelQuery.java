@@ -1966,7 +1966,7 @@ public final class ModelQuery<E, K, M> {
     }
 
     private String modelName() {
-        return Builder.modelName(columns, root.rootEntity());
+        return Builder.modelName(columns, primaryKey, root.rootEntity());
     }
 
     /** The definition's shape for the build log, by field name; never a filter's values (D-95). */
@@ -2195,7 +2195,7 @@ public final class ModelQuery<E, K, M> {
             if (fetch != null) {
                 LOG.log(System.Logger.Level.WARNING, "{0}: select(...) after fetch(...) discards the fetch plan, so "
                         + "no child, join plan or enricher of it runs; call fetch(...) last, with the selection in "
-                        + "its FetchPlan.of(...)", modelName(fetch.select(), root.rootEntity()));
+                        + "its FetchPlan.of(...)", modelName(fetch.select(), primaryKey, root.rootEntity()));
             }
             return new Builder<>(root, mapper, select, primaryKey, orderBy, keyset, primaryKeyFirst, afterMap,
                     finisher, customizer, where, groupBy, having, null, lock, source, joinedSources, entityJoins,
@@ -2341,7 +2341,8 @@ public final class ModelQuery<E, K, M> {
             var keys = new ArrayList<ScalarField<M, ?>>();
             for (SelectField<M, ?> column : Objects.requireNonNull(columns, "columns").fields()) {
                 if (column instanceof AggregateField<?, ?>) {
-                    throw new ModelQueryDefinitionException(MqCode.MQ1404, modelName(columns, root.rootEntity()) + "."
+                    throw new ModelQueryDefinitionException(MqCode.MQ1404,
+                            modelName(columns, primaryKey, root.rootEntity()) + "."
                             + column.name() + ": groupBy(...) takes columns; an aggregate cannot be a group key");
                 }
                 keys.add(groupKey(column));
@@ -2458,7 +2459,7 @@ public final class ModelQuery<E, K, M> {
                     vocabulary.filters(having.filters());
                 }
             }
-            String model = modelName(selection, root.rootEntity());
+            String model = modelName(selection, primaryKey, root.rootEntity());
             checkJoinedSources(model);
             checkEntityJoins(model);
             if (!joinFilters.isEmpty()) {
@@ -2611,13 +2612,13 @@ public final class ModelQuery<E, K, M> {
         private ModelQuery<E, K, M> unchecked() {
             SelectSet<M> selection = selection();
             // The params the plan's selection reads are this request's, so they are checked on every copy.
-            checkParams(modelName(selection, root.rootEntity()), selection, needed());
+            checkParams(modelName(selection, primaryKey, root.rootEntity()), selection, needed());
             return new ModelQuery<>(this, selection, needed(), isGrouped(selection), null);
         }
 
         /**
-         * {@code MQ1512} when an expression this query renders reads a {@link QueryParam} it doesn't bind, or two
-         * params with one name: its selection, the fetch plan's columns, order, group keys, primary key, filters,
+         * {@code MQ1512} for an unbound read or {@code MQ1513} for two params with one name across the selection,
+         * the fetch plan's columns, order, group keys, primary key, filters,
          * {@code having} and join filters (R-COL-40). A joined or rooted source's body binds its own. A param the
          * key groups bind counts as bound, and is checked as {@link ParamReads#checkKeyGroups} checks it (R-EXE-18).
          */
@@ -2626,7 +2627,8 @@ public final class ModelQuery<E, K, M> {
             if (keyGroups != null) {
                 reads.checkKeyGroups(model, keyGroups, bindings, false);
             }
-            reads.checkBound(perRound(bindings, keyGroups));
+            String binder = "ModelQuery.Builder#bind(param, value)";
+            reads.checkBound(perRound(bindings, keyGroups), keyGroups == null ? binder : binder + " or the key groups");
         }
 
         /**
@@ -2676,7 +2678,7 @@ public final class ModelQuery<E, K, M> {
          */
         Builder<E, K, M> perRound(KeyGroups<?, ?> groups, Object owner, boolean toMany) {
             SelectSet<M> selection = selection();
-            reads(modelName(selection, root.rootEntity()), selection, needed())
+            reads(modelName(selection, primaryKey, root.rootEntity()), selection, needed())
                     .checkKeyGroups(String.valueOf(owner), groups, bindings, toMany);
             return new Builder<>(root, mapper, columns, primaryKey, orderBy, keyset, primaryKeyFirst, afterMap,
                     finisher, customizer, where, groupBy, having, fetch, lock, source, joinedSources, entityJoins,
@@ -2878,10 +2880,18 @@ public final class ModelQuery<E, K, M> {
             }
         }
 
-        private static String modelName(SelectSet<?> columns, Class<?> entity) {
+        private static String modelName(SelectSet<?> columns, PrimaryKey<?, ?> primaryKey, Class<?> entity) {
             for (SelectField<?, ?> column : columns.fields()) {
                 if (column instanceof ColumnField<?, ?, ?> field) {
                     return field.model().getSimpleName();
+                }
+            }
+            if (primaryKey != null) {
+                return primaryKey.columns().get(0).model().getSimpleName();
+            }
+            for (SelectField<?, ?> column : columns.fields()) {
+                if (column instanceof ExpressionField<?, ?> expression && !expression.columns().isEmpty()) {
+                    return expression.columns().get(0).model().getSimpleName();
                 }
             }
             return entity.getSimpleName();

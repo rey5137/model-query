@@ -112,8 +112,14 @@ class KeyGroupsQueryTest {
         assertCode(() -> lines().keyGroups(unbound).build(), MqCode.MQ1708).hasMessageContaining("bind nothing");
         assertThatCode(() -> lines().keyGroups(KeyGroups.by(Long.class, KeyGroupsQueryTest::from).assumeInRange())
                 .build()).doesNotThrowAnyException();
+    }
+
+    @Test
+    void ac_col_61_key_groups_name_both_binding_options() {
         var fromOnly = KeyGroups.by(Long.class, KeyGroupsQueryTest::from).bind(FROM, from -> from).assumeInRange();
-        assertCode(() -> ranged().keyGroups(fromOnly).build(), MqCode.MQ1512).hasMessageContaining("createdTo");
+        assertCode(() -> ranged().keyGroups(fromOnly).build(), MqCode.MQ1512).hasMessageContaining("createdTo: Instant")
+                .hasMessageContaining("LineView").hasMessageContaining("ModelQuery.Builder#bind")
+                .hasMessageContaining("or the key groups");
     }
 
     @Test

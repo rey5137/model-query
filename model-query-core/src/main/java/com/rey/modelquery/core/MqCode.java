@@ -210,11 +210,19 @@ public enum MqCode {
     MQ1511("A correlated count, sum or first crosses a to-many join; use Filters.exists(path, inner)"),
 
     /**
-     * A query reads a {@code QueryParam} it does not bind, or two params with one name; a write or an engine-built
+     * A query reads a {@code QueryParam} it does not bind; a write or an engine-built
      * statement reads a param it cannot bind (R-COL-40).
      */
     @Incubating
-    MQ1512("A QueryParam is read but not bound, or two params share a name"),
+    MQ1512("A QueryParam is read but not bound"),
+
+    /** Two distinct params read in one scope share a name (R-COL-40). */
+    @Incubating
+    MQ1513("Two QueryParams read in one scope share a name"),
+
+    /** A bare param and its tied operand have different boxed attribute types (R-COL-40). */
+    @Incubating
+    MQ1514("A QueryParam does not match its tied attribute type"),
 
     /** A bulk write chose its rows with {@code where(...)} and no predicate is left (R-WRT-12). */
     MQ1601("A bulk write's where(...) left no predicate; all() is the only way to write every row"),
