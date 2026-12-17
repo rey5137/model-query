@@ -325,7 +325,7 @@ database fact of its own. The Tier-1 profiles answer `true` for the following co
 plain CTE, recursion, window functions and the three set operations (`vendor/41` §2), plus
 `RECURSIVE_COMPOSITE_KEY` — a recursive source over a node key of more than one column, whose multi-column `cycle`
 clause Hibernate emulates with `array[row(a, b)]`, a form H2 rejects — on PostgreSQL and MySQL. H2 answers `false` for
-it, so a recursive source over a composite node key is `MQ4015` there before any statement (M26.1, D-149; `api/17`
+it, so a composite node key raises `MQ4015` on H2 after any applicable version checks below (D-149, D-303, `api/17`
 AC-SRC-21). `OTHER` keeps the default. A database fact, no SQL (R-VND-11, INV-6). The SQL side is
 `core.SourceRenderer`, the one source hook `ProviderSupport#sources()` returns (`CteHandle` and `RecursiveHandle`
 nested types). `register`, `registerRecursive`, `from`, `join`, `window`, `extendedWindow` and `combine` default
@@ -344,7 +344,8 @@ original `window` hook. That hook still serves all other windows, including offs
 `sources(feature, Optional<String> databaseVersion)` defaults to `sources(RECURSIVE)` for this feature and
 `CHECKED_TREE_READ`, and to `sources(feature)` otherwise, preserving older third-party profiles.
 H2 supports recursive derived reads only at version 2.3 or later; PostgreSQL and MySQL answer true.
-The executor supplies the existing `ProviderSupport#dialectVersion` result. False is `MQ4018` before any statement.
+The executor supplies the existing `ProviderSupport#dialectVersion` result. A false answer on a recursive-capable
+profile raises `MQ4018` before any statement.
 
 `CHECKED_TREE_READ` covers checked trees at the root and in joins (D-303). H2 requires a known version of at least
 2.3. PostgreSQL and MySQL answer true. A false answer on a recursive-capable profile raises `MQ4019` before SQL.

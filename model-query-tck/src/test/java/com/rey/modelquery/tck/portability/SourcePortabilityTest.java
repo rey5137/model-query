@@ -49,6 +49,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * AC-SRC-16 and AC-COL-40: {@code MQ4014} and {@code MQ4015} are reported per target without a database.
@@ -205,18 +207,20 @@ class SourcePortabilityTest {
                 .contains("maxRecursionDepth"));
     }
 
-    @Test
-    void ac_src_50_h2_reports_mq4015_for_a_joined_tree_over_a_composite_node_key() {
+    private static ModelQuery<CompositeNodeEntity, ?, JoinedNode> joinedComposite(SourceQuery<CompositeNode> walk) {
         var root = TableField.root(CompositeNodeEntity.class);
         var tenant = ColumnField.of(JoinedNode.class, root, "tenantId", Integer.class);
         var id = ColumnField.of(JoinedNode.class, root, "id", Long.class);
         var join = SourceJoin.of("walk", CompositeNode.class, JoinKind.LEFT,
                 List.of(SourceJoin.on(tenant, QCompositeNode.TENANT_ID), SourceJoin.on(id, QCompositeNode.ID)));
         var level = ColumnField.over(JoinedNode.class, join.root(), QCompositeNode.LEVEL);
-        SourceQuery<CompositeNode> walk = QCompositeNode.source().where(f -> f.eq(QCompositeNode.ID, 1L))
-                .tree(step -> step.childKey(QCompositeNode.PARENT_ID).parentKey(QCompositeNode.ID), 3).build();
-        var query = ModelQuery.builder(root, row -> new JoinedNode(row.get(id), row.get(level)))
+        return ModelQuery.builder(root, row -> new JoinedNode(row.get(id), row.get(level)))
                 .joinSource(join, walk).select(SelectSet.of(tenant, id, level)).orderBy(id.asc()).build();
+    }
+
+    @Test
+    void ac_src_50_h2_reports_mq4015_for_a_joined_tree_over_a_composite_node_key() {
+        var query = joinedComposite(compositeTree());
         List<String> lines = report(check(ModelQueryConfig.defaults()).targets(H2, POSTGRESQL, MYSQL)
                 .call("JOINED-COMPOSITE", CompositeNodeEntity.class, x -> x.list(query, Limit.of(10))));
 
@@ -317,10 +321,48 @@ class SourcePortabilityTest {
                 .contains("maxRecursionDepth"));
     }
 
+    @ParameterizedTest
+    @CsvSource({"2.2.224, MQ4019, MQ4018", "unknown, MQ4019, MQ4018", "2.3.232, MQ4015, MQ4015"})
+    void ac_src_21_ac_src_50_h2_checks_versions_before_composite_keys(String version, String direct, String derived) {
+        var tree = compositeTree();
+        var query = QCompositeNodeRow.query(tree).select(QCompositeNodeRow.ALL).build();
+        var joined = joinedComposite(tree);
+        var inner = SourceQuery.builder(CompositeNodeRow.class, QCompositeNodeRow.ROOT, QCompositeNodeRow.ALL,
+                QCompositeNodeRow.KEY, tree).build();
+        var root = TableField.source(CompositeNodeRow.class);
+        var id = ColumnField.over(ChainedNode.class, root, QCompositeNodeRow.ID);
+        var chained = ModelQuery.builder(root, row -> new ChainedNode(row.get(id)), inner)
+                .select(SelectSet.of(id)).build();
+        boolean unknown = version.equals("unknown");
+        var target = unknown ? H2 : Target.of(DatabaseVendor.H2, version);
+        List<String> lines = new ArrayList<>();
+        Runnable checkReads = () -> lines.addAll(report(check(ModelQueryConfig.defaults()).targets(target)
+                .call("DIRECT", CompositeNode.class, x -> x.list(query, Limit.of(10)))
+                .call("JOINED", CompositeNodeEntity.class, x -> x.list(joined, Limit.of(10)))
+                .call("DERIVED", CompositeNodeRow.class, x -> x.list(chained, Limit.of(10)))
+                .call("WALK", CompositeNode.class, x -> x.list(compositeWalk(), Limit.of(10)))));
+        if (unknown) {
+            // This provider supplies Hibernate's source renderer but no dialect version (D-303).
+            NoEntityJoinProviderSupport.serving(checkReads);
+        } else {
+            checkReads.run();
+        }
+        for (var label : List.of("DIRECT", "JOINED")) {
+            assertThat(lines).anySatisfy(line -> assertThat(line)
+                    .startsWith(label + " on " + target + ": REFUSED " + direct)
+                    .contains(unknown ? "version unknown" : version));
+        }
+        assertThat(lines).anySatisfy(line -> assertThat(line)
+                .startsWith("DERIVED on " + target + ": REFUSED " + derived)
+                .contains(unknown ? "version unknown" : version));
+        assertThat(lines).anySatisfy(line -> assertThat(line)
+                .startsWith("WALK on " + target + ": REFUSED MQ4015").contains("RECURSIVE_COMPOSITE_KEY"));
+    }
+
     @Test
     void ac_src_21_h2_reports_mq4015_for_a_composite_node_key_with_no_database() {
         List<String> lines = report(check(ModelQueryConfig.defaults()).targets(H2, POSTGRESQL, MYSQL)
-                .call("COMPOSITE", CompositeNode.class, x -> x.list(compositeTree(), Limit.of(10))));
+                .call("COMPOSITE", CompositeNode.class, x -> x.list(compositeWalk(), Limit.of(10))));
 
         assertThat(lines).hasSize(4);
         // H2's own profile answers RECURSIVE_COMPOSITE_KEY false; PostgreSQL's and MySQL's answer true (R-VND-21).
@@ -339,7 +381,7 @@ class SourcePortabilityTest {
         ModelQueryConfig config = ModelQueryConfig.defaults()
                 .vendorProfiles(List.of(mysqlWithout(SourceFeature.RECURSIVE_COMPOSITE_KEY)));
         List<String> lines = report(check(config).targets(H2, POSTGRESQL, MYSQL)
-                .call("COMPOSITE", CompositeNode.class, x -> x.list(compositeTree(), Limit.of(10))));
+                .call("COMPOSITE", CompositeNode.class, x -> x.list(compositeWalk(), Limit.of(10))));
 
         assertThat(lines).hasSize(4);
         // The refusal is the profile's answer, not the vendor's name (R-VND-21, INV-6): a MySQL profile that answers
@@ -395,8 +437,13 @@ class SourcePortabilityTest {
         }
     }
 
-    /** A recursive read of the composite tree to level 3 (api/17 AC-SRC-21, R-SRC-07). */
-    private static ModelQuery<CompositeNode, ?, CompositeNodeRow> compositeTree() {
+    private static SourceQuery<CompositeNode> compositeTree() {
+        return QCompositeNode.source().where(f -> f.eq(QCompositeNode.ID, 1L))
+                .tree(step -> step.childKey(QCompositeNode.PARENT_ID).parentKey(QCompositeNode.ID), 3).build();
+    }
+
+    /** A plain recursive walk to level 3 (api/17 AC-SRC-21, R-SRC-07). */
+    private static ModelQuery<CompositeNode, ?, CompositeNodeRow> compositeWalk() {
         SourceQuery<CompositeNode> source = QCompositeNode.source().where(f -> f.eq(QCompositeNode.ID, 1L))
                 .recursive(step -> step.childKey(QCompositeNode.PARENT_ID).parentKey(QCompositeNode.ID), 3).build();
         return QCompositeNodeRow.query(source).select(QCompositeNodeRow.ALL)

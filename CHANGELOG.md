@@ -11,6 +11,10 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 - **Breaking change for H2 before 2.3 (D-303).** A checked `tree(...)` read that previously succeeded now raises
   `MQ4019` before SQL, including a directly joined tree. Upgrade to H2 2.3.232 or later.
 
+- **Breaking change to field-form `in` and `notIn` (R-FLT-19).** When a converter makes two different attribute
+  types look like the same model type, the filter factory now raises `MQ1001` even without a `QueryParam`.
+  Use operand fields whose underlying attribute types match the compared column's attribute type.
+
 - **Breaking change to incubating query parameters (RFC 0034 Part A, D-305).** Factories now raise `MQ1514`
   when a bare `Expr.param` and its tied operand have different boxed attribute types. This can fail during static
   initialization. Use a typed `QueryParam<C>` matching the attribute type, or use the typed three-argument

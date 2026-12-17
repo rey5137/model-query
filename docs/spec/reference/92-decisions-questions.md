@@ -4078,6 +4078,22 @@ The source class took 3.671 seconds in Surefire. The difference between wall tim
 Keep the existing `*Differential*Test` selection for PR and rotating seeds. The source oracle needs no switch.
 → R-QA-12/16, AC-QA-07, AC-QA-11.
 
+**D-309 — One-model UNION requires projection equivalence (M44 gate).**
+Each branch binds its own params. For one key, labels `A` and `B` survive a distinct union as two rows.
+A keyset cursor after the first would skip the second. Require identical columns for overlapping keys.
+Exclude a projected param anywhere in the branch or its inner sources, even for equal bindings. Java value
+equality cannot prove SQL row equivalence. Grouped and windowed inputs also depend on the rows each branch sees.
+Keep the shortcut for filter-only bindings with identical projections and keep disjoint discriminator keys
+independent of it. An ungrouped source inherits the result. Grouping establishes its own key.
+
+| Read over a non-unique result | Refusal before SQL |
+|---|---|
+| `keyset()`, `primaryKeyFirst(...)` | `MQ1901` |
+| Keyed export, `byKeys`, `one(q, key)`, fetch plans that fill children | `MQ2212` |
+| `joinSource` | `MQ1910` |
+
+→ R-SRC-06/09/16/21, AC-SRC-81, INV-4/5.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.
