@@ -44,6 +44,12 @@ public non-sealed interface ValueChildField<M, E> extends ChildProperty<M> {
     @EngineFacing
     boolean isOrdered();
 
+    /** Whether the model declares a set. Older generated fields answer false until regenerated. */
+    @EngineFacing
+    default boolean isSet() {
+        return false;
+    }
+
     /** Whether the values are ordered by themselves after any {@code index()}: a basic element that is not a LOB. */
     @EngineFacing
     boolean ordersByValue();

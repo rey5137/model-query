@@ -124,6 +124,11 @@ public final class QTaggedCard {
         }
 
         @Override
+        public boolean isSet() {
+            return true;
+        }
+
+        @Override
         public boolean ordersByValue() {
             return true;
         }

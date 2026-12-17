@@ -81,6 +81,20 @@ the lock. Applying the lock is `engine/20` R-EXE-14 and `vendor/40` R-VND-15. A 
 R-COL-29, D-136) reads through a `LEFT` join, so a locked query selecting, filtering or ordering by it has a join and is
 `MQ2211` (R-EXE-14); a join-free read is not in 1.0 (D-221).
 
+**R-QRY-18** *(D-310..312)* The three `@Incubating` overloads on a model's `@Selected SelectSet<M>` read a
+part through its own accessor at most once. A null field or accessor throws `IllegalArgumentException`.
+
+- `<V> V orEmpty(ChildProperty<M> child, Supplier<V> accessor)` reads only when `loaded(child)` returns true.
+  It propagates `MQ1703` and the unknown-marks `IllegalStateException` (R-COL-22). Otherwise it returns the
+  mapper's empty value (R-GEN-26). The accessor determines the unchecked return type. In `afterMap` and
+  finishers the mark precedes filling the child (R-FCH-08).
+- `<N> Optional<N> orEmpty(JoinField<M, N> join, Supplier<Optional<N>> accessor)` reads only when the set
+  contains every column of `join.table().presenceKey()` re-rooted under that table for `join.model()`.
+  Otherwise it returns `Optional.empty()`. A missing key throws `IllegalArgumentException` naming the join.
+- `<V> Optional<V> orEmpty(SelectField<M, V> column, Supplier<V> accessor)` returns
+  `Optional.ofNullable(accessor.get())` when `contains(column)`, otherwise `Optional.empty()`. Use `contains`
+  to distinguish a selected `NULL` from an unselected column.
+
 ## 3. `afterMap` and derived fields
 
 **R-QRY-05** `afterMap(BiConsumer<M, Row>)` runs once per row, after the `RowMapper`, and may read any selected column
@@ -211,3 +225,6 @@ plans and enrichers on `list`, `page`, `export`, `one`, `first` and `byKeys`, an
 | AC-QRY-14 | `ExportOptions.defaults()` exports with the config's page size, and `stream` uses the config's fetch size (R-QRY-15). |
 | AC-QRY-15 | `build()` of a `keyset()` query ordered by an expression throws `MQ1208` naming it, and the same query without `keyset()` builds. `orderedBy` naming an expression's property sorts by it, and on a `keyset()` query throws `MQ2301` caused by `MQ1208` (R-QRY-16, R-QRY-14). |
 | AC-QRY-16 | `RowLock`'s factories produce equal locks for equal strength and wait, and `RowLock.exclusive(null)` throws; `Builder#lock` shows in `lock()`; `withLock` refuses `null`, returns `this` for an equal lock, keeps the fetch plan, and every copy keeps the lock; `MQ1209` for a lock on a grouped query at `build()` and in `withLock`; `MQ1205` for a customizer's `distinct` or `having` on a locked query, and no error for the same customizer on an unlocked one (R-QRY-17, R-QRY-11). |
+| AC-QRY-17 | Per child kind (keyed list and to-one, correlated, value list and set, map): loaded returns the accessor's value, even when empty; not loaded returns the mapper's empty value without calling the accessor; `MQ1703` and the unmarked-row `IllegalStateException` as `loaded` |
+| AC-QRY-18 | A `LEFT` `@Join`: selected and matched returns the nested model, selected and missed returns empty, not selected (a column set without the join) returns empty without calling the accessor; also for a downcast join, a joined root `within` the field, and a grouped model; a `JoinField` without a presence key throws |
+| AC-QRY-19 | A column: selected returns its value, selected `NULL` and unselected return empty; the accessor runs only when selected |

@@ -6,8 +6,11 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * An immutable, ordered set of selections for one model. {@code with} and {@code without} return copies, so a shared
@@ -95,6 +98,80 @@ public final class SelectSet<M> {
             throw new IllegalStateException("Row did not forward child load marks; regenerate the query model");
         }
         return loadMarks.loads(child.name());
+    }
+
+    /**
+     * Reads the child once if {@link #loaded} answers true, otherwise returns its empty collection or optional.
+     * Use the child's own accessor since its return type is unchecked. In {@code afterMap} and finishers the
+     * child is already marked loaded before it is filled.
+     *
+     * @throws IllegalArgumentException if either argument is null
+     * @throws ModelQueryDefinitionException {@code MQ1703} for ambiguous child loads
+     * @throws IllegalStateException if the row could not report its load marks
+     */
+    @Incubating
+    @SuppressWarnings("unchecked")
+    public <V> V orEmpty(ChildProperty<M> child, Supplier<V> accessor) {
+        requireAccessor(accessor);
+        if (loaded(child)) {
+            return accessor.get();
+        }
+        Object empty;
+        if (child instanceof ValueChildField<?, ?> value) {
+            empty = value.isSet() ? Set.of() : List.of();
+        } else if (child instanceof MapChildField<?, ?, ?>) {
+            empty = Map.of();
+        } else {
+            boolean many = child instanceof ChildField<?, ?> keyed
+                    ? keyed.isToMany() : ((CorrelatedChildField<?, ?>) child).isToMany();
+            empty = many ? List.of() : Optional.empty();
+        }
+        return (V) empty;
+    }
+
+    /**
+     * Reads the join once if every column of its presence key is selected under the join, otherwise returns empty.
+     *
+     * @throws IllegalArgumentException if either argument is null or the join has no presence key
+     */
+    @Incubating
+    public <N> Optional<N> orEmpty(JoinField<M, N> join, Supplier<Optional<N>> accessor) {
+        requireAccessor(accessor);
+        if (join == null) {
+            throw new IllegalArgumentException("Expected a join");
+        }
+        var table = join.table();
+        var key = table.presenceKey();
+        if (key == null) {
+            throw new IllegalArgumentException("Join " + join.name() + " has no presence key");
+        }
+        for (var column : key.columns()) {
+            if (!contains(column.under(join.model(), table))) {
+                return Optional.empty();
+            }
+        }
+        return accessor.get();
+    }
+
+    /**
+     * Reads the column once if selected. A selected {@code NULL} and an unselected column both return empty.
+     * Use {@link #contains} to tell them apart.
+     *
+     * @throws IllegalArgumentException if either argument is null
+     */
+    @Incubating
+    public <V> Optional<V> orEmpty(SelectField<M, V> column, Supplier<V> accessor) {
+        requireAccessor(accessor);
+        if (column == null) {
+            throw new IllegalArgumentException("Expected a column");
+        }
+        return contains(column) ? Optional.ofNullable(accessor.get()) : Optional.empty();
+    }
+
+    private static void requireAccessor(Supplier<?> accessor) {
+        if (accessor == null) {
+            throw new IllegalArgumentException("Expected an accessor");
+        }
     }
 
     /**

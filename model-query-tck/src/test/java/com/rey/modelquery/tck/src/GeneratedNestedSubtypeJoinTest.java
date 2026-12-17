@@ -20,7 +20,10 @@ import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
 import com.rey.modelquery.tck.harness.TckDatabase;
+import com.rey.modelquery.tck.harness.TckDatabases;
+import com.rey.modelquery.tck.harness.TckTarget;
 import com.rey.modelquery.tck.harness.TckTest;
+import org.junit.jupiter.api.Test;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Id;
@@ -83,6 +86,36 @@ class GeneratedNestedSubtypeJoinTest {
 
     @QueryModel(root = Visit.class)
     public record VisitView(@PrimaryKey Long id, @Join Optional<HolderView> holder) {}
+
+    @Test
+    void ac_qry_18_joined_source_within_a_field_keeps_the_outer_presence_key() {
+        try (SessionFactory factory = factory(TckDatabases.get(TckTarget.h2()))) {
+            factory.inTransaction(this::seed);
+            var holders = new ArrayList<Optional<Long>>();
+            var places = new ArrayList<Optional<Long>>();
+            var keys = SelectSet.of(QVisitView.HOLDER_ID, QVisitView.HOLDER_PLACE_ID);
+            var query = QVisitView.query(QPlaceCount.source().build())
+                    .select(SelectSet.of(QVisitView.HOLDER_PLACE_ROWS))
+                    .afterMap((visit, row) -> {
+                        var selected = keys.selectedIn(row);
+                        assertThat(selected).isEqualTo(keys);
+                        var holder = selected.orEmpty(QVisitView.HOLDER_JOIN, visit::holder);
+                        holders.add(holder.map(HolderView::id));
+                        holder.ifPresent(value -> {
+                            var scoped = row.scoped(QVisitView.HOLDER_SCOPE);
+                            var nested = SelectSet.of(QHolderView.PLACE_ID).selectedIn(scoped);
+                            assertThat(nested.contains(QHolderView.PLACE_ID)).isTrue();
+                            places.add(nested.orEmpty(QHolderView.PLACE_JOIN, value::place).map(Spot::id));
+                        });
+                    })
+                    .orderBy(QVisitView.ID.asc()).build();
+            factory.inSession(em -> ModelQueryExecutor.create((EntityManager) em, Visit.class,
+                    ModelQueryConfig.defaults()).list(query, Limit.unlimited()));
+            assertThat(holders).containsExactly(Optional.of(10L), Optional.of(11L), Optional.of(12L),
+                    Optional.of(13L), Optional.empty());
+            assertThat(places).containsExactly(Optional.of(1L), Optional.of(2L), Optional.of(3L), Optional.empty());
+        }
+    }
 
     @TckTest
     void ac_gen_45_a_subtype_below_a_nested_model_with_a_source_join_reads_the_registered_rows(TckDatabase db)

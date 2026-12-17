@@ -3964,7 +3964,8 @@ share a SQL join and still load different children. Resolve named scopes by prop
 compare only unnamed joins with the same join key. Equal nested marks can share. Compare the set of ambiguous
 scopes independently of owner order and diagnostic text. Different marks, including
 `NONE` against a load, make the scope ambiguous. Preserve that ambiguity through deeper scopes. The executor
-can still fill each property from its own plan, so defer `MQ1703` until `loaded` asks for an answer. Name both
+can still fill each property from its own plan, so defer `MQ1703` until `loaded` checks the marks directly or through
+the child overload of `orEmpty` (D-310). Name both
 properties and recommend distinct aliases or property paths.
 → D-290, `api/10` R-COL-22, `api/16` R-INS-18, AC-INS-28.
 

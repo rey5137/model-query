@@ -258,21 +258,23 @@ final class FetchFieldWriter {
         copy(model, field, definition.set()
                 ? CodeBlock.of("$T.unmodifiableSet(new $T<>(values))", Collections.class, LinkedHashSet.class)
                 : CodeBlock.of("$T.unmodifiableList(new $T<>(values))", Collections.class, ArrayList.class), with);
-        TypeSpec body = elementChildBody(model, field, through, type, key)
+        TypeSpec.Builder body = elementChildBody(model, field, through, type, key)
                 .addMethod(method("elementType", ParameterizedTypeName.get(CLASS, element))
                         .addStatement("return $T.class", element)
                         .build())
                 .addMethod(method("isOrdered", TypeName.BOOLEAN)
                         .addStatement("return $L", elements.ordered())
-                        .build())
-                .addMethod(method("ordersByValue", TypeName.BOOLEAN)
+                        .build());
+        if (definition.set()) {
+            body.addMethod(method("isSet", TypeName.BOOLEAN).addStatement("return true").build());
+        }
+        body.addMethod(method("ordersByValue", TypeName.BOOLEAN)
                         .addStatement("return $L", !elements.lob())
                         .build())
-                .addMethod(nullness.unmarked(with).build())
-                .build();
+                .addMethod(nullness.unmarked(with).build());
         return FieldSpec.builder(type, field.constant(), CONSTANT)
                 .addAnnotation(INCUBATING)
-                .initializer("$L", body)
+                .initializer("$L", body.build())
                 .build();
     }
 

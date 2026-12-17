@@ -9,6 +9,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import org.junit.jupiter.api.Test;
@@ -31,8 +33,78 @@ class SelectSetLoadedTest {
     private static final FetchPlan<View> BASE = FetchPlan.of(ALL);
     private static final Children CHILDREN = new Children("children");
     private static final Peers PEERS = new Peers("peers");
-    private static final Tags TAGS = new Tags("tags");
+    private static final Tags TAGS = new Tags("tags", false);
     private static final Labels LABELS = new Labels("labels");
+
+    private static <T> T unread() {
+        throw new AssertionError("Unselected accessor called");
+    }
+
+    @Test
+    void ac_qry_17_unloaded_children_use_the_declared_empty() {
+        assertThat(ALL.<List<View>>orEmpty(CHILDREN, SelectSetLoadedTest::unread)).isEmpty();
+        assertThat(ALL.<Optional<View>>orEmpty(new Children("one", false), SelectSetLoadedTest::unread)).isEmpty();
+        assertThat(ALL.<List<View>>orEmpty(PEERS, SelectSetLoadedTest::unread)).isEmpty();
+        assertThat(ALL.<Optional<View>>orEmpty(new Peers("one", false), SelectSetLoadedTest::unread)).isEmpty();
+        assertThat(ALL.<List<String>>orEmpty(TAGS, SelectSetLoadedTest::unread)).isEmpty();
+        assertThat(ALL.<Set<String>>orEmpty(new Tags("set", true), SelectSetLoadedTest::unread)).isEmpty();
+        assertThat(ALL.<Map<String, String>>orEmpty(LABELS, SelectSetLoadedTest::unread)).isEmpty();
+        assertThatThrownBy(() -> ALL.orEmpty(TAGS, null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ALL.orEmpty((ChildProperty<View>) null, List::of))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void ac_qry_17_loaded_child_reads_once_even_when_empty() {
+        var row = RowSelection.of(ALL.fields()).withPlan(BASE.values(TAGS)).row(field -> null);
+        var calls = new AtomicInteger();
+        var tags = new ArrayList<String>();
+        assertThat(ALL.selectedIn(row).orEmpty(TAGS, () -> {
+            calls.incrementAndGet();
+            return tags;
+        })).isSameAs(tags);
+        assertThat(calls.get()).isOne();
+    }
+
+    @Test
+    void ac_qry_18_join_requires_the_whole_presence_key_under_its_table() {
+        var table = PARENT.presentBy(PrimaryKey.composite(ID, OWNER));
+        var join = new Parent("parent", table);
+        var id = ID.withTable(View.class, table);
+        var full = SelectSet.of(id, OWNER.withTable(View.class, table));
+        var match = Optional.of(new View(1L, null, List.of(), List.of(), Map.of()));
+        for (var expected : List.of(match, Optional.<View>empty())) {
+            var calls = new AtomicInteger();
+            assertThat(full.orEmpty(join, () -> {
+                calls.incrementAndGet();
+                return expected;
+            })).isSameAs(expected);
+            assertThat(calls.get()).isOne();
+        }
+        assertThat(SelectSet.of(id).orEmpty(join, SelectSetLoadedTest::unread)).isEmpty();
+        assertThat(ALL.orEmpty(join, SelectSetLoadedTest::unread)).isEmpty();
+        assertThatThrownBy(() -> ALL.orEmpty(new Parent("missing", PARENT), Optional::empty))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("missing");
+        assertThatThrownBy(() -> ALL.orEmpty(join, null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ALL.orEmpty((JoinField<View, View>) null, Optional::empty))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void ac_qry_19_only_selected_columns_are_read() {
+        var view = new View(1L, null, List.of(), List.of(), Map.of());
+        assertThat(ALL.orEmpty(ID, view::id)).contains(1L);
+        var calls = new AtomicInteger();
+        assertThat(ALL.orEmpty(ID, () -> {
+            calls.incrementAndGet();
+            return null;
+        })).isEmpty();
+        assertThat(calls.get()).isOne();
+        assertThat(SelectSet.of(OWNER).orEmpty(ID, SelectSetLoadedTest::unread)).isEmpty();
+        assertThatThrownBy(() -> ALL.orEmpty(ID, null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ALL.orEmpty((SelectField<View, Long>) null, view::id))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 
     @Test
     void ac_ins_28_each_kind_is_marked_by_name_without_reading_a_value() {
@@ -257,27 +329,27 @@ class SelectSetLoadedTest {
                 .primaryKey(PrimaryKey.of(ID));
     }
 
-    private record Children(String name) implements ChildField<View, View> {
+    private record Children(String name, boolean isToMany) implements ChildField<View, View> {
         public ColumnField<View, ?, ?> key() { return ID; }
         public Optional<ColumnField<View, ?, ?>> foreignKey() { return Optional.of(OWNER); }
         public Optional<TableField<?, ?>> through() { return Optional.empty(); }
-        public boolean isToMany() { return true; }
+        Children(String name) { this(name, true); }
         public ModelQuery.Builder<?, ?, View> query() { return views(); }
         public View with(View v, List<View> children) {
             return new View(v.id(), v.parent(), children, v.tags(), v.labels());
         }
     }
 
-    private record Peers(String name) implements CorrelatedChildField<View, View> {
+    private record Peers(String name, boolean isToMany) implements CorrelatedChildField<View, View> {
         public ColumnField<View, ?, ?> key() { return ID; }
-        public boolean isToMany() { return true; }
+        Peers(String name) { this(name, true); }
         public ModelQuery.Builder<?, ?, View> query() { return views(); }
         public View with(View v, List<View> peers) {
             return new View(v.id(), v.parent(), peers, v.tags(), v.labels());
         }
     }
 
-    private record Tags(String name) implements ValueChildField<View, String> {
+    private record Tags(String name, boolean isSet) implements ValueChildField<View, String> {
         public ColumnField<View, ?, ?> key() { return ID; }
         public TableField<?, ?> owner() { return ROOT; }
         public String attribute() { return name; }

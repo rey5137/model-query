@@ -738,6 +738,8 @@ class FetchFieldTest {
 
         assertThat(filled.toString()).isEqualTo("TaggedCard[id=1, tags=[b, null, b], scores=[3, 1, null]]");
         assertThat(card.toString()).isEqualTo("TaggedCard[id=1, tags=[], scores=[]]");
+        assertThat(tags.isSet()).isFalse();
+        assertThat(scores.isSet()).isTrue();
         assertThat(tags.isOrdered()).isFalse();
         assertThat(scores.isOrdered()).isTrue();
         assertThat(tags.ordersByValue()).isTrue();

@@ -583,8 +583,8 @@ A scoped row follows the join property path (R-INS-18). A scope without a path m
 by join key. If only named joins match the key, the unnamed scope has no loads. Equal unnamed tables can share the
 same nested marks. Compare nested conflicts by scope, ignoring owner order and diagnostic text.
 If the marks differ, including a selection-only plan against a loaded one, the scope and scopes
-below it carry the ambiguity. Plan construction, column reads and `selectedIn` still work. Only `loaded` throws
-`MQ1703`, naming both properties and advising distinct aliases or property paths.
+below it carry the ambiguity. Plan construction, column reads and `selectedIn` still work. Only `loaded` and the
+child overload of `orEmpty` throw `MQ1703`, naming both properties and advising distinct aliases or property paths.
 
 The sealed `@Incubating` interface `ChildProperty<M>` declares `String name()`. Its four `non-sealed` subinterfaces are
 `ChildField<M,C>`, `CorrelatedChildField<M,C>`, `ValueChildField<M,E>` and `MapChildField<M,K,V>`.
@@ -592,7 +592,8 @@ The sealed `@Incubating` interface `ChildProperty<M>` declares `String name()`. 
 even when it finds no rows. It checks the name alone, so the engine's keyed wrapper of a correlated child matches.
 A lambda or a direct implementation of `ChildProperty` fails to compile. A null argument throws
 `IllegalArgumentException`.
-For `UNKNOWN` marks it throws `IllegalStateException` advising regeneration (R-INS-18).
+For `UNKNOWN` marks both `loaded` and the child overload of `orEmpty` throw `IllegalStateException` advising
+regeneration (R-INS-18, R-QRY-18).
 
 **R-COL-23** *(D-121)* **`FieldIndex.resolve(names)`.** A `FieldIndex<M>` (`@Incubating`) holds a model's select fields,
 filter-only columns, sets, children, value children and map children under exact, case-sensitive keys (RFC 0006,

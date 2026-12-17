@@ -222,6 +222,9 @@ attribute's type, without converter (R-FCH-05), on `ROOT` and on the child root'
 initialiser reads the other's: a `@Child` and a back-`@Join` initialise in either order. `with` sets the field to
 `List.copyOf(children)`, or to the first child or `Optional.empty()`, as R-GEN-25's `with` does. The mapper sets a
 `@Child` field to `List.of()` or `Optional.empty()`, a record's in its constructor and a class's through its setter.
+For a value child the mapper assigns `Set.of()` for a set and `List.of()` otherwise. For a map it assigns
+`Map.of()`. The `@EngineFacing` default `ValueChildField#isSet()` returns false. The processor overrides it
+to return true for a `Set<E>` field. Older generated classes answer false until regenerated (D-312).
 
 ## 5. Aggregate models
 
