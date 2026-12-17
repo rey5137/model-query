@@ -332,8 +332,35 @@ static Long totalQuantity(OrderLines order) {
     }
     ```
 
+If an unloaded list should count as empty, use the `@Incubating` method `SelectSet#orEmpty`. It shortens
+`order.selected().loaded(QOrderLines.ITEMS) ? order.items() : List.of()`. Here the total is zero both
+when the plan omits the items and when the load finds no matches.
+
+=== "Plain JPA"
+
+    ```java
+    var plan = FetchPlan.of(QOrderLines.ALL);
+    var q = QOrderLines.query().fetch(plan).orderBy(QOrderLines.ID.asc()).build();
+    for (var order : executor.list(q, Limit.of(100))) {
+        var items = order.selected().orEmpty(QOrderLines.ITEMS, order::items);
+        long total = items.stream().mapToLong(Line::quantity).sum();
+    }
+    ```
+
+=== "Spring repository"
+
+    ```java
+    var plan = FetchPlan.of(QOrderLines.ALL);
+    var q = QOrderLines.query().fetch(plan).orderBy(QOrderLines.ID.asc()).build();
+    for (var order : orderRepository.findAll(q, Limit.of(100))) {
+        var items = order.selected().orEmpty(QOrderLines.ITEMS, order::items);
+        long total = items.stream().mapToLong(Line::quantity).sum();
+    }
+    ```
+
 **Wait for the executor to return before reading the items.** In `afterMap` and the mapper's finisher,
-`loaded` already returns `true` for a planned child while its field is still empty. Child loads run later.
+`loaded` already returns `true` for a planned child while its field is still empty. In both callbacks,
+`orEmpty` calls the accessor and returns the still-empty child. Child loads run later (R-FCH-08).
 The check also works on primary-key-first pages, keyset pages and each export page.
 
 `loaded` returns `false` without a plan, for rows returned by `persist` and for direct stream mapping

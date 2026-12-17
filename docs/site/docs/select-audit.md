@@ -175,6 +175,34 @@ UnselectedColumnRead: OrderView.customerEmail was not selected
 - **Report-only mode.** Set `-Dmodelquery.selectAudit.failOn=none` (default `unselected`) to record unselected reads in
   the report without throwing `UnselectedColumnRead`.
 
+### Reading optional parts
+
+`SelectSet#orEmpty` (`@Incubating`) guards the accessor without granting an audit exemption (D-310).
+For an unloaded child, an unselected join or an unselected column, it skips the accessor, so the audit
+records no read. No ignore rule is needed. When the accessor runs, the audit checks each read as usual.
+A direct read of the same unselected property still fails.
+
+For example, give the [order model](models.md#selected-fields) an `@Selected` component and read the
+optional referrer key even when the query only requests the order ID.
+
+=== "Plain JPA"
+
+    ```java
+    var q = QOrderView.query().select(SelectSet.of(QOrderView.ID)).build();
+    for (var order : executor.list(q, Limit.of(100))) {
+        var key = order.selected().orEmpty(QOrderView.REFERRER_KEY, order::referrerKey);
+    }
+    ```
+
+=== "Spring repository"
+
+    ```java
+    var q = QOrderView.query().select(SelectSet.of(QOrderView.ID)).build();
+    for (var order : orders.findAll(q, Limit.of(100))) {
+        var key = order.selected().orEmpty(QOrderView.REFERRER_KEY, order::referrerKey);
+    }
+    ```
+
 ### Serializers and ignore rules
 
 - **Serializers warn, never fail.** The audit classifies a read by the first frame outside the model, skipping JDK,

@@ -6,6 +6,14 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ## [Unreleased]
 
+### Added (incubating)
+
+- `SelectSet#orEmpty` reads a loaded child, selected join or selected column through its accessor and otherwise
+  returns the corresponding empty value without calling the accessor (RFC 0035, D-310..D-312, R-QRY-18).
+- `ValueChildField#isSet()` reports whether a value child uses a set, so `orEmpty` can return an empty set
+  for an unloaded set (D-312, R-GEN-26). **Regenerate your Q classes when upgrading.** With an older generated
+  Q class, `orEmpty` returns `List.of()` for an unloaded `Set<...>` value child.
+
 ### Changed
 
 - **Breaking change for H2 before 2.3 or with an unknown version (D-303).** A checked `tree(...)` read, including

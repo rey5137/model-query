@@ -105,6 +105,29 @@ the case `@Join(on = ...)` would cover — write a hand-written `TableField` and
 condition goes through `Join#on`, so a `LEFT` join still keeps the rows that miss it. See
 [Migration recipes](recipes.md) for both.
 
+For the `LEFT` join on `customer` above, add `@Selected SelectSet<OrderView> selected` to the record.
+Use `CUSTOMER` to select the joined columns and `CUSTOMER_JOIN` to read the result. The `@Incubating`
+method `SelectSet#orEmpty` returns the customer on a match and an empty `Optional` on a miss.
+If you omit the join from the selection, it returns an empty `Optional` without calling `customer()`.
+
+=== "Plain JPA"
+
+    ```java
+    var q = QOrderView.query().select(QOrderView.ALL.with(QOrderView.CUSTOMER)).build();
+    for (var order : executor.list(q, Limit.of(100))) {
+        var customer = order.selected().orEmpty(QOrderView.CUSTOMER_JOIN, order::customer);
+    }
+    ```
+
+=== "Spring repository"
+
+    ```java
+    var q = QOrderView.query().select(QOrderView.ALL.with(QOrderView.CUSTOMER)).build();
+    for (var order : orders.findAll(q, Limit.of(100))) {
+        var customer = order.selected().orEmpty(QOrderView.CUSTOMER_JOIN, order::customer);
+    }
+    ```
+
 ### Join filters
 
 The incubating `ModelQuery.Builder#joinFilter` binds a request's filter into one LEFT join's `ON`. A row that
@@ -297,7 +320,9 @@ row selected: columns, `@Computed` and `@Aggregate` constants and joined columns
 === "Plain JPA"
 
     ```java
-    OrderView order = executor.list(QOrderView.query().select(SelectSet.of(QOrderView.STATUS)).build(), Limit.of(1)).get(0);
+    var q = QOrderView.query().select(SelectSet.of(QOrderView.STATUS)).build();
+    OrderView order = executor.list(q, Limit.of(1)).get(0);
+    Optional<Long> key = order.selected().orEmpty(QOrderView.REFERRER_KEY, order::referrerKey);
     order.selected().contains(QOrderView.STATUS);        // true, whatever the status is
     order.selected().contains(QOrderView.REFERRER_KEY);  // false: never selected, so `null` means nothing
     ```
@@ -305,10 +330,16 @@ row selected: columns, `@Computed` and `@Aggregate` constants and joined columns
 === "Spring repository"
 
     ```java
-    OrderView order = orders.findAll(QOrderView.query().select(SelectSet.of(QOrderView.STATUS)).build(), Limit.of(1)).get(0);
+    var q = QOrderView.query().select(SelectSet.of(QOrderView.STATUS)).build();
+    OrderView order = orders.findAll(q, Limit.of(1)).get(0);
+    Optional<Long> key = order.selected().orEmpty(QOrderView.REFERRER_KEY, order::referrerKey);
     order.selected().contains(QOrderView.STATUS);        // true, whatever the status is
     order.selected().contains(QOrderView.REFERRER_KEY);  // false: never selected, so `null` means nothing
     ```
+
+For an optional column, `orEmpty` wraps a selected value in an `Optional`. A selected `NULL` and an
+unselected column both give an empty `Optional`. Use `order.selected().contains(QOrderView.REFERRER_KEY)`
+to tell them apart.
 
 What the set holds is what the row selected, so it can hold more than the caller's own `SelectSet`: the primary key and
 the ordering, group, fetch-plan and join-presence columns the engine adds are in it, because the field holds them. A
@@ -319,8 +350,8 @@ nested model, so there is nothing to fill. Every row of one query shares one set
 The field is no column and no constant, and cannot be combined with another field annotation (`MQ3021`); its type must be
 exactly `SelectSet<Model>`, and a model has one (`MQ3020`). An update model and an insert model refuse it (`MQ3302`,
 `MQ3502`). Put `@JsonIgnore` (or your serialiser's equivalent) on it: it is for server-side code that reads a model,
-not for a response body. `@Selected`, `SelectSet.contains` and `SelectSet.selectedIn` are `@Incubating`. `contains` is
-exact, as `Row.isSelected` is, and never looks through a converter.
+not for a response body. `@Selected`, `SelectSet.contains`, `SelectSet.selectedIn` and
+`SelectSet.orEmpty` are `@Incubating`. `contains` is exact, as `Row.isSelected` is, and never looks through a converter.
 
 A record `finisher` builds a copy through the canonical constructor, so it passes `selected()` along like any component
 it does not change: `finisher(o -> new OrderView(o.id(), label(o), o.referrerKey(), o.selected()))`. The library does
