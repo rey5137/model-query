@@ -1,6 +1,7 @@
 package com.rey.modelquery.jpa;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.Limit;
@@ -12,21 +13,27 @@ import com.rey.modelquery.jpa.spi.DatabaseVendor;
 import com.rey.modelquery.jpa.spi.ProviderSupport;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.Tuple;
 import jakarta.persistence.TypedQuery;
+import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 import java.util.logging.SimpleFormatter;
+import java.util.stream.LongStream;
 import java.util.stream.Stream;
 import org.hibernate.SessionFactory;
 import org.hibernate.boot.registry.StandardServiceRegistryBuilder;
 import org.hibernate.cfg.AvailableSettings;
 import org.hibernate.cfg.Configuration;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * The profile decides the streaming fetch size and the factory's provider support sets it; with none, {@code stream}
@@ -42,6 +49,10 @@ class StreamFetchSizeTest {
     /** The fetch sizes {@link RecordingSupport} was asked to set, in order. */
     private static final List<Integer> APPLIED = new CopyOnWriteArrayList<>();
 
+    private static final int SIZED_COUNT_FETCH_SIZE = 41;
+    private static final int UNSIZED_COUNT_FETCH_SIZE = 43;
+    private static final int GROUPS = 2_000_000;
+
     /** Records the fetch size it is asked to stream with, and streams portably. */
     public static final class RecordingSupport implements ProviderSupport {
 
@@ -52,6 +63,13 @@ class StreamFetchSizeTest {
 
         @Override
         public <T> Stream<T> resultStream(TypedQuery<T> query, int fetchSize) {
+            if (fetchSize == SIZED_COUNT_FETCH_SIZE || fetchSize == UNSIZED_COUNT_FETCH_SIZE) {
+                // Reuse one real tuple so that only the consumer can allocate per group.
+                T row = query.getSingleResult();
+                return fetchSize == SIZED_COUNT_FETCH_SIZE
+                        ? LongStream.range(0, GROUPS).mapToObj(i -> row)
+                        : Stream.generate(() -> row).limit(GROUPS);
+            }
             APPLIED.add(fetchSize);
             return query.getResultStream();
         }
@@ -66,6 +84,93 @@ class StreamFetchSizeTest {
             .orderBy(ID.asc())
             .build();
     private static final ModelQueryConfig H2 = ModelQueryConfig.defaults().vendor(DatabaseVendor.H2);
+
+    @Test
+    void ac_src_77_a_failing_spliterator_closes_the_provider_and_preserves_the_failure() {
+        var closeFailure = new IllegalArgumentException("failed to close");
+        var provider = Stream.<Tuple>empty().onClose(() -> {
+            throw closeFailure;
+        });
+        provider.spliterator(); // A second acquisition throws before the first row is read.
+        assertThatThrownBy(() -> DefaultModelQueryExecutor.checkedStream(provider, null, first -> {}))
+                .isInstanceOf(IllegalStateException.class).hasSuppressedException(closeFailure);
+    }
+
+    @Test
+    void ac_src_77_a_plain_chain_still_needs_grouped_count_support_for_the_window() {
+        var provider = new InlineCountTest.WindowedNoGroupCount();
+        try (SessionFactory sessions = factory("window-only", false)) {
+            assertThat(provider.sources()).isPresent();
+            assertThat(provider.inlineCounts(sessions)).isTrue();
+            var grouped = sessions.getCriteriaBuilder().createTupleQuery();
+            var id = grouped.from(KeysetRowEntity.class).get("id");
+            grouped.multiselect(id).groupBy(id);
+            var plan = DefaultModelQueryExecutor.GroupCount.plan(Optional.of(provider), grouped, true);
+            assertThat(plan.statement()).isNull();
+            assertThat(plan.window()).isFalse();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {SIZED_COUNT_FETCH_SIZE, UNSIZED_COUNT_FETCH_SIZE})
+    void ac_src_77_counting_allocates_less_than_one_reference_per_group(int fetchSize) {
+        var bean = ManagementFactory.getThreadMXBean();
+        assertThat(bean).as("thread allocation counters").isInstanceOf(com.sun.management.ThreadMXBean.class);
+        var threads = (com.sun.management.ThreadMXBean) bean;
+        assertThat(threads.isThreadAllocatedMemorySupported()).as("allocation tracking supported").isTrue();
+        assertThat(threads.isThreadAllocatedMemoryEnabled()).as("allocation tracking enabled").isTrue();
+        var groups = ModelQuery.builder(ROOT, row -> new Row(row.get(ID)))
+                .select(SelectSet.of(ID)).groupBy(ID).build();
+        try (SessionFactory sessions = factory("group-count-" + fetchSize, true)) {
+            sessions.inTransaction(em -> em.persist(new KeysetRowEntity(1L, 1, 1, 1)));
+            sessions.inSession(em -> {
+                var config = H2.streamFetchSize(fetchSize);
+                var executor = ModelQueryExecutor.create(em, KeysetRowEntity.class, config);
+                assertThat(executor.count(groups)).isEqualTo(GROUPS); // Warm up Hibernate's query plan.
+                long before = threads.getCurrentThreadAllocatedBytes();
+                long count = executor.count(groups);
+                long after = threads.getCurrentThreadAllocatedBytes();
+                assertThat(before).as("allocated bytes before count").isNotNegative();
+                assertThat(after).as("allocated bytes after count").isNotNegative();
+                assertThat(count).isEqualTo(GROUPS);
+                // Even compressed references need four bytes each, excluding any list growth or copying.
+                assertThat(after - before).isBetween(0L, 2L * GROUPS);
+            });
+        }
+    }
+
+    @Test
+    void ac_src_77_support_without_a_count_query_streams_groups_without_a_missing_provider_warning() {
+        var groups = ModelQuery.builder(ROOT, row -> new Row(row.get(ID)))
+                .select(SelectSet.of(ID)).groupBy(ID).build();
+        List<String> warnings = new ArrayList<>();
+        APPLIED.clear();
+        try (SessionFactory sessions = factory("served-count", true)) {
+            capturingExecutorWarnings(warnings, () -> sessions.inSession(em -> {
+                var executor = ModelQueryExecutor.create(em, KeysetRowEntity.class, H2.streamFetchSize(37));
+                assertThat(executor.count(groups)).isZero();
+            }));
+            assertThat(APPLIED).containsExactly(37);
+            assertThat(warnings).isEmpty();
+        }
+    }
+
+    @Test
+    void ac_src_77_a_portable_group_count_warns_about_the_count_but_not_the_stream_fetch_size() {
+        var groups = ModelQuery.builder(ROOT, row -> new Row(row.get(ID)))
+                .select(SelectSet.of(ID)).groupBy(ID).build();
+        List<String> warnings = new ArrayList<>();
+        try (SessionFactory sessions = factory("portable-count", false)) {
+            capturingExecutorWarnings(warnings, () -> sessions.inSession(em -> {
+                var executor = ModelQueryExecutor.create(em, KeysetRowEntity.class, H2);
+                assertThat(executor.count(groups)).isZero();
+            }));
+            assertThat(warnings).singleElement().asString().contains("add model-query-hibernate");
+            warnings.clear();
+            capturingExecutorWarnings(warnings, () -> stream(sessions, H2));
+            assertThat(warnings).singleElement().asString().contains("stream sets no fetch size");
+        }
+    }
 
     @Test
     void ac_vnd_09_without_provider_support_stream_warns_once_per_factory_however_many_streams_run() {

@@ -340,6 +340,20 @@ class ComputedModelTest {
     }
 
     @Test
+    void ac_src_80_a_direct_computed_group_key_is_mq3019() {
+        Compilation compilation = compile(ORDER_ENTITY, DOUBLED, source("shop.OrderView", HEAD + """
+                import com.rey.modelquery.annotations.SourceModel;
+
+                @SourceModel(root = OrderEntity.class)
+                public record OrderView(@PrimaryKey @GroupBy @Computed(Doubled.class) BigDecimal doubled,
+                        @Aggregate(fn = AggregateFunction.COUNT) Long members) {}
+                """));
+
+        assertThat(errors(compilation)).contains(DiagnosticCode.MQ3019.code()
+                + ": OrderView.doubled: @Computed can't be combined with @PrimaryKey");
+    }
+
+    @Test
     void ac_diag_08_computed_beside_a_primary_key_is_mq3019() {
         Compilation compilation = compile(ORDER_ENTITY, DOUBLED,
                 model("@PrimaryKey @Computed(Doubled.class) BigDecimal doubled"));

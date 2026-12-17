@@ -35,6 +35,10 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
   dividing the first row's integer value by the unchecked `String` param `"2"` returned `0` instead of JDBC's
   `0.5`.
 
+- Grouped queries over chained sources now return the correct separate count on Hibernate 6.6. Plain chains
+  still support inline counts. Client-side group counts now stream validated rows without building a list of
+  groups. The driver may still buffer rows, including on PostgreSQL outside a transaction.
+
 ## [0.19.0] - 2026-12-16
 
 0.19.0 adds correlated children (RFC 0032 Part B, M42) and more window functions with a loaded-child check
