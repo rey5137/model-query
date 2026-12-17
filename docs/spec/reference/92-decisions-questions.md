@@ -4080,9 +4080,13 @@ Keep the existing `*Differential*Test` selection for PR and rotating seeds. The 
 
 **D-309 — One-model UNION requires projection equivalence (M44 gate).**
 Each branch binds its own params. For one key, labels `A` and `B` survive a distinct union as two rows.
-A keyset cursor after the first would skip the second. Require identical columns for overlapping keys.
-Exclude a projected param anywhere in the branch or its inner sources, even for equal bindings. Java value
-equality cannot prove SQL row equivalence. Grouped and windowed inputs also depend on the rows each branch sees.
+A keyset cursor after the first would skip the second. The same loss occurs when two branches append different
+literal suffixes to the same column. Compare projected field definitions in order, including the operands of
+each expression, through every inner source. Equal definitions alone cannot prove equal rows. A projected
+`Expr.function` such as `random` can evaluate independently in each branch. Require deterministic expressions
+throughout, including CASE conditions. Equal concatenations of a column and a literal qualify.
+Exclude a projected param anywhere in the branch or its inner sources, even for equal bindings.
+Grouped and windowed inputs also depend on the rows each branch sees.
 Keep the shortcut for filter-only bindings with identical projections and keep disjoint discriminator keys
 independent of it. An ungrouped source inherits the result. Grouping establishes its own key.
 

@@ -8,6 +8,7 @@ import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.CountMode;
 import com.rey.modelquery.core.ExportOptions;
 import com.rey.modelquery.core.Expr;
+import com.rey.modelquery.core.ExpressionField;
 import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.KeysetSlice;
 import com.rey.modelquery.core.KeysetSpec;
@@ -294,6 +295,70 @@ class SetOperationExecutionTest {
     private static SourceQuery<DispatchRow> projected(SourceQuery<DispatchFeed> inner) {
         return SourceQuery.builder(DispatchRow.class, QDispatchRow.ROOT, QDispatchRow.ALL, QDispatchRow.KEY, inner)
                 .build();
+    }
+
+    private static SourceQuery<DispatchFeed> suffixed(String suffix) {
+        var label = Expr.concat(QPaidDispatchFeed.LABEL, suffix).named("label");
+        return SourceQuery.builder(PaidDispatchFeed.class, QPaidDispatchFeed.ROOT,
+                        SelectSet.of(QPaidDispatchFeed.BRANCH, QPaidDispatchFeed.ID, label), QPaidDispatchFeed.KEY)
+                .shape(DispatchFeed.class).discriminator(QPaidDispatchFeed.BRANCH, "PAID")
+                .where(f -> f.eq(QPaidDispatchFeed.ID, 1L)).build();
+    }
+
+    @TckTest
+    void ac_src_81_different_literal_suffixes_keep_both_rows_and_refuse_keyed_reads(TckDatabase db) {
+        var source = suffixed("A").union(suffixed("B"));
+        assertThat(source.unique()).isFalse();
+        assertRefusal(MqCode.MQ1901, () -> rowsBuilder(source).keyset().build());
+        var query = rows(source);
+        withExecutor(db, DispatchFeed.class, executor -> assertThat(executor.list(query, Limit.unlimited()))
+                .containsExactlyInAnyOrder(new DispatchRow("PAID", 1L, "PAIDA"), new DispatchRow("PAID", 1L, "PAIDB")));
+        List<String> sql = SqlSnapshots.capture(db, ds -> withExecutor(ds, DispatchFeed.class, executor -> {
+            assertRefusal(MqCode.MQ2212, () -> executor.export(query, ExportOptions.of(1), page -> page, row -> { }));
+        }));
+        assertThat(sql).isEmpty();
+    }
+
+    @Test
+    void ac_src_81_ungrouped_sources_inherit_and_compare_inner_literal_projections() {
+        var a = suffixed("A");
+        var b = suffixed("B");
+        assertThat(projected(a.union(b)).unique()).isFalse();
+        assertThat(projected(a).union(projected(b)).unique()).isFalse();
+        assertThat(projected(a.intersect(b)).union(projected(a)).unique()).isFalse();
+        assertThat(a.union(suffixed("A")).unique()).isTrue();
+        assertThat(projected(a).union(projected(suffixed("A"))).unique()).isTrue();
+    }
+
+    @Test
+    void ac_src_81_identical_random_projections_do_not_prove_uniqueness() {
+        record Draw(Long id, Double sample) {}
+        var id = ColumnField.of(Draw.class, QOrderSource.ROOT, "id", Long.class).named("id");
+        var sample = Expr.<Draw, Double>function("random", Double.class).named("sample");
+        var branch = SourceQuery.builder(Draw.class, QOrderSource.ROOT, SelectSet.of(id, sample), PrimaryKey.of(id));
+        var source = branch.build().union(branch.build());
+        assertThat(source.unique()).isFalse();
+        var root = TableField.source(Draw.class);
+        var key = ColumnField.over(Long.class, root, id);
+        var query = ModelQuery.builder(root, row -> row.get(key), source)
+                .select(SelectSet.of(key)).primaryKey(PrimaryKey.of(key)).orderBy(key.asc());
+        assertRefusal(MqCode.MQ1901, () -> query.keyset().build());
+    }
+
+    @Test
+    void ac_src_81_nested_functions_exclude_an_otherwise_deterministic_case() {
+        var stable = caseLabel(Expr.coalesce(QOrderSource.STATUS, "unknown"));
+        var opaque = caseLabel(Expr.function("upper", String.class, QOrderSource.STATUS));
+        assertThat(stable.union(stable).unique()).isTrue();
+        assertThat(opaque.union(opaque).unique()).isFalse();
+    }
+
+    private static SourceQuery<OrderSource> caseLabel(ExpressionField<OrderSource, String> operand) {
+        var status = QOrderSource.STATUS;
+        var label = Expr.cases(OrderSource.class, String.class)
+                .when(f -> f.eq(operand, "PAID"), Expr.concat(status, "A")).otherwise(status).named("status");
+        return SourceQuery.builder(OrderSource.class, QOrderSource.ROOT,
+                SelectSet.of(QOrderSource.ID, label, QOrderSource.TOTAL), QOrderSource.KEY).build();
     }
 
     @Test

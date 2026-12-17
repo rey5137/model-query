@@ -154,12 +154,16 @@ final class TrustedFilter {
                 && calendar.getTimeZone().getClass().getClassLoader() == null) {
             return new CalendarValue((Calendar) calendar.clone());
         }
-        if (SCALARS.contains(type) || value instanceof Enum<?> || value instanceof Class<?>
-                || value instanceof QueryParam<?>) {
+        if (isScalar(value) || value instanceof QueryParam<?>) {
             return value;
         }
         // A renderer or user-defined bound value can close over a join definition.
         return new PartReference(value, false);
+    }
+
+    @Incubating
+    static boolean isScalar(Object value) {
+        return SCALARS.contains(value.getClass()) || value instanceof Enum<?> || value instanceof Class<?>;
     }
 
     @Incubating

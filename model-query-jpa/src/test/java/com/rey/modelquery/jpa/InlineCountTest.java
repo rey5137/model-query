@@ -459,10 +459,41 @@ class InlineCountTest {
     void ac_exe_03_no_provider_warns_once_even_with_grouped_count_switched_off() {
         try (SessionFactory sessions = factory("portable-count", null);
                 EntityManager em = sessions.createEntityManager()) {
-            var executor = new DefaultModelQueryExecutor<>(em, KeysetRowEntity.class, ModelQueryConfig.defaults());
-            var switches = new EngineSwitches(true, false, true, true, true, true, true);
-            assertGroupWarning(executor.withSwitches(switches, options -> options));
+            assertGroupWarning(withoutGroupedCount(em));
         }
+    }
+
+    @Test
+    void ac_exe_03_partial_provider_warns_once_even_with_grouped_count_switched_off() {
+        try (SessionFactory sessions = factory("partial-reference-count", WITHOUT_SOURCES);
+                EntityManager em = sessions.createEntityManager()) {
+            assertGroupWarning(withoutGroupedCount(em));
+        }
+    }
+
+    @Test
+    void ac_exe_03_capable_provider_counts_groups_client_side_silently_with_the_switch_off() {
+        try (SessionFactory sessions = factory("reference-count", WINDOWED);
+                EntityManager em = sessions.createEntityManager()) {
+            SQL.clear();
+            var executor = ModelQueryExecutor.create(em, KeysetRowEntity.class, ModelQueryConfig.defaults());
+            assertThat(executor.count(GROUPED)).isEqualTo(2);
+            assertThat(SQL).singleElement().asString().containsIgnoringCase("count(");
+
+            SQL.clear();
+            var reference = withoutGroupedCount(em);
+            var warnings = new ArrayList<String>();
+            capturingLines(warnings, Level.WARNING, "", () -> assertThat(reference.count(GROUPED)).isEqualTo(2));
+            assertThat(warnings).isEmpty();
+            assertThat(SQL).singleElement().asString().containsIgnoringCase("group by")
+                    .doesNotContainIgnoringCase("count(");
+        }
+    }
+
+    private static ModelQueryExecutor<KeysetRowEntity> withoutGroupedCount(EntityManager em) {
+        var executor = new DefaultModelQueryExecutor<>(em, KeysetRowEntity.class, ModelQueryConfig.defaults());
+        var switches = new EngineSwitches(true, false, true, true, true, true, true);
+        return executor.withSwitches(switches, options -> options);
     }
 
     private static void assertGroupWarning(ModelQueryExecutor<KeysetRowEntity> executor) {

@@ -5834,9 +5834,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     Optional.of("the reference switch counts the group rows client-side"), -1, null);
         }
         CountRoute route = count.statement() != null ? CountRoute.DATABASE
-                : plain && !source && !count.window()
-                        && (switches.groupedCount() || vendor.providerSupport().isEmpty())
-                        ? CountRoute.MISSING_PROVIDER : CountRoute.STREAM;
+                : plain && !source && !count.window() ? CountRoute.MISSING_PROVIDER : CountRoute.STREAM;
         Optional<String> notWindowed = count.window() ? Optional.empty()
                 : Optional.of("COUNT counts the groups client-side: " + (clientSide.isPresent()
                         ? "the treat renderer refuses their count" : !checks.isEmpty()

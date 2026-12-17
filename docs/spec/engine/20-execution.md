@@ -98,7 +98,9 @@ never meets `FOR UPDATE`. `ONLY_COUNT`, `count(q)` and exports are unchanged.
 `select count(*) from (<grouped query>)`, built with Hibernate's `JpaCriteriaQuery#createCountQuery()` when
 `model-query-hibernate` is present, as its `ProviderSupport#countQuery` (D-34), and run by the executor like any
 other statement, so the configured timeout applies (R-EXE-11). If no provider is present or its `countQuery` returns
-empty, the portable fallback counts rows client-side and logs one warning per count (INV-5). A grouped query
+empty, the portable fallback counts rows client-side and logs one warning per count (INV-5). For an ordinary
+grouped entity query this warning still applies with `groupedCount` switched off. When the provider supplies
+a count query, switching it off deliberately counts the group rows client-side without a warning. A grouped query
 over a **source that carries checks** takes the client-side path even when `model-query-hibernate` is present, with the
 source's check columns selected beside the group keys: `createCountQuery()` moves the source's CTE into its derived
 table, out of the checks' reach (RFC 0014 §3). It counts the group rows it reads, logs no warning — no provider
@@ -479,7 +481,9 @@ returning clause, compose into one statement.
 **AC-EXE-03.** A grouped count with a checked key join raises `MQ2213` even when `HAVING` erases the sole group
 (R-SRC-27). With a joined source, separate and inline-requested totals stream the checked groups (AC-SRC-52).
 An ordinary grouped entity count warns once when the provider inherits the empty `countQuery` default or when
-no provider is present, even with the reference switch off in the latter case. A source root stays silent.
+no provider is present, even with `groupedCount` switched off in either case. With a capable provider, check
+the SQL count with the switch on and a silent client-side count of the same groups with it off. A source root
+stays silent.
 Run `KeyJoinExecutionTest.ac_exe_03_*`, `KeyJoinExecutionTest.ac_src_52_*`, `ExecutionTest.ac_exe_03_*` and
 the JPA module's `InlineCountTest.ac_exe_03_*`.
 

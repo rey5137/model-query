@@ -237,6 +237,49 @@ public final class ExpressionField<M, C> implements ScalarField<M, C> {
         return readsSequence(this);
     }
 
+    /** Only built-ins whose structural equality proves the same value for a row qualify for D-309. */
+    boolean deterministicProjection() {
+        return !containsNode(this, node -> !deterministic(node));
+    }
+
+    private static boolean deterministic(Node node) {
+        if (node instanceof Case choice) {
+            // Expr.checkCaseCondition already excludes custom predicates, operators and sub-selects.
+            return (choice.otherwiseNull() || knownOperand(choice.otherwise()))
+                    && choice.branches().stream().allMatch(branch -> knownOperand(branch.result())
+                            && branch.conditions().stream().allMatch(ExpressionField::knownCondition));
+        }
+        if (node instanceof Coalesce n) {
+            return knownOperand(n.second());
+        }
+        if (node instanceof NullIf n) {
+            return knownOperand(n.sentinel());
+        }
+        if (node instanceof Arith n) {
+            return knownOperand(n.second());
+        }
+        if (node instanceof TypedConst n) {
+            return n.typedBy().sourceMapping == null && TrustedFilter.isScalar(n.value());
+        }
+        return node instanceof Const || node instanceof Concat || node instanceof Negate || node instanceof Round
+                || node instanceof Value value && TrustedFilter.isScalar(value.value())
+                || node instanceof TypeOf read && plainPath(read.table());
+    }
+
+    private static boolean knownOperand(Object value) {
+        return value instanceof ScalarField<?, ?> || TrustedFilter.isScalar(value);
+    }
+
+    private static boolean knownCondition(Condition condition) {
+        return condition.values().stream().allMatch(TrustedFilter::isScalar)
+                && condition.children().stream().allMatch(ExpressionField::knownCondition);
+    }
+
+    /** Table equality omits ON lambdas, which can change both the join and the selected value. */
+    static boolean plainPath(TableField<?, ?> table) {
+        return !table.hasCondition() && (table.parent() == null || plainPath(table.parent()));
+    }
+
     /**
      * {@code MQ1509} for {@code text}, a sequence read where the database or the provider has none (R-COL-28): at
      * rendering, or before a write's first statement (R-WRT-53).

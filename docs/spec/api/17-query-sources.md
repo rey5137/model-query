@@ -218,7 +218,11 @@ for the operation's `SourceFeature` is `MQ4015`, before any statement (R-SRC-11)
   type or converter are `MQ1904` where `combine` is built, since their rows would not compare as the same shape.
 - **By one branch model (D-309).** A distinct `union` of one model with the same discriminator value, if any,
   needs identical columns for each key the branches share. Only then does SQL collapse overlapping rows.
-  A projected expression that reads a param in any branch or inner source rules this out, even for equal
+  Compare the projected field definitions in order across all leaves, recursively through inner sources.
+  Expressions must be structurally equal and deterministic. Equal concatenations of a column and a literal qualify.
+  Different literal suffixes fail the comparison. An opaque `Expr.function` anywhere in a projection, even in a
+  CASE condition, rules out this shortcut because the library cannot establish determinism.
+  A projected expression that reads a param in any branch or inner source also rules it out, even for equal
   bindings. Grouped and windowed projections at any level depend on each branch's own rows and also rule it out.
   Params used only to filter rows preserve the shortcut when the projections are identical, as in an
   "owned `union` shared" list. Disjoint discriminator keys qualify independently.
@@ -516,10 +520,11 @@ corresponding field is nullable, considering branches within the compilation, in
 When the mapped column comes from an inner `@Computed` field, the processor has no mapping to prove nullability.
 The outer source can mark that column `@GroupBy @PrimaryKey`. Runtime checks apply to the projected value
 (`MQ2201`/`MQ2202`, D-302). Declaring the key itself `@Computed` still raises `MQ3019` (R-SRC-02).
-An ungrouped source inherits its inner source's uniqueness, including a non-unique `union` (D-309). When two
-such sources are themselves combined by `union`, R-SRC-06 checks their inner projections too. Grouping establishes
-uniqueness on the whole group key even over a non-unique walk or set operation (R-SRC-09). An aggregate counts
-paths over a walk and nodes over a checked tree.
+An ungrouped source inherits its inner source's uniqueness, including a non-unique `union` with different literal
+suffixes for one key (D-309). When two ungrouped sources are combined by `union`, the one-model shortcut requires
+equal deterministic projections at every inner level, including the leaves of an inner `intersect` (R-SRC-06).
+Grouping establishes uniqueness on the whole group key even over a non-unique walk or set operation (R-SRC-09).
+An aggregate counts paths over a walk and nodes over a checked tree.
 
 The generated factory is `source(SourceQuery<X> inner)`, replacing `source()` (R-GEN-39). The ungrouped and grouped
 `SourceQuery.builder(...)` overloads take the inner source after the key or group keys. Missing or wrong-shaped
@@ -1061,6 +1066,11 @@ export page, keyed lookups, each `byKeys` chunk and both directions of keyset an
   `MQ1901` for keyset and primary-key-first, `MQ2212` for export, `byKeys`, keyed `one` and a child fetch plan,
   and `MQ1910` for `joinSource` before SQL. Check equal bindings, inner projections, grouped and windowed inputs,
   and inheritance through an ungrouped source. Filter-only params and disjoint discriminator keys retain keyed reads.
+  Append different literal suffixes to the same status for one key. Check both rows by `list`, a non-unique
+  result, `MQ1901` for keyset and `MQ2212` before export SQL. Check inheritance and comparison through an
+  ungrouped source, including an inner `intersect`. Equal suffixes retain uniqueness. Identical `random`
+  projections give a non-unique result and `MQ1901` for keyset. A CASE with a `coalesce` condition retains
+  uniqueness, while an opaque function in the condition rules it out.
 
 AC-SRC-05 includes `LAG` and `LEAD` with offsets, current-row terms and literal fallbacks for `Integer`, `Long`,
 `Boolean`, `BigDecimal` and `String`. An existing row's null stays null. With only the original renderer hook,

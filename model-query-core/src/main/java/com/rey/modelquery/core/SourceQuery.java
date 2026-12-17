@@ -68,13 +68,11 @@ public final class SourceQuery<S> {
     private final Recursion recursion;
     /** The value each {@link QueryParam} the body reads is bound to, by param identity (R-COL-40, INV-9). */
     private final Map<QueryParam<?>, Object> bindings;
-    /** Whether the same key can yield different columns across branches of one model (R-SRC-06, D-309). */
-    private final boolean branchDependentProjection;
 
     private SourceQuery(Class<?> model, Class<?> shape, TableField<?, ?> root, SelectSet<?> fields,
             PrimaryKey<?, ?> key, SelectSet<?> groupKeys, List<Filter> where, HavingGroup.Clause having,
             Discriminator discriminator, Recursion recursion, SourceQuery<?> inner,
-            Map<QueryParam<?>, Object> bindings, boolean projectionReadsParam) {
+            Map<QueryParam<?>, Object> bindings) {
         this.model = model;
         this.bindings = bindings;
         this.inner = inner;
@@ -88,8 +86,6 @@ public final class SourceQuery<S> {
         this.discriminator = discriminator;
         this.operation = null;
         this.recursion = recursion;
-        this.branchDependentProjection = projectionReadsParam || computesOverRows()
-                || inner != null && inner.branchDependentProjection;
     }
 
     /**
@@ -108,7 +104,6 @@ public final class SourceQuery<S> {
         this.having = null;
         this.discriminator = null;
         this.operation = new Combined(operation, left, right);
-        this.branchDependentProjection = left.branchDependentProjection || right.branchDependentProjection;
         this.bindings = Map.of(); // each branch's body binds its own (R-COL-40)
         // A branch cannot recurse (MQ3034), so no combined source carries a recursion.
         this.recursion = null;
@@ -399,8 +394,6 @@ public final class SourceQuery<S> {
             String owner = model.getSimpleName();
             var reads = new ParamReads(shape == null ? owner : owner + " (branch of " + shape.getSimpleName() + ")");
             fields.fields().forEach(reads::field);
-            // A filter can change which rows survive without changing their columns (D-309).
-            boolean projectionReadsParam = reads.readsAny();
             key.columns().forEach(reads::field);
             if (groupKeys != null) {
                 groupKeys.fields().forEach(reads::field);
@@ -414,7 +407,7 @@ public final class SourceQuery<S> {
             // The shape is the model itself unless shape(...) named another one, which makes this a branch (R-PROC-38).
             return new SourceQuery<>(model, shape == null ? model : shape, root, (SelectSet<S>) fields,
                     (PrimaryKey<S, ?>) key, (SelectSet<S>) groupKeys, where, having, settings.discriminator(),
-                    recursion, inner, settings.bindings(), projectionReadsParam);
+                    recursion, inner, settings.bindings());
         }
     }
 
@@ -617,8 +610,7 @@ public final class SourceQuery<S> {
             case INTERSECT -> operation.left.unique() || operation.right.unique();
             case UNION, UNION_ALL -> operation.left.unique() && operation.right.unique()
                     && (disjoint(operation.left, operation.right)
-                            || operation.operation == SetOperation.UNION && !branchDependentProjection
-                                    && sameModel(branches(this)));
+                            || operation.operation == SetOperation.UNION && sameProjection(branches(this)));
         };
     }
 
@@ -657,6 +649,49 @@ public final class SourceQuery<S> {
         return branches.stream().allMatch(leaf -> leaf.model == branches.get(0).model
                 && Objects.equals(leaf.discriminatorValue(), branches.get(0).discriminatorValue())
                 && !leaf.computesOverRows());
+    }
+
+    /** Filters can remove rows without changing their columns. Compare definitions at every source level (D-309). */
+    private static boolean sameProjection(List<SourceQuery<?>> leaves) {
+        if (!sameModel(leaves)) {
+            return false;
+        }
+        var first = leaves.get(0);
+        var inputs = new ArrayList<SourceQuery<?>>();
+        for (var leaf : leaves) {
+            if (!first.root.equals(leaf.root) || !Objects.equals(first.discriminator, leaf.discriminator)
+                    || !first.key.columns().equals(leaf.key.columns()) || !sameFields(first.fields.fields(),
+                            leaf.fields.fields()) || (first.inner == null) != (leaf.inner == null)) {
+                return false;
+            }
+            for (int i = 0; i < first.fields.fields().size(); i++) {
+                if (!sameField(first.fields.fields().get(i), leaf.fields.fields().get(i))) {
+                    return false;
+                }
+            }
+            if (leaf.inner != null) {
+                inputs.addAll(branches(leaf.inner));
+            }
+        }
+        return inputs.isEmpty() || sameProjection(inputs);
+    }
+
+    private static boolean sameField(SelectField<?, ?> first, SelectField<?, ?> field) {
+        if (!(field instanceof ScalarField<?, ?>) || !first.equals(field)
+                || field instanceof ExpressionField<?, ?> expression && !expression.deterministicProjection()) {
+            return false;
+        }
+        // Column equality omits the source mapping, including for operands nested in an expression.
+        var expected = Expr.columns(first);
+        var actual = Expr.columns(field);
+        for (int i = 0; i < actual.size(); i++) {
+            var column = actual.get(i);
+            if (!ExpressionField.plainPath(column.table()) || expected.get(i).attributeType() != column.attributeType()
+                    || !Objects.equals(expected.get(i).sourceMapping, column.sourceMapping)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
