@@ -334,6 +334,16 @@ class RecursiveSourceExecutionTest {
 
     @TckTest
     void ac_src_18_a_tree_selects_its_duplicate_probe_on_every_vendor(TckDatabase db) {
+        if (VendorSources.refusesCheckedTreeRead(db)) {
+            assertThat(SqlSnapshots.capture(db, ds -> withExecutor(ds, FolderNode.class, executor -> {
+                var query = rows(checkedTree(3, 1L));
+                assertThat(assertCode(() -> executor.list(query, Limit.unlimited()), MqCode.MQ4019))
+                        .hasMessageContainingAll("FolderNode", "H2", "2.2", "CHECKED_TREE_READ",
+                                "jakarta.persistence.database-product-version", "2.3.232");
+                assertCode(() -> executor.count(query), MqCode.MQ4019);
+            }))).isEmpty();
+            return;
+        }
         SqlSnapshots.assertMatches(db, "src-18-tree", ds -> withExecutor(ds, FolderNode.class, executor -> {
             SourceQuery<FolderNode> source = checkedTree(3, 1L);
             assertThat(executor.list(rows(source), Limit.unlimited())).hasSize(6);
@@ -346,6 +356,7 @@ class RecursiveSourceExecutionTest {
 
     @TckTest
     void ac_src_18_overlapping_seeds_and_a_diamond_refuse_content_count_and_grouped_count(TckDatabase db) {
+        Assumptions.assumeFalse(VendorSources.refusesCheckedTreeRead(db), "Requires checked tree support");
         SqlSnapshots.capture(db, ds -> withExecutor(ds, FolderNode.class, executor -> {
             for (SourceQuery<FolderNode> source : List.of(checkedTree(3, 1L, 2L), diamond())) {
                 assertThat(assertDuplicate(() -> executor.list(rows(source), Limit.unlimited()), "FolderRow", "id="))
@@ -360,6 +371,7 @@ class RecursiveSourceExecutionTest {
 
     @TckTest
     void ac_src_18_the_probe_ignores_outer_filters_and_checks_streams_before_delivery(TckDatabase db) {
+        Assumptions.assumeFalse(VendorSources.refusesCheckedTreeRead(db), "Requires checked tree support");
         SqlSnapshots.capture(db, ds -> withTransaction(ds, FolderNode.class, executor -> {
             ModelQuery<FolderNode, ?, FolderRow> filtered = rowsBuilder(checkedTree(3, 1L, 2L))
                     .where(f -> f.eq(QFolderRow.ID, 1L)).build();
@@ -375,6 +387,7 @@ class RecursiveSourceExecutionTest {
 
     @TckTest
     void ac_src_18_depth_and_cycle_errors_precede_the_duplicate_error(TckDatabase db) {
+        Assumptions.assumeFalse(VendorSources.refusesCheckedTreeRead(db), "Requires checked tree support");
         SqlSnapshots.capture(db, ds -> withExecutor(ds, FolderNode.class, executor -> {
             assertCode(() -> executor.list(rows(checkedTree(1, 10L, 11L)), Limit.unlimited()), MqCode.MQ2701);
             assertCode(() -> executor.list(rows(checkedTree(5, 100L)), Limit.unlimited()), MqCode.MQ2702);
@@ -383,16 +396,19 @@ class RecursiveSourceExecutionTest {
 
     @TckTest
     void ac_src_22_one_checks_the_walk_before_deciding_how_many_rows_it_returned(TckDatabase db) {
+        Assumptions.assumeFalse(VendorSources.refusesCheckedTreeRead(db), "Requires checked tree support");
         SqlSnapshots.capture(db, ds -> withExecutor(ds, FolderNode.class, executor ->
                 assertDuplicate(() -> executor.one(rows(checkedTree(3, 1L, 2L))), "FolderRow", "id=2")));
     }
 
     @TckTest
     void ac_src_24_an_old_renderer_refuses_trees_before_any_statement_but_still_serves_recursive(TckDatabase db) {
+        // The legacy provider reports no dialect version, even on a supported H2 release.
+        var expected = VendorSources.isH2(db) ? MqCode.MQ4019 : MqCode.MQ4014;
         List<String> sql = SqlSnapshots.capture(db, ds -> LegacyRecursiveProviderSupport.serving(false,
                 () -> withExecutor(ds, FolderNode.class, executor -> {
-                    assertCode(() -> executor.list(rows(checkedTree(3, 1L)), Limit.unlimited()), MqCode.MQ4014);
-                    assertCode(() -> executor.count(rows(checkedTree(3, 1L))), MqCode.MQ4014);
+                    assertCode(() -> executor.list(rows(checkedTree(3, 1L)), Limit.unlimited()), expected);
+                    assertCode(() -> executor.count(rows(checkedTree(3, 1L))), expected);
                 })));
         assertThat(sql).isEmpty();
         for (boolean extraCheck : new boolean[] {false, true}) {
@@ -414,6 +430,11 @@ class RecursiveSourceExecutionTest {
                 refusal[0] = catchThrowable(() -> executor.list(compositeTree(), Limit.unlimited()))));
 
         assertThat(refusal[0]).isInstanceOf(ModelQueryConfigurationException.class);
+        if (VendorSources.refusesCheckedTreeRead(db)) {
+            assertThat(((ModelQueryConfigurationException) refusal[0]).code()).isEqualTo(MqCode.MQ4019);
+            assertThat(sql).isEmpty();
+            return;
+        }
         assertThat(((ModelQueryConfigurationException) refusal[0]).code()).isEqualTo(MqCode.MQ4015);
         assertThat(refusal[0].getMessage()).contains("RECURSIVE_COMPOSITE_KEY");
         assertThat(sql).isEmpty();
@@ -460,11 +481,20 @@ class RecursiveSourceExecutionTest {
 
     @TckTest
     void ac_src_17_every_key_identified_read_visits_each_tree_node_once(TckDatabase db) {
+        var source = checkedTree(3, 1L);
+        var plain = rows(source);
+        var keyset = rowsBuilder(source).keyset().build();
+        var pkFirst = rowsBuilder(source).primaryKeyFirst(PrimaryKeyFirst.whenOffsetAbove(0)).build();
+        if (VendorSources.refusesCheckedTreeRead(db)) {
+            assertThat(SqlSnapshots.capture(db, ds -> withExecutor(ds, FolderNode.class, executor -> {
+                assertCode(() -> executor.one(plain, 1L), MqCode.MQ4019);
+                assertCode(() -> executor.byKeys(plain, List.of(1L, 2L)), MqCode.MQ4019);
+                assertCode(() -> executor.page(keyset, KeysetSpec.first(2)), MqCode.MQ4019);
+                assertCode(() -> executor.page(pkFirst, PageSpec.ofOffset(2, 2), CountMode.NO_COUNT), MqCode.MQ4019);
+            }))).isEmpty();
+            return;
+        }
         SqlSnapshots.assertMatches(db, "src-17-tree-reads", ds -> withExecutor(ds, FolderNode.class, executor -> {
-            var source = checkedTree(3, 1L);
-            var plain = rows(source);
-            var keyset = rowsBuilder(source).keyset().build();
-            var pkFirst = rowsBuilder(source).primaryKeyFirst(PrimaryKeyFirst.whenOffsetAbove(0)).build();
             List<Long> expected = List.of(1L, 2L, 3L, 4L, 5L, 6L);
             for (var query : List.of(plain, keyset, pkFirst)) {
                 List<FolderRow> exported = new ArrayList<>();
@@ -503,6 +533,7 @@ class RecursiveSourceExecutionTest {
 
     @TckTest
     void ac_src_18_remaining_statement_kinds_check_before_delivering_rows(TckDatabase db) {
+        Assumptions.assumeFalse(VendorSources.refusesCheckedTreeRead(db), "Requires checked tree support");
         SqlSnapshots.capture(db, ds -> withExecutor(ds, FolderNode.class, executor -> {
             for (int shape = 0; shape < 2; shape++) {
                 var source = shape == 0 ? checkedTree(3, 1L, 2L) : diamond();
@@ -532,6 +563,7 @@ class RecursiveSourceExecutionTest {
 
     @TckTest
     void ac_src_18_duplicate_check_precedes_null_keys_and_single_row_checks(TckDatabase db) {
+        Assumptions.assumeFalse(VendorSources.refusesCheckedTreeRead(db), "Requires checked tree support");
         SqlSnapshots.capture(db, ds -> withExecutor(ds, FolderNode.class, executor -> {
             var nullOrder = rowsBuilder(checkedTree(3, 1L)).orderBy(QFolderRow.PARENT_ID.asc()).keyset().build();
             assertCode(() -> executor.page(nullOrder, KeysetSpec.first(10)), MqCode.MQ2202);
@@ -549,6 +581,7 @@ class RecursiveSourceExecutionTest {
 
     @TckTest
     void ac_src_18_duplicate_check_precedes_an_unexpected_decimal_key(TckDatabase db) {
+        Assumptions.assumeFalse(VendorSources.refusesCheckedTreeRead(db), "Requires checked tree support");
         try (SessionFactory sf = JoinTestSupport.sessionFactory(db, DecimalFolderNode.class)) {
             sf.inSession(em -> {
                 var executor = ModelQueryExecutor.create(em, FolderNode.class, ModelQueryConfig.defaults());
@@ -561,6 +594,7 @@ class RecursiveSourceExecutionTest {
 
     @TckTest
     void ac_src_18_the_next_keyset_page_checks_before_the_moved_cursor_guard(TckDatabase db) {
+        Assumptions.assumeFalse(VendorSources.refusesCheckedTreeRead(db), "Requires checked tree support");
         SqlSnapshots.capture(db, ds -> {
             try (SessionFactory sf = JoinTestSupport.sessionFactory(ds)) {
                 sf.inSession(em -> {
@@ -588,6 +622,7 @@ class RecursiveSourceExecutionTest {
 
     @TckTest
     void ac_src_18_keyset_export_checks_before_the_moved_cursor_guard(TckDatabase db) {
+        Assumptions.assumeFalse(VendorSources.refusesCheckedTreeRead(db), "Requires checked tree support");
         SqlSnapshots.capture(db, ds -> {
             try (SessionFactory sf = JoinTestSupport.sessionFactory(ds)) {
                 for (boolean duplicate : List.of(false, true)) {
@@ -624,6 +659,7 @@ class RecursiveSourceExecutionTest {
 
     @TckTest
     void ac_src_18_second_pk_first_statement_and_later_by_keys_chunks_recheck_the_tree(TckDatabase db) {
+        Assumptions.assumeFalse(VendorSources.refusesCheckedTreeRead(db), "Requires checked tree support");
         for (boolean pkFirst : List.of(true, false)) {
             AtomicInteger statements = new AtomicInteger();
             try {
@@ -658,6 +694,17 @@ class RecursiveSourceExecutionTest {
 
     @TckTest
     void ac_src_19_export_rechecks_each_page_at_read_committed_and_keeps_a_repeatable_snapshot(TckDatabase db) {
+        if (VendorSources.refusesCheckedTreeRead(db)) {
+            assertThat(SqlSnapshots.capture(db, ds -> withExecutor(ds, FolderNode.class, executor -> {
+                var builder = rowsBuilder(checkedTree(5, 1L, 200L));
+                for (var query : List.of(builder.build(), builder.keyset().build())) {
+                    assertCode(() -> executor.export(query, ExportOptions.of(2), page -> page, row -> {
+                        throw new AssertionError("tree row delivered");
+                    }), MqCode.MQ4019);
+                }
+            }))).isEmpty();
+            return;
+        }
         for (int isolation : new int[] {Connection.TRANSACTION_READ_COMMITTED,
                 Connection.TRANSACTION_REPEATABLE_READ}) {
             for (boolean keyset : List.of(false, true)) {
@@ -691,6 +738,7 @@ class RecursiveSourceExecutionTest {
 
     @TckTest
     void ac_src_20_offset_tree_order_adds_only_the_primary_key(TckDatabase db) {
+        Assumptions.assumeFalse(VendorSources.refusesCheckedTreeRead(db), "Requires checked tree support");
         List<String> sql = SqlSnapshots.assertMatches(db, "src-20-tree-offset", ds ->
                 withExecutor(ds, FolderNode.class, executor -> {
                     var query = rowsBuilder(checkedTree(3, 1L)).orderBy(QFolderRow.NAME.asc()).build();
@@ -704,6 +752,7 @@ class RecursiveSourceExecutionTest {
 
     @TckTest
     void ac_src_20_offset_tree_without_a_primary_key_orders_by_every_selected_column(TckDatabase db) {
+        Assumptions.assumeFalse(VendorSources.refusesCheckedTreeRead(db), "Requires checked tree support");
         List<FolderRow> everything = new ArrayList<>();
         List<FolderRow> paged = new ArrayList<>();
         List<String> sql = SqlSnapshots.assertMatches(db, "src-20-tree-offset-unkeyed", ds ->
@@ -782,6 +831,10 @@ class RecursiveSourceExecutionTest {
         List<String> sql = SqlSnapshots.capture(db, ds -> withExecutor(ds, FolderNode.class, executor -> {
             var query = ModelQuery.<FolderNode, byte[]>builder(root, row -> row.get(payload), tree)
                     .select(SelectSet.of(payload)).build();
+            if (VendorSources.refusesCheckedTreeRead(db)) {
+                assertCode(() -> executor.page(query, PageSpec.ofOffset(0, 2), CountMode.NO_COUNT), MqCode.MQ4019);
+                return;
+            }
             assertThat(assertCode(() -> executor.page(query, PageSpec.ofOffset(0, 2), CountMode.NO_COUNT),
                     MqCode.MQ2212)).hasMessageContaining("primaryKey(...)").hasMessageNotContaining("make the source");
         }));
@@ -790,6 +843,7 @@ class RecursiveSourceExecutionTest {
 
     @TckTest
     void ac_src_23_an_empty_outer_result_has_no_check_row_but_scalar_count_does(TckDatabase db) {
+        Assumptions.assumeFalse(VendorSources.refusesCheckedTreeRead(db), "Requires checked tree support");
         SqlSnapshots.capture(db, ds -> withExecutor(ds, FolderNode.class, executor -> {
             var source = checkedTree(3, 1L, 2L);
             var empty = rowsBuilder(source).where(f -> f.eq(QFolderRow.ID, -1L)).build();
@@ -847,6 +901,7 @@ class RecursiveSourceExecutionTest {
     @Test
     void ac_qry_10_replacing_source_check_selections_refuses_every_read_before_sql() {
         TckDatabase db = TckDatabases.get(TckTarget.h2());
+        Assumptions.assumeFalse(VendorSources.refusesCheckedTreeRead(db), "Requires checked tree support");
         List<String> sql = SqlSnapshots.capture(db, ds -> withExecutor(ds, FolderNode.class, executor -> {
             for (Phase target : Phase.values()) {
                 QueryCustomizer replaces = (spec, joins, query, cb, phase) -> {

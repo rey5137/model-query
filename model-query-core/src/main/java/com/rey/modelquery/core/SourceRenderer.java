@@ -37,6 +37,9 @@ public interface SourceRenderer {
     /** Checks whether another source may read a recursive source, before rendering it (D-269). */
     default void checkRecursiveSourceRead() {}
 
+    /** Checks whether a checked tree can be read, including as a joined source (D-303). */
+    default void checkTreeRead() {}
+
     /**
      * An opaque handle to a CTE registered on one top statement, for the next CTE body in the chain or the top
      * statement to read through {@link #from} (R-SRC-18, D-150). A handle is valid only on the {@code top} statement it

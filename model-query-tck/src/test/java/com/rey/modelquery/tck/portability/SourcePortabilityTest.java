@@ -334,6 +334,21 @@ class SourcePortabilityTest {
     }
 
     @Test
+    void ac_src_70_checked_tree_refusal_is_specific_to_old_h2() {
+        var tree = QFolderNode.source().where(f -> f.eq(QFolderNode.ID, 1L))
+                .tree(step -> step.childKey(QFolderNode.PARENT_ID).parentKey(QFolderNode.ID), 3).build();
+        var query = QFolderRow.query(tree).select(QFolderRow.ALL).orderBy(QFolderRow.ID.asc()).build();
+        var oldH2 = Target.of(DatabaseVendor.H2, "2.2.224");
+        var lines = report(check(ModelQueryConfig.defaults()).targets(oldH2, H2, POSTGRESQL, MYSQL)
+                .call("TREE", FolderNode.class, x -> x.list(query, Limit.of(10))));
+        assertThat(lines).anySatisfy(line -> assertThat(line)
+                .startsWith("TREE on " + oldH2 + ": REFUSED MQ4019").contains("CHECKED_TREE_READ"));
+        for (var target : List.of(H2, POSTGRESQL, MYSQL)) {
+            assertThat(lines).anySatisfy(line -> assertThat(line).startsWith("TREE on " + target + ": REACHED"));
+        }
+    }
+
+    @Test
     void ac_src_24_a_renderer_without_the_tree_check_reports_the_reason_per_target_without_a_database() {
         SourceQuery<FolderNode> source = QFolderNode.source().where(f -> f.eq(QFolderNode.ID, 1L))
                 .tree(step -> step.childKey(QFolderNode.PARENT_ID).parentKey(QFolderNode.ID), 3).build();
@@ -346,7 +361,11 @@ class SourcePortabilityTest {
                 .call("RECURSIVE", FolderNode.class, x -> x.list(tree(3), Limit.of(10))))));
 
         assertThat(lines).hasSize(7);
-        for (Target target : List.of(H2, POSTGRESQL, MYSQL)) {
+        assertThat(lines).anySatisfy(line -> assertThat(line)
+                .startsWith("TREE on " + H2 + ": REFUSED MQ4019").contains("version unknown"));
+        assertThat(lines).anySatisfy(line -> assertThat(line)
+                .startsWith("RECURSIVE on " + H2 + ": REACHED").contains("with recursive"));
+        for (Target target : List.of(POSTGRESQL, MYSQL)) {
             assertThat(lines).anySatisfy(line -> assertThat(line)
                     .startsWith("TREE on " + target + ": REFUSED MQ4014")
                     .contains("SourceRenderer returned no duplicate-key check for a tree(...) source"));

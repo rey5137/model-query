@@ -11,9 +11,9 @@ and the keyset predicate shape they all share.
 
 | Tier | Database | Versions | CI |
 |---|---|---|---|
-| 1 | H2 | 2.2+, native mode; 2.3.232 recommended (D-269) | every PR |
-| 1 | PostgreSQL | 14, 15, 16, 17 | every PR (Testcontainers) |
-| 1 | MySQL | 8.0.31, 8.4 | every PR (Testcontainers) |
+| 1 | H2 | 2.2+, native mode; 2.3.232 recommended (D-269) | 2.5.252 every PR; 2.2.224 nightly |
+| 1 | PostgreSQL | 14, 15, 16, 17 | 17 every PR; 14 to 17 nightly |
+| 1 | MySQL | 8.0.31, 8.4 | 8.4 every PR; 8.0.31 and 8.4 nightly |
 | 2 (after 1.0, D-81) | MariaDB | 10.11, 11.x | nightly, after Tier 1 is stable |
 | 3 (community) | Oracle, SQL Server, others | — | profile contributions welcome, run nightly when present |
 

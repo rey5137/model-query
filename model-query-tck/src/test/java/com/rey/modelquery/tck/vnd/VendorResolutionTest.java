@@ -67,6 +67,7 @@ class VendorResolutionTest {
     }
 
     @Test
+    @org.junit.jupiter.api.condition.DisabledIfSystemProperty(named = "tck.h2-only", matches = "(?i)true")
     void ac_vnd_03_two_factories_on_different_databases_resolve_to_different_profiles() {
         try (SessionFactory h2 = JoinTestSupport.sessionFactory(database(TckVendor.H2));
                 SessionFactory postgresql = JoinTestSupport.sessionFactory(database(TckVendor.POSTGRESQL))) {

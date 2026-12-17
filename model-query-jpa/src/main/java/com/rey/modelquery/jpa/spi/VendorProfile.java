@@ -142,11 +142,12 @@ public interface VendorProfile {
 
     /**
      * Whether a source feature is available at the provider-reported database version (D-269).
-     * For recursive derived reads, defaults to the existing recursive-source capability for older profiles.
+     * Recursive derived reads and checked trees inherit recursive support from older profiles.
      */
     @Incubating
     default boolean sources(SourceFeature feature, Optional<String> databaseVersion) {
-        return feature == SourceFeature.RECURSIVE_DERIVED_READ ? sources(SourceFeature.RECURSIVE) : sources(feature);
+        return feature == SourceFeature.RECURSIVE_DERIVED_READ || feature == SourceFeature.CHECKED_TREE_READ
+                ? sources(SourceFeature.RECURSIVE) : sources(feature);
     }
 
     /** Whether a one-row key check can left-join its payload in the same statement (R-SRC-27). */

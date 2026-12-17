@@ -35,6 +35,10 @@ public enum SourceFeature {
     @Incubating
     RECURSIVE_DERIVED_READ,
 
+    /** Reading a checked tree, including a joined tree (D-303). */
+    @Incubating
+    CHECKED_TREE_READ,
+
     /** A window function: an aggregate or ranking function with an {@code OVER (...)} clause. */
     WINDOW,
 

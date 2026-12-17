@@ -29,6 +29,9 @@ public record TckTarget(TckVendor vendor, String version) {
     }
 
     public static List<TckTarget> selected() {
+        if (Boolean.getBoolean("tck.h2-only")) {
+            return List.of(h2());
+        }
         return fullMatrix() ? fullMatrixTargets() : defaultTargets();
     }
 

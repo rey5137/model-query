@@ -29,6 +29,11 @@ public final class VendorSources {
 
     /** Whether H2 has the recursive derived-read defect (D-269). */
     public static boolean refusesRecursiveDerivedRead(TckDatabase db) throws SQLException {
+        return refusesCheckedTreeRead(db);
+    }
+
+    /** Checked trees and recursive derived reads share the H2 2.3 floor (D-303). */
+    public static boolean refusesCheckedTreeRead(TckDatabase db) {
         if (db.vendor() != TckVendor.H2) {
             return false;
         }
@@ -36,6 +41,8 @@ public final class VendorSources {
             var metadata = connection.getMetaData();
             int major = metadata.getDatabaseMajorVersion();
             return major < 2 || (major == 2 && metadata.getDatabaseMinorVersion() < 3);
+        } catch (SQLException failure) {
+            throw new IllegalStateException("Cannot determine the H2 version", failure);
         }
     }
 }

@@ -96,6 +96,7 @@ class KeyJoinProofTest {
 
     @ParameterizedTest(name = "{0} {1}")
     @MethodSource("restrictedIndexes")
+    @org.junit.jupiter.api.condition.DisabledIfSystemProperty(named = "tck.h2-only", matches = "(?i)true")
     void ac_src_75_partial_expression_prefix_and_wider_indexes_keep_the_checks(TckTarget target, String index)
             throws SQLException {
         var statements = new ArrayList<String>();

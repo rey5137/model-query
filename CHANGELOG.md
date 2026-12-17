@@ -8,6 +8,9 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Changed
 
+- **Breaking change for H2 before 2.3 (D-303).** A checked `tree(...)` read that previously succeeded now raises
+  `MQ4019` before SQL, including a directly joined tree. Upgrade to H2 2.3.232 or later.
+
 - **Breaking change to incubating query parameters (RFC 0034 Part A, D-305).** Factories now raise `MQ1514`
   when a bare `Expr.param` and its tied operand have different boxed attribute types. This can fail during static
   initialization. Use a typed `QueryParam<C>` matching the attribute type, or use the typed three-argument

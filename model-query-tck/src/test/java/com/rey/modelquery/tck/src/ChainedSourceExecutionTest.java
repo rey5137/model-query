@@ -154,6 +154,9 @@ class ChainedSourceExecutionTest {
 
         List<SubtreeSizeRow> sizes = new ArrayList<>();
         long[] sizeCount = new long[1];
+        if (refused(db, SubtreeSize.class, sizeQuery)) {
+            return;
+        }
         SqlSnapshots.capture(db, ds -> withExecutor(ds, SubtreeSize.class, executor -> {
             sizes.addAll(executor.list(sizeQuery, Limit.unlimited()));
             sizeCount[0] = executor.count(sizeQuery);
@@ -186,10 +189,10 @@ class ChainedSourceExecutionTest {
         assertThat(unionRows).isNotEmpty();
         assertThat(unionCount[0]).isEqualTo(unionRows.size());
         assertThat(activities(unionRows)).isEqualTo(rows(db, """
-                with combined (branch, id, label) as (
-                    select 'live', id, status from orders
+                with combined as (
+                    select 'live' as branch, id, status as label from orders
                     union
-                    select 'shelved', id, sort_text from nullable_sort_rows
+                    select 'shelved' as branch, id, sort_text as label from nullable_sort_rows
                 ),
                 ranked as (
                     select branch, id, label,
@@ -213,8 +216,8 @@ class ChainedSourceExecutionTest {
                 executor -> branchRows.addAll(executor.list(branchQuery, Limit.unlimited()))));
 
         assertThat(activities(branchRows)).isEqualTo(rows(db, """
-                with shelved (branch, id, label) as (
-                    select 'shelved', id, sort_text from nullable_sort_rows
+                with shelved as (
+                    select 'shelved' as branch, id, sort_text as label from nullable_sort_rows
                 ),
                 ranked as (
                     select branch, id, label,
@@ -250,6 +253,9 @@ class ChainedSourceExecutionTest {
                 .orderBy(QRankedFolderRow.RANK.asc())
                 .build();
 
+        if (refused(db, RankedFolderNode.class, plain)) {
+            return;
+        }
         SqlSnapshots.capture(db, ds -> withExecutor(ds, RankedFolderNode.class, executor -> {
             List<RankedFolderRow> list = executor.list(plain, Limit.unlimited());
             assertThat(rankedFolders(list)).containsExactly(
@@ -307,6 +313,9 @@ class ChainedSourceExecutionTest {
                 .primaryKeyFirst(PrimaryKeyFirst.whenOffsetAbove(0))
                 .build();
 
+        if (refused(db, RankedFolderNode.class, keysetQuery)) {
+            return;
+        }
         SqlSnapshots.capture(db, ds -> withExecutor(ds, RankedFolderNode.class, executor -> {
             KeysetSlice<RankedFolderRow> first = executor.page(keysetQuery, KeysetSpec.first(2));
             assertThat(rankedFolders(first.content())).containsExactly("1|null|node-1|0|6", "2|1|node-2|1|4");
@@ -346,7 +355,7 @@ class ChainedSourceExecutionTest {
         var count = Agg.<FolderLevel>count(ColumnField.over(FolderLevel.class, root, id));
         var query = ModelQuery.builder(root, row -> new FolderLevel(row.get(key), row.get(count)), plain)
                 .select(SelectSet.of(key, count)).groupBy(key).build();
-        if (VendorSources.refusesRecursiveDerivedRead(db)) {
+        if (refused(db, PlainFolder.class, query)) {
             return;
         }
         SqlSnapshots.capture(db, ds -> withExecutor(ds, PlainFolder.class, executor -> {
@@ -553,6 +562,9 @@ class ChainedSourceExecutionTest {
                 .orderBy(QRankedFolderRow.ID.asc())
                 .build();
 
+        if (refused(db, RankedFolderNode.class, pastRank3)) {
+            return;
+        }
         SqlSnapshots.capture(db, ds -> withExecutor(ds, RankedFolderNode.class, executor -> {
             assertThat(executor.list(pastRank3, Limit.unlimited())).isEmpty();
             assertThat(executor.list(wrongRootRank, Limit.unlimited())).isEmpty();
@@ -594,6 +606,9 @@ class ChainedSourceExecutionTest {
                 .select(QSubtreeSizeRow.ALL).orderBy(QSubtreeSizeRow.LEVEL.asc())
                 .primaryKeyFirst(PrimaryKeyFirst.whenOffsetAbove(0)).build();
 
+        if (refused(db, SubtreeSize.class, emptyDeepGroups)) {
+            return;
+        }
         SqlSnapshots.capture(db, ds -> withExecutor(ds, SubtreeSize.class, executor -> {
             assertThat(executor.list(emptyDeepGroups, Limit.unlimited())).isEmpty();
             assertThat(executor.list(emptyCyclicGroups, Limit.unlimited())).isEmpty();
@@ -640,6 +655,9 @@ class ChainedSourceExecutionTest {
                 .primaryKeyFirst(PrimaryKeyFirst.whenOffsetAbove(0))
                 .build();
 
+        if (refused(db, RankedFolderNode.class, keysetQuery)) {
+            return;
+        }
         SqlSnapshots.capture(db, ds -> withExecutor(ds, RankedFolderNode.class, executor -> {
             // In the full tree (6 nodes), node 1 (level 0) has rank 6 and node 3 (level 1) has rank 5.
             // If key predicates entered RankedFolderNode's body, their ranks would be recomputed over the subset.
@@ -697,7 +715,20 @@ class ChainedSourceExecutionTest {
 
         assertReadsAsDefault(db, RankedOrderSource.class, ranked, "PAID", "SHIPPED", new BigDecimal("50.00"));
         assertReadsAsDefault(db, FolderNode.class, walked, TckFixture.FOLDER_CHAIN_ROOT);
-        assertReadsAsDefault(db, RankedFolderNode.class, rankedWalk, TckFixture.FOLDER_CHAIN_ROOT);
+        if (!refused(db, RankedFolderNode.class, rankedWalk)) {
+            assertReadsAsDefault(db, RankedFolderNode.class, rankedWalk, TckFixture.FOLDER_CHAIN_ROOT);
+        }
+    }
+
+    private static <E> boolean refused(TckDatabase db, Class<E> root, ModelQuery<E, ?, ?> query) {
+        if (!VendorSources.refusesCheckedTreeRead(db)) {
+            return false;
+        }
+        assertThat(SqlSnapshots.capture(db, ds -> withExecutor(ds, root, executor -> {
+            assertCode(() -> executor.list(query, Limit.unlimited()), MqCode.MQ4018);
+            assertCode(() -> executor.count(query), MqCode.MQ4018);
+        }))).isEmpty();
+        return true;
     }
 
     /** {@code query}'s list and count under inline value handling, {@code inputs} watched, are the default's. */

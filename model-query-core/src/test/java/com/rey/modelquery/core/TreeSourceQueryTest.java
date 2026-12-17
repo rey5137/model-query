@@ -224,6 +224,31 @@ class TreeSourceQueryTest {
         }
     }
 
+    @Test
+    void ac_src_70_derived_read_is_checked_before_the_tree_and_plain_walks_skip_the_tree_gate() {
+        var renderer = new SourceRenderer() {
+            @Override
+            public void checkRecursiveSourceRead() {
+                throw new ModelQueryConfigurationException(MqCode.MQ4018, "derived");
+            }
+
+            @Override
+            public void checkTreeRead() {
+                throw new ModelQueryConfigurationException(MqCode.MQ4019, "tree");
+            }
+        };
+        var options = RenderOptions.portable().withSourceRenderer(renderer);
+        assertThat(recursive().recursiveSpec(criteria(), options, renderer, new ArrayList<>()).tree()).isFalse();
+        Throwable direct = catchThrowable(() -> tree().recursiveSpec(criteria(), options, renderer, new ArrayList<>()));
+        assertThat(((ModelQueryConfigurationException) direct).code()).isEqualTo(MqCode.MQ4019);
+
+        var derived = SourceQuery.builder(View.class, SOURCE_ROOT, SelectSet.of(VIEW_ID), PrimaryKey.of(VIEW_ID),
+                tree()).build();
+        Throwable failure = catchThrowable(() -> derived.register(criteria().createTupleQuery(), criteria(), options,
+                renderer, "View", new ArrayList<>(), new ArrayList<>()));
+        assertThat(((ModelQueryConfigurationException) failure).code()).isEqualTo(MqCode.MQ4018);
+    }
+
     private static RecursiveSpec spec(SourceQuery<Node> source) {
         return source.recursiveSpec(criteria(), RenderOptions.portable(), renderer(false), new ArrayList<>());
     }
