@@ -476,11 +476,39 @@ stand where `Expr.constant` is required. A declared type R-COL-18 can't bind is 
   param replaces the first. A `null` value, a value that is not `type().isInstance(value)`, and a value of a type
   R-COL-18 can't bind are `MQ1502` at `bind`. There is no optional bind: a caller with an optional value binds a
   default.
-- **Checked at `build()`.** A param that an expression the query renders reads (its select set, filters, join filters,
-  order and group keys, `having`, every `@Computed` and `@Aggregate(expression)`, a correlated sub-select's filters)
-  and the query doesn't bind is `MQ1512` at `build()`, naming the param and where it is read, before any statement.
-  So is a query that reads two different params with one name, even when both are bound. A bound param nothing reads
-  is allowed.
+- **Checked at the factory (D-296, D-305).** When a factory ties two operands to one type variable and either
+  operand is a bare `Expr.param`, the boxed attribute types must match exactly. A mismatch is `MQ1514` at the
+  call, including during static initialization. The check reads only `QueryParam.type()` from the param, never
+  a binding (INV-9, D-201). It applies even without a converter.
+  - Check `compare`, `in` and `notIn` against each field operand (including named fields), `distinctFromColumn`,
+    `notDistinctFromColumn` and `coalesce`. For `in` and `notIn` over a `SubSelect`, check a left param against
+    the selected attribute. The same filters in a `Correlated` correlation follow these rules.
+  - Check the two-field forms of `plus`, `minus`, `times` and `dividedBy`. The three-argument forms allow mixed
+    numeric types. Their wildcard operands, other `ScalarField<M, ?>` positions, `function` arguments, select items,
+    order keys and group keys impose no such check.
+  - Check every CASE field result (each WHEN and ELSE) against the declared `Class<R>`. For field-form `op`,
+    check the right param against `valueType()`. When that is `null`, tie the two sides as in `compare`.
+  - For `ColumnConverter<C, F>` the attribute type is `F` (R-COL-14). Where converted columns are allowed, an
+    unchecked `QueryParam<F>` still works for bindable `F`. The shipped converters use `Timestamp`, which
+    `Expr.param` rejects with `MQ1502`. Existing `MQ1001` checks on converted operands take priority. `MQ1501`
+    still forbids converted columns in computations. At a tied mismatch `MQ1514` precedes `MQ1503`, `MQ1507`
+    and `MQ1313`.
+- **Checked at `build()`.** Inspect the selection, filters, join filters, order and group keys, `having`, every
+  `@Computed` and `@Aggregate(expression)` and correlated sub-select filters. Check all names in the scope before
+  checking for missing bindings. Two different params read under one name raise `MQ1513` even when both are bound.
+  Name both params and both read sites. A bound param nothing reads is allowed.
+  An unbound read raises `MQ1512` before any statement. Name the param as `name: Type`, never its value, and
+  identify the read site and how to bind it.
+  - Name the root model and `ModelQuery.Builder#bind`. With key groups, also name the groups as a binding option.
+  - Name the source model and `SourceQuery.Builder#bind`. Each set-operation branch checks its own reads before
+    combination and names its model, shape and binder on that branch.
+  - Name the child model and its `ModelQuery.Builder#bind` for a fetch-plan child load. Mention
+    `ChildQuery#keyGroups` for eligible predicates (R-FCH-18).
+  - Name the write and advise the caller to pass the value to the write.
+- **Render-time fallback.** `JoinContext#bound` still raises `MQ1512` when the statement carries no binding.
+  Direct expression rendering can bypass the build checks, and the builder cannot inspect reads hidden in opaque
+  `Filters.add` and `Agg.of` callbacks. The message therefore keeps its user-facing guidance on which queries
+  can bind a param.
 - **Rendering.** One Criteria parameter per param per statement (R-COL-19): a select item, a group key and an order
   key reading it are one node, so PostgreSQL matches the group key (`group by 1 order by 1`). Where no operand gives
   the type (a bare select item, an arithmetic or concat operand, a CASE result, a group key), it renders
@@ -844,7 +872,7 @@ the planner must see as a literal (a partial index's predicate, a selective enum
 | AC-COL-58 | A join that renders `INNER` (declared, and not turned `LEFT` by `or(...)`, `not` or an aggregate filter) with a `joinFilter` ancestor, root or entity join, is `MQ1912` at the first statement that resolves it, in any phase and not at `build()`; a declared `INNER` that `or(...)`, `not` or an aggregate filter renders `LEFT` is allowed (R-COL-39, D-195). Tests: `ac_col_58_*`. |
 | AC-COL-59 | `Expr.param` returns the bound value as a bare select item, an arithmetic and a concat operand, a CASE result, a comparison operand in a CASE condition and in the `where`, `coalesce` beside a column and a `Correlated` correlation, on every Tier-1 vendor and both lines, with one SQL text across values; as a group and order key it binds once and PostgreSQL renders `group by 1 order by 1`; under `value_handling_mode=inline` the SQL and binds equal the default mode's, plain CASE results beside the param included (R-COL-18); a grouped query over an `INNER` column-anchored entity join with a param in its group key and another in its `where` counts and pages with `COUNT` the groups of native SQL for each binding (R-COL-40, D-198). Tests: TCK `QueryParamPositionsTest#ac_col_59_*`. |
 | AC-COL-60 | A param binds once in each statement that renders it and in no other: content, `COUNT` page, inline-count window, both primary-key-first steps, keyset first and next, each export page, the stream, `byKeys`, `one(q, key)` and a fetch plan's parent read; one SQL text across values over one shared definition; the static constants are unchanged after a bound build (INV-9) (R-COL-40). Tests: TCK `QueryParamStatementsTest#ac_col_60_*`; core `QueryParamTest#ac_col_60_*`. |
-| AC-COL-61 | `MQ1512`: an unbound param at `build()` at each read site (filter, order, group key, correlated filter), two params with one name, a param in a bulk write (an update's, delete's or insert's `where`, a conflict update's `where`; a conflict arbiter's is `MQ1804`), a source body's param unbound on its own source; `MQ1502`: a `null` value, a non-instance value, an unbindable value or declared type; a bound param nothing reads is allowed; a second `bind` replaces (R-COL-40). Tests: core `QueryParamTest#ac_col_61_*`. |
+| AC-COL-61 | At `build()`, `MQ1513` names both params and sites for distinct params read with one name, even when bound and before any unbound read. `MQ1512` names the unbound param, site and binder per R-COL-40 for root filters, order, group keys, correlated filters, source bodies, set branches, child loads and key groups. Update, delete, insert and conflict-update `where` reads give write guidance (arbiter `MQ1804`). Direct unbound rendering stays `MQ1512`. A null, non-instance or unbindable value or unbindable declared type is `MQ1502`. Unread bindings are allowed and rebinding replaces. Tests in core `QueryParamTest`, `KeyGroupsChildTest` and `KeyGroupsQueryTest` (`ac_col_61_*`). |
 | AC-COL-62 | A joined source's body binds its own value in each statement on both lines (the set value, not the outer one), each set-operation branch its own, and the outer query never binds the body's param; a `Correlated` correlation reads the outer binding; the `withLock`, `withFetch` and `orderedBy` copies and the treated root-id count carry the caller's bindings, and a fetch plan's child load that reads a param is `MQ1512` at the plan build; inspection and `toString` name params and never values (R-COL-40). Tests: TCK `QueryParamStatementsTest#ac_col_62_*`, `TreatStatementsTest#ac_col_62_*`; core `QueryParamTest#ac_col_62_*`. |
 | AC-COL-63 | The queries one builder builds through `bind` alone share one definition key; a builder change other than `bind`, an `orderedBy` copy and a query built apart each have another; a `withLock` or `withFetch` copy's key is shared by the copies of every binding for an equal lock or the same plan, and the second binding's copies are built without the checks of `build()` and read with their own values; a customizer narrowing only `MODEL` on a definition bound per request logs its phase warning once per definition, and `count`'s ignored `orderBy` once (R-COL-40, D-201). Tests: core `QueryParamTest#ac_col_63_*`; TCK `QueryParamStatementsTest#ac_col_63_*`. |
 | AC-COL-64 | `presentBy` on a joined-entity root returns a copy equal to the root (same join key and hash), still a joined-entity root, carrying the key, which `named` keeps and `withParent` returns as is; `presentBy` on the query's root, a source root, a joined source's root, a treated root and a treated joined-entity root, and `as` / `on` on a joined-entity root, throw `MQ1104` (R-COL-15, D-213). Tests: core `PresenceKeyTest#ac_col_64_*`. |
@@ -855,6 +883,7 @@ the planner must see as a literal (a partial index's predicate, a selective enum
 | AC-COL-69 | Building a `JoinScope` refuses with `MQ1107` a swapped prefix, two joins of one entity in one field swapped, another entity or kind, an outer join without `within` or `within` an equal-keyed copy of the field's table without its `presentBy` key, a join mapped twice, another id attribute or source key field, another `when` term, and a join anchored on a nested join mapped before it; `within`, and `when` after it, refuse an anchor or `when` column not read at or below the field, and `within` a second link; `within` and `named` keep the join key and the link, and equal scopes are equal and hash alike (R-COL-41, D-216). Tests: `JoinScopeTest#ac_col_69_*`, TCK `NestedJoinScopeExecutionTest#ac_col_69_*`. |
 | AC-COL-70 | A column set holding only nested joined columns registered `within` a `@Join` field selects that field's key and the keys above it, two levels deep too, and maps each nested model present where native SQL has a row; a join without `within` adds no key; a grouped query selecting such a column needs every key on the walk in `groupBy` or throws `MQ1409`, also when the column was built from the root before `within` (R-COL-15, D-38, D-216, D-220). also for a joined source's root (`SourceJoin`, D-220). Tests: `JoinScopeTest#ac_col_70_*` (incl. `ac_col_70_source_join_column_built_before_within_still_selects_the_field_key`), TCK `NestedJoinScopeExecutionTest#ac_col_70_*`. |
 | AC-COL-73 | Two equal expressions, or two correlated values with their own sub-query contexts, that read joins of one key and different `on(...)` instances throw `MQ1101` even when the second reuses the first's cached rendering (R-COL-04, R-COL-19). |
+| AC-COL-74 | An unchecked bare param of a different boxed attribute type raises `MQ1514` at each tied factory in R-COL-40, including sub-select `in` and `notIn`, arithmetic, CASE branches and field-form `op` with and without `valueType()`. A user converter to bindable `F` accepts an unchecked `QueryParam<F>` in comparisons. `MQ1001` retains priority. Untyped positions build unchecked and AC-COL-59..63 still build unchanged. Core `ParamTypeCheckTest#ac_col_74_*`. |
 
 AC-COL-36..39, 41 and 42 run on every Tier-1 vendor and both Hibernate lines. Each scalar terminal selects,
 filters and orders. AC-COL-41 covers all R-COL-33 refusals, including generated annotations and

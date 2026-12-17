@@ -89,8 +89,25 @@ class QueryParamTest {
         var labelled = Expr.<View>concat(STATUS, Expr.param(CODE)).named("labelled");
         assertCode(() -> base(labelled).build(), MqCode.MQ1512)
                 .hasMessage("MQ1512: View: labelled reads the param code: String, which the query does not bind; "
-                        + "bind it with bind(param, value)");
+                        + "bind it with ModelQuery.Builder#bind(param, value)");
         assertThatCode(() -> base(labelled).bind(CODE, "x").build()).doesNotThrowAnyException();
+    }
+
+    @Test
+    void ac_col_61_expression_only_selection_names_the_model() {
+        var label = Expr.<View>concat(STATUS, Expr.param(CODE)).named("label");
+        var query = ModelQuery.builder(ROOT, row -> new View()).select(SelectSet.of(label));
+        assertCode(query::build, MqCode.MQ1512).hasMessageContaining("View: label");
+        assertCode(() -> query.primaryKey(PrimaryKey.of(ID)).build(), MqCode.MQ1512)
+                .hasMessageContaining("View: label");
+    }
+
+    @Test
+    void ac_col_61_group_key_alone_reads_the_param() {
+        var key = Expr.<View>concat(STATUS, Expr.param(CODE)).named("groupLabel");
+        var query = ModelQuery.builder(ROOT, row -> new View()).select(SelectSet.of(ID)).groupBy(ID, key);
+        assertCode(query::build, MqCode.MQ1512).hasMessageContaining("groupLabel reads the param code: String");
+        assertThatCode(() -> query.bind(CODE, "x").build()).doesNotThrowAnyException();
     }
 
     @Test
@@ -108,9 +125,17 @@ class QueryParamTest {
     }
 
     @Test
-    void ac_col_61_two_params_with_one_name_are_mq1512_even_when_both_are_bound() {
+    void ac_col_61_duplicate_names_precede_unbound_reads_and_name_both_sites() {
+        var first = Expr.<View>concat(STATUS, Expr.param(CODE)).named("first");
+        var second = Expr.<View>concat(STATUS, Expr.param(OTHER_CODE)).named("second");
+        assertCode(() -> base(first).orderBy(second.asc()).build(), MqCode.MQ1513)
+                .hasMessageContaining("code: String in first and code: String in second");
+    }
+
+    @Test
+    void ac_col_61_two_params_with_one_name_are_mq1513_even_when_both_are_bound() {
         var both = Expr.<View>concat(Expr.param(CODE), Expr.param(OTHER_CODE)).named("both");
-        assertCode(() -> base(both).bind(CODE, "a").bind(OTHER_CODE, "b").build(), MqCode.MQ1512)
+        assertCode(() -> base(both).bind(CODE, "a").bind(OTHER_CODE, "b").build(), MqCode.MQ1513)
                 .hasMessageContaining("reads two params named 'code'");
     }
 
@@ -153,10 +178,13 @@ class QueryParamTest {
     void ac_col_61_a_write_that_reads_a_param_is_mq1512_at_its_build() {
         var update = ModelUpdate.builder(ROOT).primaryKey(PrimaryKey.of(ID)).set(STATUS, "x")
                 .where(f -> f.compare(STATUS, Op.EQ, Expr.param(CODE)));
-        assertCode(update::build, MqCode.MQ1512).hasMessageContaining("a write binds no param");
+        assertCode(update::build, MqCode.MQ1512).hasMessageContaining("update Order")
+                .hasMessageContaining("a write binds no param")
+                .hasMessageContaining("pass the value to the write");
         var delete = ModelDelete.builder(ROOT).primaryKey(PrimaryKey.of(ID))
                 .where(f -> f.compare(STATUS, Op.EQ, Expr.param(CODE)));
-        assertCode(delete::build, MqCode.MQ1512).hasMessageContaining("reads the param code");
+        assertCode(delete::build, MqCode.MQ1512).hasMessageContaining("delete Order")
+                .hasMessageContaining("reads the param code");
         // A setExpression reading a param binds a parameter, which is refused at the call (R-WRT-53).
         assertCode(() -> ModelUpdate.builder(ROOT).primaryKey(PrimaryKey.of(ID))
                 .setExpression(STATUS, Expr.<View, String>param(CODE)), MqCode.MQ1613);
@@ -170,7 +198,8 @@ class QueryParamTest {
                 .hasMessageContaining("reads the param code");
         var upsert = ValuesInsert.builder(INSERT, Long.class, List.of(new NewOrder(1L, "a"))).onConflict(NEW_ID)
                 .doUpdate(u -> u.setFromRow(NEW_STATUS).where(f -> f.compare(NEW_STATUS, Op.EQ, Expr.param(CODE))));
-        assertCode(upsert::build, MqCode.MQ1512).hasMessageContaining("reads the param code");
+        assertCode(upsert::build, MqCode.MQ1512).hasMessageContaining("reads the param code: String")
+                .hasMessageContaining("pass the value to the write");
         // The same inserts with a plain value build: the refusal is the param's, not the filter's.
         assertThatCode(() -> ValuesInsert.builder(INSERT, Long.class, List.of(new NewOrder(1L, "a")))
                 .onConflict(NEW_ID).doUpdate(u -> u.setFromRow(NEW_STATUS).where(f -> f.eq(NEW_STATUS, "x")))
@@ -194,7 +223,11 @@ class QueryParamTest {
     void ac_col_61_a_source_body_param_is_checked_on_its_own_source() {
         var label = Expr.<View>concat(STATUS, Expr.param(CODE)).named("label");
         var builder = SourceQuery.builder(View.class, ROOT, SelectSet.of(ID, label), PrimaryKey.of(ID));
-        assertCode(builder::build, MqCode.MQ1512).hasMessageContaining("label reads the param code");
+        assertCode(builder::build, MqCode.MQ1512).hasMessageContaining("View: label reads the param code: String")
+                .hasMessageContaining("SourceQuery.Builder#bind");
+        assertCode(() -> builder.shape(Band.class).build(), MqCode.MQ1512)
+                .hasMessageContaining("View (branch of Band): label reads the param code: String")
+                .hasMessageContaining("SourceQuery.Builder#bind(param, value) on this branch");
         assertThatCode(() -> builder.bind(CODE, "x").build()).doesNotThrowAnyException();
     }
 
@@ -261,7 +294,9 @@ class QueryParamTest {
         ChildField<View, LineView> unbound = lines(() -> lineQuery(lineLabel));
         // A child statement is built from the child's definition, which no caller's binding reaches.
         assertCode(() -> FetchPlan.of(SelectSet.of(ID)).child(unbound, FetchPlan.of(SelectSet.of(LINE_ID, lineLabel))),
-                MqCode.MQ1512).hasMessageContaining("lineLabel reads the param code");
+                MqCode.MQ1512).hasMessageContaining("lineLabel reads the param code")
+                .hasMessageContaining("child model's ModelQuery.Builder#bind")
+                .hasMessageContaining("for eligible predicates, ChildQuery#keyGroups");
         ChildField<View, LineView> bound = lines(() -> lineQuery(lineLabel).bind(CODE, "x"));
         assertThatCode(() -> FetchPlan.of(SelectSet.of(ID)).child(bound,
                 FetchPlan.of(SelectSet.of(LINE_ID, lineLabel)))).doesNotThrowAnyException();

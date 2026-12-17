@@ -8,7 +8,7 @@ import java.util.Objects;
 
 /**
  * The {@link QueryParam}s a query or a write reads, at any depth of its fields and conditions, each with the first
- * site that reads it, for the {@code MQ1512} checks of a build (R-COL-40, D-198). A source's body is its own scope and
+ * site that reads it, for the parameter checks of a build (R-COL-40, D-198). A source's body is its own scope and
  * is not walked from the query that reads the source.
  *
  * @implSpec api/10 R-COL-40
@@ -167,21 +167,22 @@ final class ParamReads {
     }
 
     /**
-     * {@code MQ1512} when two params read share a name, or a param read is not in {@code bindings}: checked at
-     * {@code build()}, before any statement (R-COL-40).
+     * {@code MQ1513} for duplicate names, then {@code MQ1512} for an unbound read at build (R-COL-40).
      */
-    void checkBound(Map<QueryParam<?>, Object> bindings) {
+    void checkBound(Map<QueryParam<?>, Object> bindings, String binder) {
         var names = new HashMap<String, QueryParam<?>>();
         reads.forEach((param, at) -> {
             QueryParam<?> same = names.putIfAbsent(param.name(), param);
             if (same != null) {
-                throw new ModelQueryDefinitionException(MqCode.MQ1512, owner + ": reads two params named '"
-                        + param.name() + "' (" + same + " and " + param + ", in " + at + "); a param is equal by "
-                        + "identity, so give each its own name or read one constant");
+                throw new ModelQueryDefinitionException(MqCode.MQ1513, owner + ": reads two params named '"
+                        + param.name() + "' (" + same + " in " + reads.get(same) + " and " + param + " in " + at
+                        + "); a param is equal by identity, so give each its own name or read one constant");
             }
+        });
+        reads.forEach((param, at) -> {
             if (!bindings.containsKey(param)) {
                 throw new Unbound(param, owner + ": " + at + " reads the param " + param
-                        + ", which the query does not bind; bind it with bind(param, value)");
+                        + ", which the query does not bind; bind it with " + binder);
             }
         });
     }

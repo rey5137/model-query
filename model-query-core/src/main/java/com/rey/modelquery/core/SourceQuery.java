@@ -346,7 +346,7 @@ public final class SourceQuery<S> {
          * @throws ModelQueryDefinitionException {@code MQ1407} for {@code having(...)} on an ungrouped source, and
          *     {@code MQ1902} for a recursive source built without its step; {@code MQ1907} for an invalid inner source;
          *     {@code MQ1908} for a correlated field; {@code MQ1512} when the body reads a {@link QueryParam} this
-         *     builder doesn't bind, or two params with one name
+         *     builder doesn't bind; {@code MQ1513} for two params with one name
          */
         @SuppressWarnings("unchecked")
         public SourceQuery<S> build() {
@@ -391,7 +391,8 @@ public final class SourceQuery<S> {
                         + discriminator.field().name() + " is not one of the source key's columns");
             }
             // The body's own params only: an inner source's body binds its own (R-COL-40).
-            var reads = new ParamReads(model.getSimpleName());
+            String owner = model.getSimpleName();
+            var reads = new ParamReads(shape == null ? owner : owner + " (branch of " + shape.getSimpleName() + ")");
             fields.fields().forEach(reads::field);
             key.columns().forEach(reads::field);
             if (groupKeys != null) {
@@ -401,7 +402,8 @@ public final class SourceQuery<S> {
             if (having != null) {
                 ConditionGroup.conditions(having.filters()).forEach(reads::condition);
             }
-            reads.checkBound(settings.bindings());
+            reads.checkBound(settings.bindings(), "SourceQuery.Builder#bind(param, value)"
+                    + (shape == null ? "" : " on this branch"));
             // The shape is the model itself unless shape(...) named another one, which makes this a branch (R-PROC-38).
             return new SourceQuery<>(model, shape == null ? model : shape, root, (SelectSet<S>) fields,
                     (PrimaryKey<S, ?>) key, (SelectSet<S>) groupKeys, where, having, settings.discriminator(),

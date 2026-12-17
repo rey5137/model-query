@@ -404,6 +404,8 @@ abstract class ConditionGroup<M, G> {
                         + "(...) received a null operand; pass a column or an expression");
             }
             guard(operand, "operand");
+            checkConvertedTypes(operator, column, operand);
+            checkParamTypes(operator, column, operand);
         }
         Kind recorded = kind == Kind.IN ? Kind.IN_FIELDS : Kind.NOT_IN_FIELDS;
         return record(Condition.inFields(recorded, column, operands), ctx -> {
@@ -530,6 +532,16 @@ abstract class ConditionGroup<M, G> {
 
     // ---- null-safe equality (R-FLT-29)
 
+    private static void checkConvertedTypes(String operator, SelectField<?, ?> left, SelectField<?, ?> right) {
+        if ((converted(left) != null || converted(right) != null) && attributeType(left) != attributeType(right)) {
+            // The database compares attribute values, and no converter applies to a column (R-COL-14).
+            throw new ModelQueryDefinitionException(MqCode.MQ1001, String.format(
+                    "%s %s %s: the columns read attributes of type %s and %s, which a converter makes look alike; "
+                            + "compare columns of one attribute type", left, operator,
+                    right, attributeType(left).getSimpleName(), attributeType(right).getSimpleName()));
+        }
+    }
+
     /**
      * {@code column} null-safely equal to {@code value}, or unequal when {@code negated}: a {@code null} value is the
      * value NULL, resolved here. Both forms are two-valued, so they hold under {@code not} (R-FLT-05, INV-5).
@@ -565,13 +577,8 @@ abstract class ConditionGroup<M, G> {
         guard(left, "left");
         guard(right, "right");
         String operator = negated ? "distinctFrom" : "notDistinctFrom";
-        if ((converted(left) != null || converted(right) != null) && attributeType(left) != attributeType(right)) {
-            // As compare: the database compares attribute values, and no converter applies to a column (R-COL-14).
-            throw new ModelQueryDefinitionException(MqCode.MQ1001, String.format(
-                    "%s %s %s: the columns read attributes of type %s and %s, which a converter makes look alike; "
-                            + "compare columns of one attribute type", left, operator,
-                    right, attributeType(left).getSimpleName(), attributeType(right).getSimpleName()));
-        }
+        checkConvertedTypes(operator, left, right);
+        checkParamTypes(operator, left, right);
         return record(Condition.nullSafe(negated ? Kind.DISTINCT_FROM_COLUMN : Kind.NOT_DISTINCT_FROM_COLUMN, left,
                 right), ctx -> {
             CriteriaBuilder cb = ctx.cb();
@@ -622,13 +629,8 @@ abstract class ConditionGroup<M, G> {
         guard(left, "left");
         Objects.requireNonNull(op, "op");
         guard(right, "right");
-        if ((converted(left) != null || converted(right) != null) && attributeType(left) != attributeType(right)) {
-            // The database compares attribute values, and no converter can be applied to a column (R-COL-14).
-            throw new ModelQueryDefinitionException(MqCode.MQ1001, String.format(
-                    "%s %s %s: the columns read attributes of type %s and %s, which a converter makes look alike; "
-                            + "compare columns of one attribute type", left, op, right,
-                    attributeType(left).getSimpleName(), attributeType(right).getSimpleName()));
-        }
+        checkConvertedTypes(op.toString(), left, right);
+        checkParamTypes("compare", left, right);
         return record(Condition.compare(left, op, right), ctx -> {
             CriteriaBuilder cb = ctx.cb();
             // Raw: the ordering operators need a Comparable bound that compare's signature leaves open (api/12 §1).
@@ -706,6 +708,11 @@ abstract class ConditionGroup<M, G> {
                     right, attributeType(left).getSimpleName(), attributeType(right).getSimpleName()));
         }
         requireOperatorAttribute(operator, left);
+        if (operator.valueType() == null) {
+            checkParamTypes(operator.name(), left, right);
+        } else {
+            checkParamType(operator.name(), right, operator.valueType(), left);
+        }
         return record(Condition.operator(operator, left, right), ctx -> {
             requireGate(operator, left, ctx);
             return Optional.of(rendered(operator, left, ctx, (Expression<C>) operand(left, ctx),
@@ -1018,6 +1025,42 @@ abstract class ConditionGroup<M, G> {
     static Class<?> attributeType(SelectField<?, ?> column) {
         ColumnField<?, ?, ?> values = ColumnField.valueColumn(column);
         return values != null ? values.attributeType() : column.type();
+    }
+
+    /** Only a bare param imposes this check. A converted counterpart contributes its attribute type (R-COL-40). */
+    static void checkParamTypes(String operation, SelectField<?, ?> left, SelectField<?, ?> right) {
+        QueryParam<?> param = bareParam(left);
+        if (param != null) {
+            checkParamType(operation, param, attributeType(right), right);
+        } else if ((param = bareParam(right)) != null) {
+            checkParamType(operation, param, attributeType(left), left);
+        }
+    }
+
+    private static QueryParam<?> bareParam(SelectField<?, ?> field) {
+        return field instanceof ExpressionField<?, ?> expression ? expression.bareParam() : null;
+    }
+
+    static void checkParamType(String operation, SelectField<?, ?> field, Class<?> expected) {
+        checkParamType(operation, field, expected, null);
+    }
+
+    private static void checkParamType(String operation, SelectField<?, ?> field, Class<?> expected,
+            SelectField<?, ?> counterpart) {
+        QueryParam<?> param = bareParam(field);
+        if (param != null) {
+            checkParamType(operation, param, expected, counterpart);
+        }
+    }
+
+    private static void checkParamType(String operation, QueryParam<?> param, Class<?> expected,
+            SelectField<?, ?> counterpart) {
+        Class<?> boxed = ColumnField.boxed(expected);
+        if (param.type() != boxed) {
+            String site = counterpart == null ? operation : operation + " against " + counterpart;
+            throw new ModelQueryDefinitionException(MqCode.MQ1514, site + ": the param " + param
+                    + " requires an operand of the same type; use a QueryParam<" + boxed.getSimpleName() + ">");
+        }
     }
 
     private static <C> C boundOrNull(SelectField<?, C> column, C value) {

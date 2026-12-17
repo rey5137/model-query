@@ -8,7 +8,7 @@ import java.util.Objects;
  * by {@link ModelQuery.Builder#bind} or {@link SourceQuery.Builder#bind} (R-COL-40). It holds no value: the value lives
  * on the built query, so a param may be a {@code static final} constant shared by any number of queries (INV-9).
  *
- * <p>Equal by identity: two params with one name are two parameters, and a query that reads both is {@code MQ1512}.
+ * <p>Equal by identity: two params with one name are two parameters, and a query that reads both is {@code MQ1513}.
  *
  * @param <C> the value's Java type
  * @implSpec api/10 R-COL-40, D-198

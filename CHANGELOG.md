@@ -6,6 +6,32 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking change to incubating query parameters (RFC 0034 Part A, D-305).** Factories now raise `MQ1514`
+  when a bare `Expr.param` and its tied operand have different boxed attribute types. This can fail during static
+  initialization. Use a typed `QueryParam<C>` matching the attribute type, or use the typed three-argument
+  arithmetic overloads for mixed numeric operands. Existing `MQ1001` checks on converted operands take priority.
+  Duplicate parameter names in one read scope now raise `MQ1513`. `MQ1512` remains for unbound reads.
+
+  The [compatibility spike](rfc/0034-spike-results.md#breaking-section-for-r-rel-08) found **146 executions**
+  that matched JDBC and now fail at the factory.
+
+  | Operation | Previous JDBC matches |
+  |---|---:|
+  | `compare` | 18 |
+  | Field-list `in` | 18 |
+  | Sub-select `in` | 24 |
+  | `coalesce` | 32 |
+  | `plus` | 16 |
+  | `dividedBy` | 2 |
+  | Field operator with declared `valueType()` | 18 |
+  | Field operator with null `valueType()` | 18 |
+
+  The check also prevents two wrong results. On Hibernate 7.4 with MySQL 8.0.31 and again with MySQL 8.4.13,
+  dividing the first row's integer value by the unchecked `String` param `"2"` returned `0` instead of JDBC's
+  `0.5`.
+
 ## [0.19.0] - 2026-12-16
 
 0.19.0 adds correlated children (RFC 0032 Part B, M42) and more window functions with a loaded-child check

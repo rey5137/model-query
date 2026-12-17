@@ -282,14 +282,21 @@ class KeyGroupsChildTest {
                 () -> lineQuery().keyGroups(LOWER));
         assertCode(() -> plan(ownGroups, q -> q.where(f -> f.compare(CREATED, Op.GTE, Expr.param(FROM)))),
                 MqCode.MQ1512).hasMessageContaining("createdFrom: Instant")
-                .hasMessageContaining("ChildQuery#keyGroups");
-        // The hint is for a child model that has key groups: without them the message stays as it was.
+                .hasMessageContaining("ChildQuery#keyGroups").hasMessageContaining("the child model's keyGroups");
+    }
+
+    @Test
+    void ac_col_61_child_load_names_its_binder_even_without_matching_model_groups() {
+        ChildField<OrderView, LineView> ownGroups = child(LINE_ORDER, null, true,
+                () -> lineQuery().keyGroups(LOWER));
         assertCode(() -> plan(LINES, q -> q.where(f -> f.compare(CREATED, Op.GTE, Expr.param(FROM)))),
-                MqCode.MQ1512).hasMessageNotContaining("ChildQuery#keyGroups");
-        // A param the model's groups don't bind gets no hint, whoever else's groups there are.
+                MqCode.MQ1512).hasMessageContaining("ChildQuery#keyGroups")
+                .hasMessageContaining("LineView").hasMessageNotContaining("the child model's keyGroups apply only");
+        // A param the model's groups don't bind gets no model-specific hint, whoever else's groups there are.
         assertCode(() -> plan(ownGroups, q -> q.where(f -> f.compare(CREATED, Op.LT, Expr.param(TO)))),
                 MqCode.MQ1512).hasMessageContaining("createdTo: Instant")
-                .hasMessageNotContaining("ChildQuery#keyGroups");
+                .hasMessageContaining("ChildQuery#keyGroups")
+                .hasMessageContaining("LineView").hasMessageNotContaining("the child model's keyGroups apply only");
         // ChildQuery#keyGroups does bind it.
         assertThatCode(() -> plan(ownGroups, q -> q.where(f -> f.compare(CREATED, Op.GTE, Expr.param(FROM)))
                 .keyGroups(LOWER))).doesNotThrowAnyException();

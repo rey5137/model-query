@@ -89,7 +89,9 @@ throws when it affects no rows (see [Bulk writes](bulk-writes.md)).
 | `MQ1505` | A CASE condition uses `add`, `exists`, a sub-select, a correlated value or `op`. |
 | `MQ1508` | An `Expr.constant` cannot be rendered as a literal: its value is not a `String`, `Number` or `Boolean` after the column's converter, the column is not a basic attribute of a root table, the provider has no constant renderer, or it is used other than as a comparison or `in` operand. The message names the cause. Rendering `LAG` or `LEAD` with a fallback also fails if the provider converts the argument or fallback. |
 | `MQ1509` | `Expr.nextval` misused: a name that is not a plain, optionally schema-qualified identifier, use in a filter, `having`, order or group key, or a vendor with no sequences (MySQL). |
-| `MQ1512` | A query reads a `QueryParam` it doesn't bind, or two `QueryParam`s share one name, at build; a bulk write, a fetch-plan child model reads one that neither it nor the child's key groups bind, or an engine-built statement reads one no binding covers; see below. |
+| `MQ1512` | A statement reads a `QueryParam` without a binding. Check the scope named in the message. |
+| `MQ1513` | Two different params read in one scope share a name. Reuse one param or give each a distinct name. |
+| `MQ1514` | A bare `Expr.param` has the wrong boxed attribute type for its operand. The factory rejects the call. |
 | `MQ1701` | A fetch plan's join plan whose join has no column of the query's selection at or below it. |
 | `MQ1702` | A column a fetch plan needs (a child's key, an enricher's column) is read through a to-many join; checked on first execution, and `count` logs a warning instead. |
 | `MQ1703` | A fetch plan names the same child or join twice. |
@@ -131,11 +133,23 @@ throws when it affects no rows (see [Bulk writes](bulk-writes.md)).
 | `MQ1911` | Invalid hand-written entity join; see the checks below. |
 | `MQ1912` | Invalid request-bound join filter; see the checks below. |
 
-`MQ1512` also covers one name shared by two different params, even when both are bound. A bulk update, delete or
-insert whose `where` or conflict update's `where` reads a param is `MQ1512` at its build, a conflict arbiter's is
-`MQ1804`, `setExpression` with an expression reading one is `MQ1613`, and a fetch plan whose child model reads one is
-`MQ1512` when the plan is built. A bound param that nothing reads is allowed, and inspection names params by name and
-type, never by value.
+For `MQ1512`, bind the named param on the builder that reads it. Use `ModelQuery.Builder#bind` for a root query
+and `SourceQuery.Builder#bind` for each source body or set-operation branch. A query's key groups can supply a
+per-round value. For a child load, use the child model's own binding or, for eligible predicates,
+`ChildQuery#keyGroups`. The child model's key groups apply only to its own keyed reads. Direct rendering and custom
+callbacks can also read an unbound param at render time.
+
+A bulk update, delete or insert cannot bind a param. Pass the value directly to the write. A param in `where` or
+a conflict update's `where` raises `MQ1512` at build. A conflict arbiter raises `MQ1804` and `setExpression`
+raises `MQ1613` for a param read.
+
+For `MQ1513`, compare both read sites in the message. The builder checks names before missing bindings, even if
+both params are bound. Binding the same param again replaces its value. An unused binding is allowed. Diagnostics
+identify params by name and type and never show a bound value.
+
+For `MQ1514`, match the boxed attribute type exactly. For example, use a `QueryParam<Long>` with a `Long`
+attribute. For mixed numeric arithmetic, use the three-argument overload that declares the result type.
+A converted column uses its underlying attribute type. Existing `MQ1001` checks take priority.
 
 `MQ1911` rejects a converted anchor, pairs over two joined sources or an unbound source, pairs mixing a joined source's
 columns with the root's, a refused chain (a column anchor over an entity join bound after it, its own root, one the
