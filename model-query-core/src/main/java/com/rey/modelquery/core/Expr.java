@@ -47,9 +47,7 @@ public final class Expr {
 
     /** {@code coalesce(first, second)}: {@code first} when it is not NULL, else {@code second}. */
     public static <M, C> ExpressionField<M, C> coalesce(ScalarField<M, C> first, ScalarField<M, C> second) {
-        checkFields(first);
-        checkFields(second);
-        ConditionGroup.checkParamTypes("coalesce", first, second);
+        checkOperands("coalesce", first, second);
         return new ExpressionField<>(new ExpressionField.Coalesce(first, second, ColumnField.boxed(first.type())),
                 first.type(),
                 null);
@@ -82,8 +80,8 @@ public final class Expr {
 
     /** {@code a + b}, of the operands' type, which must be one numeric type. */
     public static <M, C extends Number> ExpressionField<M, C> plus(ScalarField<M, C> a, ScalarField<M, C> b) {
-        checkArithmetic("plus", a, b);
-        return arithmetic(ExpressionField.ArithKind.SUM, a, b, null);
+        checkOperands("plus", a, b);
+        return arithmeticExpression(ExpressionField.ArithKind.SUM, a, b, null);
     }
 
     /** {@code a + b}, with {@code b} a bound value of the operands' type. */
@@ -99,8 +97,8 @@ public final class Expr {
 
     /** {@code a - b}, of the operands' type, which must be one numeric type. */
     public static <M, C extends Number> ExpressionField<M, C> minus(ScalarField<M, C> a, ScalarField<M, C> b) {
-        checkArithmetic("minus", a, b);
-        return arithmetic(ExpressionField.ArithKind.DIFF, a, b, null);
+        checkOperands("minus", a, b);
+        return arithmeticExpression(ExpressionField.ArithKind.DIFF, a, b, null);
     }
 
     /** {@code a - b}, with {@code b} a bound value of the operands' type. */
@@ -116,8 +114,8 @@ public final class Expr {
 
     /** {@code a * b}, of the operands' type, which must be one numeric type. */
     public static <M, C extends Number> ExpressionField<M, C> times(ScalarField<M, C> a, ScalarField<M, C> b) {
-        checkArithmetic("times", a, b);
-        return arithmetic(ExpressionField.ArithKind.PROD, a, b, null);
+        checkOperands("times", a, b);
+        return arithmeticExpression(ExpressionField.ArithKind.PROD, a, b, null);
     }
 
     /** {@code a * b}, with {@code b} a bound value of the operands' type. */
@@ -138,9 +136,9 @@ public final class Expr {
      *     on PostgreSQL and H2 and not on MySQL
      */
     public static <M, C extends Number> ExpressionField<M, C> dividedBy(ScalarField<M, C> a, ScalarField<M, C> b) {
-        checkArithmetic("dividedBy", a, b);
+        checkOperands("dividedBy", a, b);
         dividedByCheck(a, b);
-        return arithmetic(ExpressionField.ArithKind.QUOT, a, b, null);
+        return arithmeticExpression(ExpressionField.ArithKind.QUOT, a, b, null);
     }
 
     /**
@@ -150,8 +148,10 @@ public final class Expr {
      */
     public static <M, C extends Number> ExpressionField<M, C> dividedBy(
             ScalarField<M, ? extends Number> a, ScalarField<M, ? extends Number> b, Class<C> type) {
+        checkFields(a);
+        checkFields(b);
         dividedByCheck(a, b);
-        return arithmetic(ExpressionField.ArithKind.QUOT, a, b, type);
+        return arithmeticExpression(ExpressionField.ArithKind.QUOT, a, b, type);
     }
 
     /** {@code -value}. */
@@ -440,15 +440,13 @@ public final class Expr {
                 || type.isAnnotationPresent(jakarta.persistence.Entity.class);
     }
 
-    private static void checkArithmetic(String operation, ScalarField<?, ?> a, ScalarField<?, ?> b) {
+    private static void checkOperands(String operation, ScalarField<?, ?> a, ScalarField<?, ?> b) {
         checkFields(a);
         checkFields(b);
         ConditionGroup.checkParamTypes(operation, a, b);
     }
 
     private static void dividedByCheck(ScalarField<?, ?> a, ScalarField<?, ?> b) {
-        checkFields(a);
-        checkFields(b);
         if (INTEGRAL.contains(ColumnField.boxed(a.type())) && INTEGRAL.contains(ColumnField.boxed(b.type()))) {
             throw new ModelQueryDefinitionException(MqCode.MQ1503, "dividedBy(" + a + ", " + b + "): an integral "
                     + "division truncates on PostgreSQL and H2 and not on MySQL; divide decimals, or multiply by a "
@@ -465,6 +463,11 @@ public final class Expr {
         } else {
             checkValue(b);
         }
+        return arithmeticExpression(kind, a, b, type);
+    }
+
+    private static <M, C extends Number> ExpressionField<M, C> arithmeticExpression(
+            ExpressionField.ArithKind kind, ScalarField<?, ? extends Number> a, Object b, Class<C> type) {
         @SuppressWarnings("unchecked")
         Class<C> result = type != null ? (Class<C>) ColumnField.boxed(type) : (Class<C>) ColumnField.boxed(a.type());
         return new ExpressionField<>(new ExpressionField.Arith(kind, a, b, result), result, null);
