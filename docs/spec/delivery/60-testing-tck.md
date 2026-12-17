@@ -46,7 +46,7 @@ customer notes keyed on a case-insensitive column, and about 20 000 seeded rows.
 | Treated paths | on both Hibernate lines, every Tier-1 vendor and each of `SINGLE_TABLE`, `JOINED` and `TABLE_PER_CLASS`: every admitted treat cell a definition reaches, asserting its ids, values, row count and total, each `COUNT` cell as `count(root.id)` (AC-VND-19); the mapping gates and variants (AC-VND-18); the `SINGLE_TABLE` shared-column cells (AC-COL-51) |
 | Bulk writes | the `api/14` acceptance criteria AC-WRT-01..19 on every Tier-1 vendor, including the write/read parity check over every Filters fixture (AC-WRT-07) |
 | Portability conformance | with no container, on both Hibernate lines: the dry run (`api/16` R-INS-11) reproduces on H2, PostgreSQL and MySQL every vendor-dependent refusal the live TCK asserts for M18 to M22, and on each target that serves a call its first statement equals the live run's SQL snapshot for that vendor and line (AC-INS-11) |
-| Differential | compare the paths below over seeded fixtures on each vendor and Hibernate line (R-QA-12) |
+| Differential | check switches and stated oracles on seeded fixtures on each vendor and Hibernate line (R-QA-12) |
 
 **R-QA-05** A test method name starts with the criterion id in snake case:
 `ac_pag_07_null_keyset_requires_explicit_precedence`. A test covering several criteria names the main one and lists the
@@ -60,7 +60,7 @@ whole fixture and assert the multiset of visited keys.
 
 ### Differential
 
-| Optimisation | Spec ids | Reference switch | Owned refusals | Planted faults |
+| Catalogue | Spec ids | Reference switch or oracle | Owned refusals | Planted faults |
 |---|---|---|---|---|
 | Inline count | R-EXE-15, D-177 | `INLINE_COUNT` uses separate count and page statements | MQ2206 for a conflicting customizer. The cross-call stream checks MQ2101 on PostgreSQL. | total off by one, `hasNext` from the wrong page |
 | Grouped count | R-EXE-03 | `GROUPED_COUNT` counts group rows on the client | None | count rows instead of groups |
@@ -70,6 +70,7 @@ whole fixture and assert the multiset of visited keys.
 | Child key without the join | R-FCH-04, D-266, D-271 | `CHILD_KEY_WITHOUT_JOIN` or the same-package render hook keeps the parent join | None | invert the child key predicate |
 | Key-join proof | R-VND-34, D-276 | `KEY_JOIN_PROOF` keeps checks | MQ2213 on duplicates | drop the unproved row guard |
 | Correlated children | R-FCH-25, D-283, D-286 | `CORRELATED_CHILD` loads each parent alone through a correlated sub-select | MQ1711, MQ1309, MQ1310 and MQ1311 on empty pages; MQ3409 at compile time | group rows without the per-parent dedupe, drop one correlation conjunct, key a round on the model's `@PrimaryKey`, resolve a self-correlation's lift on the child root, render a lifted join `INNER` |
+| Source chains | R-SRC-09 | List, count and full page sequences in one run | MQ1901, MQ2212 | repeat an offset row |
 
 ## 3. CI
 
@@ -94,6 +95,16 @@ the milestone that owns it starts (`delivery/62` R-RDM-02).
 switch, owned refusals and planted faults. Test it with the generated fixture under RFC 0029 Part B's comparison
 contract. Declare the expected path per case and require evidence from SQL or dispatch.
 
+A catalogue without a reference switch must state its oracle. Generate chains of one to three levels over plain,
+grouped, set-operation and recursive inners, plus joined sources and walks. Compare count with list size
+and all offset pages in total order with the list, including keys and values, without duplicates. Apply the same
+comparison to keyset and export pages for unique sources. For non-unique sources require MQ1901 at keyset build
+and MQ2212 at keyed export. On eligible plain chains, compare the streamed group count with each
+nonempty `INLINE_COUNT` page total and require a single SQL statement containing the count window per page.
+Skip unsupported cases by capability and report their number. These checks hold within one run.
+RFC 0034 B.1 compares against hand-written SQL for agreement across Hibernate lines and vendors.
+The path and optimised coverage requirements in AC-QA-06 and AC-QA-09 apply only to switched catalogues.
+
 **R-QA-13** The generated fixture is seeded and reproducible, and a failure names its seed and scale. Part A's
 shapes are part of the rule: removing one is a spec change (RFC 0029). SQL checks the shapes at scale S using
 the same plural seed selection as the differential comparisons.
@@ -107,6 +118,7 @@ only classes in the exact `com.rey.modelquery.jpa` package may reference it.
 `fault`, contains `Fault`, or contains `FAULT` at the start or after an underscore.
 
 **R-QA-16** PRs run three pinned seeds at scale S on JDK 21 for each Hibernate line, on H2 and PostgreSQL 17.
+Include stated-oracle catalogues in the same seed runs when the PR budget permits (D-308).
 All planted faults run on H2. The seeds add at most seven minutes to each PR build job. Release tags run the pinned
 seeds on all R-QA-08 targets and both the pinned and regression seeds on the R-QA-09 matrix. Nightly adds ten
 rotating seeds at S and one at M and prints them in the run summary. Run the Part A shape assertions for all ten
@@ -144,3 +156,4 @@ timings run back-to-back in the same job.
 | AC-QA-08 | Same seed and scale yield identical rows. SQL confirms every Part A shape at scale S (R-QA-13). |
 | AC-QA-09 | With no hook set, each catalogue case takes its declared path (R-QA-14). On H2, a plain offset `NO_COUNT` page at the primary-key-first threshold returns a row with a NULL declared key with either switch setting. Native `INLINE_COUNT` with either setting returns the content window when the same bounds would probe a NULL key in `NO_COUNT`. |
 | AC-QA-10 | ArchUnit rejects a public switch member, an external dependency on it, or a fault name (R-QA-14/15). The public-member check covers the `RenderOptions.childKeyWithoutJoin` field and `RenderOptions.withChildKeyWithoutJoin` copy method. |
+| AC-QA-11 | Seeded chains of depth 1–3, joins and walks satisfy R-QA-12/16, including eligible count windows. |
