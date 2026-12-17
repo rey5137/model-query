@@ -4071,6 +4071,13 @@ inner. Extend D-299's validated stream to every source root. Only a plain chain 
 We accept losing the in-database count of groups over a single source on PostgreSQL with Hibernate 7.4.
 → R-EXE-03/15, AC-SRC-77.
 
+**D-308 — Run the source catalogue on PRs (RFC 0034 B.4, M44.4).**
+On JDK 21 with Hibernate 6.6.58.Final, H2 and PostgreSQL 17, the pinned differential step took 248.59 seconds
+without the source test and 228.84 seconds with it. The latter left 191.16 seconds of the 420-second budget.
+The source class took 3.671 seconds in Surefire. The difference between wall times includes run-to-run variation.
+Keep the existing `*Differential*Test` selection for PR and rotating seeds. The source oracle needs no switch.
+→ R-QA-12/16, AC-QA-07, AC-QA-11.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.
