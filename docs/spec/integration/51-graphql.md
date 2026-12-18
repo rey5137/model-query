@@ -8,8 +8,9 @@
 
 **R-GQL-01** `GraphQlModel<E, K, M>.select(env, application)` reads `env.getSelectionSet()` and calls
 `application.withFetch(plan)` (R-FCH-02), preserving filters, order, grouping, locking and source.
-Resolve scalars with `FieldIndex.resolve`, nested `@Join` properties by dotted path and registered children recursively
-with their own mapping. Merge aliases and repeated child selections. graphql-java applies fragments, inline fragments,
+Resolve scalars with `FieldIndex.resolve`, nested `@Join` properties by complete dotted path (including entity joins
+such as `customer.label`, D-338) and registered children recursively with their own mapping. Merge aliases and
+repeated child selections. graphql-java applies fragments, inline fragments,
 `@include` and `@skip` before the walk. Root `__typename` adds no column. For a join selected only for `__typename`,
 fetch only its complete `FieldIndex.presenceKey(path)` to distinguish missing and present rows (D-335).
 A join without an exposed presence key is unmappable (R-GQL-02, R-GQL-03).

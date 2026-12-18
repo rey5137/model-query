@@ -31,6 +31,10 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Changed
 
+- **Breaking change** — Regenerated code indexes nested entity-join objects by their full dotted property path.
+  Update field lookups, join sets and property sorts from `label` and `label.name` to `customer.label` and
+  `customer.label.name`, for example. A sibling uses its own path, such as `referred.label`. Top-level names,
+  `identityPath()` and cursor fingerprints stay unchanged.
 - Bulk updates and deletes with a wrapped predicate select keys first on databases that cannot read the target
   table in a sub-query (R-WRT-11).
 

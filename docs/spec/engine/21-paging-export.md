@@ -361,6 +361,7 @@ that could overlap pages, and R-PAG-11 makes it unreachable.
 | AC-PAG-34 | Keyset pages and exports reach and refuse nullable primary keys as detailed below. |
 | AC-PAG-35 | The write key loop reaches and refuses a nullable primary key as detailed below. |
 | AC-PAG-36 | `last(n)` matches the forward tail for single, composite and hidden keys. Cursors resume both ways. |
+| AC-PAG-37 | Mutating returned bytes or dates leaves both specs at the same boundary, with timestamp nanos intact. |
 
 **AC-PAG-29.** Per strategy, keyset pages both ways ordered by a treated key under explicit precedence, NULLs at page
 edges and a page resuming after a NULL cursor value, visit every id once and the count equals the rows; a cursor of

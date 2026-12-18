@@ -85,6 +85,32 @@ class KeysetSliceTest {
     }
 
     @Test
+    void ac_pag_37_mutating_decoded_values_cannot_move_either_copy_of_a_boundary() {
+        var stamp = java.sql.Timestamp.valueOf("2026-12-18 09:10:11.987654321");
+        Object[] expected = {new byte[] {1, 2}, new java.util.Date(1234), java.sql.Date.valueOf("2026-12-18"),
+                java.sql.Time.valueOf("09:10:11"), stamp};
+        String cursor = KeysetCursorCodec.encode(new byte[8], expected);
+        for (var spec : List.of(KeysetSpec.after(cursor, 2), KeysetSpec.before(cursor, 2))) {
+            var copy = spec.withRowCursors();
+            for (var exposed : List.of(spec, copy)) {
+                Object[] values = exposed.values();
+                ((byte[]) values[0])[0] = 9;
+                for (int i = 1; i < values.length; i++) {
+                    ((java.util.Date) values[i]).setTime(0);
+                }
+                for (var boundary : List.of(spec, copy)) {
+                    Object[] actual = boundary.values();
+                    assertThat(actual).isEqualTo(expected);
+                    for (int i = 1; i < actual.length; i++) {
+                        assertThat(actual[i]).isExactlyInstanceOf(expected[i].getClass());
+                    }
+                    assertThat(((java.sql.Timestamp) actual[4]).getNanos()).isEqualTo(987_654_321);
+                }
+            }
+        }
+    }
+
+    @Test
     void ac_gql_07_row_cursors_are_copied_in_order_and_unmodifiable() {
         var rows = List.of("a", "b");
         var cursors = new ArrayList<>(List.of("first", "second"));

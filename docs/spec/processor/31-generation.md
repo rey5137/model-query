@@ -108,7 +108,8 @@ entity row for filters, sorts and groups on the prefixed column while the nested
 the entity joins like any other, and every statement still creates it after them (`api/17` R-SRC-24 phase 3). A nested
 `@Join(entityJoin)` is generated as `<P>_<FIELD>_TABLE = <P>_<JOIN>.root().named(...).presentBy(Q<Nested>.KEY)`,
 declared after `<P>_<JOIN>` and its parent's joined constants in depth-first order, and its select set takes `_SET`
-when it would equal the join constant, as at top level (D-227).
+when it would equal the join constant, as at top level (D-227). The joined root takes the complete model-relative
+field path in `named`, e.g. `customer.regionRow` in the outer model and `regionRow` in the customer model (D-338).
 
 **R-GEN-04** A joined `SelectSet` is derived from the nested model (`CustomerView`), so a column added to
 `CustomerView` appears in `QOrderView.CUSTOMER` with no list to update by hand. The processor reads the nested model's
@@ -421,7 +422,8 @@ models generate no `fields()`.
 **R-GEN-33** *(D-121)* The generated code passes constants, never key strings, apart from the reserved set names `ALL`
 and `DEFAULT`. `FieldIndex` derives each key from the constant itself, with tier 1 of the rule `orderedBy` uses
 (R-QRY-14), through one helper both share. Selectable columns expose model join presence keys even
-when select sets are disabled (R-COL-24, D-335). The index holds the following, in declaration order:
+when select sets are disabled (R-COL-24, D-335). Nested entity-join objects and their columns use the same complete
+dotted paths as association joins (D-338). The index holds the following, in declaration order:
 
 | Kind | Key, derived by core | Included |
 |---|---|---|
@@ -629,3 +631,4 @@ no mapper or write method (R-GEN-37); the two vocabularies are checked at `build
 | AC-GEN-50 | A nested model's own `@Join(entityJoin)` under a `@Join` (over an entity join or an attribute join, at any depth) generates `<P>_<FIELD>_TABLE = <P>_<JOIN>.root().named(...).presentBy(Q<Nested>.KEY)` declared after `<P>_<JOIN>` and its parent's joined constants in depth-first order, and mapped through `row.scoped(<P>_SCOPE)` with `.entity(...)` in depth-first order; at runtime on H2, PostgreSQL and MySQL, rows with both levels present, inner missing and outer missing read equal to native SQL (R-GEN-43, D-227). Tested by `EntityJoinBelowJoinModelTest.ac_gen_50_*` (`ac_gen_50_an_entity_join_below_an_entity_join_is_generated_on_its_root`, `ac_gen_50_an_entity_join_below_an_attribute_join_is_generated_on_its_root`, `ac_gen_50_three_levels_of_entity_joins_are_generated_in_declaration_order`) and `GeneratedNestedJoinExecutionTest.ac_gen_50_an_entity_join_below_a_join_reads_through_its_scope`. |
 | AC-GEN-51 | A nested `@Join(entityJoin)` field named like its entity join generates its `SelectSet` constant suffixed with `_SET` (`<P>_<JOIN>_SET`) without colliding with the entity join constant `<P>_<JOIN>` or raising `MQ3015` (R-GEN-43, D-227). Tested by `EntityJoinBelowJoinModelTest.ac_gen_51_a_nested_field_named_like_its_entity_join_generates_set_constant_without_collision`. |
 | AC-GEN-52 | Goldens without a subtype scope stay byte-identical. Those with one differ only by the forwarded `loadMarks()`. A field writing `offset`, `nth`, `buckets`, `fallback` or `fallbackValue` generates the wither. `QOrder.LINES` is a `ChildProperty<Order>`. All four generated child kinds compile in `loaded`. A child of another model, a lambda and a direct implementation of `ChildProperty` fail to compile (D-290, D-295). |
+| AC-GEN-53 | Flat joins retain presence at two levels after narrowing. Sibling paths resolve and sort (D-338). |

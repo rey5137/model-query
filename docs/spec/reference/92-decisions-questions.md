@@ -4298,6 +4298,14 @@ A page can have two ends even when neither navigation flag is true. Request row 
 page end or a selected edge cursor. This preserves the keyset navigation contract without a separate boundary API.
 → R-PAG-21, R-PAG-28, R-GQL-05, D-330, D-331.
 
+**D-338 — Generated nested join paths and presence ownership (2026-12-18, user decision).**
+A generated model join exposes its complete model-relative property path, including an entity-join root below
+another model join. A keyless entity or source root with the same path as the model join it is registered within
+contributes selectable columns to that object and inherits its enclosing presence lookup. It creates no separate
+object at that path. Incompatible join definitions remain errors. Narrowing preserves only reachable presence
+metadata. SQL join identity, scoped row mapping and cursor identity remain unchanged.
+→ R-COL-15/23/24, R-GEN-33/43, R-QRY-14, R-GQL-01..03, R-PAG-19, D-196, D-213, D-216, D-227, D-335.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

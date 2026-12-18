@@ -1439,7 +1439,7 @@ final class QModelWriter {
             return FieldSpec.builder(ParameterizedTypeName.get(TABLE_FIELD, entity, entity),
                             table.table(), CONSTANT)
                     .initializer("$L.root().named($S).presentBy($T.KEY)",
-                            entityJoin, table.declaration().name(), nested)
+                            entityJoin, table.path(), nested)
                     .build();
         }
         ClassName nested = generatedName(table.nested());
