@@ -1,13 +1,28 @@
 package com.rey.modelquery.tck.gql;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.rey.modelquery.core.ColumnField;
+import com.rey.modelquery.core.KeysetCursorCodec;
+import com.rey.modelquery.core.KeysetSpec;
+import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.ModelQueryException;
 import com.rey.modelquery.core.ModelQueryExecutionException;
 import com.rey.modelquery.core.MqCode;
+import com.rey.modelquery.core.PrimaryKey;
+import com.rey.modelquery.core.SelectSet;
+import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.graphql.ModelQueryGraphQlErrors;
+import com.rey.modelquery.jpa.ModelQueryConfig;
+import com.rey.modelquery.jpa.ModelQueryExecutor;
 import com.rey.modelquery.jpa.RequestFilters;
+import com.rey.modelquery.tck.col.JoinTestSupport;
+import com.rey.modelquery.tck.col.OrderEntity;
+import com.rey.modelquery.tck.col.OrderStatus;
+import com.rey.modelquery.tck.harness.TckDatabase;
+import com.rey.modelquery.tck.harness.TckTest;
 import graphql.ExceptionWhileDataFetching;
 import graphql.GraphQL;
 import graphql.GraphQLError;
@@ -49,6 +64,34 @@ class GqlErrorsTest {
         assertThat(handled.getErrorType().toString()).isEqualTo(classification);
         assertThat(handled.toSpecification()).containsEntry("extensions",
                 Map.of("code", failure.code().code(), "classification", classification));
+    }
+
+    private record OrderKey(Long id) {}
+
+    @TckTest
+    void ac_gql_13_both_error_paths_omit_the_decoded_invalid_enum_name(TckDatabase db) {
+        var root = TableField.root(OrderEntity.class);
+        var id = ColumnField.of(OrderKey.class, root, "id", Long.class);
+        var status = ColumnField.of(OrderKey.class, root, "statusCode", OrderStatus.class);
+        var query = ModelQuery.builder(root, row -> new OrderKey(row.get(id)))
+                .select(SelectSet.of(id)).primaryKey(PrimaryKey.of(id)).keyset().orderBy(status.asc()).build();
+        try (var factory = JoinTestSupport.sessionFactory(db);
+                var session = factory.openSession()) {
+            var executor = ModelQueryExecutor.create(session, OrderEntity.class, ModelQueryConfig.defaults());
+            var first = executor.page(query, KeysetSpec.first(1));
+            var valid = KeysetSpec.after(first.nextCursor().orElseThrow(), 1);
+            String token = "untrusted\n\u0001" + "x".repeat(1024);
+            var values = valid.values();
+            values[0] = token;
+            String cursor = KeysetCursorCodec.encode(valid.fingerprint(), values);
+            var malformed = KeysetSpec.after(cursor, 1);
+            assertThat(malformed.values()[0]).isEqualTo(token);
+            var failure = assertThrows(ModelQueryExecutionException.class, () -> executor.page(query, malformed));
+            assertThat(failure.code()).isEqualTo(MqCode.MQ2208);
+            assertThat(failure.getMessage()).contains("is not a valid OrderStatus name")
+                    .doesNotContain("untrusted", "\n", "\u0001", "xxx");
+            check(failure, "BAD_REQUEST", failure.getMessage());
+        }
     }
 
     @Test

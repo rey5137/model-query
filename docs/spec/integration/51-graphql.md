@@ -56,6 +56,9 @@ in `extensions.code`. Classify `RequestFilters.requestErrors()`, `MQ1322`, `MQ13
 errors. Delegate other exceptions to graphql-java's default handler. `toError(exception, env)` provides the same
 mapping for a Spring for GraphQL `DataFetcherExceptionResolver`.
 
+Cursor opacity is a client convention. Clients can recover hidden order values from a cursor. Keep sensitive keys
+out of the ordering and authorize every request independently of the cursor.
+
 ## 3. Module contract
 
 **R-GQL-09** ArchUnit forbids imports from `org.springframework` and `org.hibernate` in `model-query-graphql`

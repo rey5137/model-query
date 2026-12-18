@@ -283,8 +283,8 @@ final class Keyset<M> {
         try {
             return Enum.valueOf((Class<? extends Enum>) expected, name);
         } catch (IllegalArgumentException e) {
-            throw malformed(resolver, "value " + name + " is not a " + expected.getSimpleName() + " for column "
-                    + column.path());
+            throw malformed(resolver, "a value for column " + column.path() + " is not a valid "
+                    + expected.getSimpleName() + " name");
         }
     }
 
