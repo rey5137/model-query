@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 GROUP_DIR = Path("io/github/rey5137")
-EXCLUDED_MODULES = "!model-query-tck,!samples/plain-jpa,!samples/spring-boot"
+EXCLUDED_MODULES = "!model-query-tck,!samples/plain-jpa,!samples/graphql,!samples/spring-boot"
 PUBLISHED_SUFFIXES = (".jar", ".pom")
 
 

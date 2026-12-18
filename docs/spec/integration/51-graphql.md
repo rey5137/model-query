@@ -66,6 +66,8 @@ used by the current Spring for GraphQL release.
 **R-GQL-11** All public types are `@Incubating`. A `GraphQlModel` is immutable and safe as a `static final`
 (INV-9). Both `child` and `scalar` return new mappings.
 
+**R-GQL-12** The docs show each runnable snippet with plain graphql-java and Spring for GraphQL (CC-DOC-01).
+
 ## 4. Acceptance criteria
 
 | Id | Criterion |

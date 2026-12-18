@@ -143,7 +143,7 @@ Full milestone list and exclusions: `delivery/62`.
 | Portability dry run: offline factory per target, stub `DataSource` | `model-query-portability` | `api/16`, `vendor/40` | 0.9.0 |
 | Select audit agent and observer: call-site capture, tagging, unselected reads | `model-query-select-audit` | `api/16` | 0.15.0 |
 | Bulk writes: `ModelUpdate`, `ModelDelete`, `Changes`, `ChunkTransactions`; `@ValidChanges` | `model-query-core`; `model-query-jpa` | `api/14` | 0.1 (M6) |
-| Samples | `samples/plain-jpa`, `samples/spring-boot` | `delivery/62` | 0.1 |
+| Samples | `samples/plain-jpa`, `samples/graphql`, `samples/spring-boot` | `delivery/62` | 0.1 |
 
 ## 6. Architecture decisions (summary)
 

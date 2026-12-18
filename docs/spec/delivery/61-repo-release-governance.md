@@ -33,7 +33,7 @@ model-query/
 ├── model-query-spring-data/         ModelQueryRepository + factory, Page/Pageable/Sort adapters
 ├── model-query-spring-boot-starter/ auto-configuration, properties, SPI beans
 ├── model-query-tck/                 Testcontainers suite per vendor
-├── samples/{plain-jpa,spring-boot}/
+├── samples/{plain-jpa,graphql,spring-boot}/
 ├── rfc/                             README.md, 0000-template.md, accepted RFCs
 ├── docs/{spec,plan,site}/  docs/code-conventions.md
 └── .github/{workflows,ISSUE_TEMPLATE,pull_request_template.md,dependabot.yml}

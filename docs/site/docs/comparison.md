@@ -37,6 +37,7 @@ shapes, because a query selects column sets of it rather than declaring a new vi
 | Children (to-many) | A second query and your own grouping | Lazy loading, `join fetch` or entity graphs | Written per query | Subviews with a fetch strategy | Fetch plans, loaded once per page in batches |
 | Optional filters | Concatenate the `where` yourself | Build the predicate list yourself | `BooleanBuilder` | Build it yourself | An empty `Optional` skips the filter |
 | Paging | Whatever you write | Offset (Hibernate 6.5+ adds keyed pages) | Offset | Offset and keyset | Offset, keyset and primary-key-first, plus `export` |
+| [GraphQL](graphql.md) | Custom | Custom | Custom, or Spring’s `QuerydslDataFetcher` | Entity Views | Relay paging |
 | Writes | Any statement | Entities, or bulk JPQL | Bulk update and delete | Updatable entity views, CTE DML | Filter-driven bulk writes, inserts with conflict clauses, writes that return their rows (`@Incubating`) |
 | Row locks | `for update`, in each vendor's syntax | `LockModeType`; skip-locked through a provider hint | `setLockMode` | `setLockMode` | `RowLock` with `WAIT`, `NO_WAIT` or `SKIP_LOCKED` (`@Incubating`) |
 | Several databases | One statement per vendor, or the common subset | The provider's dialect | The provider's dialect | Its own `DbmsDialect` per database, on top of the provider's | The provider's dialect; declare target databases (`targetVendors`), a feature a target lacks is refused before any statement, and offline unit tests check all targets ([Portability](portability.md), `@Incubating`) |

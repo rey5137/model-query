@@ -16,6 +16,7 @@
     <description>Testcontainers suite run against every supported database vendor (not published)</description>
 
     <properties>
+        <graphql.exclude>**/gql/spring/**</graphql.exclude>
         <!-- Not published -->
         <maven.source.skip>true</maven.source.skip>
         <maven.javadoc.skip>true</maven.javadoc.skip>
@@ -157,6 +158,9 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
+                    <excludes>
+                        <exclude>${graphql.exclude}</exclude>
+                    </excludes>
                     <!-- Order the audit before the TCK without loading its JUnit session listener. -->
                     <classpathDependencyExcludes>
                         <classpathDependencyExclude>
@@ -175,6 +179,7 @@
                         <id>default-testCompile</id>
                         <configuration>
                             <testExcludes>
+                                <testExclude>${graphql.exclude}</testExclude>
                                 <testExclude>com/rey/modelquery/tck/benchmarks/**</testExclude>
                             </testExcludes>
                             <annotationProcessors>
@@ -190,6 +195,20 @@
     </build>
 
     <profiles>
+        <profile>
+            <id>spring-graphql</id>
+            <properties>
+                <graphql.exclude>**/package-info.java</graphql.exclude>
+            </properties>
+            <dependencies>
+                <dependency>
+                    <groupId>org.springframework.graphql</groupId>
+                    <artifactId>spring-graphql</artifactId>
+                    <version>2.1.1</version>
+                    <scope>test</scope>
+                </dependency>
+            </dependencies>
+        </profile>
         <profile>
             <id>spring-data-4</id>
             <build>
@@ -281,7 +300,9 @@
                             <execution>
                                 <id>default-testCompile</id>
                                 <configuration>
-                                    <testExcludes combine.self="override"/>
+                                    <testExcludes combine.self="override">
+                                        <testExclude>${graphql.exclude}</testExclude>
+                                    </testExcludes>
                                     <annotationProcessors combine.children="append">
                                         <annotationProcessor>
                                             org.openjdk.jmh.generators.BenchmarkProcessor

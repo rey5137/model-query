@@ -57,6 +57,7 @@
         <module>model-query-spring-boot-starter</module>
         <module>model-query-tck</module>
         <module>samples/plain-jpa</module>
+        <module>samples/graphql</module>
         <module>samples/spring-boot</module>
     </modules>
 
@@ -543,6 +544,7 @@
                             <excludeArtifacts>
                                 <artifact>model-query-tck</artifact>
                                 <artifact>model-query-sample-plain-jpa</artifact>
+                                <artifact>model-query-sample-graphql</artifact>
                                 <artifact>model-query-sample-spring-boot</artifact>
                             </excludeArtifacts>
                         </configuration>

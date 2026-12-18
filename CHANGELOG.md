@@ -8,6 +8,12 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Added (incubating)
 
+- `model-query-graphql` maps GraphQL selections to fetch plans with `GraphQlModel`, serves Relay connections
+  with `GraphQlModel#connection` and maps exceptions to GraphQL errors with `ModelQueryGraphQlErrors` (RFC 0038).
+- `KeysetSpec#withRowCursors` requests one cursor per row in `KeysetSlice#cursors`. `KeysetSpec.last` starts
+  traversal at the end without a boundary cursor.
+- `RequestFilters#bindValues` binds typed input trees. `FieldIndex.presenceKey` exposes the columns that
+  establish whether a joined object exists.
 - `Filters.isolated` renders a Criteria predicate inside a correlated `EXISTS` so its joins cannot multiply outer
   rows (RFC 0037, M46, R-FLT-32). `MQ1316` reports an invalid root or context and `MQ1317` a fetch in the predicate.
 - The `@EngineFacing` methods `JoinContext#wrap`, `JoinContext#ownRoot` and `TableField#describe` support wrapped
