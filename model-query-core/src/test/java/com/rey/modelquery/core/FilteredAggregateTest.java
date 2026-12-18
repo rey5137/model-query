@@ -65,6 +65,24 @@ class FilteredAggregateTest {
     }
 
     @Test
+    void ac_agg_22_having_inspects_isolated_sub_selects_by_label() {
+        var first = having("match");
+        var second = having("match");
+        assertThat(first).isEqualTo(second).hasSameHashCodeAs(second).isNotEqualTo(having("other"));
+        assertThat(first.having()).hasSize(2).isEqualTo(second.having()).hasSameHashCodeAs(second.having());
+        assertThat(first.having().get(0).column()).isNotEqualTo(second.having().get(0).column());
+    }
+
+    private static QueryConditions having(String label) {
+        var sub = SubSelect.of(INNER_ID).where(f -> f.isolated(label, ROOT, (root, cb) -> cb.conjunction()));
+        var count = Agg.count(ID).filter(f -> f.in(ID, sub));
+        var rounded = Agg.round(Agg.sum(AMOUNT).filter(f -> f.in(ID, sub)), 2);
+        return ModelQuery.builder(ROOT, row -> new Summary()).select(SelectSet.of(KIND, count, rounded))
+                .groupBy(KIND).having(h -> h.gt(count, 0L).compare(Agg.sum(AMOUNT), Op.GT, rounded))
+                .build().conditions();
+    }
+
+    @Test
     void ac_agg_22_as_and_named_keep_the_filter() {
         var refunds = Agg.sum(AMOUNT).filter(f -> f.eq(KIND, "refund"));
         var sales = Agg.sum(AMOUNT).filter(f -> f.eq(KIND, "sale"));

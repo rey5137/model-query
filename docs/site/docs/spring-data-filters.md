@@ -121,8 +121,8 @@ an order status enum as a single letter, register a Spring converter from `Strin
 a custom spelling. JPA then handles the database representation.
 
 `RequestFilters.ValueConverter.standard()` parses ISO values for `LocalDate`, `LocalDateTime`, `LocalTime`,
-`Instant`, `OffsetDateTime`, `OffsetTime` and `ZonedDateTime`. Other `java.time` types raise `MQ1320` with this
-converter. `SpringFilters.request` uses the supplied Spring `ConversionService` instead.
+`Instant`, `OffsetDateTime`, `OffsetTime` and `ZonedDateTime`. Other non-enum `java.time` types raise `MQ1320` with
+this converter; `java.time` enums such as `DayOfWeek` convert by name. `SpringFilters.request` uses the supplied Spring `ConversionService` instead.
 
 ## Return HTTP 400 for binding errors
 

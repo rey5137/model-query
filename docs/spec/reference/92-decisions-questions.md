@@ -4210,14 +4210,19 @@ two `SpringFilters.spec` calls on one root. Deduplicating them can return the wr
 term. Give each `Filters.isolated` call a token that copies retain. Aggregate equality and hashing include the
 tokens in tree order, keeping ordinary custom positions and descending into sub-selects. Calling `isolated` twice
 with the same callback still creates two tokens. Reuse a recorded field to share a selection.
+For `having` inspection, compare and hash both aggregate operands structurally, including the inner aggregate
+of `Agg.round`. The recorded filter tree retains custom labels but excludes the tokens from this comparison.
 → `api/13` R-AGG-01, R-AGG-17, AC-AGG-22.
 
 **D-326 — A wrapped Criteria treat in an update or delete is a treated write (RFC 0037).**
 The callback builds its own Criteria tree, outside the declared column scan. Refuse a detected treat with
 `MQ4016` during rendering, before route choice or SQL (D-154). Carry the write restriction into nested
-`SubSelect` filters, probes, key selects and entity loads. Hibernate exposes both treated nodes and hidden
-entity joins. Only a treat triggers this refusal. Without the Hibernate renderer the raw treat goes undetected.
-Read filters and insert-select sources keep their existing rules.
+`SubSelect` filters, probes, key selects and entity loads. Hibernate registers a treat of an implicit
+association as a reusable path. A Criteria subquery built by the callback has its own root outside the
+wrapper. Check both the wrapper's paths and the returned predicate's subqueries. For an isolated write
+filter, refuse with `MQ4016` if Hibernate cannot inspect the predicate. A join or subquery alone is allowed.
+Without the Hibernate renderer the raw treat goes undetected. Reads, insert-select sources and non-isolated
+filters keep their existing rules.
 → `api/14` R-WRT-11, `vendor/40` R-VND-26, AC-VND-20, `integration/50` R-SPR-20.
 
 ## 2. Open questions

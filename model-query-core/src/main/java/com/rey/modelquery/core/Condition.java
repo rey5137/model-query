@@ -358,8 +358,8 @@ public final class Condition {
         if (kind == Kind.CUSTOM) {
             return Objects.equals(label, other.label); // a custom predicate is a lambda, which cannot be compared
         }
-        return Objects.equals(column, other.column)
-                && Objects.equals(right, other.right)
+        return Objects.equals(inspectionKey(column), inspectionKey(other.column))
+                && Objects.equals(inspectionKey(right), inspectionKey(other.right))
                 && op == other.op
                 && likeMode == other.likeMode
                 && Objects.equals(pathKey(), other.pathKey())
@@ -376,8 +376,12 @@ public final class Condition {
         // Computed per call: a mutable value changed after the call changes the view (R-INS-04).
         return kind == Kind.CUSTOM
                 ? Objects.hash(kind, label)
-                : Objects.hash(kind, column, right, op, likeMode, pathKey(), valuesHash(), children, label, subSelect,
-                        operands, System.identityHashCode(operator));
+                : Objects.hash(kind, inspectionKey(column), inspectionKey(right), op, likeMode, pathKey(), valuesHash(),
+                        children, label, subSelect, operands, System.identityHashCode(operator));
+    }
+
+    private static Object inspectionKey(SelectField<?, ?> field) {
+        return field instanceof AggregateField<?, ?> aggregate ? aggregate.inspectionKey() : field;
     }
 
     /** An {@code OPERATOR} value may be an array (a {@code String[]} for an array operator), compared by content. */

@@ -12,6 +12,7 @@ import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -20,6 +21,7 @@ import java.util.function.BiFunction;
 import org.hibernate.SessionFactory;
 import org.hibernate.cfg.AvailableSettings;
 import org.hibernate.cfg.Configuration;
+import org.hibernate.query.sqm.tree.predicate.SqmPredicate;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -141,6 +143,25 @@ class JoinContextWrapTest {
             return builder.conjunction();
         });
         refused(() -> ConditionGroup.toPredicates(filters, ctx), MqCode.MQ1317);
+    }
+
+    @Test
+    void ac_vnd_20_only_an_isolated_write_refuses_an_uninspectable_predicate() {
+        Predicate plain = cb.conjunction();
+        var opaque = (Predicate) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[] {SqmPredicate.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("accept")) {
+                        throw new UnsupportedOperationException();
+                    }
+                    return method.invoke(plain, args);
+                });
+        var isolated = FilterGroup.collect(f -> f.isolated(LABEL, ACCOUNT, (r, builder) -> opaque));
+        var direct = FilterGroup.collect(f -> f.add(LABEL, (joins, builder) -> opaque));
+        assertThatThrownBy(() -> ctx.writeWhere(isolated))
+                .isInstanceOfSatisfying(ModelQueryConfigurationException.class,
+                        failure -> assertThat(failure.code()).isEqualTo(MqCode.MQ4016)).hasMessageContaining(LABEL);
+        assertThat(ConditionGroup.toPredicates(isolated, ctx)).hasSize(1);
+        assertThat(ctx.writeWhere(direct)).singleElement().isSameAs(opaque);
     }
 
     @Test

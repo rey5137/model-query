@@ -85,6 +85,25 @@ class RequestFiltersTest {
     }
 
     @TckTest
+    void ac_flt_40_multi_value_membership(TckDatabase db) {
+        try (var factory = JoinTestSupport.sessionFactory(recording(db)); var em = factory.openSession()) {
+            var orders = new Cases<>(em, OrderEntity.class);
+            var binder = RequestFilters.over(FieldIndex.builder(Key.class).select(orders.id).build(),
+                    ValueConverter.standard());
+            var ids = List.of(1L, 2L, 3L);
+            var values = List.of("1,2", "3");
+            for (String key : List.of("id", "id[eq]", "id[in]")) {
+                assertThat(orders.compare(Map.of(key, values), binder, f -> f.in(orders.id, ids)))
+                        .containsExactly(new Key(1L), new Key(2L), new Key(3L));
+            }
+            for (String key : List.of("id[ne]", "id[notIn]")) {
+                assertThat(orders.compare(Map.of(key, values), binder, f -> f.notIn(orders.id, ids)))
+                        .isNotEmpty().doesNotContain(new Key(1L), new Key(2L), new Key(3L));
+            }
+        }
+    }
+
+    @TckTest
     void ac_flt_41_literal_like_and_dotted_range(TckDatabase db) {
         transaction(recording(db), em -> {
             em.createNativeQuery("update orders set status = 'ann%_', total = 5 where id = 1").executeUpdate();

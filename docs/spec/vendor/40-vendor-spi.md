@@ -374,6 +374,9 @@ returning `Optional.empty()`. The core SPI uses only JPA and JDK types (INV-7); 
 ```java
 interface TreatRenderer {
     <T, S extends T> From<?, S> treat(CriteriaBuilder cb, From<?, T> from, Class<S> subtype);
+    default List<From<?, ?>> treatedBranches(From<?, ?> node) { return List.of(); }
+    default boolean hasTreats(From<?, ?> node) { return false; }
+    default boolean hasPredicateTreats(Predicate predicate) { return false; }
     Optional<String> refusal(TreatSite site);
     Optional<String> preflight(EntityManager em, CommonAbstractCriteria statement, StatementShape shape,
                                List<ExpectedNarrowing> expected);
@@ -389,6 +392,11 @@ enum TreatUse {
     LEFT_JOIN, INNER_JOIN, SUBQUERY, CORRELATION, TYPE
 }
 ```
+
+`treatedBranches` supplements the JPA join tree for isolated terms. Only in an isolated update or delete
+filter does the engine ask `hasTreats` about each node and `hasPredicateTreats` about the returned predicate.
+Hibernate checks implicit paths on the node and follows the predicate into callback-created subqueries.
+A detected treat or an unsupported predicate walk is `MQ4016` (D-326, R-WRT-11).
 
 `preflight` has no default implementation. `TreatSite.uses()` is an immutable copy with enum-set semantics; consume its
 accessors rather than deconstructing the record, since components may be added. `ExpectedNarrowing` and its `Kind` are

@@ -1134,6 +1134,10 @@ public final class JoinContext {
         if (condition == null) {
             return null;
         }
+        if (statementState.writeWhere
+                && renderOptions.treatRenderer().filter(r -> r.hasPredicateTreats(condition)).isPresent()) {
+            throw wrappedTreat(label, inner);
+        }
         sub.select(cb.literal(1)).where(cb.equal(inner, outerRoot), condition);
         return cb.exists(sub);
     }
@@ -1180,14 +1184,18 @@ public final class JoinContext {
         return new ModelQueryDefinitionException(MqCode.MQ1316, label + ": cannot isolate filter because " + reason);
     }
 
+    private static ModelQueryConfigurationException wrappedTreat(String label, From<?, ?> node) {
+        return new ModelQueryConfigurationException(MqCode.MQ4016, label + ": a wrapped filter treats a path under "
+                + node.getJavaType().getSimpleName() + " in a WRITE where clause (R-WRT-11)");
+    }
+
     /** A wrapped term reads the target even with no joins (R-WRT-11, R-EXE-16). */
     private void recordWrappedReads(From<?, ?> node, String label, Set<From<?, ?>> seen) {
         if (!seen.add(node)) {
             return;
         }
         if (statementState.writeWhere && renderOptions.treatRenderer().filter(r -> r.hasTreats(node)).isPresent()) {
-            throw new ModelQueryConfigurationException(MqCode.MQ4016, label + ": a wrapped filter treats "
-                    + node.getJavaType().getSimpleName() + " in a WRITE where clause (R-WRT-11)");
+            throw wrappedTreat(label, node);
         }
         if (!node.getFetches().isEmpty()) {
             throw new ModelQueryDefinitionException(MqCode.MQ1317,

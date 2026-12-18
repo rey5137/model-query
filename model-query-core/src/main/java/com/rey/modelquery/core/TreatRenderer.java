@@ -5,6 +5,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.criteria.CommonAbstractCriteria;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.From;
+import jakarta.persistence.criteria.Predicate;
 import java.util.List;
 import java.util.Optional;
 
@@ -27,9 +28,15 @@ public interface TreatRenderer {
         return List.of();
     }
 
-    /** Whether this node has a treated branch, excluding provider-hidden joins (R-WRT-11, R-VND-26). */
+    /** Whether this node or an implicit path from it has a treat (R-WRT-11, R-VND-26). */
     @Incubating
     default boolean hasTreats(From<?, ?> node) {
+        return false;
+    }
+
+    /** Whether the callback's predicate contains a treat, including in its own subqueries (R-WRT-11, R-VND-26). */
+    @Incubating
+    default boolean hasPredicateTreats(Predicate predicate) {
         return false;
     }
 

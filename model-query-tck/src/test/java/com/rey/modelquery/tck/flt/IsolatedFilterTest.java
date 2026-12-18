@@ -510,33 +510,74 @@ class IsolatedFilterTest {
 
     @TckTest
     void ac_vnd_20_wrapped_treat_refuses_update_and_delete_before_any_statement(TckDatabase db) {
-        var sub = SubSelect.of(PURCHASE_ID).where(PAID_LINES);
-        UnaryOperator<Filters<Key>> nested = f -> f.in(PURCHASE_ID, sub);
-        assertThat(SqlSnapshots.capture(db, ds -> transaction(ds, em -> {
-            var executor = executor(em, Purchase.class);
-            var config = ModelQueryConfig.defaults();
-            var profile = VendorResolver.resolve(em.getEntityManagerFactory(), config.vendor(),
-                    config.mysqlStreamingMode()).profile();
-            var returning = ModelQuery.builder(PURCHASE, row -> new Key(row.get(PURCHASE_ID)))
-                    .select(SelectSet.of(PURCHASE_ID)).build();
-            for (var where : List.of(PAID_LINES, nested)) {
-                var update = ModelUpdate.builder(PURCHASE).primaryKey(PrimaryKey.of(PURCHASE_ID))
-                        .set(PURCHASE_VERSION, 42).where(where);
-                var delete = ModelDelete.builder(PURCHASE).primaryKey(PrimaryKey.of(PURCHASE_ID)).where(where);
-                refusedTreat(() -> executor.update(update.build()));
-                refusedTreat(() -> executor.delete(delete.build()));
-                if (profile.returning(WriteStatement.UPDATE).isPresent()) {
-                    refusedTreat(() -> executor.updateReturning(update.build(), returning));
-                }
-                if (profile.returning(WriteStatement.DELETE).isPresent()) {
-                    refusedTreat(() -> executor.deleteReturning(delete.build(), returning));
-                }
-                refusedTreat(() -> executor.update(update.chunked(ChunkOptions.size(2)).build()));
-                refusedTreat(() -> executor.delete(delete.chunked(ChunkOptions.size(2)).build()));
-                refusedTreat(() -> executor.update(update.throughEntities().build()));
-                refusedTreat(() -> executor.delete(delete.throughEntities().build()));
+        assertThat(SqlSnapshots.capture(db, ds -> transaction(ds, em ->
+                refusedWrites(em, Purchase.class, PURCHASE, PURCHASE_ID, PURCHASE_VERSION, 42, PAID_LINES)))).isEmpty();
+    }
+
+    @TckTest
+    void ac_vnd_20_wrapped_implicit_path_treat(TckDatabase db) {
+        refusedHolderWrites(db, (root, cb) -> cb.isNotNull(cb.treat(
+                root.<TreatTestSupport.Payment>get("payment"), TreatTestSupport.Card.class).get("number")));
+    }
+
+    @TckTest
+    void ac_vnd_20_wrapped_criteria_subquery_treat(TckDatabase db) {
+        refusedHolderWrites(db, (root, cb) -> {
+            var sub = cb.createQuery().subquery(Integer.class);
+            var payment = sub.from(TreatTestSupport.Payment.class);
+            sub.select(cb.literal(1)).where(cb.isNotNull(cb.treat(payment, TreatTestSupport.Card.class).get("number")));
+            return cb.exists(sub);
+        });
+    }
+
+    private static void refusedHolderWrites(TckDatabase db,
+            BiFunction<Root<TreatTestSupport.Holder>, CriteriaBuilder, Predicate> predicate) {
+        var holders = TreatTestSupport.HOLDERS;
+        var id = ColumnField.of(Key.class, holders, "id", Long.class);
+        var label = ColumnField.of(Key.class, holders, "label", String.class);
+        UnaryOperator<Filters<Key>> where = f -> f.isolated(LABEL, holders, predicate);
+        assertThat(SqlSnapshots.capture(db, ds -> {
+            try (var factory = TreatTestSupport.factory(ds)) {
+                factory.inTransaction(em -> {
+                    refusedWrites(em, TreatTestSupport.Holder.class, holders, id, label, "changed", where);
+                    var keys = List.of(1L);
+                    var update = ModelUpdate.builder(holders).primaryKey(PrimaryKey.of(id))
+                            .set(label, "changed").whereKeys(keys).where(where).build();
+                    var delete = ModelDelete.builder(holders).primaryKey(PrimaryKey.of(id))
+                            .whereKeys(keys).where(where).build();
+                    refusedRenders(em, update, delete, keys);
+                });
             }
-        }))).isEmpty();
+        })).isEmpty();
+    }
+
+    private static <E, C> void refusedWrites(EntityManager em, Class<E> type, TableField<E, E> root,
+            ColumnField<Key, E, Long> id, ColumnField<Key, E, C> column, C value, UnaryOperator<Filters<Key>> term) {
+        var sub = SubSelect.of(id).where(term);
+        UnaryOperator<Filters<Key>> nested = f -> f.in(id, sub);
+        var executor = executor(em, type);
+        var config = ModelQueryConfig.defaults();
+        var profile = VendorResolver.resolve(em.getEntityManagerFactory(), config.vendor(),
+                config.mysqlStreamingMode()).profile();
+        var returning = ModelQuery.builder(root, row -> new Key(row.get(id)))
+                .select(SelectSet.of(id)).build();
+        for (var where : List.of(term, nested)) {
+            var update = ModelUpdate.builder(root).primaryKey(PrimaryKey.of(id))
+                    .set(column, value).where(where);
+            var delete = ModelDelete.builder(root).primaryKey(PrimaryKey.of(id)).where(where);
+            refusedTreat(() -> executor.update(update.build()));
+            refusedTreat(() -> executor.delete(delete.build()));
+            if (profile.returning(WriteStatement.UPDATE).isPresent()) {
+                refusedTreat(() -> executor.updateReturning(update.build(), returning));
+            }
+            if (profile.returning(WriteStatement.DELETE).isPresent()) {
+                refusedTreat(() -> executor.deleteReturning(delete.build(), returning));
+            }
+            refusedTreat(() -> executor.update(update.chunked(ChunkOptions.size(2)).build()));
+            refusedTreat(() -> executor.delete(delete.chunked(ChunkOptions.size(2)).build()));
+            refusedTreat(() -> executor.update(update.throughEntities().build()));
+            refusedTreat(() -> executor.delete(delete.throughEntities().build()));
+        }
     }
 
     @TckTest
@@ -546,31 +587,35 @@ class IsolatedFilterTest {
                 .set(PURCHASE_VERSION, 42).whereKeys(keys).where(PAID_LINES).build();
         var delete = ModelDelete.builder(PURCHASE).primaryKey(PrimaryKey.of(PURCHASE_ID))
                 .whereKeys(keys).where(PAID_LINES).build();
-        assertThat(SqlSnapshots.capture(db, ds -> transaction(ds, em -> {
-            var cb = em.getCriteriaBuilder();
-            var renderer = new HibernateProviderSupport().treats(em.getEntityManagerFactory()).orElseThrow();
-            var options = RenderOptions.portable().withTreatRenderer(renderer);
-            ForeignKeyLookup lookup = (entity, name) -> ForeignKeyLookup.Answer.UNKNOWN;
-            refusedTreat(() -> update.checkForeignKeys(cb, options, em::getReference, lookup));
-            refusedTreat(() -> delete.checkForeignKeys(cb, options, lookup));
-            refusedTreat(() -> update.entitiesReadInSubquery(cb, options));
-            refusedTreat(() -> delete.entitiesReadInSubquery(cb, options));
-            refusedTreat(() -> update.repeatedExpressionBinds(cb, options, em::getReference));
-            refusedTreat(() -> delete.repeatedExpressionBinds(cb, options));
-            refusedTreat(() -> update.buildWrite(cb, options, em::getReference));
-            refusedTreat(() -> delete.buildWrite(cb, options));
-            refusedTreat(() -> update.buildWrite(cb, options, em::getReference, keys));
-            refusedTreat(() -> delete.buildWrite(cb, options, keys));
-            refusedTreat(() -> update.buildWrite(cb, options, em::getReference, keys, true));
-            refusedTreat(() -> delete.buildWrite(cb, options, keys, true));
-            refusedTreat(() -> update.buildKeySelect(cb, options));
-            refusedTreat(() -> delete.buildKeySelect(cb, options));
-            refusedTreat(() -> update.buildKeySelect(cb, options, keys));
-            refusedTreat(() -> delete.buildKeySelect(cb, options, keys));
-            refusedTreat(() -> update.buildEntityLoad(cb, options, keys));
-            refusedTreat(() -> delete.buildEntityLoad(cb, options, keys));
-            assertThat(delete.entitiesReadInSubquery(cb, RenderOptions.portable())).contains(Purchase.class);
-        }))).isEmpty();
+        assertThat(SqlSnapshots.capture(db, ds -> transaction(ds, em -> refusedRenders(em, update, delete, keys))))
+                .isEmpty();
+    }
+
+    private static <E> void refusedRenders(EntityManager em, ModelUpdate<E, Key> update, ModelDelete<E, Key> delete,
+            List<Long> keys) {
+        var cb = em.getCriteriaBuilder();
+        var renderer = new HibernateProviderSupport().treats(em.getEntityManagerFactory()).orElseThrow();
+        var options = RenderOptions.portable().withTreatRenderer(renderer);
+        ForeignKeyLookup lookup = (entity, name) -> ForeignKeyLookup.Answer.UNKNOWN;
+        refusedTreat(() -> update.checkForeignKeys(cb, options, em::getReference, lookup));
+        refusedTreat(() -> delete.checkForeignKeys(cb, options, lookup));
+        refusedTreat(() -> update.entitiesReadInSubquery(cb, options));
+        refusedTreat(() -> delete.entitiesReadInSubquery(cb, options));
+        refusedTreat(() -> update.repeatedExpressionBinds(cb, options, em::getReference));
+        refusedTreat(() -> delete.repeatedExpressionBinds(cb, options));
+        refusedTreat(() -> update.buildWrite(cb, options, em::getReference));
+        refusedTreat(() -> delete.buildWrite(cb, options));
+        refusedTreat(() -> update.buildWrite(cb, options, em::getReference, keys));
+        refusedTreat(() -> delete.buildWrite(cb, options, keys));
+        refusedTreat(() -> update.buildWrite(cb, options, em::getReference, keys, true));
+        refusedTreat(() -> delete.buildWrite(cb, options, keys, true));
+        refusedTreat(() -> update.buildKeySelect(cb, options));
+        refusedTreat(() -> delete.buildKeySelect(cb, options));
+        refusedTreat(() -> update.buildKeySelect(cb, options, keys));
+        refusedTreat(() -> delete.buildKeySelect(cb, options, keys));
+        refusedTreat(() -> update.buildEntityLoad(cb, options, keys));
+        refusedTreat(() -> delete.buildEntityLoad(cb, options, keys));
+        assertThat(delete.entitiesReadInSubquery(cb, RenderOptions.portable())).contains(delete.rootEntity());
     }
 
     private static void refusedTreat(Runnable render) {
@@ -635,6 +680,29 @@ class IsolatedFilterTest {
             assertThat(reference(em, "o.status = 'UPDATED'")).isEqualTo(expected);
         }));
         assertWritePath(db, sql, "update");
+    }
+
+    @TckTest
+    void ac_vnd_20_plain_and_criteria_subquery_writes_without_treats(TckDatabase db) {
+        UnaryOperator<Filters<Item>> plain = f -> f.isolated(LABEL, LINES, (r, cb) -> cb.equal(r.get("id"), 1L));
+        UnaryOperator<Filters<Item>> nested = f -> f.isolated(LABEL, LINES, (r, cb) -> {
+            var sub = cb.createQuery().subquery(Integer.class);
+            var order = sub.from(OrderEntity.class);
+            sub.select(cb.literal(1)).where(cb.equal(order.get("id"), 2L));
+            return cb.and(cb.equal(r.get("id"), 2L), cb.exists(sub));
+        });
+        transaction(JoinTestSupport.dataSource(db), em -> {
+            var executor = executor(em, OrderItemEntity.class);
+            for (var where : List.of(plain, nested)) {
+                var update = ModelUpdate.builder(LINES).primaryKey(PrimaryKey.of(LINE_ID))
+                        .set(QTY, 42).where(where).build();
+                var delete = ModelDelete.builder(LINES).primaryKey(PrimaryKey.of(LINE_ID)).where(where).build();
+                assertThat(executor.update(update)).isOne();
+                assertThat(executor.delete(delete)).isOne();
+            }
+            assertThat(em.createQuery("select i.id from OrderItemEntity i where i.id <= 3", Long.class)
+                    .getResultList()).containsExactly(3L);
+        });
     }
 
     @TckTest
