@@ -1,0 +1,20 @@
+case	field	result	message
+original	Order.id	accepted	-
+original	Order.status	not caught	No column nullability in FieldIndex
+original	Order.customer	accepted	-
+original	Order.lines	accepted	-
+original	Order.tags	accepted	-
+original	Order.absent	caught	Missing from FieldIndex
+original	Customer.name	not caught	No column nullability in FieldIndex
+original	Line.id	accepted	-
+original	Line.sku	not caught	No column nullability in FieldIndex
+variants	Order.id	caught	Int over Long, expected ID
+variants	Order.status	caught	List over scalar
+variants	Order.customer	caught	Non-null object over optional join
+variants	Order.lines	caught	Child requires a list, found LineConnection
+variants	Order.tags	accepted	-
+variants	Customer.name	not caught	No column nullability in FieldIndex
+variants	Line.id	caught	Int over Long, expected ID
+variants	Line.sku	not caught	No column nullability in FieldIndex
+variants	Line.missing	caught	Missing from FieldIndex
+variants	Sale.status	caught	String over Status, expected Status
