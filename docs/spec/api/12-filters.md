@@ -449,7 +449,9 @@ passes through `RequestFilters.ValueConverter.convert(raw, type)` with the colum
 JPA-converted column this is the attribute type. The binder checks the result with `type.isInstance` and calls
 the corresponding typed `Filters` method so the fragment renders exactly as the hand-written filter.
 `ValueConverter.standard()` handles strings, enum names, primitive and boxed numbers, Boolean (`true` or `false`),
-UUID, BigDecimal and ISO `java.time` values. A lambda can supply application conversions.
+UUID, BigDecimal and ISO values for `LocalDate`, `LocalDateTime`, `LocalTime`, `Instant`, `OffsetDateTime`,
+`OffsetTime` and `ZonedDateTime`. Other `java.time` types raise `MQ1320` with the standard converter.
+A lambda can supply application conversions.
 
 `bind` raises `ModelQueryDefinitionException` before execution. `RequestFilters.requestErrors()` contains exactly
 the following codes. Messages quote at most 64 characters of client input and escape control characters.
