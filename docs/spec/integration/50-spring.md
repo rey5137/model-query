@@ -150,6 +150,18 @@ the walk checks fetches and records reads there too. Without it a fetch under `t
 joins hidden from JPA escape both checks.
 A null predicate reaches the same `MQ1305` guard as `Filters.add`.
 
+**R-SPR-21** *(D-317, D-319, D-324)* `SpringFilters.spec` adapts a Spring Data `Specification` through
+`Filters.isolated` (R-FLT-32), labelled `spring-specification:` plus the supplied label or `root.describe()`.
+Both `spec` and `direct` call `spec.toPredicate(root, null, cb)`. Calling `query.distinct(...)` or
+`query.subquery(...)` throws `NullPointerException` at the call site in the Specification. Build a sub-query
+from `cb.createQuery()` instead. A null predicate is `MQ1305`. Use `Specification.not` inside the wrapped
+term for SQL negation. Joins within a composed Specification retain their own join semantics.
+
+**R-SPR-22** *(D-24, D-324)* `SpringFilters.direct` uses `Filters.add(label, ...)` on the resolved root itself.
+It refuses a table that does not resolve to the statement's own entity root with `MQ1316`. It performs no
+other isolation checks. Use it for root-local predicates when the extra `EXISTS` hurts plan quality. As with
+`Filters.add`, the caller bears the risk of duplicate rows, inflated totals and lost rows from another OR operand.
+
 ## 2. `Pageable` and `Sort`
 
 **R-SPR-04** A `Pageable` converts to a `PageSpec` and its `Sort` to a `SortSpec`, applied with
@@ -297,5 +309,6 @@ configurer that sets either keeps the shared entries only by passing them along.
 | AC-SPR-26 | `Filters.not` over a wrapped term keeps UNKNOWN rows; `Specification.not` inside it drops them. |
 | AC-SPR-27 | A simple, embedded and `@IdClass` id correlate on every id part (S4_IDCLASS, S4_EMBEDDED decoys). |
 | AC-SPR-28 | `MQ1316` on a join field (at definition), a projected source, a term inside `Filters.exists`, a statement-less context, an `ON CONFLICT` where, a `CASE` condition and an aggregate filter; `MQ1317` on a fetch, and on a fetch under `treat` with `model-query-hibernate`; `MQ1305` on a null result. |
+| AC-SPR-29 | `direct` renders on the root without a sub-query (SQL snapshot) and refuses a join with `MQ1316`. |
 | AC-SPR-30 | On MySQL, a bulk update and a bulk delete with a wrapped term run key-first and change exactly the rows `list` returns (R-WRT-11, mirroring AC-FLT-16). |
 | AC-SPR-31 | A wrapped term in a `SubSelect`'s and a source query's `where` filters that statement's own root. |

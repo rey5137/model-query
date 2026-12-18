@@ -71,7 +71,7 @@ class IsolatedFilterTest {
 
     record Key(Long id) {}
 
-    private static final TableField<OrderEntity, OrderEntity> ORDERS = TableField.root(OrderEntity.class);
+    static final TableField<OrderEntity, OrderEntity> ORDERS = TableField.root(OrderEntity.class);
     private static final TableField<OrderEntity, OrderItemEntity> ITEMS =
             TableField.join(ORDERS, "items", JoinType.INNER);
     private static final ColumnField<Key, OrderEntity, Long> ID = ColumnField.of(Key.class, ORDERS, "id", Long.class);
@@ -84,7 +84,7 @@ class IsolatedFilterTest {
     private static final ModelQuery.Builder<OrderEntity, Long, Key> QUERY =
             ModelQuery.builder(ORDERS, row -> new Key(row.get(ID))).select(SelectSet.of(ID))
                     .primaryKey(PrimaryKey.of(ID)).orderBy(ID.asc());
-    private static final String LABEL = "matching items";
+    static final String LABEL = "matching items";
     private static final String SOME = "exists (select 1 from OrderEntity p join p.items i "
             + "where p = o and i.quantity > 7)";
     private static final UnaryOperator<Filters<Key>> PLURAL = isolated((root, cb) ->
@@ -96,7 +96,7 @@ class IsolatedFilterTest {
         return f -> f.isolated(LABEL, ORDERS, test);
     }
 
-    private static void transaction(DataSource ds, Consumer<EntityManager> work) {
+    static void transaction(DataSource ds, Consumer<EntityManager> work) {
         try (var factory = JoinTestSupport.sessionFactory(ds, Purchase.class, Paid.class);
                 var session = factory.openSession()) {
             var tx = session.beginTransaction();
@@ -108,7 +108,7 @@ class IsolatedFilterTest {
         }
     }
 
-    private static <E> ModelQueryExecutor<E> executor(EntityManager em, Class<E> entity) {
+    static <E> ModelQueryExecutor<E> executor(EntityManager em, Class<E> entity) {
         return ModelQueryExecutor.create(em, entity, ModelQueryConfig.defaults());
     }
 
@@ -119,19 +119,33 @@ class IsolatedFilterTest {
         return expected;
     }
 
-    private static ModelQuery.Builder<OrderEntity, Long, Key> filtered(UnaryOperator<Filters<Key>> term) {
+    static ModelQuery.Builder<OrderEntity, Long, Key> filtered(UnaryOperator<Filters<Key>> term) {
         return QUERY.where(f -> term.apply(f.lte(ID, 80L)));
+    }
+
+    interface Adapter {
+        <E> UnaryOperator<Filters<Key>> term(TableField<E, E> table,
+                BiFunction<Root<E>, CriteriaBuilder, Predicate> test);
+    }
+
+    private static <E> UnaryOperator<Filters<Key>> core(TableField<E, E> table,
+            BiFunction<Root<E>, CriteriaBuilder, Predicate> test) {
+        return f -> f.isolated(LABEL, table, test);
     }
 
     @TckTest
     void ac_spr_23_plural_join_matches_exists_on_every_read_route(TckDatabase db) {
+        readRoutes(db, PLURAL, LABEL);
+    }
+
+    static void readRoutes(TckDatabase db, UnaryOperator<Filters<Key>> plural, String label) {
         transaction(JoinTestSupport.dataSource(db), em -> {
             var expected = reference(em, SOME);
             assertThat(expected).hasSizeGreaterThan(2 * SIZE);
             var executor = executor(em, OrderEntity.class);
-            var builder = filtered(PLURAL);
+            var builder = filtered(plural);
             var query = builder.build();
-            assertThat(query.conditions().where().get(1).label()).contains(LABEL);
+            assertThat(query.conditions().where().get(1).label()).contains(label);
             assertThat(executor.list(query, Limit.unlimited())).isEqualTo(expected);
             assertThat(executor.count(query)).isEqualTo(expected.size());
             pages(executor, query, expected);
@@ -164,12 +178,16 @@ class IsolatedFilterTest {
 
     @TckTest
     void ac_spr_23_having_counts_each_item_once(TckDatabase db) {
+        groupedRoutes(db, PLURAL);
+    }
+
+    static void groupedRoutes(TckDatabase db, UnaryOperator<Filters<Key>> plural) {
         transaction(JoinTestSupport.dataSource(db), em -> {
             var expected = em.createQuery("select o.id from OrderEntity o join o.items i where o.id <= 80 and "
                     + SOME + " group by o.id having count(i.id) = 4 order by o.id", Long.class)
                     .getResultStream().map(Key::new).toList();
             assertThat(expected).isNotEmpty();
-            var grouped = filtered(PLURAL).groupBy(ID).having(h -> h.eq(Agg.count(ITEM_ID), 4L)).build();
+            var grouped = filtered(plural).groupBy(ID).having(h -> h.eq(Agg.count(ITEM_ID), 4L)).build();
             var executor = executor(em, OrderEntity.class);
             assertThat(executor.list(grouped, Limit.unlimited())).isEqualTo(expected);
             assertThat(executor.count(grouped)).isEqualTo(expected.size());
@@ -265,15 +283,20 @@ class IsolatedFilterTest {
 
     @TckTest
     void ac_spr_24_implicit_treated_replayed_and_entity_joins(TckDatabase db) {
+        joinShapes(db, IsolatedFilterTest::core);
+    }
+
+    static void joinShapes(TckDatabase db, Adapter adapter) {
         transaction(JoinTestSupport.dataSource(db), em -> {
             var executor = executor(em, OrderEntity.class);
             var expected = reference(em, SOME);
-            var implicit = isolated((root, cb) -> cb.gt(root.get("items").get("quantity"), 7));
+            var implicit = adapter.term(ORDERS, (root, cb) -> cb.gt(root.get("items").get("quantity"), 7));
             matches(executor, filtered(implicit).build(), expected);
-            var treated = PURCHASES.where(f -> f.lte(PURCHASE_ID, 80L).isolated(LABEL, PURCHASE,
-                    (root, cb) -> cb.gt(cb.treat(root, Paid.class).join("lines").get("quantity"), 7))).build();
+            var treated = PURCHASES.where(f -> adapter.term(PURCHASE,
+                    (root, cb) -> cb.gt(cb.treat(root, Paid.class).join("lines").get("quantity"), 7))
+                    .apply(f.lte(PURCHASE_ID, 80L))).build();
             matches(executor(em, Purchase.class), treated, reference(em, SOME + " and o.status = 'PAID'"));
-            var replay = isolated((root, cb) -> root.getJoins().isEmpty()
+            var replay = adapter.term(ORDERS, (root, cb) -> root.getJoins().isEmpty()
                     ? cb.and(cb.isNotEmpty(root.get("items")), cb.equal(root.get("status"), "PAID"))
                     : cb.isNotNull(root.join("items").get("id")));
             matches(executor, filtered(f -> replay.apply(f).gt(QUANTITY, 0)).build(),
@@ -282,7 +305,7 @@ class IsolatedFilterTest {
             assertThat(reference(em, "o.status <> 'PAID' and o.items is not empty")).isNotEmpty();
             projectedItems(em, replay, "o.status = 'PAID'");
             if (Version.getVersionString().startsWith("7.4.")) {
-                var entity = isolated((root, cb) -> {
+                var entity = adapter.term(ORDERS, (root, cb) -> {
                     Join<?, ?> line = entityJoin(root);
                     line.on(cb.equal(line.get("order"), root));
                     return cb.gt(line.get("quantity"), 7);
@@ -293,7 +316,7 @@ class IsolatedFilterTest {
                 var options = RenderOptions.portable().withTreatRenderer(renderer);
                 assertThat(delete.entitiesReadInSubquery(em.getCriteriaBuilder(), options))
                         .containsExactlyInAnyOrder(OrderEntity.class, OrderItemEntity.class);
-                var fetch = filtered(isolated((root, cb) -> {
+                var fetch = filtered(adapter.term(ORDERS, (root, cb) -> {
                     entityJoin(root).fetch("order");
                     return cb.conjunction();
                 })).build();
@@ -313,12 +336,16 @@ class IsolatedFilterTest {
 
     @TckTest
     void ac_spr_25_nullable_path_and_explicit_join_do_not_remove_the_other_or_operand(TckDatabase db) {
+        orOperands(db, IsolatedFilterTest::core);
+    }
+
+    static void orOperands(TckDatabase db, Adapter adapter) {
         transaction(JoinTestSupport.dataSource(db), em -> {
             var expected = reference(em, "(o.id = 1 or exists (select 1 from OrderEntity p "
                     + "join p.referrer r where p = o and r.name is not null))");
             assertThat(expected).contains(new Key(1L)).hasSizeGreaterThan(1);
-            var path = isolated((root, cb) -> cb.isNotNull(root.get("referrer").get("name")));
-            var join = isolated((root, cb) -> cb.isNotNull(root.join("referrer").get("name")));
+            var path = adapter.term(ORDERS, (root, cb) -> cb.isNotNull(root.get("referrer").get("name")));
+            var join = adapter.term(ORDERS, (root, cb) -> cb.isNotNull(root.join("referrer").get("name")));
             for (var term : List.of(path, join)) {
                 matches(executor(em, OrderEntity.class),
                         filtered(f -> f.or(term, g -> g.eq(ID, 1L))).build(), expected);
@@ -369,7 +396,7 @@ class IsolatedFilterTest {
         assertThat(executor.list(one, Limit.unlimited())).containsExactly(new Pair(owner, 1));
     }
 
-    private static void rejected(MqCode code, Runnable action) {
+    static void rejected(MqCode code, Runnable action) {
         assertThatThrownBy(action::run).isInstanceOfSatisfying(ModelQueryDefinitionException.class, failure -> {
             assertThat(failure.code()).isEqualTo(code);
             if (code == MqCode.MQ1316 || code == MqCode.MQ1317) {

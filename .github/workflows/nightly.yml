@@ -38,6 +38,23 @@ jobs:
           -Dhibernate.version=${{ matrix.hibernate.version }}
           -Djakarta-persistence.version=${{ matrix.hibernate.jpa }}
 
+  spring-data-4:
+    name: Spring Data JPA 4.0 / Hibernate 7.4
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - run: >
+          ./mvnw -B -ntp verify -pl model-query-tck -am
+          -P spring-data-4
+          -Dhibernate.version=7.4.14.Final -Djakarta-persistence.version=3.2.0
+          -Dtest='com.rey.modelquery.tck.spr.*Test,SpringFiltersTest'
+          -Dsurefire.failIfNoSpecifiedTests=false
+
   matrix:
     name: JDK ${{ matrix.java }} / Hibernate ${{ matrix.hibernate.name }}
     runs-on: ubuntu-latest

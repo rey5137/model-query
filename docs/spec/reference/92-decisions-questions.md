@@ -4195,6 +4195,12 @@ M46.1 (the core wrap) runs at `opus` / `high`; M46.2 to M46.4 at `sonnet` / `med
 gate covers the public API, the `@EngineFacing` hook and paging correctness.
 → `docs/plan/mvp-plan.md` §46, `delivery/62`.
 
+**D-324 — Direct filters share the root identity check with isolated filters (RFC 0037).**
+The engine-facing `JoinContext.ownRoot(TableField<E, E>)` exposes only the validated root. Correlation, render-site
+and fetch checks remain specific to `wrap`. The unlabelled adapter uses the engine-facing `TableField.describe()`
+after `spring-specification:` to distinguish roots without relying on generated lambda names.
+→ `integration/50` R-SPR-19, R-SPR-21, R-SPR-22.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

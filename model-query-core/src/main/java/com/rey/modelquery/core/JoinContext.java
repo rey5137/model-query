@@ -1124,14 +1124,9 @@ public final class JoinContext {
         if (cases > 0 || aggregating()) {
             throw cannotWrap(label, "a CASE condition or aggregate filter cannot read the ungrouped root");
         }
-        Class<E> entity = table.rootEntity();
-        if (entity == null || table.isJoinedEntity() || table.isSource() || !sourceKey.isEmpty()
-                || !(root instanceof Root<?> outerRoot) || !entity.equals(rootType)
-                || !entity.equals(outerRoot.getModel().getJavaType()) || table.resolve(this) != outerRoot) {
-            throw cannotWrap(label, table.describe() + " is not the statement's own entity root");
-        }
+        Root<E> outerRoot = ownRoot(table, label);
         Subquery<Integer> sub = query.subquery(Integer.class);
-        Root<E> inner = sub.from(entity);
+        Root<E> inner = sub.from(table.rootEntity());
         statementState.wrappedFilter = true;
         Predicate condition = render.apply(inner, cb);
         recordWrappedReads(inner, label, Collections.newSetFromMap(new IdentityHashMap<>()));
@@ -1140,6 +1135,28 @@ public final class JoinContext {
         }
         sub.select(cb.literal(1)).where(cb.equal(inner, outerRoot), condition);
         return cb.exists(sub);
+    }
+
+    /**
+     * Resolves only the statement's own entity root for a direct filter.
+     *
+     * @implSpec R-SPR-22
+     */
+    @EngineFacing
+    public <E> Root<E> ownRoot(TableField<E, E> table) {
+        Objects.requireNonNull(table, "table");
+        return ownRoot(table, custom == null ? table.describe() : custom.label().orElseGet(table::describe));
+    }
+
+    @SuppressWarnings("unchecked") // The entity class matches the root model and resolution is identical.
+    private <E> Root<E> ownRoot(TableField<E, E> table, String label) {
+        Class<E> entity = table.rootEntity();
+        if (entity == null || table.isJoinedEntity() || table.isSource() || !sourceKey.isEmpty()
+                || !(root instanceof Root<?> outerRoot) || !entity.equals(rootType)
+                || !entity.equals(outerRoot.getModel().getJavaType()) || table.resolve(this) != outerRoot) {
+            throw cannotWrap(label, table.describe() + " is not the statement's own entity root");
+        }
+        return (Root<E>) outerRoot;
     }
 
     /** An opaque predicate can navigate associations invisible to From.getJoins() (R-WRT-11). */
