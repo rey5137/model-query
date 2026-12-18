@@ -420,6 +420,13 @@ final class LayeringRules {
         return CompositeArchRule.of(dependencies).and(members).as("portability depends on jpa only");
     }
 
+    /** The adapter runs with plain graphql-java (R-GQL-09). */
+    ArchRule graphqlImportsNeitherHibernateNorSpring() {
+        return noClasses().that().resideInAPackage(pkg("graphql"))
+                .should().dependOnClassesThat().resideInAnyPackage("org.hibernate..", "org.springframework..")
+                .allowEmptyShould(allowEmptyShould);
+    }
+
     /**
      * {@code select-audit} depends on {@code jpa} only (INV-7, D-230): jakarta types, the JDK, the public types of
      * {@code jpa}, {@code core} and {@code annotations}, Byte Buddy (shaded), and implements the not-API
@@ -432,7 +439,8 @@ final class LayeringRules {
                 .resideInAPackage(pkg("audit"))
                 .should()
                 .dependOnClassesThat(resideInAnyPackage("org.hibernate..", "org.springframework..", "org.assertj..",
-                        pkg("hibernate"), pkg("spring"), pkg("test"), pkg("processor"), pkg("portability"))
+                        pkg("hibernate"), pkg("spring"), pkg("test"), pkg("processor"), pkg("portability"),
+                        pkg("graphql"))
                         .or(describe("are non-public jpa types outside HandOffObserver",
                                 c -> c.getPackageName().startsWith(root + ".jpa")
                                         && !(c.getName().equals(root + ".jpa.vendor.HandOffObserver")
@@ -470,20 +478,27 @@ final class LayeringRules {
      * only on {@code annotations}, {@code test} (a leaf beside {@code jpa}) only on {@code core},
      * {@code portability} (a leaf on {@code jpa}) on no module but {@code jpa}, and {@code select-audit} on no module
      * but {@code jpa}. No module may depend on a module that is later in the order or beside it, and no module depends
-     * on {@code portability} or {@code select-audit}.
+     * on {@code portability}, {@code select-audit} or {@code graphql}, each a leaf on {@code jpa}.
      */
     ArchRule dependenciesFlowOneWay() {
         return CompositeArchRule
                 .of(forbid("annotations", "core", "jpa", "hibernate", "spring", "processor", "test", "portability",
-                        "audit"))
-                .and(forbid("core", "jpa", "hibernate", "spring", "processor", "test", "portability", "audit"))
-                .and(forbid("jpa", "hibernate", "spring", "processor", "test", "portability", "audit"))
-                .and(forbid("hibernate", "spring", "processor", "test", "portability", "audit"))
-                .and(forbid("spring", "hibernate", "processor", "test", "portability", "audit"))
-                .and(forbid("processor", "core", "jpa", "hibernate", "spring", "test", "portability", "audit"))
-                .and(forbid("test", "jpa", "hibernate", "spring", "processor", "portability", "audit"))
-                .and(forbid("portability", "hibernate", "spring", "processor", "test", "audit"))
-                .as("dependencies flow one way: annotations <- core <- jpa <- (hibernate, spring, portability, audit)")
+                        "audit", "graphql"))
+                .and(forbid("core", "jpa", "hibernate", "spring", "processor", "test", "portability",
+                        "audit", "graphql"))
+                .and(forbid("jpa", "hibernate", "spring", "processor", "test", "portability",
+                        "audit", "graphql"))
+                .and(forbid("hibernate", "spring", "processor", "test", "portability",
+                        "audit", "graphql"))
+                .and(forbid("spring", "hibernate", "processor", "test", "portability",
+                        "audit", "graphql"))
+                .and(forbid("processor", "core", "jpa", "hibernate", "spring", "test", "portability",
+                        "audit", "graphql"))
+                .and(forbid("test", "jpa", "hibernate", "spring", "processor", "portability",
+                        "audit", "graphql"))
+                .and(forbid("portability", "hibernate", "spring", "processor", "test", "audit", "graphql"))
+                .and(forbid("graphql", "hibernate", "spring", "processor", "test", "portability", "audit"))
+                .as("dependencies flow one way (INV-7)")
                 .allowEmptyShould(allowEmptyShould);
     }
 

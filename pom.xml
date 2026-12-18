@@ -50,6 +50,7 @@
         <module>model-query-jpa</module>
         <module>model-query-hibernate</module>
         <module>model-query-portability</module>
+        <module>model-query-graphql</module>
         <module>model-query-select-audit</module>
         <module>model-query-processor</module>
         <module>model-query-spring-data</module>
@@ -60,6 +61,7 @@
     </modules>
 
     <properties>
+        <graphql-java.version>26.2</graphql-java.version>
         <!-- The one place the version lives. main carries the next -SNAPSHOT; release.yml passes -Drevision=<tag>, and
              flatten-maven-plugin writes the resolved version into every installed and published pom. -->
         <revision>0.11.0-SNAPSHOT</revision>

@@ -1,0 +1,266 @@
+package com.rey.modelquery.graphql;
+
+import com.rey.modelquery.annotations.Incubating;
+import com.rey.modelquery.core.AggregateField;
+import com.rey.modelquery.core.ChildField;
+import com.rey.modelquery.core.FetchPlan;
+import com.rey.modelquery.core.FieldIndex;
+import com.rey.modelquery.core.ModelQuery;
+import com.rey.modelquery.core.ModelQueryConfigurationException;
+import com.rey.modelquery.core.ModelQueryDefinitionException;
+import com.rey.modelquery.core.MqCode;
+import com.rey.modelquery.core.SelectSet;
+import graphql.schema.DataFetchingEnvironment;
+import graphql.schema.GraphQLEnumType;
+import graphql.schema.GraphQLList;
+import graphql.schema.GraphQLNonNull;
+import graphql.schema.GraphQLObjectType;
+import graphql.schema.GraphQLScalarType;
+import graphql.schema.GraphQLSchema;
+import graphql.schema.GraphQLType;
+import graphql.schema.GraphQLTypeUtil;
+import graphql.schema.SelectedField;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * An immutable mapping from a schema object to a model's indexed fields (R-GQL-01, R-GQL-11).
+ *
+ * @param <E> root entity
+ * @param <K> primary key
+ * @param <M> result model
+ */
+@Incubating
+public final class GraphQlModel<E, K, M> {
+
+    private record ScalarPair(Class<?> javaType, String graphQlType) {}
+
+    private final String objectType;
+    private final FieldIndex<M> fields;
+    private final Map<String, GraphQlModel<?, ?, ?>> children;
+    private final Set<ScalarPair> scalars;
+
+    private GraphQlModel(String objectType, FieldIndex<M> fields, Map<String, GraphQlModel<?, ?, ?>> children,
+            Set<ScalarPair> scalars) {
+        this.objectType = objectType;
+        this.fields = fields;
+        this.children = children;
+        this.scalars = scalars;
+    }
+
+    /** Maps a hand-written schema object to its model's field index (R-GQL-03). */
+    public static <E, K, M> GraphQlModel<E, K, M> of(String objectType, FieldIndex<M> fields) {
+        return new GraphQlModel<>(Objects.requireNonNull(objectType, "objectType"),
+                Objects.requireNonNull(fields, "fields"), Map.of(), Set.of());
+    }
+
+    /** Returns a mapping with a child registered by its index name (R-GQL-01, R-GQL-11). */
+    public GraphQlModel<E, K, M> child(String field, GraphQlModel<?, ?, ?> child) {
+        var copy = new LinkedHashMap<>(children);
+        copy.put(Objects.requireNonNull(field, "field"), Objects.requireNonNull(child, "child"));
+        return new GraphQlModel<>(objectType, fields, Map.copyOf(copy), scalars);
+    }
+
+    /** Returns a mapping accepting another Java type and GraphQL scalar pair (R-GQL-03, R-GQL-11). */
+    public GraphQlModel<E, K, M> scalar(Class<?> javaType, String graphQlType) {
+        var copy = new LinkedHashSet<>(scalars);
+        copy.add(new ScalarPair(Objects.requireNonNull(javaType, "javaType"),
+                Objects.requireNonNull(graphQlType, "graphQlType")));
+        return new GraphQlModel<>(objectType, fields, children, Set.copyOf(copy));
+    }
+
+    /** Replaces only the application's fetch plan, rejecting unmappable selections before SQL (R-GQL-01, R-GQL-02). */
+    public ModelQuery<E, K, M> select(DataFetchingEnvironment env, ModelQuery<E, K, M> application) {
+        Objects.requireNonNull(env, "env");
+        Objects.requireNonNull(application, "application");
+        var plan = plan(env.getSelectionSet().getImmediateFields());
+        // Without explicit keys, replacing the selection can add or remove grouping (R-AGG-07).
+        boolean grouped = !application.groupBy().isEmpty()
+                || plan.select().fields().stream().anyMatch(AggregateField.class::isInstance);
+        if (application.isGrouped() != grouped) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1323, objectType + ": selection would change grouping");
+        }
+        return application.withFetch(plan);
+    }
+
+    private FetchPlan<M> plan(List<SelectedField> selection) {
+        var walk = new Selection();
+        walk.collect(selection, "");
+        // resolve gives sets precedence over children. Only scalar names go through it (R-GQL-01).
+        var plan = FetchPlan.of(fields.resolve(walk.scalars).select().with(walk.presence));
+        for (var entry : walk.nested.entrySet()) {
+            plan = attach(plan, fields.child(entry.getKey()).orElseThrow(), entry.getValue());
+        }
+        for (var path : walk.values) {
+            plan = plan.values(fields.valueChild(path).orElseThrow());
+        }
+        return plan;
+    }
+
+    @SuppressWarnings("unchecked")
+    private <C> FetchPlan<M> attach(FetchPlan<M> plan, ChildField<M, C> field, List<SelectedField> selection) {
+        // The registration pairs this indexed child with the mapping of its element model.
+        var mapping = (GraphQlModel<?, ?, C>) children.get(field.name());
+        return plan.child(field, mapping.plan(selection));
+    }
+
+    /** One request's merged aliases. Collect all child occurrences before descending into their mapping. */
+    private final class Selection {
+        private final Set<String> scalars = new LinkedHashSet<>();
+        private final Set<String> values = new LinkedHashSet<>();
+        private final Map<String, List<SelectedField>> nested = new LinkedHashMap<>();
+        private SelectSet<M> presence = SelectSet.of();
+
+        private void collect(List<SelectedField> selection, String prefix) {
+            for (var field : selection) {
+                if (field.getName().equals("__typename")) {
+                    continue;
+                }
+                String path = prefix + field.getName();
+                var match = match(path, field.getType());
+                if (match.error() != null) {
+                    throw new ModelQueryDefinitionException(MqCode.MQ1323,
+                            objectType + "." + path + ": " + match.error());
+                }
+                if (fields.child(path).isPresent() || fields.valueChild(path).isPresent()) {
+                    if (!field.getArguments().isEmpty()) {
+                        throw new ModelQueryDefinitionException(MqCode.MQ1323, objectType + "." + path
+                                + ": child arguments are unsupported");
+                    }
+                    if (fields.child(path).isPresent()) {
+                        nested.computeIfAbsent(path, ignored -> new ArrayList<>())
+                                .addAll(field.getSelectionSet().getImmediateFields());
+                    } else {
+                        values.add(path);
+                    }
+                } else if (match.presence() == null) {
+                    scalars.add(path);
+                } else {
+                    var subfields = field.getSelectionSet().getImmediateFields();
+                    if (subfields.stream().allMatch(f -> f.getName().equals("__typename"))) {
+                        presence = presence.with(match.presence());
+                    } else {
+                        collect(subfields, path + ".");
+                    }
+                }
+            }
+        }
+    }
+
+    /** Checks the schema and reports all mapping mismatches in one MQ4020 (R-GQL-03). */
+    public void check(GraphQLSchema schema) {
+        var errors = new ArrayList<String>();
+        check(Objects.requireNonNull(schema, "schema"), errors);
+        if (!errors.isEmpty()) {
+            throw new ModelQueryConfigurationException(MqCode.MQ4020, String.join("; ", errors));
+        }
+    }
+
+    private void check(GraphQLSchema schema, List<String> errors) {
+        if (schema.getType(objectType) instanceof GraphQLObjectType object) {
+            checkFields(object, "", errors);
+        } else {
+            errors.add(objectType + ": missing object type");
+        }
+        // Check even a child whose parent field has the wrong shape.
+        children.forEach((name, child) -> {
+            if (fields.child(name).isEmpty()) {
+                errors.add(objectType + "." + name + ": registered child missing from FieldIndex");
+            }
+            child.check(schema, errors);
+        });
+    }
+
+    private void checkFields(GraphQLObjectType object, String prefix, List<String> errors) {
+        for (var field : object.getFieldDefinitions()) {
+            String path = prefix + field.getName();
+            var match = match(path, field.getType());
+            if (match.error() != null) {
+                errors.add(objectType + "." + path + ": " + match.error());
+            }
+            if (match.presence() != null
+                    && GraphQLTypeUtil.unwrapAll(field.getType()) instanceof GraphQLObjectType nested) {
+                checkFields(nested, path + ".", errors);
+            }
+        }
+    }
+
+    private record Match<M>(String error, SelectSet<M> presence) {
+        private Match(String error) {
+            this(error, null);
+        }
+    }
+
+    private Match<M> match(String path, GraphQLType type) {
+        GraphQLType outer = GraphQLTypeUtil.unwrapNonNull(type);
+        boolean list = outer instanceof GraphQLList;
+        GraphQLType element = list ? GraphQLTypeUtil.unwrapNonNull(GraphQLTypeUtil.unwrapOne(outer)) : outer;
+        String actual = GraphQLTypeUtil.simplePrint(type);
+        var child = fields.child(path);
+        if (child.isPresent()) {
+            if (!child.get().isToMany()) {
+                return new Match<>("to-one child cannot back a list");
+            }
+            var mapping = children.get(path);
+            if (mapping == null) {
+                return new Match<>("missing child mapping for " + actual);
+            }
+            boolean matches = list && element instanceof GraphQLObjectType object
+                    && mapping.objectType.equals(object.getName());
+            return new Match<>(matches ? null : "expected a list of " + mapping.objectType + ", found " + actual);
+        }
+        var values = fields.valueChild(path);
+        if (values.isPresent()) {
+            return new Match<>(list ? scalarMismatch(values.get().elementType(), element)
+                    : "expected a list, found " + actual);
+        }
+        var scalar = fields.select(path);
+        if (scalar.isPresent()) {
+            return new Match<>(list ? "list " + actual + " over scalar" : scalarMismatch(scalar.get().type(), element));
+        }
+        SelectSet<M> presence;
+        try {
+            presence = fields.presenceKey(path).orElse(null);
+        } catch (IllegalStateException conflict) {
+            return new Match<>("incompatible join definitions or presence keys");
+        }
+        if (presence == null) {
+            return new Match<>("missing field or join presence key in FieldIndex for " + actual);
+        }
+        if (list || !(element instanceof GraphQLObjectType)) {
+            return new Match<>("expected a join object, found " + actual, presence);
+        }
+        return new Match<>(type instanceof GraphQLNonNull ? "non-null " + actual + " over optional join" : null,
+                presence);
+    }
+
+    private String scalarMismatch(Class<?> javaType, GraphQLType type) {
+        if (type instanceof GraphQLEnumType enumeration && javaType.isEnum()
+                && enumeration.getName().equals(javaType.getSimpleName())) {
+            return null;
+        }
+        if (type instanceof GraphQLScalarType scalar) {
+            String name = scalar.getName();
+            if (scalars.contains(new ScalarPair(javaType, name)) || switch (name) {
+                case "String" -> javaType == String.class;
+                case "Int" -> javaType == Integer.class || javaType == int.class
+                        || javaType == Short.class || javaType == short.class;
+                case "Float" -> javaType == Double.class || javaType == double.class
+                        || javaType == Float.class || javaType == float.class;
+                case "Boolean" -> javaType == Boolean.class || javaType == boolean.class;
+                case "ID" -> javaType == String.class || javaType == Long.class || javaType == Integer.class
+                        || javaType == UUID.class || javaType == long.class || javaType == int.class;
+                default -> false;
+            }) {
+                return null;
+            }
+        }
+        return GraphQLTypeUtil.simplePrint(type) + " over " + javaType.getSimpleName();
+    }
+}

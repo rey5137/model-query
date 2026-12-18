@@ -147,4 +147,16 @@ class PresenceKeyTest {
                 .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
                         e -> assertThat(e.code()).isEqualTo(MqCode.MQ1104));
     }
+
+    @Test
+    void ac_agg_08_an_explicit_presence_key_does_not_widen_grouping() {
+        var table = CUSTOMER.named("buyer");
+        var name = NAME.withTable(OrderView.class, table);
+        var index = FieldIndex.builder(OrderView.class).select(name).build();
+        var selection = SelectSet.of(name, Agg.count(ROOT)).with(index.presenceKey("buyer").orElseThrow());
+        assertThatThrownBy(() -> ModelQuery.builder(ROOT, row -> new OrderView())
+                .select(selection).groupBy(name).build())
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ1401));
+    }
 }

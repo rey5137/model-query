@@ -40,11 +40,16 @@ public final class FieldIndex<M> {
     /** What {@link #filter} accepts: the select columns and expressions, then the filter-only columns. */
     private final Map<String, ScalarField<M, ?>> filters;
     private final Set<String> names;
+    private final List<Exposure> exposures;
+
+    // Retain the exposing name so only(...) can remove evidence without exposing hidden key columns.
+    private record Exposure(String name, TableField<?, ?> table) {}
 
     private FieldIndex(Class<M> model, Map<String, SelectField<M, ?>> selects,
             Map<String, ColumnField<M, ?, ?>> filterOnly, Map<String, SelectSet<M>> sets,
             Map<String, ChildField<M, ?>> children, Map<String, ValueChildField<M, ?>> values,
-            Map<String, MapChildField<M, ?, ?>> maps) {
+            Map<String, MapChildField<M, ?, ?>> maps, List<Exposure> exposures) {
+        this.exposures = List.copyOf(exposures);
         this.model = model;
         this.selects = selects;
         this.filterOnly = filterOnly;
@@ -185,7 +190,56 @@ public final class FieldIndex<M> {
                     + "; names() are " + this.names + ", filterNames() are " + filters.keySet());
         }
         return new FieldIndex<>(model, keptSelects, kept(filterOnly, keep), keptSets, kept(children, keep),
-                kept(values, keep), kept(maps, keep));
+                kept(values, keep), kept(maps, keep),
+                exposures.stream().filter(e -> keep.contains(e.name())).toList());
+    }
+
+    /**
+     * The presence-key columns of the model join at the exact, case-sensitive dotted property path, re-rooted
+     * onto this model (R-COL-24, D-335). Includes every component in primary-key order, without other columns
+     * of the join or its ancestors.
+     *
+     * <p>Returns empty for an unknown or unexposed path, a non-join, or a join without a presence key.
+     *
+     * @throws NullPointerException if joinPath is null
+     * @throws IllegalStateException if incompatible join definitions claim the same property path
+     */
+    @Incubating
+    public Optional<SelectSet<M>> presenceKey(String joinPath) {
+        Objects.requireNonNull(joinPath, "joinPath");
+        TableField<?, ?> found = null;
+        SelectSet<M> result = null;
+        for (Exposure exposure : exposures) {
+            for (var table = exposure.table(); table != null; table = table.above()) {
+                if (table.property() == null || joinPath.isEmpty() || !joinPath.equals(table.propertyPath())) {
+                    continue;
+                }
+                // A treat inherits its parent's key unless the downcast declares its own (D-335).
+                if (table.parent() != null && joinPath.equals(table.parent().propertyPath())
+                        && table.presenceKey() == table.parent().presenceKey()) {
+                    continue;
+                }
+                if (table == found) {
+                    break;
+                }
+                var columns = new ArrayList<SelectField<M, ?>>();
+                if (table.presenceKey() != null) {
+                    for (var column : table.presenceKey().columns()) {
+                        columns.add(column.under(model, table));
+                    }
+                }
+                // Table equality omits the key and SelectSet equality ignores component order.
+                if (found != null && (!found.equals(table)
+                        || !columns.equals(result == null ? List.of() : result.fields()))) {
+                    throw new IllegalStateException(model.getSimpleName() + "." + joinPath
+                            + ": incompatible join definitions or presence keys");
+                }
+                found = table;
+                result = columns.isEmpty() ? null : SelectSet.copyOf(columns);
+                break; // A same-path ancestor is not a second exposure of this join.
+            }
+        }
+        return Optional.ofNullable(result);
     }
 
     /** What {@link #resolve} accepts: the select, set, child, value child and map child keys, in that order. */
@@ -277,6 +331,7 @@ public final class FieldIndex<M> {
         private final Map<String, MapChildField<M, ?, ?>> maps = new LinkedHashMap<>();
         /** The first key given two different fields, thrown by {@link #build()}. */
         private IllegalStateException clash;
+        private final List<Exposure> exposures = new ArrayList<>();
 
         private Builder(Class<M> model) {
             this.model = model;
@@ -286,7 +341,11 @@ public final class FieldIndex<M> {
         @SafeVarargs
         public final Builder<M> select(SelectField<M, ?>... fields) {
             for (SelectField<M, ?> field : checked(fields, "fields")) {
-                add(selects, key(field), field, "select");
+                String name = key(field);
+                add(selects, name, field, "select");
+                if (field instanceof ColumnField<M, ?, ?> column) {
+                    exposures.add(new Exposure(name, column.table()));
+                }
             }
             return this;
         }
@@ -318,7 +377,9 @@ public final class FieldIndex<M> {
                 throw new IllegalArgumentException(
                         model.getSimpleName() + ": a join set needs a join with a property, got " + join);
             }
-            return set(key, set);
+            set(key, set);
+            exposures.add(new Exposure(key, join));
+            return this;
         }
 
         /** Adds children, each under its {@link ChildField#name() name}. */
@@ -372,7 +433,7 @@ public final class FieldIndex<M> {
                     Collections.unmodifiableMap(onlyFilters), Collections.unmodifiableMap(new LinkedHashMap<>(sets)),
                     Collections.unmodifiableMap(new LinkedHashMap<>(children)),
                     Collections.unmodifiableMap(new LinkedHashMap<>(values)),
-                    Collections.unmodifiableMap(new LinkedHashMap<>(maps)));
+                    Collections.unmodifiableMap(new LinkedHashMap<>(maps)), exposures);
         }
 
         /**

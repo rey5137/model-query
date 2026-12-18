@@ -61,6 +61,7 @@ class LayeringTest {
                 .anyMatch(p -> p.startsWith(REAL_ROOT + ".test"))
                 .anyMatch(p -> p.startsWith(REAL_ROOT + ".jpa"))
                 .anyMatch(p -> p.startsWith(REAL_ROOT + ".hibernate"))
+                .anyMatch(p -> p.startsWith(REAL_ROOT + ".graphql"))
                 .anyMatch(p -> p.startsWith(REAL_ROOT + ".portability"))
                 .anyMatch(p -> p.startsWith(REAL_ROOT + ".processor"))
                 .anyMatch(p -> p.startsWith(REAL_ROOT + ".spring.data"))
@@ -158,8 +159,16 @@ class LayeringTest {
                 F + "jpa.GoodJpa",
                 F + "jpa.BadJpaPortability",
                 F + "portability.GoodPortability",
+                F + "jpa.BadJpaGraphQl",
+                F + "graphql.BadGraphQl",
                 F + "jpa.BadJpaAudit",
                 F + "audit.GoodAudit");
+    }
+
+    @Test
+    void ac_rel_02_graphqlImportsNeitherHibernateNorSpring() {
+        proves(LayeringRules::graphqlImportsNeitherHibernateNorSpring, F + "graphql.BadGraphQl",
+                "org.hibernate.SessionFactory", "org.springframework.fixturestub.Stub");
     }
 
     private static JavaClasses importAuditClasses() {

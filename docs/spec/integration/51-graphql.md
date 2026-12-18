@@ -1,0 +1,84 @@
+# 51 — GraphQL adapter
+
+**Covers:** Schema-first mapping over graphql-java, Relay connections and error handling (RFC 0038).
+**Read when:** changing the adapter or its selection and paging contracts.
+**Owns:** `R-GQL-*`, `AC-GQL-*`. See also `api/12` R-FLT-33 and `engine/21` R-PAG-28.
+
+## 1. Mapping (D-328, D-329)
+
+**R-GQL-01** `GraphQlModel<E, K, M>.select(env, application)` reads `env.getSelectionSet()` and calls
+`application.withFetch(plan)` (R-FCH-02), preserving filters, order, grouping, locking and source.
+Resolve scalars with `FieldIndex.resolve`, nested `@Join` properties by dotted path and registered children recursively
+with their own mapping. Merge aliases and repeated child selections. graphql-java applies fragments, inline fragments,
+`@include` and `@skip` before the walk. Root `__typename` adds no column. For a join selected only for `__typename`,
+fetch only its complete `FieldIndex.presenceKey(path)` to distinguish missing and present rows (D-335).
+A join without an exposed presence key is unmappable (R-GQL-02, R-GQL-03).
+
+**R-GQL-02** Reject an unmappable selection with `MQ1323` before any statement, including a schema change after
+startup or arguments on a child field. Fetch plans cannot page each parent's children separately.
+
+**R-GQL-03** `of(objectType, fields)` maps a hand-written SDL object to a model's `FieldIndex`. Register a child
+by field name with `child(field, mapping)`. At startup, `check(schema)` walks that object and every child mapping.
+Report all mismatches together in one `MQ4020`, identifying each occurrence.
+`check` does not verify that a child mapping's model matches the child field's element model.
+
+- Report fields absent from the index and scalar type mismatches. Built-ins pair String with String, Int with
+  int/Integer/short, Float with double/float, Boolean with Boolean, ID with String/Long/Integer/UUID and enums by
+  name. Register other pairs with `scalar(javaType, graphQlType)`.
+- Reject a non-null object over any model join (all are optional under R-PROC-08), an object without a presence
+  key, a list over a scalar or join, and a non-list or connection over a child. Hand-built mappings opt into these
+  nullable join semantics. The index cannot establish that a custom mapper always returns an object (D-335).
+- The index lacks column nullability. Leave that check to graphql-java, whose request-time error names the field.
+
+## 2. Connections and errors (M47.3, D-330 to D-333)
+
+**R-GQL-04** `connection` accepts exactly one of `first` and `last` in 1..`maxSize`. Reject other sizes, both or
+neither argument, `after` with `last` and `before` with `first` with `MQ1322` before SQL. This excludes zero and
+both sizes even where Relay permits them. Apply keyset restrictions unchanged, including grouping, null keys and
+to-many selections. Malformed cursors give `MQ2208` and another order gives `MQ2209` (R-PAG-19).
+
+**R-GQL-05** Apply `select` to `edges { node }` and execute one keyset page. Request `withRowCursors()` (R-PAG-28)
+only for `edges { cursor }`. Otherwise edge cursors are null and only the page ends are encoded. Run `count` only
+for a selected `totalCount`. Typed client filters use `RequestFilters.bindValues` (R-FLT-33, D-332).
+
+**R-GQL-06** Traverse in keyset order in either direction, visiting each row once. A deleted boundary retains its
+position (R-PAG-24). Resume beyond that position even if the row no longer exists.
+
+**R-GQL-07** For `first`, set `hasNextPage` from the engine's look-ahead (`read > size`). For `last`, set
+`hasPreviousPage` the same way. Always return false for the opposite flag, including after a cursor (R-PAG-21).
+
+**R-GQL-08** `ModelQueryGraphQlErrors.handler()` maps a `ModelQueryException` to a `GraphQLError` with its MQ code
+in `extensions.code`. Classify `RequestFilters.requestErrors()`, `MQ1322`, `MQ1323`, `MQ2208` and `MQ2209` as
+`BAD_REQUEST` with the message and R-FLT-31 truncation. Return `INTERNAL_ERROR` with only the code for other MQ
+errors. Delegate other exceptions to graphql-java's default handler. `toError(exception, env)` provides the same
+mapping for a Spring for GraphQL `DataFetcherExceptionResolver`.
+
+## 3. Module contract
+
+**R-GQL-09** ArchUnit forbids imports from `org.springframework` and `org.hibernate` in `model-query-graphql`
+(D-327, INV-7, R-REL-03).
+
+**R-GQL-10** Compile against graphql-java 26.x. The nightly runs the GraphQL TCK against the graphql-java version
+used by the current Spring for GraphQL release.
+
+**R-GQL-11** All public types are `@Incubating`. A `GraphQlModel` is immutable and safe as a `static final`
+(INV-9). Both `child` and `scalar` return new mappings.
+
+## 4. Acceptance criteria
+
+| Id | Criterion |
+|---|---|
+| AC-GQL-01 | q1–q8 and q10 on list and keyset match JPQL. SQL selects only requested columns and engine keys. |
+| AC-GQL-02 | The statement inspector sees two statements for 50 parents with children on every target. |
+| AC-GQL-03 | A join selected only for `__typename` is non-null exactly when the joined row exists. |
+| AC-GQL-04 | Child arguments give `MQ1323` before any statement. |
+| AC-GQL-05 | `check` accepts matching SDL and reports every R-GQL-03 occurrence in one `MQ4020`. |
+| AC-GQL-06 | Both directions visit 1,000 rows once at sizes 1, 20 and 100 on every target and both lines. |
+| AC-GQL-07 | Each cursor resumes at its neighbour either way, including composite and hidden keys (R-PAG-28). |
+| AC-GQL-08 | All R-GQL-04 size and direction errors (`MQ1322`), malformed (`MQ2208`) and foreign (`MQ2209`) cursors. |
+| AC-GQL-09 | Check R-GQL-07 flags at both ends in both directions and after deleting a boundary row. |
+| AC-GQL-10 | Exact total costs two statements vs one without it. Encode only selected edge cursors. |
+| AC-GQL-11 | Match manual filters for all R-FLT-40 types, conversion, single `"a,b"` and offset time. Test each term. |
+| AC-GQL-12 | Client `or` in either order and `not` preserve tenant restrictions on IDs and counts. |
+| AC-GQL-13 | Each request code gives `BAD_REQUEST` with `extensions.code`. Internal errors hide the message. |
+| AC-GQL-14 | Nightly checks the same fetcher returns identical data under Spring for GraphQL 2.1 and graphql-java. |
