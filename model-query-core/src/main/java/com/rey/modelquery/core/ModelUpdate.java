@@ -336,7 +336,7 @@ public final class ModelUpdate<E, M> {
         Objects.requireNonNull(cb, "cb");
         Objects.requireNonNull(options, "options");
         return WriteRendering.keySelect(keys, definition.rows().where(), definition.primaryKey(), rootEntity(), cb,
-                options, modelName());
+                options, modelName(), true);
     }
 
     /**

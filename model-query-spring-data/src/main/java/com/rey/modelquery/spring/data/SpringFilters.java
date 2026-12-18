@@ -38,7 +38,9 @@ public final class SpringFilters {
     }
 
     /**
-     * Isolates a specification using the table description as its label.
+     * Isolates a specification using the table description as its label. As with
+     * {@link #spec(String, TableField, Specification)}, build the same predicate on every render. Snapshot
+     * mutable inputs and the time before execution. Depending on the call count can skip or repeat rows.
      *
      * @implSpec R-SPR-21
      */
@@ -49,6 +51,10 @@ public final class SpringFilters {
     /**
      * Renders the specification inside a correlated EXISTS with {@code query == null}.
      * Use {@code Specification.not} inside the term to preserve SQL negation for UNKNOWN.
+     *
+     * <p>One operation can call the specification several times. Build the same predicate on every render.
+     * Snapshot mutable inputs and the current time before execution. Depending on the invocation count or
+     * changing the predicate between pages can skip or repeat rows.
      *
      * @implSpec R-SPR-21
      */
@@ -62,6 +68,10 @@ public final class SpringFilters {
     /**
      * Renders on the statement root with {@code query == null}. As with {@link Filters#add}, callers must
      * prevent joins from duplicating rows, inflating totals or losing rows from another OR operand.
+     *
+     * <p>One operation can call the specification several times. Build the same predicate on every render.
+     * Snapshot mutable inputs and the current time before execution. Depending on the invocation count or
+     * changing the predicate between pages can skip or repeat rows.
      *
      * @implSpec R-SPR-22
      */

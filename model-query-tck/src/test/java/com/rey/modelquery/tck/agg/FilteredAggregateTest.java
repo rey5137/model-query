@@ -228,6 +228,58 @@ class FilteredAggregateTest {
                 .hasMessageContaining("eligible"));
     }
 
+    @TckTest
+    void ac_agg_22_same_label_isolated_counts_keep_their_values_in_either_order(TckDatabase db) {
+        var all = SubSelect.of(ID).where(f -> f.isolated("eligible", ORDERS, (r, cb) -> cb.conjunction()));
+        var none = SubSelect.of(ID).where(f -> f.isolated("eligible", ORDERS, (r, cb) -> cb.disjunction()));
+        assertThat(all.conditions()).isEqualTo(none.conditions());
+        var first = Agg.count(ID).filter(f -> f.in(ID, all));
+        var second = Agg.count(ID).filter(f -> f.in(ID, none));
+        executor(db, executor -> {
+            for (var select : List.of(SelectSet.of(first, second), SelectSet.of(second, first))) {
+                var query = ModelQuery.builder(ORDERS, row -> new Box(List.of(row.get(first), row.get(second))))
+                        .select(select).where(f -> f.lte(ID, 2L)).build();
+                assertThat(executor.list(query, Limit.unlimited())).containsExactly(new Box(List.of(2L, 0L)));
+            }
+        });
+    }
+
+    @TckTest
+    void ac_spr_28_same_label_cannot_hide_a_forbidden_fetch(TckDatabase db) {
+        var all = SubSelect.of(ID).where(f -> f.isolated("eligible", ORDERS, (r, cb) -> cb.conjunction()));
+        var fetch = SubSelect.of(ID).where(f -> f.isolated("eligible", ORDERS, (r, cb) -> {
+            r.fetch("items");
+            return cb.conjunction();
+        }));
+        var first = Agg.count(ID).filter(f -> f.in(ID, all));
+        var second = Agg.count(ID).filter(f -> f.in(ID, fetch));
+        var query = ModelQuery.builder(ORDERS, row -> new Box(row.get(first)))
+                .select(SelectSet.of(first, second)).where(f -> f.lte(ID, 2L)).build();
+        assertThat(SqlSnapshots.capture(db, ds -> executor(ds, executor ->
+                assertThatThrownBy(() -> executor.list(query, Limit.unlimited()))
+                        .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                                e -> assertThat(e.code()).isEqualTo(MqCode.MQ1317))
+                        .hasMessageContaining("eligible")))).isEmpty();
+    }
+
+    @TckTest
+    void ac_spr_28_shared_isolated_sibling_cannot_hide_a_forbidden_term(TckDatabase db) {
+        var shared = SubSelect.of(ID).where(f -> f.isolated("all", ORDERS, (r, cb) -> cb.conjunction()));
+        var plain = SubSelect.of(ID).where(f -> f.exists(ITEMS,
+                i -> i.add("eligible", (ctx, cb) -> cb.conjunction())));
+        var forbidden = SubSelect.of(ID).where(f -> f.exists(ITEMS,
+                i -> i.isolated("eligible", ORDERS, (r, cb) -> cb.disjunction())));
+        var first = Agg.count(ID).filter(f -> f.in(ID, shared).in(ID, plain));
+        var second = Agg.count(ID).filter(f -> f.in(ID, shared).in(ID, forbidden));
+        var query = ModelQuery.builder(ORDERS, row -> new Box(row.get(first)))
+                .select(SelectSet.of(first, second)).where(f -> f.lte(ID, 2L)).build();
+        assertThat(SqlSnapshots.capture(db, ds -> executor(ds, executor ->
+                assertThatThrownBy(() -> executor.list(query, Limit.unlimited()))
+                        .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                                e -> assertThat(e.code()).isEqualTo(MqCode.MQ1316))
+                        .hasMessageContaining("eligible")))).isEmpty();
+    }
+
     // ---- support
 
     @SuppressWarnings({"unchecked", "rawtypes"})

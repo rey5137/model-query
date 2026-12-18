@@ -216,6 +216,12 @@ final class HibernateTreatRenderer implements TreatRenderer {
         return cb.treat((Join<?, T>) from, subtype);
     }
 
+    @Override
+    @Incubating
+    public boolean hasTreats(From<?, ?> node) {
+        return node instanceof SqmFrom<?, ?> from && !from.getSqmTreats().isEmpty();
+    }
+
     /** Hibernate exposes treated branches separately from JPA joins (R-SPR-20, D-322). */
     @Override
     @Incubating

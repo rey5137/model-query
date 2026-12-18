@@ -92,8 +92,8 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
     private final List<Filter> filters;
     /** The {@link #filter} condition's structure, which equality compares; empty when unfiltered (R-AGG-17). */
     private final List<Condition> conditions;
-    /** Inspection compares custom labels alone. Deduplication must still render isolated filters in sub-queries. */
-    private final boolean isolatedFilter;
+    /** Inspection compares custom labels alone. Deduplication also compares isolated calls in tree order. */
+    private final List<Object> customKeys;
     /** The keys a {@link Kind#FIRST_BY} picks its row by; empty for any other kind. */
     private final List<OrderField<?, ?>> orders;
     private final int hash;
@@ -145,10 +145,10 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
         this.expression = expression;
         this.filters = filters;
         this.conditions = conditions;
-        this.isolatedFilter = conditions.stream().anyMatch(AggregateField::containsIsolation);
+        this.customKeys = customKeys(conditions);
         this.orders = orders;
         this.hash = Objects.hash(kind, source, attribute, alias, converterClass(), sourceExpression, conditions,
-                isolatedFilter, inner, scale, orders);
+                customKeys, inner, scale, orders);
     }
 
     /**
@@ -164,8 +164,9 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
      * This aggregate over only the rows {@code condition} matches, as SQL {@code FILTER (WHERE ...)} where the provider
      * renders it and {@code fn(CASE WHEN ... THEN x END)} otherwise (R-AGG-17). A join the condition is the first to
      * need resolves {@code LEFT}, so it drops no row from the statement. Equal to another filtered aggregate when
-     * their conditions are equal, and the same name: give two filtered aggregates over one source an
-     * {@link #as alias}.
+     * their conditions are equal and share the same isolated calls in the same positions, including inside
+     * sub-selects. Distinct calls to {@link Filters#isolated} can share a label. Give two filtered aggregates
+     * over one source an {@link #as alias}.
      *
      * @throws ModelQueryDefinitionException {@code MQ1412} for an aggregate that is already filtered or made by
      *     {@link Agg#of}, a condition that leaves no filter, or one that reads a correlated value; at build time also
@@ -515,11 +516,24 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
                 + "its own key with as(...)");
     }
 
-    private static boolean containsIsolation(Condition condition) {
-        return condition.isolated() || condition.children().stream().anyMatch(AggregateField::containsIsolation)
-                || condition.subSelect()
-                        .map(sub -> sub.conditions().stream().anyMatch(AggregateField::containsIsolation))
-                        .orElse(false);
+    private static List<Object> customKeys(List<Condition> conditions) {
+        if (conditions.isEmpty()) {
+            return List.of();
+        }
+        var keys = new ArrayList<>();
+        collectCustomKeys(conditions, keys);
+        return List.copyOf(keys);
+    }
+
+    private static void collectCustomKeys(List<Condition> conditions, List<Object> keys) {
+        for (Condition condition : conditions) {
+            if (condition.kind() == Condition.Kind.CUSTOM) {
+                // Keep ordinary slots too: an isolated call can move between two same-label custom terms.
+                keys.add(condition.customKey());
+            }
+            collectCustomKeys(condition.children(), keys);
+            condition.subSelect().ifPresent(sub -> collectCustomKeys(sub.conditions(), keys));
+        }
     }
 
     @Override
@@ -531,7 +545,7 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
                 && alias.equals(other.alias)
                 && Objects.equals(converterClass(), other.converterClass())
                 && Objects.equals(sourceExpression, other.sourceExpression)
-                && isolatedFilter == other.isolatedFilter
+                && customKeys.equals(other.customKeys)
                 && conditions.equals(other.conditions)
                 && Objects.equals(inner, other.inner)
                 && scale == other.scale

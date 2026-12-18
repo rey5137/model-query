@@ -137,9 +137,10 @@ public enum MqCode {
     @Incubating
     MQ1315("A full-text configuration must be a plain, optionally schema-qualified SQL identifier"),
 
-    /** An isolated filter outside a statement's own entity root (R-SPR-20). */
+    /** A wrapped or direct filter outside its supported site (R-SPR-20, R-SPR-22). */
     @Incubating
-    MQ1316("An isolated filter needs the statement's own entity root in a where clause"),
+    MQ1316("Wrapped and direct filters require the statement's own entity root. "
+            + "Wrapped filters also require a supported render site."),
 
     /** A fetch in an isolated filter's sub-query (R-SPR-20). */
     @Incubating

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.rey.modelquery.core.Agg;
+import com.rey.modelquery.core.ChunkOptions;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.CountMode;
 import com.rey.modelquery.core.ExportOptions;
@@ -15,7 +16,9 @@ import com.rey.modelquery.core.JoinContext;
 import com.rey.modelquery.core.KeysetSpec;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelDelete;
+import com.rey.modelquery.core.ModelInsert;
 import com.rey.modelquery.core.ModelQuery;
+import com.rey.modelquery.core.ModelQueryConfigurationException;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.ModelUpdate;
 import com.rey.modelquery.core.MqCode;
@@ -31,13 +34,16 @@ import com.rey.modelquery.core.ValuesInsert;
 import com.rey.modelquery.hibernate.HibernateProviderSupport;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
+import com.rey.modelquery.jpa.spi.WriteStatement;
 import com.rey.modelquery.jpa.vendor.VendorResolver;
 import com.rey.modelquery.tck.col.CompositeKeyItemEntity;
 import com.rey.modelquery.tck.col.CustomerEntity;
 import com.rey.modelquery.tck.col.EmbeddedKeyEntity;
 import com.rey.modelquery.tck.col.JoinTestSupport;
+import com.rey.modelquery.tck.col.OrderArchiveEntity;
 import com.rey.modelquery.tck.col.OrderEntity;
 import com.rey.modelquery.tck.col.OrderItemEntity;
+import com.rey.modelquery.tck.col.TreatTestSupport;
 import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckTest;
 import com.rey.modelquery.tck.sql.SqlSnapshots;
@@ -254,6 +260,7 @@ class IsolatedFilterTest {
     @DiscriminatorColumn(name = "status")
     static class Purchase {
         @Id Long id;
+        Integer version;
     }
 
     @Entity(name = "IsolatedPaid")
@@ -267,6 +274,10 @@ class IsolatedFilterTest {
     private static final TableField<Purchase, Purchase> PURCHASE = TableField.root(Purchase.class);
     private static final ColumnField<Key, Purchase, Long> PURCHASE_ID =
             ColumnField.of(Key.class, PURCHASE, "id", Long.class);
+    private static final ColumnField<Key, Purchase, Integer> PURCHASE_VERSION =
+            ColumnField.of(Key.class, PURCHASE, "version", Integer.class);
+    private static final UnaryOperator<Filters<Key>> PAID_LINES = f -> f.isolated(LABEL, PURCHASE,
+            (root, cb) -> cb.gt(cb.treat(root, Paid.class).join("lines").get("quantity"), 7));
     private static final ModelQuery.Builder<Purchase, Long, Key> PURCHASES =
             ModelQuery.builder(PURCHASE, row -> new Key(row.get(PURCHASE_ID))).select(SelectSet.of(PURCHASE_ID))
                     .primaryKey(PrimaryKey.of(PURCHASE_ID)).orderBy(PURCHASE_ID.asc());
@@ -316,6 +327,10 @@ class IsolatedFilterTest {
                 var options = RenderOptions.portable().withTreatRenderer(renderer);
                 assertThat(delete.entitiesReadInSubquery(em.getCriteriaBuilder(), options))
                         .containsExactlyInAnyOrder(OrderEntity.class, OrderItemEntity.class);
+                var update = ModelUpdate.builder(ORDERS).primaryKey(PrimaryKey.of(ID)).set(STATUS, "UPDATED")
+                        .where(f -> entity.apply(f.lte(ID, 80L))).build();
+                assertThat(executor.update(update)).isEqualTo(expected.size());
+                assertThat(reference(em, "o.status = 'UPDATED'")).isEqualTo(expected);
                 var fetch = filtered(adapter.term(ORDERS, (root, cb) -> {
                     entityJoin(root).fetch("order");
                     return cb.conjunction();
@@ -490,6 +505,119 @@ class IsolatedFilterTest {
             rejected(MqCode.MQ1316, () -> executor(em, OrderEntity.class).list(query, Limit.unlimited()));
             var custom = QUERY.where(f -> f.add(LABEL, (ctx, cb) -> cb.conjunction())).build();
             assertThat(custom.conditions().where()).isEqualTo(QUERY.where(PLURAL).build().conditions().where());
+        });
+    }
+
+    @TckTest
+    void ac_vnd_20_wrapped_treat_refuses_update_and_delete_before_any_statement(TckDatabase db) {
+        var sub = SubSelect.of(PURCHASE_ID).where(PAID_LINES);
+        UnaryOperator<Filters<Key>> nested = f -> f.in(PURCHASE_ID, sub);
+        assertThat(SqlSnapshots.capture(db, ds -> transaction(ds, em -> {
+            var executor = executor(em, Purchase.class);
+            var config = ModelQueryConfig.defaults();
+            var profile = VendorResolver.resolve(em.getEntityManagerFactory(), config.vendor(),
+                    config.mysqlStreamingMode()).profile();
+            var returning = ModelQuery.builder(PURCHASE, row -> new Key(row.get(PURCHASE_ID)))
+                    .select(SelectSet.of(PURCHASE_ID)).build();
+            for (var where : List.of(PAID_LINES, nested)) {
+                var update = ModelUpdate.builder(PURCHASE).primaryKey(PrimaryKey.of(PURCHASE_ID))
+                        .set(PURCHASE_VERSION, 42).where(where);
+                var delete = ModelDelete.builder(PURCHASE).primaryKey(PrimaryKey.of(PURCHASE_ID)).where(where);
+                refusedTreat(() -> executor.update(update.build()));
+                refusedTreat(() -> executor.delete(delete.build()));
+                if (profile.returning(WriteStatement.UPDATE).isPresent()) {
+                    refusedTreat(() -> executor.updateReturning(update.build(), returning));
+                }
+                if (profile.returning(WriteStatement.DELETE).isPresent()) {
+                    refusedTreat(() -> executor.deleteReturning(delete.build(), returning));
+                }
+                refusedTreat(() -> executor.update(update.chunked(ChunkOptions.size(2)).build()));
+                refusedTreat(() -> executor.delete(delete.chunked(ChunkOptions.size(2)).build()));
+                refusedTreat(() -> executor.update(update.throughEntities().build()));
+                refusedTreat(() -> executor.delete(delete.throughEntities().build()));
+            }
+        }))).isEmpty();
+    }
+
+    @TckTest
+    void ac_vnd_20_wrapped_treat_is_refused_by_each_write_render(TckDatabase db) {
+        var keys = List.of(1L);
+        var update = ModelUpdate.builder(PURCHASE).primaryKey(PrimaryKey.of(PURCHASE_ID))
+                .set(PURCHASE_VERSION, 42).whereKeys(keys).where(PAID_LINES).build();
+        var delete = ModelDelete.builder(PURCHASE).primaryKey(PrimaryKey.of(PURCHASE_ID))
+                .whereKeys(keys).where(PAID_LINES).build();
+        assertThat(SqlSnapshots.capture(db, ds -> transaction(ds, em -> {
+            var cb = em.getCriteriaBuilder();
+            var renderer = new HibernateProviderSupport().treats(em.getEntityManagerFactory()).orElseThrow();
+            var options = RenderOptions.portable().withTreatRenderer(renderer);
+            ForeignKeyLookup lookup = (entity, name) -> ForeignKeyLookup.Answer.UNKNOWN;
+            refusedTreat(() -> update.checkForeignKeys(cb, options, em::getReference, lookup));
+            refusedTreat(() -> delete.checkForeignKeys(cb, options, lookup));
+            refusedTreat(() -> update.entitiesReadInSubquery(cb, options));
+            refusedTreat(() -> delete.entitiesReadInSubquery(cb, options));
+            refusedTreat(() -> update.repeatedExpressionBinds(cb, options, em::getReference));
+            refusedTreat(() -> delete.repeatedExpressionBinds(cb, options));
+            refusedTreat(() -> update.buildWrite(cb, options, em::getReference));
+            refusedTreat(() -> delete.buildWrite(cb, options));
+            refusedTreat(() -> update.buildWrite(cb, options, em::getReference, keys));
+            refusedTreat(() -> delete.buildWrite(cb, options, keys));
+            refusedTreat(() -> update.buildWrite(cb, options, em::getReference, keys, true));
+            refusedTreat(() -> delete.buildWrite(cb, options, keys, true));
+            refusedTreat(() -> update.buildKeySelect(cb, options));
+            refusedTreat(() -> delete.buildKeySelect(cb, options));
+            refusedTreat(() -> update.buildKeySelect(cb, options, keys));
+            refusedTreat(() -> delete.buildKeySelect(cb, options, keys));
+            refusedTreat(() -> update.buildEntityLoad(cb, options, keys));
+            refusedTreat(() -> delete.buildEntityLoad(cb, options, keys));
+            assertThat(delete.entitiesReadInSubquery(cb, RenderOptions.portable())).contains(Purchase.class);
+        }))).isEmpty();
+    }
+
+    private static void refusedTreat(Runnable render) {
+        assertThatThrownBy(render::run).isInstanceOfSatisfying(ModelQueryConfigurationException.class,
+                e -> assertThat(e.code()).isEqualTo(MqCode.MQ4016)).hasMessageContaining(LABEL);
+    }
+
+    @TckTest
+    void ac_spr_24_managed_treat_and_isolated_predicate_share_a_read(TckDatabase db) {
+        var number = TreatTestSupport.NUMBER;
+        var query = ModelQuery.builder(TreatTestSupport.ROOT, row -> row.get(number)).select(SelectSet.of(number))
+                .where(f -> f.isNotNull(number).isolated(LABEL, TreatTestSupport.ROOT,
+                        (root, cb) -> cb.gt(root.get("id"), 1L))).build();
+        try (var schema = TreatTestSupport.schema(db)) {
+            schema.inTransaction(em -> {
+                var first = new TreatTestSupport.Card();
+                first.id = 1L;
+                first.number = "1111";
+                em.persist(first);
+                var second = new TreatTestSupport.Card();
+                second.id = 2L;
+                second.number = "2222";
+                em.persist(second);
+                var bank = new TreatTestSupport.Bank();
+                bank.id = 3L;
+                em.persist(bank);
+            });
+            schema.inTransaction(em -> assertThat(executor(em, TreatTestSupport.Payment.class)
+                    .list(query, Limit.unlimited())).containsExactly("2222"));
+        }
+    }
+
+    @TckTest
+    void ac_wrt_21_chunked_insert_select_accepts_a_wrapped_source_treat(TckDatabase db) {
+        var archive = TableField.root(OrderArchiveEntity.class);
+        var id = ColumnField.of(Key.class, archive, "id", Long.class);
+        var orderId = ColumnField.of(Key.class, archive, "orderId", Long.class);
+        var status = ColumnField.of(Key.class, archive, "status", String.class);
+        var columns = InsertColumns.<Key, OrderArchiveEntity>of(archive).addKey(id, Key::id).add(orderId, Key::id);
+        var insert = ModelInsert.select(columns, PURCHASE).map(id, PURCHASE_ID).map(orderId, PURCHASE_ID)
+                .set(status, "PAID").where(f -> PAID_LINES.apply(f.lte(PURCHASE_ID, 80L)))
+                .chunked(ChunkOptions.size(5)).build();
+        transaction(JoinTestSupport.dataSource(db), em -> {
+            var expected = reference(em, SOME + " and o.status = 'PAID'");
+            assertThat(executor(em, OrderArchiveEntity.class).insert(insert)).isEqualTo(expected.size());
+            assertThat(em.createQuery("select a.id from OrderArchiveEntity a order by a.id", Long.class)
+                    .getResultStream().map(Key::new).toList()).isEqualTo(expected);
         });
     }
 

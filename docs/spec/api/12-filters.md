@@ -426,6 +426,10 @@ The term renders through `JoinContext.wrap` (R-SPR-19, R-SPR-20). Its joins cann
 or remove another `or` operand's rows. Joins within one condition keep their usual semantics. Put conditions
 that must match the same joined row in one term. A `not` inside the condition drops UNKNOWN rows, while
 `Filters.not` around the term keeps them (R-FLT-05).
+One executor call can render the callback several times, including on later pages of a keyset export.
+Build the same predicate on each render. Snapshot mutable and time-dependent inputs before execution and
+never branch on the invocation count. A predicate that changes across pages can skip or repeat rows.
+Each render builds fresh Criteria nodes (INV-9, D-24, R-SPR-19).
 
 **R-FLT-30** *(D-318, D-320)* **Request syntax.** In `model-query-jpa`,
 `@Incubating RequestFilters.over(allowed, converter)` binds names from `allowed.filterNames()` (R-COL-24).

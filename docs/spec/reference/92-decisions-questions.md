@@ -166,7 +166,9 @@ whose returned instance is the result (the same call shape, with a silent failur
 
 **D-24 — Custom expressions receive the `CriteriaBuilder` as an argument.**
 `Filters.add` and `Agg.of` take a `BiFunction<JoinContext, CriteriaBuilder, …>`, the shape of `TableField.on`, and are
-called once per query build with that build's context and builder. A predicate or expression needs a
+called with the current build's context and builder each time the expression is rendered. “Once per query build”
+does not mean once per executor operation. Probes and later pages can render it again (R-FLT-32, R-SPR-19).
+A predicate or expression needs a
 `CriteriaBuilder`, and one captured in the lambda would tie an immutable definition to one persistence unit (INV-9,
 D-21); passing it keeps `JoinContext`'s public surface to `of` and `TableField.resolve` (D-18). A custom predicate that
 returns `null` throws `MQ1305`, and an `Agg.of` expression that does `MQ1405`: each is evaluated at build time, when a
@@ -2259,7 +2261,8 @@ unspecified order, `MQ1208` in a keyset, and `MQ4016` on `JOINED` without a disc
 every treated use. `TreatSite` carries its `StatementShape` and `anchored`, the renderer's allow-list is keyed by shape,
 anchoring and use set, and anything else is `MQ4016` before the first statement. Refused with `MQ4016` in M28: group
 keys and aggregates over treated fields (Q-27), a treated node in a `CHILD` statement, a treated `ModelUpdate` or
-`ModelDelete` `where` on every strategy (before R-WRT-11's path choice, so alike on every vendor, INV-6), a subtype
+`ModelDelete` `where` on every strategy (including a detected wrapped treat, D-326, before R-WRT-11's path choice
+on every vendor, INV-6), a subtype
 `@SQLRestriction` on 6.6, a `@DiscriminatorValue("null")`/`("not null")` hierarchy, a composite id, and unmeasured
 mapping variants; compliance mode is `MQ4014`. `TABLE_PER_CLASS` ids are trusted (Q-26); R-PAG-26's `MQ2213` guards
 the reads that rely on a unique key on every root. Five guards cover relying on observed Hibernate behaviour: the
@@ -4200,6 +4203,22 @@ The engine-facing `JoinContext.ownRoot(TableField<E, E>)` exposes only the valid
 and fetch checks remain specific to `wrap`. The unlabelled adapter uses the engine-facing `TableField.describe()`
 after `spring-specification:` to distinguish roots without relying on generated lambda names.
 → `integration/50` R-SPR-19, R-SPR-21, R-SPR-22.
+
+**D-325 — Filtered aggregates distinguish isolated calls (RFC 0037).**
+Inspection compares `CUSTOM` terms by label (R-INS-04). Two different predicates can share that label, including
+two `SpringFilters.spec` calls on one root. Deduplicating them can return the wrong count or hide a forbidden
+term. Give each `Filters.isolated` call a token that copies retain. Aggregate equality and hashing include the
+tokens in tree order, keeping ordinary custom positions and descending into sub-selects. Calling `isolated` twice
+with the same callback still creates two tokens. Reuse a recorded field to share a selection.
+→ `api/13` R-AGG-01, R-AGG-17, AC-AGG-22.
+
+**D-326 — A wrapped Criteria treat in an update or delete is a treated write (RFC 0037).**
+The callback builds its own Criteria tree, outside the declared column scan. Refuse a detected treat with
+`MQ4016` during rendering, before route choice or SQL (D-154). Carry the write restriction into nested
+`SubSelect` filters, probes, key selects and entity loads. Hibernate exposes both treated nodes and hidden
+entity joins. Only a treat triggers this refusal. Without the Hibernate renderer the raw treat goes undetected.
+Read filters and insert-select sources keep their existing rules.
+→ `api/14` R-WRT-11, `vendor/40` R-VND-26, AC-VND-20, `integration/50` R-SPR-20.
 
 ## 2. Open questions
 

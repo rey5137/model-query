@@ -57,7 +57,8 @@ public static final AggregateField<ProductSales, BigDecimal> REVENUE = Agg.sum(Q
 key and attribute) and alias — never by object identity, the same rule joins follow (`api/10` R-COL-02); a `min` or
 `max` over a converted column also needs a converter of the same class (`api/10` R-COL-14). Two
 `Agg.sum(LINE_TOTAL)` calls are therefore one selection and one `Row` key. `as("…")` gives an aggregate its own
-key when the same function over the same column is needed twice.
+key when the same function over the same column is needed twice. Filtered aggregates also compare their
+conditions and the positions and identities of isolated calls (R-AGG-17, D-325).
 
 **R-AGG-02** `Agg.of(...)` is keyed by its `name`, because a lambda cannot be compared. Two `Agg.of` fields sharing a
 name with different expression instances throw `MQ1103` when the query is built. An `Agg.of` function that returns
@@ -193,9 +194,12 @@ is a different statement shape the author chooses (RFC 0020 Part B).
 returns a new immutable field (INV-9) that aggregates only the rows its condition matches: `Agg.sum(amount).filter(f ->
 f.eq(kind, "refund"))`. It works on `count`, `countDistinct`, `sum`, `sumAsLong`, `avg`, `min` and `max`, over a column
 or an expression, and on a field that has `as(...)` or `named(...)`, which both keep the filter. Equality and `hashCode`
-include the condition, compared structurally as `Expr.cases` compares its `when` conditions: two fields with equal
-filters are one selection, and different conditions are two (give them an `as(...)` name, since both render the same
-default name). The result type is R-AGG-03's. The filter is also usable in `having` as any aggregate (R-AGG-06). A generated model names its condition with
+include the condition structure. Each `Filters.isolated` call also contributes a distinct token at its position
+in the tree, including inside a `SubSelect`. Copies keep the token. Two same-label calls, even with the same
+callback, therefore keep two selections. Inspection still compares `CUSTOM` terms by label alone (R-INS-04).
+Equal filters share a selection. Give different fields distinct `as(...)` names when their default names coincide.
+The result type is R-AGG-03's. The filter is also usable in `having` as any aggregate (R-AGG-06).
+A generated model names its condition with
 `@Aggregate(filter = Def.class)`, a `FilterDefinition<Model>` (core, `@Incubating`) whose `condition()` returns the
 `UnaryOperator<Filters<Model>>` (`processor/30` R-PROC-45).
 `Filters` takes only a `ScalarField`, so a condition cannot read an aggregate or a window field. A join the condition
@@ -292,7 +296,7 @@ generated `GROUP_KEYS` `SelectSet`, and `QProductSales.query()` comes pre-config
 | AC-AGG-19 | `firstBy` on a vendor that answers `false` for `FIRST_BY` (MySQL) is `MQ4015` before any statement, ahead of the provider's `MQ4014`; `PortabilityCheck` reports it per target (R-AGG-16, R-VND-29). |
 | AC-AGG-20 | On every Tier-1 vendor and both Hibernate lines, a filtered `count`, `countDistinct`, `sum`, `sumAsLong`, `avg`, `min` and `max` equals the hand-written `Expr.cases` form; a filter through an optional to-one with NULL foreign keys resolves `LEFT` and drops no row from the statement (R-AGG-17, R-FLT-10). |
 | AC-AGG-21 | `filter` on an `Agg.of` field, a second `filter`, a condition that leaves no filter, one that reads a correlated value, and one that adds a to-many join each throw `MQ1412`; with no aggregate renderer the engine's CASE form runs (R-AGG-17, R-VND-30). |
-| AC-AGG-22 | A filtered aggregate in `having` keeps the groups over the threshold on every vendor; two equal filtered fields are one selection and different conditions are two (R-AGG-17, R-AGG-06). |
+| AC-AGG-22 | A filtered aggregate in `having` keeps the groups over the threshold on every vendor; two equal filtered fields are one selection and different conditions are two, including same-label isolated calls in sub-selects in either order. Deduplication cannot mask `MQ1316` beside a shared isolated sibling or `MQ1317` on a fetch (R-AGG-17, R-AGG-06, D-325). |
 | AC-AGG-23 | `avgExact` over `numeric(12,2)` returns the database's exact `BigDecimal` on every Tier-1 vendor and both Hibernate lines, and zero rows is NULL; a filtered `avgExact` averages only the matched rows, exactly; with no `exactAverage` renderer it is `MQ4014` (R-AGG-18, R-AGG-17, R-VND-30). |
 | AC-AGG-24 | `avgExact` over `bigint`, `integer` and `smallint` returns the exact `BigDecimal` on every Tier-1 vendor; over a `Double` or `Float` column, and a `round` scale below 0 or over 30: `MQ1411` (R-AGG-18). |
 | AC-AGG-25 | `round` is half away from zero on every Tier-1 vendor, as an aggregate and per row (`Expr.round`, `api/10` R-COL-37): 2.345 to 2.35, -2.345 to -2.35, 2.5 to 3, -2.5 to -3; a rounded aggregate groups, filters in `having` and orders; equal rounds are one selection. For `Agg.round` the inputs are values whose quotient is exact at every vendor's scale; a mean with more decimals than MySQL's quotient scale is rounded twice there (R-AGG-18, R-COL-37). |

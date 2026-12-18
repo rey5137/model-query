@@ -131,6 +131,10 @@ returns `EXISTS` over the conjunction of `cb.equal(innerRoot, outerRoot)` and th
 root. Entity equality covers every id part, including embedded and `@IdClass` ids. No Criteria node survives a render
 (INV-9). The sub-query reads the root and every entity its join tree reaches (R-WRT-11). When a sibling term joins
 a to-many, the wrapped term goes into the semi-join (R-EXE-16).
+One operation may render the term several times. RFC 0037 observed four renders for a `COUNT` page and
+eight for primary-key-first. These counts can change. A keyset export can render again on each page.
+Build the same predicate on every render. Snapshot mutable inputs and the time before execution, and never
+depend on the invocation count. Changing the predicate can skip or repeat rows across pages (R-FLT-32).
 
 **R-SPR-20** *(D-319, D-322)* A wrapped term may appear in the `where` of a query, a `SubSelect`, a source
 query body or a bulk update or delete. At render time `MQ1316` names the term and the reason in the following cases.
@@ -148,18 +152,25 @@ After rendering, a fetch anywhere on the inner root or its join tree is `MQ1317`
 `model-query-hibernate` supplies treated branches and entity joins Hibernate omits from `From.getJoins()`, so
 the walk checks fetches and records reads there too. Without it a fetch under `treat` goes unchecked, and
 joins hidden from JPA escape both checks.
-A null predicate reaches the same `MQ1305` guard as `Filters.add`.
+For update and delete filters the walk also checks `@Incubating TreatRenderer#hasTreats(From)`, which defaults
+to `false`. The Hibernate renderer reports actual treats separately from hidden entity joins. A detected treat
+is `MQ4016` before any statement, including in a `SubSelect` filter (R-WRT-11, D-326). Without
+`model-query-hibernate` raw Criteria treats in wrapped filters go undetected.
+The render-site checks apply on every render (R-SPR-19). A null predicate reaches the same `MQ1305` guard
+as `Filters.add`.
 
 **R-SPR-21** *(D-317, D-319, D-324)* `SpringFilters.spec` adapts a Spring Data `Specification` through
 `Filters.isolated` (R-FLT-32), labelled `spring-specification:` plus the supplied label or `root.describe()`.
-Both `spec` and `direct` call `spec.toPredicate(root, null, cb)`. Calling `query.distinct(...)` or
+Both `spec` and `direct` follow the replay contract in R-SPR-19 and call `spec.toPredicate(root, null, cb)`.
+Calling `query.distinct(...)` or
 `query.subquery(...)` throws `NullPointerException` at the call site in the Specification. Build a sub-query
 from `cb.createQuery()` instead. A null predicate is `MQ1305`. Use `Specification.not` inside the wrapped
 term for SQL negation. Joins within a composed Specification retain their own join semantics.
 
 **R-SPR-22** *(D-24, D-324)* `SpringFilters.direct` uses `Filters.add(label, ...)` on the resolved root itself.
 It refuses a table that does not resolve to the statement's own entity root with `MQ1316`. It performs no
-other isolation checks. Use it for root-local predicates when the extra `EXISTS` hurts plan quality. As with
+other isolation checks. The same predicate must be built on every call (R-SPR-19).
+Use it for root-local predicates when the extra `EXISTS` hurts plan quality. As with
 `Filters.add`, the caller bears the risk of duplicate rows, inflated totals and lost rows from another OR operand.
 
 **R-SPR-23** *(D-320, D-321)* `SpringFilters.request` adapts the supplied `ConversionService` (in Boot,
