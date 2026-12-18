@@ -1,0 +1,31 @@
+probe	mode	selection	statements	projections	result
+q1	list	status	1	select p1_0.status,p1_0.id	match
+q1	page	status	1	select p1_0.status,p1_0.id	match
+q2	list	customer { name }	1	select c1_0.name,p1_0.id,c1_0.id	match
+q2	page	customer { name }	1	select c1_0.name,p1_0.id,c1_0.id	match
+q3	list	lines { sku }	2	select p1_0.id | select i1_0.sku,i1_0.purchase_id,i1_0.id	match
+q3	page	lines { sku }	2	select p1_0.id | select i1_0.sku,i1_0.purchase_id,i1_0.id	match
+q4	list	id lines { sku }	2	select p1_0.id | select i1_0.sku,i1_0.purchase_id,i1_0.id	match
+q4	page	id lines { sku }	2	select p1_0.id | select i1_0.sku,i1_0.purchase_id,i1_0.id	match
+q4-naive	list	id lines { sku }	101	select p1_0.id | select i1_0.id,i1_0.purchase_id,i1_0.sku | select p1_0.id,c1_0.id,c1_0.name,p1_0.status,p1_0.tenant	match
+q4-naive	page	id lines { sku }	101	select p1_0.id | select i1_0.id,i1_0.purchase_id,i1_0.sku | select p1_0.id,c1_0.id,c1_0.name,p1_0.status,p1_0.tenant	match
+q5	list	a: status b: status	1	select p1_0.status,p1_0.id	match
+q5	page	a: status b: status	1	select p1_0.status,p1_0.id	match
+q6	list	...Fields ... on Order { customer { name } }	2	select p1_0.status,c1_0.name,p1_0.id,c1_0.id | select i1_0.sku,i1_0.purchase_id,i1_0.id	match
+q6	page	...Fields ... on Order { customer { name } }	2	select p1_0.status,c1_0.name,p1_0.id,c1_0.id | select i1_0.sku,i1_0.purchase_id,i1_0.id	match
+q7	list	__typename status	1	select p1_0.status,p1_0.id	match
+q7	page	__typename status	1	select p1_0.status,p1_0.id	match
+q7-join	list	status customer { __typename }	1	select p1_0.status,c1_0.id,p1_0.id	match
+q7-join	page	status customer { __typename }	1	select p1_0.status,c1_0.id,p1_0.id	match
+q8-on	list	status @include(if:$show) lines @skip(if:$show) { sku }	1	select p1_0.status,p1_0.id	match
+q8-on	page	status @include(if:$show) lines @skip(if:$show) { sku }	1	select p1_0.status,p1_0.id	match
+q8-off	list	status @include(if:$show) lines @skip(if:$show) { sku }	2	select p1_0.id | select i1_0.sku,i1_0.purchase_id,i1_0.id	match
+q8-off	page	status @include(if:$show) lines @skip(if:$show) { sku }	2	select p1_0.id | select i1_0.sku,i1_0.purchase_id,i1_0.id	match
+q9	list	absent	0		Exception while fetching data (/orders) : Missing from FieldIndex [absent]
+q9	page	absent	0		Exception while fetching data (/orders) : Missing from FieldIndex [absent]
+q10	list	a: lines { id } b: lines { sku }	2	select p1_0.id | select i1_0.id,i1_0.sku,i1_0.purchase_id	match
+q10	page	a: lines { id } b: lines { sku }	2	select p1_0.id | select i1_0.id,i1_0.sku,i1_0.purchase_id	match
+q11	list	lines(first:2) { sku }	0		Exception while fetching data (/orders) : Per-parent arguments unsupported on lines
+q11	page	lines(first:2) { sku }	0		Exception while fetching data (/orders) : Per-parent arguments unsupported on lines
+values	list	tags	2	select p1_0.id | select p1_0.id,t1_0.tags	match
+values	page	tags	2	select p1_0.id | select p1_0.id,t1_0.tags	match
