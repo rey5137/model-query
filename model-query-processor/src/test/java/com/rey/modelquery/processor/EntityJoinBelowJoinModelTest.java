@@ -7,6 +7,7 @@ import static com.rey.modelquery.processor.ProcessorHarness.source;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.google.testing.compile.Compilation;
+import com.rey.modelquery.core.FieldIndex;
 import java.util.List;
 import javax.tools.JavaFileObject;
 import org.junit.jupiter.api.Test;
@@ -77,7 +78,7 @@ class EntityJoinBelowJoinModelTest {
             """);
 
     @Test
-    void ac_gen_50_an_entity_join_below_an_entity_join_is_generated_on_its_root() {
+    void ac_gen_50_an_entity_join_below_an_entity_join_is_generated_on_its_root() throws Exception {
         Compilation compilation = compile(ORDER_ENTITY, CUSTOMER_ENTITY, REGION_ENTITY, REGION_SUMMARY,
                 CUSTOMER_SUMMARY, source("shop.OrderView", """
                 package shop;
@@ -94,7 +95,7 @@ class EntityJoinBelowJoinModelTest {
         assertThat(compilation).succeededWithoutWarnings();
         String generated = generatedFlat(compilation, "shop.QOrderView");
         assertThat(generated)
-                .contains("CUSTOMER_REGION_ROW_TABLE = CUSTOMER_REGION.root().named(\"regionRow\")"
+                .contains("CUSTOMER_REGION_ROW_TABLE = CUSTOMER_REGION.root().named(\"customer.regionRow\")"
                         + ".presentBy(QRegionSummary.KEY)")
                 .contains("CUSTOMER_SCOPE = JoinScope.of(CUSTOMER_TABLE)")
                 .contains(".entity(QCustomerSummary.REGION, CUSTOMER_REGION)");
@@ -104,10 +105,11 @@ class EntityJoinBelowJoinModelTest {
                 generated.indexOf(" CUSTOMER_REGION_ROW_TABLE ="),
                 generated.indexOf(" CUSTOMER_REGION_ROW_NAME =")))
                 .doesNotContain(-1).isSortedAccordingTo(Integer::compare);
+        assertJoin(compilation, "QOrderView", "customer.regionRow");
     }
 
     @Test
-    void ac_gen_50_an_entity_join_below_an_attribute_join_is_generated_on_its_root() {
+    void ac_gen_50_an_entity_join_below_an_attribute_join_is_generated_on_its_root() throws Exception {
         Compilation compilation = compile(ORDER_ENTITY, CUSTOMER_ENTITY, REGION_ENTITY, REGION_SUMMARY,
                 CUSTOMER_SUMMARY, source("shop.OrderView", """
                 package shop;
@@ -121,7 +123,7 @@ class EntityJoinBelowJoinModelTest {
         assertThat(compilation).succeededWithoutWarnings();
         String generated = generatedFlat(compilation, "shop.QOrderView");
         assertThat(generated)
-                .contains("CUSTOMER_REGION_ROW_TABLE = CUSTOMER_REGION.root().named(\"regionRow\")"
+                .contains("CUSTOMER_REGION_ROW_TABLE = CUSTOMER_REGION.root().named(\"customer.regionRow\")"
                         + ".presentBy(QRegionSummary.KEY)")
                 .contains("CUSTOMER_SCOPE = JoinScope.of(CUSTOMER_TABLE)")
                 .contains(".entity(QCustomerSummary.REGION, CUSTOMER_REGION)");
@@ -131,10 +133,11 @@ class EntityJoinBelowJoinModelTest {
                 generated.indexOf(" CUSTOMER_REGION_ROW_TABLE ="),
                 generated.indexOf(" CUSTOMER_REGION_ROW_NAME =")))
                 .doesNotContain(-1).isSortedAccordingTo(Integer::compare);
+        assertJoin(compilation, "QOrderView", "customer.regionRow");
     }
 
     @Test
-    void ac_gen_50_three_levels_of_entity_joins_are_generated_in_declaration_order() {
+    void ac_gen_50_three_levels_of_entity_joins_are_generated_in_declaration_order() throws Exception {
         JavaFileObject countrySummary = source("shop.CountrySummary", """
                 package shop;
                 import com.rey.modelquery.annotations.*;
@@ -182,10 +185,10 @@ class EntityJoinBelowJoinModelTest {
         assertThat(compilation).succeededWithoutWarnings();
         String generated = generatedFlat(compilation, "shop.QOrderView");
         assertThat(generated)
-                .contains("CUSTOMER_REGION_ROW_TABLE = CUSTOMER_REGION.root().named(\"regionRow\")"
+                .contains("CUSTOMER_REGION_ROW_TABLE = CUSTOMER_REGION.root().named(\"customer.regionRow\")"
                         + ".presentBy(QRegionSummary.KEY)")
                 .contains("CUSTOMER_REGION_ROW_COUNTRY_ROW_TABLE = CUSTOMER_REGION_ROW_COUNTRY.root()"
-                        + ".named(\"countryRow\").presentBy(QCountrySummary.KEY)");
+                        + ".named(\"customer.regionRow.countryRow\").presentBy(QCountrySummary.KEY)");
         assertThat(List.of(
                 generated.indexOf(" CUSTOMER ="),
                 generated.indexOf(" CUSTOMER_REGION ="),
@@ -194,10 +197,14 @@ class EntityJoinBelowJoinModelTest {
                 generated.indexOf(" CUSTOMER_REGION_ROW_COUNTRY_ROW_TABLE ="),
                 generated.indexOf(" CUSTOMER_REGION_ROW_COUNTRY_ROW_NAME =")))
                 .doesNotContain(-1).isSortedAccordingTo(Integer::compare);
+        assertJoin(compilation, "QOrderView", "customer.regionRow");
+        assertJoin(compilation, "QOrderView", "customer.regionRow.countryRow");
+        assertJoin(compilation, "QCustomerSummary", "regionRow.countryRow");
     }
 
     @Test
-    void ac_gen_51_a_nested_field_named_like_its_entity_join_generates_set_constant_without_collision() {
+    void ac_gen_51_a_nested_field_named_like_its_entity_join_generates_set_constant_without_collision()
+            throws Exception {
         JavaFileObject customerSameName = source("shop.CustomerSummary", """
                 package shop;
                 import com.rey.modelquery.annotations.*;
@@ -227,8 +234,23 @@ class EntityJoinBelowJoinModelTest {
         String generated = generatedFlat(compilation, "shop.QOrderView");
         assertThat(generated)
                 .contains("CUSTOMER_REGION_SET = SelectSet.of(")
-                .contains("CUSTOMER_REGION_TABLE = CUSTOMER_REGION.root().named(\"region\")"
+                .contains("CUSTOMER_REGION_TABLE = CUSTOMER_REGION.root().named(\"customer.region\")"
                         + ".presentBy(QRegionSummary.KEY)");
+        assertJoin(compilation, "QOrderView", "customer.region");
+    }
+
+    private static void assertJoin(Compilation compilation, String model, String path) throws Exception {
+        var type = ProcessorHarness.classes(compilation).loadClass("shop." + model);
+        var index = (FieldIndex<?>) type.getMethod("fields").invoke(null);
+        var key = List.of(index.select(path + ".id").orElseThrow());
+        assertThat(index.set(path)).isPresent();
+        assertThat(index.presenceKey(path).orElseThrow().fields()).isEqualTo(key);
+        var narrow = index.only(List.of(path + ".name"));
+        assertThat(narrow.presenceKey(path).orElseThrow().fields()).isEqualTo(key);
+        String local = path.substring(path.lastIndexOf('.') + 1);
+        assertThat(index.presenceKey(local)).isEmpty();
+        assertThat(index.select(local + ".id")).isEmpty();
+        assertThat(index.set(local)).isEmpty();
     }
 
     @Test
@@ -236,7 +258,7 @@ class EntityJoinBelowJoinModelTest {
         var compiled = compile(CUSTOMER_ENTITY, REGION_ENTITY, REGION_SUMMARY, CUSTOMER_SUMMARY);
         assertThat(compiled).succeeded();
         var type = ProcessorHarness.classes(compiled).loadClass("shop.QCustomerSummary");
-        var index = (com.rey.modelquery.core.FieldIndex<?>) type.getMethod("fields").invoke(null);
+        var index = (FieldIndex<?>) type.getMethod("fields").invoke(null);
         assertThat(index.presenceKey("regionRow").orElseThrow().fields())
                 .isEqualTo(List.of(index.select("regionRow.id").orElseThrow()));
         assertThat(index.presenceKey("region")).isEmpty();

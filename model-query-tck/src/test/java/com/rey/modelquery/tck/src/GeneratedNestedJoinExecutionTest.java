@@ -6,6 +6,7 @@ import com.rey.modelquery.core.ExportOptions;
 import com.rey.modelquery.core.KeysetSpec;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.SelectSet;
+import com.rey.modelquery.core.SortSpec;
 import com.rey.modelquery.core.SourceQuery;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
@@ -291,6 +292,68 @@ class GeneratedNestedJoinExecutionTest {
         // The source is created after the entity join it reads and that join's own label join (D-218).
         assertThat(sql).isNotEmpty().allSatisfy(statement -> assertThat(SourceOnEntityJoinExecutionTest
                 .joined(statement)).as(statement).containsExactly("customers", "labels", "source"));
+    }
+
+    @TckTest
+    void ac_gen_53_flat_entity_and_source_columns_keep_the_enclosing_presence_keys(TckDatabase db) {
+        record Exposure(String orderKey, String itemKey) {}
+        var outer = QJoinBuyerOrder.fields();
+        var full = QJoinBuyerOrderItem.fields();
+        // The source column has no named property and is indexed by its attribute path (R-COL-23).
+        var entity = new Exposure("referrer.labelName", "order.referrer.labelName");
+        var source = new Exposure(QJoinBuyerOrder.REFERRER_ROWS.identityPath(),
+                QJoinBuyerOrderItem.ORDER_REFERRER_ROWS.identityPath());
+        items(db, executor -> {
+            for (var field : List.of(entity, source)) {
+                for (var index : List.of(outer, outer.only(List.of(field.orderKey())))) {
+                    assertThat(index.presenceKey("referrer").orElseThrow().fields())
+                            .containsExactly(QJoinBuyerOrder.REFERRER_ID);
+                }
+                var narrow = full.only(List.of(field.itemKey()));
+                assertThat(narrow.select("order.referrer.id")).isEmpty();
+                assertThat(narrow.presenceKey("order.customer")).isEmpty();
+                for (var index : List.of(full, narrow)) {
+                    var order = index.presenceKey("order").orElseThrow();
+                    var referrer = index.presenceKey("order.referrer").orElseThrow();
+                    assertThat(order.fields()).containsExactly(QJoinBuyerOrderItem.ORDER_ID);
+                    assertThat(referrer.fields()).containsExactly(QJoinBuyerOrderItem.ORDER_REFERRER_ID);
+                    // Only the presence keys are requested, as for a nested __typename selection.
+                    var query = QJoinBuyerOrderItem.query(all(), all())
+                            .select(order.with(referrer).with(QJoinBuyerOrderItem.ID))
+                            .where(f -> f.lte(QJoinBuyerOrderItem.ID, 3L))
+                            .orderBy(QJoinBuyerOrderItem.ID.asc()).build();
+                    var rows = executor.list(query, Limit.unlimited());
+                    assertThat(rows).extracting(row -> row.order().orElseThrow().id()).containsExactly(1L, 8L, 15L);
+                    assertThat(rows).extracting(row -> row.order().orElseThrow().referrer().map(JoinBuyer::id))
+                            .containsExactly(Optional.empty(), Optional.empty(), Optional.of(166L));
+                }
+            }
+        });
+    }
+
+    @TckTest
+    void ac_gen_53_sibling_entity_joins_resolve_and_sort_by_their_own_paths(TckDatabase db) {
+        var index = QOrderWithNestedEntityJoin.fields();
+        assertThat(index.presenceKey("customer.label").orElseThrow().fields())
+                .containsExactly(QOrderWithNestedEntityJoin.CUSTOMER_LABEL_ID);
+        assertThat(index.presenceKey("referred.label").orElseThrow().fields())
+                .containsExactly(QOrderWithNestedEntityJoin.REFERRED_LABEL_ID);
+        assertThat(index.presenceKey("label")).isEmpty();
+        assertThat(index.select("label.name")).isEmpty();
+        var names = index.resolve(List.of("customer.label.name", "referred.label.name"));
+        assertThat(names.select().fields()).containsExactly(QOrderWithNestedEntityJoin.CUSTOMER_LABEL_NAME,
+                QOrderWithNestedEntityJoin.REFERRED_LABEL_NAME);
+        var query = QOrderWithNestedEntityJoin.query()
+                .select(names.select().with(QOrderWithNestedEntityJoin.ID))
+                .where(f -> f.lte(QOrderWithNestedEntityJoin.ID, 1000L)
+                        .isNotNull(QOrderWithNestedEntityJoin.CUSTOMER_LABEL_ID))
+                .build().orderedBy(SortSpec.of(SortSpec.Key.desc("customer.label.name")));
+        orders(db, executor -> {
+            var rows = executor.list(query, Limit.unlimited());
+            assertThat(rows).extracting(row -> row.customer().orElseThrow().label().orElseThrow().name())
+                    .containsExactly("label-10", "label-09", "label-08", "label-07", "label-06",
+                            "label-05", "label-04", "label-03", "label-02", "label-01");
+        });
     }
 
     @TckTest

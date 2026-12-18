@@ -607,9 +607,10 @@ with no select field or set gives an empty `select`. The `Resolution` lists are 
 `filter(name)` (a column, filter-only ones included, or an expression), `set(name)`, `child(name)`, `valueChild(name)` and `mapChild(name)` look one name up
 by kind; `names()` is what `resolve` accepts and `filterNames()` what `filter` accepts. The key of a select field is a
 column's property path, else its attribute path, an expression's name and an aggregate's `named` property, else its
-name: tier 1 of `orderedBy` (R-QRY-14), through one helper both use. A filter-only column's key is its attribute path;
-a join set's key is its join's property path. `AggregateField.named(String)` sets the property, outside `equals` and
-`hashCode`, as `ExpressionField.named` does (R-COL-20). Within one kind, a key given twice with an equal field keeps one
+name (tier 1 of `orderedBy`, R-QRY-14), through one helper both use. A filter-only column's key is its attribute path.
+A join set's key is its join's complete property path, including enclosing model joins for generated entity joins
+(D-338). `AggregateField.named(String)` sets the property, outside `equals` and `hashCode`, as `ExpressionField.named`
+does (R-COL-20). Within one kind, a key given twice with an equal field keeps one
 entry; with a different field, `FieldIndex.Builder.build()` throws `IllegalStateException`. The filter names (select
 columns and expressions, then filter-only columns) are one kind for this rule.
 
@@ -620,8 +621,10 @@ empty, throws `MQ1105` naming it and the index's `names()` and `filterNames()`.
 
 `@Incubating Optional<SelectSet<M>> presenceKey(String joinPath)` (D-335) returns the re-rooted key in component
 order for an exact, case-sensitive model join path exposed through a selectable column or explicit join set, including
-ancestors. Other paths and keyless joins give empty. Null raises `NullPointerException` and incompatible joins or
-keys on one path raise `IllegalStateException`. Narrowing retains only reachable joins. Hidden components remain
+ancestors. A keyless entity or source root registered within a model join at the same path contributes to that
+join's presence lookup (D-338). Other paths and keyless joins give empty. Null raises `NullPointerException`
+and incompatible joins or keys on one path raise `IllegalStateException`. Narrowing retains only reachable joins.
+Hidden components remain
 available for presence checks alone, never by name or through expanded sets.
 
 ## 5. `Row` and `RowMapper`
@@ -892,6 +895,7 @@ the planner must see as a literal (a partial index's predicate, a selective enum
 | AC-COL-70 | A column set holding only nested joined columns registered `within` a `@Join` field selects that field's key and the keys above it, two levels deep too, and maps each nested model present where native SQL has a row; a join without `within` adds no key; a grouped query selecting such a column needs every key on the walk in `groupBy` or throws `MQ1409`, also when the column was built from the root before `within` (R-COL-15, D-38, D-216, D-220). also for a joined source's root (`SourceJoin`, D-220). Tests: `JoinScopeTest#ac_col_70_*` (incl. `ac_col_70_source_join_column_built_before_within_still_selects_the_field_key`), TCK `NestedJoinScopeExecutionTest#ac_col_70_*`. |
 | AC-COL-73 | Two equal expressions, or two correlated values with their own sub-query contexts, that read joins of one key and different `on(...)` instances throw `MQ1101` even when the second reuses the first's cached rendering (R-COL-04, R-COL-19). |
 | AC-COL-74 | An unchecked bare param of a different boxed attribute type raises `MQ1514` at each tied factory in R-COL-40, including sub-select `in` and `notIn`, arithmetic, CASE branches and field-form `op` with and without `valueType()`. A user converter to bindable `F` accepts an unchecked `QueryParam<F>` in comparisons. `MQ1001` retains priority. Untyped positions build unchecked and AC-COL-59..63 still build unchanged. Core `ParamTypeCheckTest#ac_col_74_*`. |
+| AC-COL-75 | Flat roots inherit presence. Conflicting enclosing joins or independent keys still fail (D-338). |
 
 AC-COL-36..39, 41 and 42 run on every Tier-1 vendor and both Hibernate lines. Each scalar terminal selects,
 filters and orders. AC-COL-41 covers all R-COL-33 refusals, including generated annotations and

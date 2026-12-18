@@ -503,6 +503,35 @@ class KeysetPageTest {
         });
     }
 
+    @TckTest
+    void ac_pag_37_mutable_cursor_values_cannot_move_the_original_or_row_cursor_page(TckDatabase db) {
+        withExecutor(db, KeysetTypeEntity.class, executor -> {
+            for (var order : List.of(TYPE_PAYLOAD.asc(), TYPE_STAMP.asc())) {
+                var query = TYPE_ROWS.orderBy(order).build();
+                var first = executor.page(query, KeysetSpec.first(3).withRowCursors());
+                assertThat(first.content()).extracting(CursorTypeRow::id).containsExactly(1L, 2L, 3L);
+                String middle = first.cursors().get(1);
+                for (var spec : List.of(KeysetSpec.after(middle, 1), KeysetSpec.before(middle, 1))) {
+                    var copy = spec.withRowCursors();
+                    Object value = spec.values()[0];
+                    if (value instanceof byte[] bytes) {
+                        bytes[1] = 8;
+                    } else {
+                        var stamp = (Timestamp) value;
+                        assertThat(stamp.getNanos()).isEqualTo(2_000);
+                        stamp.setNanos(0);
+                        stamp.setTime(0);
+                    }
+                    long expected = spec.direction() == KeysetSpec.Direction.AFTER ? 3L : 1L;
+                    for (var boundary : List.of(spec, copy)) {
+                        assertThat(executor.page(query, boundary).content()).extracting(CursorTypeRow::id)
+                                .containsExactly(expected);
+                    }
+                }
+            }
+        });
+    }
+
     // ---- AC-PAG-28
 
     @TckTest

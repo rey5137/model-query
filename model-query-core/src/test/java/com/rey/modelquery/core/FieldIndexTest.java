@@ -511,6 +511,24 @@ class FieldIndexTest {
     }
 
     @Test
+    void ac_col_75_flat_columns_still_expose_conflicting_enclosing_joins() {
+        var parent = CUSTOMER_TABLE.presentBy(PrimaryKey.of(NUMBER));
+        var flat = TableField.joinedEntity("label", Customer.class).named("customer").within(parent);
+        var name = CUSTOMER_NAME.withTable(OrderView.class, flat);
+        var builder = FieldIndex.builder(OrderView.class).select(name);
+        assertThat(builder.build().presenceKey("customer").orElseThrow().fields())
+                .containsExactly(NUMBER.withTable(OrderView.class, parent));
+        var conflict = builder.joinSet(parent.as("other"), SelectSet.of(name)).build();
+        assertThatThrownBy(() -> conflict.presenceKey("customer")).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("OrderView.customer");
+        var keyed = flat.presentBy(PrimaryKey.of(REGION));
+        var independent = FieldIndex.builder(OrderView.class).select(CUSTOMER_NAME.withTable(OrderView.class, keyed))
+                .joinSet(parent, SelectSet.of(ID)).build();
+        assertThatThrownBy(() -> independent.presenceKey("customer")).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("OrderView.customer");
+    }
+
+    @Test
     void ac_col_23_a_joined_root_exposes_its_own_key_and_the_key_of_its_enclosing_join() {
         var parent = CUSTOMER_TABLE.presentBy(PrimaryKey.of(NUMBER));
         var root = TableField.joinedEntity("internal", Customer.class).named("other")

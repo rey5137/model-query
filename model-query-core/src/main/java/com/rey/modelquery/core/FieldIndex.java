@@ -214,6 +214,11 @@ public final class FieldIndex<M> {
                 if (table.property() == null || joinPath.isEmpty() || !joinPath.equals(table.propertyPath())) {
                     continue;
                 }
+                // A flat joined column belongs to the enclosing model object at this path (D-338).
+                if (table.parent() == null && table.presenceKey() == null && table.within() != null
+                        && joinPath.equals(table.within().propertyPath())) {
+                    continue;
+                }
                 // A treat inherits its parent's key unless the downcast declares its own (D-335).
                 if (table.parent() != null && joinPath.equals(table.parent().propertyPath())
                         && table.presenceKey() == table.parent().presenceKey()) {

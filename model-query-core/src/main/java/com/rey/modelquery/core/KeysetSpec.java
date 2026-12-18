@@ -137,7 +137,16 @@ public final class KeysetSpec {
     /** The decoded values of the cursor, in keyset order; empty without a cursor. */
     @EngineFacing
     public Object[] values() {
-        return values.clone();
+        Object[] copy = values.clone();
+        for (int i = 0; i < copy.length; i++) {
+            if (copy[i] instanceof byte[] bytes) {
+                copy[i] = bytes.clone();
+            } else if (copy[i] instanceof java.util.Date date) {
+                // Cloning preserves the SQL subtype and Timestamp nanoseconds (R-PAG-17).
+                copy[i] = date.clone();
+            }
+        }
+        return copy;
     }
 
     /** The direction, size and whether a cursor was given; never its values. */
