@@ -21,7 +21,10 @@ public final class KeysetSpec {
         AFTER,
         /** The page before the cursor's boundary row. */
         BEFORE,
-        /** The last page, with no cursor (R-PAG-29). */
+        /**
+         * The last page, with no cursor (R-PAG-29).
+         * Exhaustive switches over {@link Direction} must handle this new constant (R-REL-07).
+         */
         LAST
     }
 
@@ -44,6 +47,7 @@ public final class KeysetSpec {
 
     /**
      * The last {@code size} rows, in the query's order (R-PAG-29).
+     * Adds {@link Direction#LAST}. Exhaustive switches over {@link Direction} must handle it (R-REL-07).
      *
      * @throws ModelQueryExecutionException {@code MQ2001} for a size outside {@code 1..Integer.MAX_VALUE - 1}
      */

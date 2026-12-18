@@ -46,8 +46,29 @@ public final class GraphQlModel<E, K, M> {
     private record ScalarPair(Class<?> javaType, String graphQlType) {}
 
     private record Child<M, C>(ChildField<M, C> field, GraphQlModel<?, ?, C> mapping) {
-        private FetchPlan<M> attach(FetchPlan<M> plan, List<SelectedField> selection) {
-            return plan.child(field, mapping.plan(selection));
+        private FetchPlan<M> attach(FetchPlan<M> plan, List<SelectedField> selection,
+                Optional<? extends FetchPlan<?>> application, String path) {
+            var existing = application.stream().flatMap(parent -> parent.childLoads().stream())
+                    .filter(load -> !load.correlated() && load.field().equals(field)).findFirst();
+            var childPath = path + "." + field.name();
+            var nested = mapping.plan(selection, existing.flatMap(load -> load.query().fetch()), childPath);
+            if (existing.isEmpty()) {
+                return plan.child(field, nested);
+            }
+            boolean grouped = existing.get().query().isGrouped();
+            // An aggregate without group keys would fail on the required foreign key at child build (R-AGG-08).
+            if (!grouped && nested.select().fields().stream().anyMatch(AggregateField.class::isInstance)) {
+                throw groupingChange(childPath);
+            }
+            var attached = plan.child(field, nested);
+            if (grouped != attached.childLoads().get(plan.childLoads().size()).query().isGrouped()) {
+                throw groupingChange(childPath);
+            }
+            return attached;
+        }
+
+        private static ModelQueryDefinitionException groupingChange(String path) {
+            return new ModelQueryDefinitionException(MqCode.MQ1323, path + ": selection would change grouping");
         }
     }
 
@@ -145,7 +166,7 @@ public final class GraphQlModel<E, K, M> {
 
     private ModelQuery<E, K, M> select(List<SelectedField> selection, ModelQuery<E, K, M> application) {
         application.fetch().ifPresent(plan -> checkLoads(plan, objectType));
-        var plan = plan(selection);
+        var plan = plan(selection, application.fetch(), objectType);
         // Without explicit keys, replacing the selection can add or remove grouping (R-AGG-07).
         boolean grouped = !application.groupBy().isEmpty()
                 || plan.select().fields().stream().anyMatch(AggregateField.class::isInstance);
@@ -165,13 +186,14 @@ public final class GraphQlModel<E, K, M> {
         }
     }
 
-    private FetchPlan<M> plan(List<SelectedField> selection) {
+    private FetchPlan<M> plan(List<SelectedField> selection, Optional<? extends FetchPlan<?>> application,
+            String parentPath) {
         var walk = new Selection();
         walk.collect(selection, "");
         // resolve gives sets precedence over children. Only scalar names go through it (R-GQL-01).
         var plan = FetchPlan.of(fields.resolve(walk.scalars).select().with(walk.presence));
         for (var entry : walk.nested.entrySet()) {
-            plan = children.get(entry.getKey()).attach(plan, entry.getValue());
+            plan = children.get(entry.getKey()).attach(plan, entry.getValue(), application, parentPath);
         }
         for (var path : walk.values) {
             plan = plan.values(fields.valueChild(path).orElseThrow());

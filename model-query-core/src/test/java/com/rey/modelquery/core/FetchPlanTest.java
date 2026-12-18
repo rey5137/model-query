@@ -135,6 +135,36 @@ class FetchPlanTest {
     }
 
     @Test
+    void ac_fch_58_project_keeps_key_groups() {
+        var from = QueryParam.of("from", Long.class);
+        var groups = KeyGroups.by(Long.class, key -> key).bind(from, key -> key).assumeInRange();
+        var base = FetchPlan.of(SelectSet.of(ID));
+        var application = base.child(LINES, LINE, q -> q
+                .where(f -> f.compare(LINE_ID, Op.GTE, Expr.param(from))).keyGroups(groups));
+        var result = application.project(base.child(LINES, FetchPlan.of(SelectSet.of(LINE_INVOICE_ID))));
+        var load = result.childLoads().get(0);
+        assertThat(load.keyGroups()).containsSame(groups);
+        assertThat(load.query().mapChildOptions(RenderOptions.portable()).bindings())
+                .containsEntry(from, KeyGroups.PER_ROUND);
+    }
+
+    @Test
+    void ac_fch_58_project_through_child_keeps_nested_restrictions() {
+        var through = TableField.<CustomerEntity, InvoiceEntity>join(CUSTOMER_ROOT, "invoices", INNER);
+        var invoices = childField("invoices", CUSTOMER_ID, null, through, FetchPlanTest::invoices);
+        var base = FetchPlan.of(SelectSet.of(CUSTOMER_ID));
+        var restricted = FetchPlan.of(SelectSet.of(ID)).child(LINES, LINE, q -> q
+                .where(f -> f.eq(LINE_ID, 1L)).maxPerParent(2));
+        var selection = FetchPlan.of(SelectSet.of(NUMBER)).child(LINES, LINE);
+        var result = base.child(invoices, restricted).project(base.child(invoices, selection));
+        var nested = result.childLoads().get(0).query().fetch().orElseThrow().childLoads().get(0);
+        assertThat(nested.query().conditions().where()).hasSize(1)
+                .isEqualTo(restricted.childLoads().get(0).query().conditions().where());
+        assertThat(nested.maxPerParent()).isEqualTo(2);
+        assertThat(nested.underJoin()).isSameAs(nested);
+    }
+
+    @Test
     void ac_fch_58_project_keeps_compiled_queries_recursively_and_takes_the_selected_columns() {
         var base = FetchPlan.of(SelectSet.of(CUSTOMER_ID));
         var invoices = FetchPlan.of(SelectSet.of(STATUS)).child(LINES, LINE, q -> q

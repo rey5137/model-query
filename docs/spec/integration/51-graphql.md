@@ -13,6 +13,8 @@ The selection determines columns and loads, plus required engine keys. Project a
 child absent from the application plan uses its mapping and the identity operator. Omit unselected loads.
 Correlated children and maps have no GraphQL selection path and never run. Reject an application join plan or
 enricher anywhere in the plan, even under an unselected child, with `MQ1323` before SQL (D-340).
+Before projection, reject a change to `isGrouped()` at the root or any matching child (R-AGG-07) with
+`MQ1323` and `<path>: selection would change grouping` before SQL. The dotted path starts at the root object type.
 
 Resolve scalars with `FieldIndex.resolve`, nested `@Join` properties by complete dotted path (including entity joins
 such as `customer.label`, D-338) and registered children recursively with their own mapping. Merge aliases and
@@ -27,8 +29,9 @@ startup or arguments on a child field. Fetch plans cannot page each parent's chi
 **R-GQL-03** `of(objectType, fields)` maps a hand-written SDL object to a model's `FieldIndex`. Register a child
 with `child(ChildField<M, C> field, GraphQlModel<?, ?, C> mapping)`. The shared type parameter checks the
 element model at compile time. At startup, `check(schema)` walks that object and every child mapping.
-Report all mismatches together in one `MQ4020`, including a registered field missing from or unequal to the
-indexed child under that name. Selecting such a registration gives `MQ1323` before SQL (D-339).
+Report all mismatches together in one `MQ4020`, identifying each occurrence, including a registered field
+missing from or unequal to the indexed child under that name.
+Selecting such a registration gives `MQ1323` before SQL (D-339).
 
 - Report fields absent from the index and scalar type mismatches. Built-ins pair String with String, Int with
   int/Integer/short, Float with double/float, Boolean with Boolean, ID with String/Long/Integer/UUID and enums by

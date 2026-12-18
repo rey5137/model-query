@@ -2,8 +2,11 @@ package com.rey.modelquery.tck.gql;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.rey.modelquery.core.ChildField;
+import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.Enricher;
 import com.rey.modelquery.core.FetchPlan;
+import com.rey.modelquery.core.FieldIndex;
 import com.rey.modelquery.core.KeysetSpec;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelQuery;
@@ -12,6 +15,7 @@ import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.Op;
 import com.rey.modelquery.core.SelectSet;
+import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.graphql.GraphQlModel;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
@@ -178,6 +182,131 @@ class GqlSelectionTest {
             type Page { edges: [Edge!]! }
             type Edge { node: Order! }
             """;
+
+    // Same property, different query definitions. A grouped child must group its foreign key (R-AGG-08).
+    private record TotalsField(boolean grouped) implements ChildField<GqlTotalsOrder, GqlSkuTotal> {
+        @Override
+        public String name() {
+            return "skuTotals";
+        }
+
+        @Override
+        public ColumnField<GqlTotalsOrder, ?, ?> key() {
+            return QGqlTotalsOrder.ID;
+        }
+
+        @Override
+        public Optional<ColumnField<GqlSkuTotal, ?, ?>> foreignKey() {
+            return Optional.of(QGqlSkuTotal.ORDER_ID);
+        }
+
+        @Override
+        public Optional<TableField<?, ?>> through() {
+            return Optional.empty();
+        }
+
+        @Override
+        public boolean isToMany() {
+            return true;
+        }
+
+        @Override
+        public ModelQuery.Builder<?, ?, GqlSkuTotal> query() {
+            var query = QGqlSkuTotal.query();
+            return grouped ? query.groupBy(QGqlSkuTotal.ORDER_ID, QGqlSkuTotal.SKU) : query.groupBy();
+        }
+
+        @Override
+        public GqlTotalsOrder with(GqlTotalsOrder parent, List<GqlSkuTotal> children) {
+            return QGqlTotalsOrder.SKU_TOTALS.with(parent, children);
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof TotalsField;
+        }
+
+        @Override
+        public int hashCode() {
+            return name().hashCode();
+        }
+    }
+
+    private static GraphQlModel<OrderEntity, Long, GqlTotalsOrder> totalsModel(TotalsField field) {
+        var fields = FieldIndex.builder(GqlTotalsOrder.class).child(field, QGqlTotalsOrder.SAME).build();
+        var total = GraphQlModel.of("Total", QGqlSkuTotal.fields());
+        var branch = GraphQlModel.of("Branch", fields).child(field, total);
+        return GraphQlModel.<OrderEntity, Long, GqlTotalsOrder>of("Order", fields)
+                .child(field, total).child(QGqlTotalsOrder.SAME, branch);
+    }
+
+    private static final String TOTALS = """
+            type Query { orders: [Order!]! }
+            type Order { skuTotals: [Total!]!, same: [Branch!]! }
+            type Branch { skuTotals: [Total!]! }
+            type Total { sku: String!, items: ID! }
+            """;
+
+    private static void groupingError(ExecutionResult result, String path) {
+        assertThat(result.getErrors()).singleElement().isInstanceOfSatisfying(
+                ExceptionWhileDataFetching.class, error -> assertThat(error.getException())
+                        .isInstanceOfSatisfying(ModelQueryDefinitionException.class, e -> {
+                            assertThat(e.code()).isEqualTo(MqCode.MQ1323);
+                            assertThat(e).hasMessageContaining(path + ": selection would change grouping");
+                        }));
+    }
+
+    @TckTest
+    void ac_gql_15_child_selection_that_changes_grouping_is_mq1323_before_sql(TckDatabase db) {
+        var groupedField = new TotalsField(true);
+        var plainField = new TotalsField(false);
+        var model = totalsModel(plainField);
+        var groupedModel = totalsModel(groupedField);
+        var base = FetchPlan.of(QGqlTotalsOrder.ALL);
+        var totals = base.child(groupedField,
+                FetchPlan.of(SelectSet.of(QGqlSkuTotal.SKU, QGqlSkuTotal.ITEMS)));
+        var builder = QGqlTotalsOrder.query().where(f -> f.eq(QGqlTotalsOrder.ID, 1L))
+                .orderBy(QGqlTotalsOrder.ID.asc());
+        var grouped = builder.fetch(totals.child(QGqlTotalsOrder.SAME, totals)).build();
+        var plain = builder.fetch(base.child(plainField,
+                FetchPlan.of(SelectSet.of(QGqlSkuTotal.SKU)))).build();
+        var page = builder.fetch(totals).keyset().build();
+        var sql = new ArrayList<String>();
+        try (var factory = JoinTestSupport.sessionFactory(db); var session = inspecting(factory, sql)) {
+            var executor = ModelQueryExecutor.create(session, OrderEntity.class, ModelQueryConfig.defaults());
+            var list = GraphQL.newGraphQL(schema(TOTALS, env ->
+                    executor.list(model.select(env, grouped), Limit.unlimited()))).build();
+            groupingError(list.execute("{ orders { skuTotals { sku } } }"), "Order.skuTotals");
+            groupingError(list.execute("{ orders { same { skuTotals { sku } } } }"), "Order.same.skuTotals");
+            var gain = schema(TOTALS, env -> executor.list(model.select(env, plain), Limit.unlimited()));
+            groupingError(GraphQL.newGraphQL(gain).build().execute("{ orders { skuTotals { sku items } } }"),
+                    "Order.skuTotals");
+            var types = TOTALS.replace("orders: [Order!]!", "orders(first: Int): Page!")
+                    + "type Page { edges: [Edge!]! } type Edge { node: Order! }";
+            var connection = schema(types, env -> model.connection(env, executor, page, 5));
+            groupingError(GraphQL.newGraphQL(connection).build()
+                    .execute("{ orders(first: 1) { edges { node { skuTotals { sku } } } } }"), "Order.skuTotals");
+            assertThat(sql).isEmpty();
+
+            var counts = new HashMap<String, Integer>();
+            reference(session, 1).get(0).lines().forEach(line -> counts.merge(line.sku(), 1, Integer::sum));
+            assertThat(counts).isNotEmpty();
+            var allowed = schema(TOTALS, env -> executor.list(groupedModel.select(env, grouped), Limit.unlimited()));
+            var graph = GraphQL.newGraphQL(allowed).build();
+            var keysOnly = graph.execute("{ orders { skuTotals { sku } } }");
+            assertThat(keysOnly.getErrors()).isEmpty();
+            Map<String, List<Map<String, List<Map<String, String>>>>> keys = keysOnly.getData();
+            assertThat(keys.get("orders").get(0).get("skuTotals")).containsExactlyInAnyOrderElementsOf(
+                    counts.keySet().stream().map(sku -> Map.of("sku", sku)).toList());
+            var result = graph.execute("{ orders { skuTotals { sku items } } }");
+            assertThat(result.getErrors()).isEmpty();
+            Map<String, List<Map<String, List<Map<String, String>>>>> data = result.getData();
+            assertThat(data.get("orders")).hasSize(1);
+            assertThat(data.get("orders").get(0).get("skuTotals")).containsExactlyInAnyOrderElementsOf(
+                    counts.entrySet().stream().map(e -> Map.of("sku", e.getKey(), "items", e.getValue().toString()))
+                            .toList());
+        }
+    }
 
     @TckTest
     void ac_gql_15_select_and_connection_keep_only_allowed_lines_in_application_order(TckDatabase db) {

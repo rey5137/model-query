@@ -4321,6 +4321,7 @@ Replacing the fetch plan could expose children excluded by application filters. 
 owns columns and load membership. Only its maps, correlated children, joins and enrichers carry over. GraphQL
 cannot select maps or correlated children. It rejects application join plans and enrichers before SQL with
 `MQ1323` because they may read unselected columns. Apply the same rules to lists and connection nodes.
+Reject a selection that changes grouping at the root or any projected child with `MQ1323` before SQL (R-AGG-07).
 → R-FCH-26, AC-FCH-58, R-GQL-01/05, AC-GQL-15/16, D-329.
 
 ## 2. Open questions
