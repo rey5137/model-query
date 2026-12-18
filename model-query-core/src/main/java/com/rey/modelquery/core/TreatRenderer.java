@@ -17,6 +17,16 @@ public interface TreatRenderer {
     @Incubating
     <T, S extends T> From<?, S> treat(CriteriaBuilder cb, From<?, T> from, Class<S> subtype);
 
+    /**
+     * Branches to walk for treats, fetches and reads beyond {@link From#getJoins()} (R-SPR-20, R-WRT-11).
+     * Includes treated nodes and any provider-hidden joins that may themselves carry a treat.
+     * Without provider support a fetch below a treat reaches the provider unchecked.
+     */
+    @Incubating
+    default List<From<?, ?>> treatedBranches(From<?, ?> node) {
+        return List.of();
+    }
+
     /** The reason a site cannot preserve treated-path semantics, or empty when admitted (R-VND-26). */
     @Incubating
     Optional<String> refusal(TreatSite site);

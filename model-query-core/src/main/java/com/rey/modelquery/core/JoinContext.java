@@ -28,6 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -85,6 +86,7 @@ public final class JoinContext {
         /** Extra binds from repeated renderings of a memoised expression, reported once by JPA (D-80). */
         int repeatedExpressionBinds;
         boolean customCriteria;
+        boolean wrappedFilter;
     }
 
     private final StatementState statementState;
@@ -132,8 +134,10 @@ public final class JoinContext {
     private From<?, ?> existsFrom;
     private int leftJoining;
 
-    /** Above zero while an {@code add(...)} predicate renders, whose reads no {@code TreatSite} records (D-156). */
-    private int custom;
+    /** The current {@code add(...)} predicate, whose reads no {@code TreatSite} records (D-156). */
+    private Condition custom;
+    /** Only the correlation callback of a SubSelect exists, never the sub-select's own where. */
+    private boolean existsCorrelation;
     /** Above zero while a CASE condition renders, where an {@code ofType} restricts no row of the statement. */
     private int cases;
     /** Enclosing path-exists scopes preserve OR/NOT semantics when a descendant reads a lifted outer column. */
@@ -562,7 +566,7 @@ public final class JoinContext {
 
     /** Whether an {@code exists} sub-query of this build rendered so far, at any depth (R-WRT-11). */
     boolean renderedExists() {
-        return !existsJoined.isEmpty(); // an exists always joins its path
+        return !existsJoined.isEmpty();
     }
 
     /** The types the {@code exists} sub-queries of this build joined so far, at any depth (R-WRT-11). */
@@ -612,7 +616,7 @@ public final class JoinContext {
         ExpressionKey key = new ExpressionKey(field, leftJoining > 0);
         RenderedExpression existing = expressions.get(key);
         if (existing != null) {
-            // An equal field may sit on a join of the same key but another on(...) condition, which never resolves here.
+            // An equal field may sit on a join of the same key but another on(...) that never resolves here.
             JoinFilterChecks.sameOnConditions(existing.field(), field);
             // The node repeats in the statement, so its values bind once more each; JPA reports the shared node once.
             statementState.repeatedExpressionBinds += field.binds();
@@ -998,13 +1002,14 @@ public final class JoinContext {
      * Runs {@code render}, an {@code add(...)} predicate, refusing any subtype treat it reaches: its condition records
      * no column, so no {@code TreatSite} reports the read and the provider's table never checked it (D-156).
      */
-    <R> R custom(Supplier<R> render) {
+    <R> R custom(Condition condition, Supplier<R> render) {
         statementState.customCriteria = true;
-        custom++;
+        Condition previous = custom;
+        custom = condition;
         try {
             return render.get();
         } finally {
-            custom--;
+            custom = previous;
         }
     }
 
@@ -1084,7 +1089,7 @@ public final class JoinContext {
         // Only the statement's untreated root declares: the preflight matches the declaration to the single root of
         // its entity, so a joined node of the same entity, such as a self-join, must not vouch for it (D-158).
         if (query instanceof CriteriaQuery<?> criteria && table.rootEntity() != null
-                && criteria.getRoots().contains(from) && leftJoining == 0 && !enclosingLeftJoining && custom == 0
+                && criteria.getRoots().contains(from) && leftJoining == 0 && !enclosingLeftJoining && custom == null
                 && cases == 0) {
             var declaration = new Declared(ExpectedNarrowing.Kind.TYPE_RESTRICTION, table.rootEntity());
             declaration.types.addAll(expanded);
@@ -1098,6 +1103,69 @@ public final class JoinContext {
             throw new ModelQueryConfigurationException(MqCode.MQ4014, description
                     + ": a type read needs the provider's TreatRenderer (ProviderSupport#treats(emf))");
         }
+    }
+
+    /**
+     * Renders one filter on a fresh entity root correlated to the statement's root (R-SPR-19, R-SPR-20).
+     * Returns {@code null} for a null predicate so {@link Filters#add} can report {@code MQ1305}.
+     */
+    @EngineFacing
+    public <E> Predicate wrap(TableField<E, E> table, BiFunction<Root<E>, CriteriaBuilder, Predicate> render) {
+        Objects.requireNonNull(table, "table");
+        Objects.requireNonNull(render, "render");
+        String label = custom == null ? table.describe() : custom.label().orElseGet(table::describe);
+        if (query == null) {
+            throw cannotWrap(label, "there is no enclosing statement");
+        }
+        if (existsCorrelation || existsPath != null || childCorrelation != null || referenceCorrelation != null
+                || root.isCorrelated()) {
+            throw cannotWrap(label, "the root is correlated");
+        }
+        if (cases > 0 || aggregating()) {
+            throw cannotWrap(label, "a CASE condition or aggregate filter cannot read the ungrouped root");
+        }
+        Class<E> entity = table.rootEntity();
+        if (entity == null || table.isJoinedEntity() || table.isSource() || !sourceKey.isEmpty()
+                || !(root instanceof Root<?> outerRoot) || !entity.equals(rootType)
+                || !entity.equals(outerRoot.getModel().getJavaType()) || table.resolve(this) != outerRoot) {
+            throw cannotWrap(label, table.describe() + " is not the statement's own entity root");
+        }
+        Subquery<Integer> sub = query.subquery(Integer.class);
+        Root<E> inner = sub.from(entity);
+        statementState.wrappedFilter = true;
+        Predicate condition = render.apply(inner, cb);
+        recordWrappedReads(inner, label, Collections.newSetFromMap(new IdentityHashMap<>()));
+        if (condition == null) {
+            return null;
+        }
+        sub.select(cb.literal(1)).where(cb.equal(inner, outerRoot), condition);
+        return cb.exists(sub);
+    }
+
+    /** An opaque predicate can navigate associations invisible to From.getJoins() (R-WRT-11). */
+    boolean hasWrappedFilter() {
+        return statementState.wrappedFilter;
+    }
+
+    private static ModelQueryDefinitionException cannotWrap(String label, String reason) {
+        return new ModelQueryDefinitionException(MqCode.MQ1316, label + ": cannot isolate filter because " + reason);
+    }
+
+    /** A wrapped term reads the target even with no joins (R-WRT-11, R-EXE-16). */
+    private void recordWrappedReads(From<?, ?> node, String label, Set<From<?, ?>> seen) {
+        if (!seen.add(node)) {
+            return;
+        }
+        if (!node.getFetches().isEmpty()) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1317,
+                    label + ": an isolated filter cannot fetch an association; use a join instead");
+        }
+        if (!(node instanceof Join<?, ?> join) || join.getAttribute() == null || join.getAttribute().isAssociation()) {
+            existsJoined.add(node.getJavaType());
+        }
+        node.getJoins().forEach(join -> recordWrappedReads(join, label, seen));
+        renderOptions.treatRenderer().ifPresent(renderer ->
+                renderer.treatedBranches(node).forEach(branch -> recordWrappedReads(branch, label, seen)));
     }
 
     /**
@@ -1277,8 +1345,15 @@ public final class JoinContext {
      * context's root through which a lifted outer column resolves (R-FLT-17). The sub-select's column is not rendered.
      */
     Predicate existsSubSelect(SubSelect<?, ?> sub, List<Filter> correlation, boolean negated) {
-        Supplier<Subquery<Integer>> render =
-                () -> correlatedSubSelect(sub, correlation, Integer.class, ctx -> cb.literal(1), false);
+        Supplier<Subquery<Integer>> render = () -> correlatedSubSelect(sub, Integer.class, ctx -> cb.literal(1),
+                false, null, ctx -> {
+                    ctx.existsCorrelation = true;
+                    try {
+                        return ConditionGroup.toPredicates(correlation, ctx);
+                    } finally {
+                        ctx.existsCorrelation = false;
+                    }
+                });
         Predicate exists = cb.exists(negated ? leftJoining(render) : render.get());
         return negated ? cb.not(exists) : exists;
     }
@@ -1482,7 +1557,7 @@ public final class JoinContext {
             throw new ModelQueryDefinitionException(MqCode.MQ1106, description + ": cannot treat "
                     + reached.getSimpleName() + " as " + subtype.getSimpleName());
         }
-        if (custom > 0 && !subtype.isAssignableFrom(reached)) {
+        if (custom != null && !subtype.isAssignableFrom(reached)) {
             throw new ModelQueryConfigurationException(MqCode.MQ4016, description + ": a treated node read inside "
                     + "add(...) has no site the provider's table can check; filter it with a typed condition");
         }

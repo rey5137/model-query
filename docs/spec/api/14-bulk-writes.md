@@ -162,6 +162,10 @@ intersects, ignoring case, the tables `ProviderSupport.tablesOf` reports for the
 `exists(...)` sub-query or sub-select reads, and where either set is empty, as without `model-query-hibernate`, compares the entities
 alone, so two entities on one table then go undetected and MySQL fails loudly with error 1093 (`vendor/40` R-VND-13,
 D-109). `core` reports the entities a sub-query reads, never a table (INV-7).
+A wrapped term's sub-query reads its root entity and every entity its join tree reaches (R-SPR-19, D-322).
+An implicit association path in the opaque predicate can also read the target without a visible join. Count the
+target as a possible read whenever the write's `where` renders a wrapped term, even inside a `SubSelect`. Where
+`targetTableInSubquery()` is false the write therefore runs key-first.
 *(D-154)* A treated node in an update's or delete's `where`, or in a returning write's returning model, is `MQ4016`
 before this path choice and before any statement, so a key-first and a single-statement write are refused alike on
 every vendor (`vendor/40` R-VND-26, AC-VND-20).

@@ -117,6 +117,8 @@ means by "not X"; plain SQL `<>` drops NULL rows silently. For the strict SQL me
 **R-FLT-05** `not(group)` is plain SQL `NOT (…)`, because three-valued logic over an arbitrary group cannot be
 rewritten portably. The Javadoc states that rows where the group is UNKNOWN are excluded. `notDistinctFrom` and `distinctFrom` (R-FLT-29)
 are two-valued, so a NULL column does not make them UNKNOWN under `not`.
+A wrapped term (R-FLT-32) is also two-valued. Its negation is `NOT EXISTS` and keeps rows for which the
+inner predicate is UNKNOWN.
 
 ## 4. Strings
 
@@ -231,6 +233,7 @@ be a join, else `MQ1304`. A nested `exists` correlates to the enclosing `exists`
 that child; on exactly the same path, to the **same child row**, so its filters narrow the row the enclosing `exists`
 found rather than asking for another row of that path. A nested `exists` under an `exists` whose path holds a treat
 correlates on a treated node and is `MQ4016` (D-164).
+A wrapped term inside `exists` is `MQ1316` (R-SPR-20). Put an independent parent condition outside `exists`.
 
 **R-FLT-12** Because `exists` and sub-selects join nothing on the outer query, `count` and export need no distinct or
 dedupe work (`engine/20` R-EXE-04). `exists` is the preferred form for "has a child matching X".
@@ -415,6 +418,14 @@ value form with an `Optional` twin.
 - **Recorded.** `Condition.Kind#NOT_DISTINCT_FROM`, `#DISTINCT_FROM`, `#NOT_DISTINCT_FROM_COLUMN` and
   `#DISTINCT_FROM_COLUMN` (`api/16`): `column` and the value as passed, none for a `null`, or `right` for the column
   forms.
+
+**R-FLT-32** *(D-319, D-322)* `@Incubating Filters.isolated(label, root, condition)` adds one labelled
+`CUSTOM` term with the label rules of `add` (R-INS-03). It takes a `TableField<E, E>` and a
+`BiFunction<Root<E>, CriteriaBuilder, Predicate>`. A non-root table field is `MQ1316` when the term is added.
+The term renders through `JoinContext.wrap` (R-SPR-19, R-SPR-20). Its joins cannot multiply the outer rows
+or remove another `or` operand's rows. Joins within one condition keep their usual semantics. Put conditions
+that must match the same joined row in one term. A `not` inside the condition drops UNKNOWN rows, while
+`Filters.not` around the term keeps them (R-FLT-05).
 
 ## 8. Custom operators
 

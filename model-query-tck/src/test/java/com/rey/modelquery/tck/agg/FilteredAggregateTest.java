@@ -15,6 +15,7 @@ import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.OrderedColumnField;
 import com.rey.modelquery.core.SelectSet;
+import com.rey.modelquery.core.SubSelect;
 import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
@@ -196,6 +197,35 @@ class FilteredAggregateTest {
         assertThat(SelectSet.of(paid, again).fields()).hasSize(1);
         assertThat(SelectSet.of(paid, shipped).fields()).hasSize(2);
         assertThat(SelectSet.of(paid, Agg.sum(TOTAL)).fields()).hasSize(2);
+    }
+
+    @TckTest
+    void ac_spr_31_same_label_sub_selects_keep_both_filtered_counts(TckDatabase db) {
+        var all = SubSelect.of(ID).where(f -> f.add("eligible", (ctx, cb) -> cb.conjunction()));
+        var none = SubSelect.of(ID).where(f -> f.isolated("eligible", ORDERS, (root, cb) -> cb.disjunction()));
+        assertThat(none.conditions()).isEqualTo(all.conditions());
+        var first = Agg.count(ID).filter(f -> f.in(ID, all));
+        var second = Agg.count(ID).filter(f -> f.in(ID, none));
+        var query = ModelQuery.builder(ORDERS, row -> new Box(List.of(row.get(first), row.get(second))))
+                .select(SelectSet.of(first, second)).where(f -> f.lte(ID, 2L)).build();
+        executor(db, executor -> assertThat(executor.list(query, Limit.unlimited()))
+                .containsExactly(new Box(List.of(2L, 0L))));
+    }
+
+    @TckTest
+    void ac_spr_28_same_label_sub_select_cannot_hide_isolation_inside_exists(TckDatabase db) {
+        var plain = SubSelect.of(ID).where(f -> f.exists(ITEMS,
+                i -> i.add("eligible", (ctx, cb) -> cb.conjunction())));
+        var forbidden = SubSelect.of(ID).where(f -> f.exists(ITEMS,
+                i -> i.isolated("eligible", ORDERS, (root, cb) -> cb.disjunction())));
+        var first = Agg.count(ID).filter(f -> f.in(ID, plain));
+        var second = Agg.count(ID).filter(f -> f.in(ID, forbidden));
+        var query = ModelQuery.builder(ORDERS, row -> new Box(row.get(first)))
+                .select(SelectSet.of(first, second)).where(f -> f.lte(ID, 2L)).build();
+        executor(db, executor -> assertThatThrownBy(() -> executor.list(query, Limit.unlimited()))
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ1316))
+                .hasMessageContaining("eligible"));
     }
 
     // ---- support

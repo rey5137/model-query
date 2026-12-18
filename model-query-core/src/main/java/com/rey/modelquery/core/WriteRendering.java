@@ -147,7 +147,8 @@ final class WriteRendering {
         }
         Probe probe = probe(where, cb.createQuery(), entity, cb, options);
         Set<Class<?>> read = new LinkedHashSet<>(probe.ctx().existsJoined());
-        if (probe.joined()) {
+        // An isolated condition, even in a nested SubSelect, can implicitly join back to the write target.
+        if (probe.joined() || probe.ctx().hasWrappedFilter()) {
             read.add(entity);
         }
         return Collections.unmodifiableSet(read);

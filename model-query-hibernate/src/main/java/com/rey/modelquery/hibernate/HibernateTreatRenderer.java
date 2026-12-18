@@ -47,6 +47,7 @@ import org.hibernate.persister.entity.SingleTableEntityPersister;
 import org.hibernate.persister.entity.UnionSubclassEntityPersister;
 import org.hibernate.query.spi.QueryImplementor;
 import org.hibernate.query.spi.SqmQuery;
+import org.hibernate.query.sqm.tree.from.SqmFrom;
 import org.hibernate.query.sqm.tree.select.SqmSelectStatement;
 import org.hibernate.type.Type;
 
@@ -213,6 +214,27 @@ final class HibernateTreatRenderer implements TreatRenderer {
             return cb.treat((MapJoin<?, ?, T>) from, subtype);
         }
         return cb.treat((Join<?, T>) from, subtype);
+    }
+
+    /** Hibernate exposes treated branches separately from JPA joins (R-SPR-20, D-322). */
+    @Override
+    @Incubating
+    public List<From<?, ?>> treatedBranches(From<?, ?> node) {
+        if (!(node instanceof SqmFrom<?, ?> from)) {
+            return List.of();
+        }
+        // Keep the element type out of the bytecode: it differs between Hibernate 6 and 7.
+        List<?> treats = from.getSqmTreats();
+        List<From<?, ?>> branches = new ArrayList<>();
+        treats.forEach(treat -> branches.add((From<?, ?>) treat));
+        // Hibernate 7 also omits entity joins from getJoins(). They can carry treats and fetches too.
+        var visible = node.getJoins();
+        for (var join : from.getSqmJoins()) {
+            if (!visible.contains(join)) {
+                branches.add(join);
+            }
+        }
+        return List.copyOf(branches);
     }
 
     @Override

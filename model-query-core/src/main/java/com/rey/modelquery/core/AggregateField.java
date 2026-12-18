@@ -92,6 +92,8 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
     private final List<Filter> filters;
     /** The {@link #filter} condition's structure, which equality compares; empty when unfiltered (R-AGG-17). */
     private final List<Condition> conditions;
+    /** Inspection compares custom labels alone. Deduplication must still render isolated filters in sub-queries. */
+    private final boolean isolatedFilter;
     /** The keys a {@link Kind#FIRST_BY} picks its row by; empty for any other kind. */
     private final List<OrderField<?, ?>> orders;
     private final int hash;
@@ -143,9 +145,10 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
         this.expression = expression;
         this.filters = filters;
         this.conditions = conditions;
+        this.isolatedFilter = conditions.stream().anyMatch(AggregateField::containsIsolation);
         this.orders = orders;
-        this.hash = Objects.hash(kind, source, attribute, alias, converterClass(), sourceExpression, conditions, inner,
-                scale, orders);
+        this.hash = Objects.hash(kind, source, attribute, alias, converterClass(), sourceExpression, conditions,
+                isolatedFilter, inner, scale, orders);
     }
 
     /**
@@ -512,6 +515,13 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
                 + "its own key with as(...)");
     }
 
+    private static boolean containsIsolation(Condition condition) {
+        return condition.isolated() || condition.children().stream().anyMatch(AggregateField::containsIsolation)
+                || condition.subSelect()
+                        .map(sub -> sub.conditions().stream().anyMatch(AggregateField::containsIsolation))
+                        .orElse(false);
+    }
+
     @Override
     public boolean equals(Object o) {
         return o instanceof AggregateField<?, ?> other
@@ -521,6 +531,7 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
                 && alias.equals(other.alias)
                 && Objects.equals(converterClass(), other.converterClass())
                 && Objects.equals(sourceExpression, other.sourceExpression)
+                && isolatedFilter == other.isolatedFilter
                 && conditions.equals(other.conditions)
                 && Objects.equals(inner, other.inner)
                 && scale == other.scale
