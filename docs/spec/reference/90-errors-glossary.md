@@ -71,6 +71,10 @@ aggregates, `MQ15xx` expressions (D-115), `MQ16xx` bulk writes, `MQ17xx` fetch p
 | `MQ1315` | A `fullTextMatch` configuration that is null, blank or not a plain, optionally schema-qualified SQL identifier (`english`, `public.my_config`), when the factory is called: ASCII letters, digits and `_`, not starting with a digit, optionally one schema qualifier; quoted, `$` and non-ASCII names are refused. The message names the configuration | `api/12` AC-FLT-32, `vendor/40` R-VND-23, D-173 |
 | `MQ1316` | Wrapped and direct filters require the statement's own entity root. Wrapped filters also require a supported render site. | `integration/50` R-SPR-20, R-SPR-22, `api/12` R-FLT-32, D-322 |
 | `MQ1317` | A wrapped filter fetched an association in its sub-query. | `integration/50` R-SPR-20, `api/12` R-FLT-32, D-322 |
+| `MQ1318` | Unknown or excluded request filter name. | `api/12` R-FLT-30, R-FLT-31, D-321 |
+| `MQ1319` | Malformed request filter key or value. | `api/12` R-FLT-30, R-FLT-31, D-321 |
+| `MQ1320` | Request value cannot convert to the attribute type. | `api/12` R-FLT-30, R-FLT-31, D-321 |
+| `MQ1321` | Request operator incompatible with the column type. | `api/12` R-FLT-30, R-FLT-31, D-321 |
 | `MQ1401` | A selected non-aggregate column or expression does not fit the group-by | `api/13` R-AGG-08, R-AGG-14 |
 | `MQ1402` | Keyset paging or primary-key-first on a grouped query | `api/13` R-AGG-10 |
 | `MQ1403` | `Agg.sum` or `Agg.sumAsLong` over a column whose SQL sum type differs from the declared result type | `api/13` R-AGG-03 |

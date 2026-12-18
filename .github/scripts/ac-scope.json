@@ -31,6 +31,7 @@
     "M44": { "ids": ["AC-QA-11"] },
     "M45": { "ids": ["AC-QRY-17", "AC-QRY-18", "AC-QRY-19", "AC-INS-30", "AC-EXE-31"] },
     "M46": { "ids": ["AC-SPR-23", "AC-SPR-24", "AC-SPR-25", "AC-SPR-26",
+                     "AC-FLT-40", "AC-FLT-41", "AC-FLT-42", "AC-FLT-43",
                      "AC-SPR-27", "AC-SPR-28", "AC-SPR-29", "AC-SPR-30", "AC-SPR-31"] }
   },
   "build_proven": {
