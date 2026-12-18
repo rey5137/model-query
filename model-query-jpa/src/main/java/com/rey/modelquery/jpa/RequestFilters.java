@@ -129,7 +129,7 @@ public final class RequestFilters<M> {
                 }
                 switch (name) {
                     case "and", "or" -> {
-                        if (!(value instanceof List<?> list) || list.isEmpty()) throw error(MqCode.MQ1319, name);
+                        var list = nonEmptyList(name, value);
                         var branches = new ArrayList<UnaryOperator<Filters<M>>>();
                         for (Object child : list) branches.add(group(child, depth + 1));
                         terms.add(name.equals("and") ? conjunction(branches) : f -> f.or(branches));
@@ -145,9 +145,14 @@ public final class RequestFilters<M> {
         }
     }
 
+    private static List<?> nonEmptyList(String name, Object value) {
+        if (!(value instanceof List<?> list) || list.isEmpty()) throw error(MqCode.MQ1319, name);
+        return list;
+    }
+
     private static List<?> operands(String name, Operator op, Object value) {
         if (op == Operator.in || op == Operator.notIn) {
-            if (!(value instanceof List<?> list) || list.isEmpty()) throw error(MqCode.MQ1319, name);
+            var list = nonEmptyList(name, value);
             for (Object item : list) requireScalar(name, item);
             return list;
         }
@@ -177,7 +182,8 @@ public final class RequestFilters<M> {
     private UnaryOperator<Filters<M>> parse(String key, List<String> values) {
         var match = KEY.matcher(key);
         if (!match.matches()) throw error(MqCode.MQ1319, key);
-        Operator op = match.group(2) == null ? Operator.eq : operator(match.group(2), key);
+        String suffix = match.group(2);
+        Operator op = suffix == null ? Operator.eq : operator(suffix, key);
         var field = allowed.filter(match.group(1)).orElseThrow(() -> error(MqCode.MQ1318, key));
         if (values == null || values.isEmpty()) throw error(MqCode.MQ1319, key);
         var parts = new ArrayList<String>();

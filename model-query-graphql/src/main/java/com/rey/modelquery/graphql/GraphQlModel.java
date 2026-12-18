@@ -57,7 +57,7 @@ public final class GraphQlModel<E, K, M> {
             }
             boolean grouped = existing.get().query().isGrouped();
             // An aggregate without group keys would fail on the required foreign key at child build (R-AGG-08).
-            if (!grouped && nested.select().fields().stream().anyMatch(AggregateField.class::isInstance)) {
+            if (!grouped && hasAggregate(nested)) {
                 throw groupingChange(childPath);
             }
             var attached = plan.child(field, nested);
@@ -65,10 +65,6 @@ public final class GraphQlModel<E, K, M> {
                 throw groupingChange(childPath);
             }
             return attached;
-        }
-
-        private static ModelQueryDefinitionException groupingChange(String path) {
-            return new ModelQueryDefinitionException(MqCode.MQ1323, path + ": selection would change grouping");
         }
     }
 
@@ -153,9 +149,10 @@ public final class GraphQlModel<E, K, M> {
         var query = select(nodes, application);
         var page = executor.page(query, spec);
         var cursors = page.cursors();
-        var edges = new ArrayList<GraphQlConnection.Edge<M>>(page.content().size());
-        for (int i = 0; i < page.content().size(); i++) {
-            edges.add(new GraphQlConnection.Edge<>(edgeCursor ? cursors.get(i) : null, page.content().get(i)));
+        var content = page.content();
+        var edges = new ArrayList<GraphQlConnection.Edge<M>>(content.size());
+        for (int i = 0; i < content.size(); i++) {
+            edges.add(new GraphQlConnection.Edge<>(edgeCursor ? cursors.get(i) : null, content.get(i)));
         }
         var info = new GraphQlConnection.PageInfo(!forward && page.hasPrevious(), forward && page.hasNext(),
                 cursors.isEmpty() ? Optional.empty() : Optional.of(cursors.get(0)),
@@ -165,15 +162,23 @@ public final class GraphQlModel<E, K, M> {
     }
 
     private ModelQuery<E, K, M> select(List<SelectedField> selection, ModelQuery<E, K, M> application) {
-        application.fetch().ifPresent(plan -> checkLoads(plan, objectType));
-        var plan = plan(selection, application.fetch(), objectType);
+        var fetch = application.fetch();
+        fetch.ifPresent(plan -> checkLoads(plan, objectType));
+        var plan = plan(selection, fetch, objectType);
         // Without explicit keys, replacing the selection can add or remove grouping (R-AGG-07).
-        boolean grouped = !application.groupBy().isEmpty()
-                || plan.select().fields().stream().anyMatch(AggregateField.class::isInstance);
+        boolean grouped = !application.groupBy().isEmpty() || hasAggregate(plan);
         if (application.isGrouped() != grouped) {
-            throw new ModelQueryDefinitionException(MqCode.MQ1323, objectType + ": selection would change grouping");
+            throw groupingChange(objectType);
         }
-        return application.withFetch(application.fetch().map(existing -> existing.project(plan)).orElse(plan));
+        return application.withFetch(fetch.map(existing -> existing.project(plan)).orElse(plan));
+    }
+
+    private static boolean hasAggregate(FetchPlan<?> plan) {
+        return plan.select().fields().stream().anyMatch(AggregateField.class::isInstance);
+    }
+
+    private static ModelQueryDefinitionException groupingChange(String path) {
+        return new ModelQueryDefinitionException(MqCode.MQ1323, path + ": selection would change grouping");
     }
 
     private static void checkLoads(FetchPlan<?> plan, String path) {
@@ -223,12 +228,13 @@ public final class GraphQlModel<E, K, M> {
                     throw new ModelQueryDefinitionException(MqCode.MQ1323,
                             objectType + "." + path + ": " + match.error());
                 }
-                if (fields.child(path).isPresent() || fields.valueChild(path).isPresent()) {
+                boolean child = fields.child(path).isPresent();
+                if (child || fields.valueChild(path).isPresent()) {
                     if (!field.getArguments().isEmpty()) {
                         throw new ModelQueryDefinitionException(MqCode.MQ1323, objectType + "." + path
                                 + ": child arguments are unsupported");
                     }
-                    if (fields.child(path).isPresent()) {
+                    if (child) {
                         nested.computeIfAbsent(path, ignored -> new ArrayList<>())
                                 .addAll(field.getSelectionSet().getImmediateFields());
                     } else {
