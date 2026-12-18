@@ -76,6 +76,7 @@ nav:
       - Inserts: inserts.md
   - Operating:
       - Spring Data and the starter: spring.md
+      - Spring Data filters: spring-data-filters.md
       - Vendor notes: vendors.md
       - Portability: portability.md
       - Testing queries: testing.md

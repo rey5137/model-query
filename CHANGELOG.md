@@ -6,6 +6,28 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ## [Unreleased]
 
+### Added (incubating)
+
+- `Filters.isolated` renders a Criteria predicate inside a correlated `EXISTS` so its joins cannot multiply outer
+  rows (RFC 0037, M46, R-FLT-32). `MQ1316` reports an invalid root or context and `MQ1317` a fetch in the predicate.
+- The `@EngineFacing` methods `JoinContext#wrap`, `JoinContext#ownRoot` and `TableField#describe` support wrapped
+  predicates. `TreatRenderer#treatedBranches` lets providers expose branches hidden from JPA for fetch checks and
+  read tracking (R-SPR-19, R-SPR-20).
+- `SpringFilters.spec` isolates a Spring Data specification. `SpringFilters.direct` runs it on the outer root
+  for predicates that need no isolation (R-SPR-21, R-SPR-22).
+- `RequestFilters` binds request parameters against an explicit field index using `RequestFilters.ValueConverter`.
+  `SpringFilters.request` uses Spring's `ConversionService`. `MQ1318` through `MQ1321` distinguish unknown names,
+  malformed input, conversion failures and incompatible operators (R-FLT-30, R-FLT-31, R-SPR-23).
+
+### Added
+
+- The nightly TCK now also runs against Spring Data JPA 4.0 with Hibernate 7.4.
+
+### Changed
+
+- Bulk updates and deletes with a wrapped predicate select keys first on databases that cannot read the target
+  table in a sub-query (R-WRT-11).
+
 ## [0.20.0] - 2026-12-17
 
 0.20.0 adds parameter diagnostics and source hardening (RFC 0034, M44) and `SelectSet#orEmpty` for audit-safe reads
