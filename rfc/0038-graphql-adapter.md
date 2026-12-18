@@ -1,6 +1,6 @@
 # RFC 0038 — A GraphQL adapter: selections as fetch plans, Relay connections, typed `where`
 
-- **Status:** draft (2026-12-18); D-327 to D-334 proposed.
+- **Status:** accepted (2026-12-18, D-327 to D-334).
 - **Affects:**
   - **New `integration/51-graphql.md`:** area `GQL`, R-GQL-01 to R-GQL-12, AC-GQL-01 to AC-GQL-14. `SPEC.md` routes
     to it and lists `GQL` among the areas.
@@ -260,7 +260,7 @@ existing signature are unchanged. graphql-java is a dependency of the new module
 
 ## Unresolved questions
 
-None. D-327 to D-334 are proposed in this draft for the owner's acceptance:
+None. D-327 to D-334 were proposed in the draft and accepted by the user (2026-12-18):
 
 - **D-327** `model-query-graphql` on `jpa` + graphql-java 26.x only; INV-7 gains it; no Spring, no Hibernate.
 - **D-328** Schema-first: `GraphQlModel` per SDL object, `check` → one `MQ4020`; column nullability not checked.
