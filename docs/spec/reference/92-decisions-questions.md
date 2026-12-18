@@ -4225,6 +4225,60 @@ Without the Hibernate renderer the raw treat goes undetected. Reads, insert-sele
 filters keep their existing rules.
 → `api/14` R-WRT-11, `vendor/40` R-VND-26, AC-VND-20, `integration/50` R-SPR-20.
 
+**D-327 — RFC 0038 module: `model-query-graphql` on graphql-java only (2026-12-18, user decision).**
+A new module depending on `model-query-jpa` (public types) and `com.graphql-java:graphql-java` 26.x only; no module
+depends on it; it imports neither `org.springframework` nor `org.hibernate`. Spring for GraphQL runs its `DataFetcher`s
+unchanged (spike: Spring for GraphQL 2.1.1), so no Spring glue ships (INV-8). SDL generation from models is out of
+scope.
+→ `rfc/0038`, `SPEC.md` INV-7, `delivery/61`, `integration/51` R-GQL-09, R-GQL-10.
+
+**D-328 — Schema-first mapping with a startup check (RFC 0038, 2026-12-18, user decision).**
+One immutable `GraphQlModel` per hand-written SDL object type, over the model's `FieldIndex`, with `child` and `scalar`
+mappings. `check(schema)` throws one `MQ4020` listing every missing field, scalar type mismatch, non-null object over
+an `Optional` `@Join`, list over a non-child and non-list over a child (8 of 13 spike mismatches). Column nullability
+is not checked: the `FieldIndex` does not carry it; graphql-java's request-time non-null error names such a field.
+→ `integration/51` R-GQL-03, R-GQL-11.
+
+**D-329 — Selection rules (RFC 0038, 2026-12-18, user decision).**
+`select` replaces only the application query's fetch plan; its `where`, order, grouping, locking and source stay.
+Nested `@Join` objects resolve as dotted paths, children recursively; aliases and repeated child selections merge; a
+nested `@Join` selected only for `__typename` selects its presence key. A child field with arguments (per-parent
+paging) is `MQ1323` before any statement.
+→ `integration/51` R-GQL-01, R-GQL-02, `api/15` R-FCH-02.
+
+**D-330 — Row cursors are a `KeysetSpec` option (RFC 0038, 2026-12-18, user decision).**
+`KeysetSpec#withRowCursors()` makes the keyset page encode every returned row's cursor through the existing codec and
+fingerprint, before mapping, exposed as `KeysetSlice#cursors()` (empty unless asked). No executor method is added, so
+every route to a keyset page has them. Cursor `i` positions as the end cursor of a page ending at row `i`.
+→ `engine/21` R-PAG-16, R-PAG-26.
+
+**D-331 — Relay arguments and flags (RFC 0038, 2026-12-18, user decision).**
+Exactly one of `first` and `last`, in 1..`maxSize`, with `after` only beside `first` and `before` only beside `last`,
+else `MQ1322`; cursors keep `MQ2208`/`MQ2209`. The requested direction's flag is the engine's; the opposite flag is
+always `false` (permitted by the Relay specification), because R-PAG-21's `after → hasPrevious` claimed a page before
+the first edge. A deleted boundary row keeps its keyset position. `totalCount` runs `count` only when selected; row
+cursors are encoded only when `edges { cursor }` is selected.
+→ `integration/51` R-GQL-04..07.
+
+**D-332 — Typed `where` through `RequestFilters#bindValues` (RFC 0038, 2026-12-18, user decision).**
+Amends the scope choice "through `RequestFilters`": GraphQL input binds as already-typed values with the same
+allow-list, operators and `MQ1318`..`MQ1321` codes as `bind`, plus `and`/`or`/`not` groups, all inside one
+`Filters.apply` group; no comma splitting. Flattening to `bind`'s strings split `"a,b"` (999 rows instead of 1) in the
+spike. Depth over 8 or more than 64 terms is `MQ1319`; inexact numeric conversion is `MQ1320`.
+→ `api/12` R-FLT-33.
+
+**D-333 — GraphQL errors carry the `MQ` code (RFC 0038, 2026-12-18, user decision).**
+`ModelQueryGraphQlErrors.handler()` (a `DataFetcherExceptionHandler`) and `toError(...)` (for a Spring for GraphQL
+resolver) put the code in `extensions.code`. Request codes (`RequestFilters.requestErrors()`, `MQ1322`, `MQ1323`,
+`MQ2208`, `MQ2209`) are `BAD_REQUEST` with their message; any other code is `INTERNAL_ERROR` without its message.
+→ `integration/51` R-GQL-08.
+
+**D-334 — RFC 0038 is M47 in 0.21.0 and the freeze moves to M48 (2026-12-18, user decision).**
+0.21.0 is held and ships M46 and M47 together. M47.1 runs at `opus` / `high`; M47.2 and M47.3 at `sonnet` / `high`;
+M47.4 at `sonnet` / `medium`; an `architect-review` at the gate covers the module boundary, the `@Incubating` surface
+and row-cursor positioning.
+→ `docs/plan/mvp-plan.md` §47, `delivery/62`.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.
