@@ -37,9 +37,11 @@ neither argument, `after` with `last` and `before` with `first` with `MQ1322` be
 both sizes even where Relay permits them. Apply keyset restrictions unchanged, including grouping, null keys and
 to-many selections. Malformed cursors give `MQ2208` and another order gives `MQ2209` (R-PAG-19).
 
-**R-GQL-05** Apply `select` to `edges { node }` and execute one keyset page. Request `withRowCursors()` (R-PAG-28)
-only for `edges { cursor }`. Otherwise edge cursors are null and only the page ends are encoded. Run `count` only
-for a selected `totalCount`. Typed client filters use `RequestFilters.bindValues` (R-FLT-33, D-332).
+**R-GQL-05** Apply `select` to `edges { node }` and execute one keyset page. Use `KeysetSpec.last(size)` for
+`last` without `before` (R-PAG-29). Request `withRowCursors()` only for a selected `edges { cursor }` or either
+`pageInfo` end (`startCursor`, `endCursor`). Take the ends from the first and last row cursors, empty on an empty
+page (R-PAG-28, D-337). Unselected edge cursors are null. Run `count` only for a selected `totalCount`.
+Typed client filters use `RequestFilters.bindValues` (R-FLT-33, D-332).
 
 **R-GQL-06** Traverse in keyset order in either direction, visiting each row once. A deleted boundary retains its
 position (R-PAG-24). Resume beyond that position even if the row no longer exists.
@@ -77,7 +79,7 @@ used by the current Spring for GraphQL release.
 | AC-GQL-07 | Each cursor resumes at its neighbour either way, including composite and hidden keys (R-PAG-28). |
 | AC-GQL-08 | All R-GQL-04 size and direction errors (`MQ1322`), malformed (`MQ2208`) and foreign (`MQ2209`) cursors. |
 | AC-GQL-09 | Check R-GQL-07 flags at both ends in both directions and after deleting a boundary row. |
-| AC-GQL-10 | Exact total costs two statements vs one without it. Encode only selected edge cursors. |
+| AC-GQL-10 | Two statements with total, one without. Only selected edge or page cursors request row cursors. |
 | AC-GQL-11 | Match manual filters for all R-FLT-40 types, conversion, single `"a,b"` and offset time. Test each term. |
 | AC-GQL-12 | Client `or` in either order and `not` preserve tenant restrictions on IDs and counts. |
 | AC-GQL-13 | Each request code gives `BAD_REQUEST` with `extensions.code`. Internal errors hide the message. |

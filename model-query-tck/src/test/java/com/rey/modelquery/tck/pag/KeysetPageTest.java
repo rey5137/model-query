@@ -815,6 +815,32 @@ class KeysetPageTest {
     }
 
     @TckTest
+    void ac_pag_36_last_matches_the_forward_tail_for_single_composite_and_hidden_keys(TckDatabase db) {
+        var seven = ORDER_ROWS.where(f -> f.gte(ORDER_ID, 73L).lte(ORDER_ID, 79L));
+        var orders = List.of(seven.orderBy(ORDER_ID.asc()).build(),
+                seven.orderBy(ORDER_STATUS.asc(), ORDER_ID.desc()).build(),
+                seven.orderBy(ORDER_TOTAL.desc()).build());
+        withExecutor(db, OrderEntity.class, executor -> {
+            for (var q : orders) {
+                var all = executor.page(q, KeysetSpec.first(7).withRowCursors());
+                assertThat(all.content()).hasSize(7);
+                var tail = executor.page(q, KeysetSpec.last(3).withRowCursors());
+                assertThat(tail.content()).isEqualTo(all.content().subList(4, 7));
+                assertThat(tail.cursors()).isEqualTo(all.cursors().subList(4, 7));
+                assertThat(tail.previousCursor()).contains(tail.cursors().get(0));
+                assertThat(tail.nextCursor()).isEmpty();
+                for (int i = 0; i < 3; i++) {
+                    String cursor = tail.cursors().get(i);
+                    var before = executor.page(q, KeysetSpec.before(cursor, 7));
+                    var after = executor.page(q, KeysetSpec.after(cursor, 7));
+                    assertThat(before.content()).isEqualTo(all.content().subList(0, 4 + i));
+                    assertThat(after.content()).isEqualTo(all.content().subList(5 + i, 7));
+                }
+            }
+        });
+    }
+
+    @TckTest
     void ac_gql_07_each_row_cursor_seeks_both_ways_for_id_composite_and_hidden_orders(TckDatabase db) {
         // The total wraps between orders 75 and 76, so the hidden key changes the order even in this small window.
         var seven = ORDER_ROWS.where(f -> f.gte(ORDER_ID, 73L).lte(ORDER_ID, 79L));

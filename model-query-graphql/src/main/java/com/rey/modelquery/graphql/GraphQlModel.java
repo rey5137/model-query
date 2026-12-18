@@ -5,11 +5,13 @@ import com.rey.modelquery.core.AggregateField;
 import com.rey.modelquery.core.ChildField;
 import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.FieldIndex;
+import com.rey.modelquery.core.KeysetSpec;
 import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.ModelQueryConfigurationException;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.SelectSet;
+import com.rey.modelquery.jpa.ModelQueryExecutor;
 import graphql.schema.DataFetchingEnvironment;
 import graphql.schema.GraphQLEnumType;
 import graphql.schema.GraphQLList;
@@ -26,6 +28,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
 
@@ -79,7 +83,60 @@ public final class GraphQlModel<E, K, M> {
     public ModelQuery<E, K, M> select(DataFetchingEnvironment env, ModelQuery<E, K, M> application) {
         Objects.requireNonNull(env, "env");
         Objects.requireNonNull(application, "application");
-        var plan = plan(env.getSelectionSet().getImmediateFields());
+        return select(env.getSelectionSet().getImmediateFields(), application);
+    }
+
+    /**
+     * Reads one Relay page of the application's keyset query, selecting the fields of all edge nodes (R-GQL-04..07).
+     * Supply exactly one of {@code first} or {@code last} in {@code 1..maxSize}, optionally with {@code after}
+     * or {@code before}, respectively. The keyset look-ahead limits the size to {@code Integer.MAX_VALUE - 1}
+     * (R-PAG-16). Only selected cursors and totals request additional work.
+     *
+     * @throws ModelQueryDefinitionException for invalid connection arguments (MQ1322) or selection (MQ1323)
+     */
+    @Incubating
+    public GraphQlConnection<M> connection(DataFetchingEnvironment env, ModelQueryExecutor<E> executor,
+            ModelQuery<E, K, M> application, int maxSize) {
+        Integer first = env.getArgument("first");
+        Integer last = env.getArgument("last");
+        String after = env.getArgument("after");
+        String before = env.getArgument("before");
+        if ((first == null) == (last == null) || first != null && before != null || last != null && after != null) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1322, "Choose first with optional after or last with "
+                    + "optional before");
+        }
+        boolean forward = first != null;
+        int size = forward ? first : last;
+        int limit = Math.min(maxSize, Integer.MAX_VALUE - 1);
+        if (size < 1 || size > limit) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1322, "Connection size must be in 1.." + limit);
+        }
+        KeysetSpec spec = forward
+                ? (after == null ? KeysetSpec.first(size) : KeysetSpec.after(after, size))
+                : (before == null ? KeysetSpec.last(size) : KeysetSpec.before(before, size));
+        var selection = env.getSelectionSet();
+        boolean edgeCursor = selection.contains("edges/cursor");
+        if (edgeCursor || selection.containsAnyOf("pageInfo/startCursor", "pageInfo/endCursor")) {
+            spec = spec.withRowCursors();
+        }
+        var nodes = selection.getFields("edges/node").stream()
+                .flatMap(node -> node.getSelectionSet().getImmediateFields().stream()).toList();
+        var query = select(nodes, application);
+        var page = executor.page(query, spec);
+        var cursors = page.cursors();
+        var edges = new ArrayList<GraphQlConnection.Edge<M>>(page.content().size());
+        for (int i = 0; i < page.content().size(); i++) {
+            edges.add(new GraphQlConnection.Edge<>(edgeCursor ? cursors.get(i) : null, page.content().get(i)));
+        }
+        var info = new GraphQlConnection.PageInfo(!forward && page.hasPrevious(), forward && page.hasNext(),
+                cursors.isEmpty() ? Optional.empty() : Optional.of(cursors.get(0)),
+                cursors.isEmpty() ? Optional.empty() : Optional.of(cursors.get(cursors.size() - 1)));
+        var total = selection.contains("totalCount") ? OptionalLong.of(executor.count(query)) : OptionalLong.empty();
+        return new GraphQlConnection<>(edges, info, total);
+    }
+
+    private ModelQuery<E, K, M> select(List<SelectedField> selection, ModelQuery<E, K, M> application) {
+        var plan = plan(selection);
         // Without explicit keys, replacing the selection can add or remove grouping (R-AGG-07).
         boolean grouped = !application.groupBy().isEmpty()
                 || plan.select().fields().stream().anyMatch(AggregateField.class::isInstance);

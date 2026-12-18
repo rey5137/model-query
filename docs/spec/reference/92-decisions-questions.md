@@ -4287,6 +4287,17 @@ semantics under R-PROC-08, including hand-built mappings opting into that contra
 model-class reflection nor a join descriptor. An unavailable presence key makes the object unmappable.
 → R-COL-15/23/24, R-GEN-33, R-GQL-01..03, D-38, D-121, D-213, D-329.
 
+**D-336 — A cursorless last keyset page (2026-12-18, user decision).**
+`KeysetSpec.last(size)` uses the reversed read of `before` without a boundary. Keeping the application order
+unchanged preserves the forward fingerprint for both navigation and row cursors. Only the look-ahead can indicate
+a previous page and there is no next page.
+→ R-PAG-16, R-PAG-19..21, R-PAG-28..29, R-GQL-04.
+
+**D-337 — Relay page ends use row cursors (2026-12-18, user decision).**
+A page can have two ends even when neither navigation flag is true. Request row cursors for either selected
+page end or a selected edge cursor. This preserves the keyset navigation contract without a separate boundary API.
+→ R-PAG-21, R-PAG-28, R-GQL-05, D-330, D-331.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

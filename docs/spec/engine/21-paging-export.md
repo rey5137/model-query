@@ -113,9 +113,10 @@ exactly-once only over rows whose keyset values do not change while it runs.
 
 **R-PAG-16 — The keyset page's signatures.** `ModelQueryExecutor` gains
 `<M> KeysetSlice<M> page(ModelQuery<E, ?, M> q, KeysetSpec keyset)`, `@Incubating`, whose arity keeps it apart from
-`page(q, PageSpec, CountMode)`. `KeysetSpec` is a `core` final class built by `first(size)`, `after(cursor, size)` or
-`before(cursor, size)`; a null, blank or malformed cursor throws `MQ2208` when the spec is built, so there is no
-nullable `of(...)`. `KeysetSlice<M>` is a final class, not a record, so accessors can be added later; it has `content()`, `size()`,
+`page(q, PageSpec, CountMode)`. `KeysetSpec` is a `core` final class built by `first(size)`, `last(size)`,
+`after(cursor, size)` or `before(cursor, size)`. A null, blank or malformed cursor throws `MQ2208` when the spec is
+built, so there is no nullable `of(...)`. `KeysetSlice<M>` must remain a final class to allow additional accessors
+without changing its construction contract. A Java record is explicitly excluded. It has `content()`, `size()`,
 `hasNext()`, `hasPrevious()`, `nextCursor()` and `previousCursor()`, and the two cursor accessors return an
 `Optional<String>`, never `null`, with `hasNext() == nextCursor().isPresent()` and the same for previous, and
 `of(content, size, previous, next)` is public for tests. The size range is `1..Integer.MAX_VALUE - 1`, because the
@@ -172,7 +173,8 @@ because that would be a second statement.
 
 **R-PAG-21 — The keyset page's flags need no extra query.** `first` gives `hasPrevious() == false` and
 `hasNext() == read > size`; `after` gives `hasPrevious() == true` and `hasNext() == read > size`; `before` gives
-`hasPrevious() == read > size` and `hasNext() == true`. An empty page has both flags false and both cursors empty,
+`hasPrevious() == read > size` and `hasNext() == true`. For `last`, `hasPrevious() == read > size` and
+`hasNext() == false`. An empty page has both flags false and both cursors empty,
 and the client restarts with `first`. A true flag reached through a cursor can lead to an empty page after deletes,
 and a look-ahead row that repeats a key within the page, through a customizer's to-many join or one a shape
 `engine/20` R-EXE-16 excludes keeps, can give a short page; it never skips a row. An `EXISTS`
@@ -253,6 +255,11 @@ per row. The look-ahead row and repeats dropped under R-PAG-02 get no cursor.
 Cursor `i` positions as the end cursor of a page ending at row `i`. On unchanged rows, `after` starts at the next
 row and `before` ends at the previous row. R-PAG-21's flags and boundary cursors are unchanged. An empty page
 returns an empty list. Without the option the list is empty and the engine encodes only the required boundaries.
+
+**R-PAG-29** *(D-336)* **Last keyset page.** `@Incubating KeysetSpec.last(int size)` uses the size range of
+`first`. Read up to `size + 1` rows in reverse order as for `before`, without a boundary predicate. Drop any
+look-ahead row and restore query order (R-PAG-20..22). Encode the previous cursor and any requested row cursors
+with the forward fingerprint, so both `before` and `after` accept them (R-PAG-19, R-PAG-28).
 
 ## 3. Primary-key-first deep paging
 
@@ -353,6 +360,7 @@ that could overlap pages, and R-PAG-11 makes it unreachable.
 | AC-PAG-33 | A joined column whose attribute name equals a root attribute's has its own cursor identity: an entity-join column's path is `entity(<join>).<attr...>` (to-one and treat segments inherit it), a joined-source column's is `source(<name>).<field>`, a root column's is unprefixed; a cursor from the root column is `MQ2209` on the joined one, and the filter-only index key uses the same form, as AC-PAG-20 requires of any other order (R-PAG-19, D-196). Tests: `ac_pag_33_*`. |
 | AC-PAG-34 | Keyset pages and exports reach and refuse nullable primary keys as detailed below. |
 | AC-PAG-35 | The write key loop reaches and refuses a nullable primary key as detailed below. |
+| AC-PAG-36 | `last(n)` matches the forward tail for single, composite and hidden keys. Cursors resume both ways. |
 
 **AC-PAG-29.** Per strategy, keyset pages both ways ordered by a treated key under explicit precedence, NULLs at page
 edges and a page resuming after a NULL cursor value, visit every id once and the count equals the rows; a cursor of
