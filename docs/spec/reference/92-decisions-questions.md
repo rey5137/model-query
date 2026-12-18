@@ -4143,6 +4143,58 @@ RFC 0028 Part C's proof rule (`rfc/0028-grouped-counts-in-the-database.md`), not
 in the count, since it can change the rows. Entity joins stay rendered on purpose (R-SRC-24, D-193).
 → R-EXE-05, R-QRY-09, AC-EXE-31.
 
+**D-316 — RFC 0037 scope: Specifications and request-parameter filters (2026-12-18, user decision).**
+Part A adapts a Spring Data `Specification<E>` (and Spring Data 4.0's `PredicateSpecification<E>`) to a `Filters`
+term in `model-query-spring-data`. Part B binds request parameters to filters by model field name over a
+`FieldIndex.only(...)` allow-list. No repository overload takes a Specification.
+→ `rfc/0037`, `integration/50`.
+
+**D-317 — A Specification is wrapped in an id-correlated `EXISTS` by default (RFC 0037, 2026-12-18, user decision).**
+Every Specification renders as `EXISTS (select 1 from E e2 where e2.id = root.id and spec(e2))`: zero wrong results in
+870 spike cells, against 78 for rendering it on the root. An explicit `direct(spec)` renders on the root unchecked, the
+caller's risk as for `Filters.add` (D-24). The wrap needs one `@EngineFacing` core hook,
+`JoinContext#wrap(Root<E>, Function<Root<E>, Predicate>)`. Fetches are refused, also under a `treat`; a `null`
+predicate stays `MQ1305`; a non-root resolution or a source-rooted query is refused; the `CriteriaQuery` argument is
+`null`, so `distinct` and `subquery` inside a Specification throw `NullPointerException` (documented).
+→ `rfc/0037` Part A, INV-5, `engine/20` R-EXE-16, D-181.
+
+**D-318 — Request filters use bracket operators and bind the Java type (RFC 0037, 2026-12-18, user decision).**
+`total[gte]=10`, not `total.gte` (which collides with dotted names). `page`, `size` and `sort` are reserved, so the
+binding coexists with a `Pageable` argument. A value converts to the field's Java type; a JPA-converted column needs a
+converter for that type.
+→ `rfc/0037` Part B, `api/10` R-COL-24.
+
+**D-319 — A wrapped term is two-valued and stays out of `exists` (RFC 0037, 2026-12-18, user decision).**
+`Filters.not` over a wrapped term is `NOT EXISTS` and keeps a row whose condition is UNKNOWN, unlike R-FLT-05's plain
+`NOT`; `Specification.not` inside the wrap keeps SQL `NOT` and drops it, as Spring Data does. A wrapped term inside
+`Filters.exists` or a correlated child's correlation is refused with `MQ1316` (moving it out gives the same rows).
+Joins inside one composed Specification keep their inner-join semantics; the wrap isolates separate `Filters` terms.
+→ `rfc/0037` R-SPR-20, R-FLT-32, `api/12` R-FLT-05, R-FLT-11.
+
+**D-320 — Request binding is a plain helper in `model-query-jpa` (RFC 0037, 2026-12-18, user decision).**
+`RequestFilters.over(FieldIndex, ValueConverter).bind(params)` returns a fragment for `Filters.apply`; Spring's
+`SpringFilters.request(index, ConversionService)` adapts it. No `HandlerMethodArgumentResolver` or annotation, so
+`model-query-spring-data` needs no `spring-web`. Not in core: request parsing is not query definition. INV-8 holds.
+→ `rfc/0037` R-FLT-30, R-FLT-31, R-SPR-23.
+
+**D-321 — Request errors are `ModelQueryDefinitionException` codes `MQ1318`..`MQ1321` (RFC 0037, 2026-12-18, user decision).**
+No new exception type: R-ERR-05 seals `ModelQueryException` over its three subclasses. `RequestFilters.requestErrors()`
+lists the four codes for a controller advice to map to HTTP 400.
+→ `rfc/0037` R-FLT-31, `reference/90`.
+
+**D-322 — The Specification wrap lives in core as `Filters.isolated` (RFC 0037, 2026-12-18, user decision; widens D-317).**
+`JoinContext#wrap(TableField<E, E>, BiFunction<Root<E>, CriteriaBuilder, Predicate>)` owns `MQ1316` and `MQ1317`,
+correlates by entity equality (R-EXE-16's idiom), walks treated branches through `TreatRenderer#treatedBranches`
+(implemented by `model-query-hibernate`), and records the entities it reads so a bulk write runs key-first on MySQL
+(R-WRT-11). `@Incubating Filters#isolated(label, root, condition)` exposes it with a plain `EntityManager` (INV-8);
+`SpringFilters.spec` delegates to it. D-18 and D-24 are amended: `JoinContext`'s public surface grows by `wrap`.
+→ `rfc/0037` R-SPR-19, R-SPR-20, R-FLT-32, D-18, D-24.
+
+**D-323 — RFC 0037 is M46 in 0.21.0 and the freeze moves to M47 (2026-12-18, user decision).**
+M46.1 (the core wrap) runs at `opus` / `high`; M46.2 to M46.4 at `sonnet` / `medium`; an `architect-review` at the
+gate covers the public API, the `@EngineFacing` hook and paging correctness.
+→ `docs/plan/mvp-plan.md` §46, `delivery/62`.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.
