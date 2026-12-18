@@ -31,7 +31,8 @@ The available filters:
 | Entity type | `ofType`, `notOfType` (see [Inheritance roots](inheritance-roots.md#entity-type-typeof-oftype-and-notoftype)) |
 | Composition | `or` (two or three branches, or a `List` of them), `not`, `when`, `apply` (reuse a shared fragment) |
 | Sub-queries | `exists`, `notExists` |
-| Escape hatch | `add((joinContext, criteriaBuilder) -> predicate)`, or `add("label", ...)` to name it for logs and [tests](testing.md); the label is a constant, never a value |
+| Escape hatch | `add((joinContext, criteriaBuilder) -> predicate)` or [`Filters.isolated`](spring-data-filters.md) |
+| Logging | `add("label", ...)` names a predicate for logs and [tests](testing.md). Use a constant label. |
 
 ## What the rules mean for you
 

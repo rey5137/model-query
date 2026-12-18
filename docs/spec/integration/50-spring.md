@@ -162,6 +162,10 @@ It refuses a table that does not resolve to the statement's own entity root with
 other isolation checks. Use it for root-local predicates when the extra `EXISTS` hurts plan quality. As with
 `Filters.add`, the caller bears the risk of duplicate rows, inflated totals and lost rows from another OR operand.
 
+**R-SPR-23** *(D-320, D-321)* `SpringFilters.request` adapts the supplied `ConversionService` (in Boot,
+`mvcConversionService`) and reserves `page`, `size` and `sort`. Apps that rename or prefix Spring's `Pageable`
+parameters pass the resulting names to `reserving(...)` or receive `MQ1318` for unknown keys.
+
 ## 2. `Pageable` and `Sort`
 
 **R-SPR-04** A `Pageable` converts to a `PageSpec` and its `Sort` to a `SortSpec`, applied with
@@ -312,3 +316,4 @@ configurer that sets either keeps the shared entries only by passing them along.
 | AC-SPR-29 | `direct` renders on the root without a sub-query (SQL snapshot) and refuses a join with `MQ1316`. |
 | AC-SPR-30 | On MySQL, a bulk update and a bulk delete with a wrapped term run key-first and change exactly the rows `list` returns (R-WRT-11, mirroring AC-FLT-16). |
 | AC-SPR-31 | A wrapped term in a `SubSelect`'s and a source query's `where` filters that statement's own root. |
+| AC-SPR-32 | `SpringFilters.request` binds with the `ConversionService`, including a registered converter for a JPA-converted column's Java type, and ignores `page`, `size`, `sort` next to a resolved `Pageable`. |

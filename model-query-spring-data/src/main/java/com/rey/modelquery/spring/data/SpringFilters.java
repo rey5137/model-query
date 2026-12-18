@@ -1,23 +1,41 @@
 package com.rey.modelquery.spring.data;
 
 import com.rey.modelquery.annotations.Incubating;
+import com.rey.modelquery.core.FieldIndex;
 import com.rey.modelquery.core.Filters;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.TableField;
+import com.rey.modelquery.jpa.RequestFilters;
 import java.util.Objects;
 import java.util.function.UnaryOperator;
+import org.springframework.core.convert.ConversionService;
 import org.springframework.data.jpa.domain.Specification;
 
 /**
- * Adapts Spring Data specifications to filter terms. Both modes pass {@code query == null}, so calling
+ * Adapts request parameters and Spring Data specifications to filter terms. Both specification modes pass
+ * {@code query == null}, so calling
  * {@code query.distinct(...)} or {@code query.subquery(...)} throws at the call site in the specification.
  *
- * @implSpec R-SPR-21, R-SPR-22
+ * @implSpec R-SPR-21, R-SPR-22, R-SPR-23
  */
 @Incubating
 public final class SpringFilters {
     private SpringFilters() {}
+
+    /**
+     * Binds allowed fields through Spring conversion, reserving {@code page}, {@code size} and {@code sort}.
+     * Use {@link RequestFilters#reserving(String...)} to replace these names for a custom pageable resolver.
+     *
+     * @implSpec R-SPR-23
+     */
+    @Incubating
+    public static <M> RequestFilters<M> request(FieldIndex<M> allowed, ConversionService conversion) {
+        Objects.requireNonNull(allowed, "allowed");
+        Objects.requireNonNull(conversion, "conversion");
+        return RequestFilters.over(allowed, (raw, type) -> conversion.convert(raw, type))
+                .reserving("page", "size", "sort");
+    }
 
     /**
      * Isolates a specification using the table description as its label.

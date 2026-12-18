@@ -88,6 +88,9 @@ interface, and leave the rest on your old route until you move them.
 
 ## `Pageable` and `Sort`
 
+To bind filter parameters alongside a `Pageable` or reuse a `Specification`, see
+[Spring Data filters](spring-data-filters.md).
+
 A `Pageable` converts to a page spec, and its `Sort` is applied to the query's selected columns, so a REST endpoint
 can sort by `?sort=customer.name,desc`.
 
