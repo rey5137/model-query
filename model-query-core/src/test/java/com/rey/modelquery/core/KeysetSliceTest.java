@@ -56,6 +56,20 @@ class KeysetSliceTest {
     }
 
     @Test
+    void ac_pag_36_last_is_cursorless_and_checks_the_same_size_range_as_first() {
+        var last = KeysetSpec.last(Integer.MAX_VALUE - 1).withRowCursors();
+        assertThat(last.direction()).isEqualTo(KeysetSpec.Direction.LAST);
+        assertThat(last.size()).isEqualTo(Integer.MAX_VALUE - 1);
+        assertThat(last.rowCursorsRequested()).isTrue();
+        assertThat(last.hasCursor()).isFalse();
+        assertThat(last.fingerprint()).isEmpty();
+        assertThat(last.values()).isEmpty();
+        assertMq2001(() -> KeysetSpec.last(0));
+        assertMq2001(() -> KeysetSpec.last(-1));
+        assertMq2001(() -> KeysetSpec.last(Integer.MAX_VALUE));
+    }
+
+    @Test
     void ac_gql_07_requesting_row_cursors_copies_the_spec_and_preserves_the_position() {
         String cursor = KeysetCursorCodec.encode(new byte[8], new Object[] {42L});
         for (var spec : List.of(KeysetSpec.first(3), KeysetSpec.after(cursor, 4), KeysetSpec.before(cursor, 5))) {

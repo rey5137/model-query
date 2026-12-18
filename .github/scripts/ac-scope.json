@@ -33,8 +33,8 @@
     "M46": { "ids": ["AC-SPR-23", "AC-SPR-24", "AC-SPR-25", "AC-SPR-26",
                      "AC-FLT-40", "AC-FLT-41", "AC-FLT-42", "AC-FLT-43",
                      "AC-SPR-27", "AC-SPR-28", "AC-SPR-29", "AC-SPR-30", "AC-SPR-31"] },
-    "M47": { "ids": ["AC-GQL-01", "AC-GQL-02", "AC-GQL-03", "AC-GQL-04", "AC-GQL-05", "AC-GQL-07", "AC-GQL-11",
-                     "AC-GQL-12"] }
+    "M47": { "ids": ["AC-GQL-01", "AC-GQL-02", "AC-GQL-03", "AC-GQL-04", "AC-GQL-05", "AC-GQL-06", "AC-GQL-07",
+                     "AC-GQL-08", "AC-GQL-09", "AC-GQL-10", "AC-GQL-11", "AC-GQL-12", "AC-GQL-13", "AC-PAG-36"] }
   },
   "build_proven": {
     "AC-REL-01": "The build produces exactly the modules in delivery/61 section 1 and 'mvnw verify' is green: proven by the CI build job, which fails otherwise.",

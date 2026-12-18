@@ -3,7 +3,7 @@ package com.rey.modelquery.core;
 import com.rey.modelquery.annotations.Incubating;
 
 /**
- * Which keyset page to read: the first page, the page after a cursor, or the page before one, each of a given size.
+ * Which keyset page to read: the first or last page, or the page after or before a cursor.
  * The cursor is opaque: {@link #after(String, int)} and {@link #before(String, int)} decode it when the spec is built,
  * so a null, blank or malformed cursor throws {@code MQ2208} there and never reaches the database (R-PAG-16, R-PAG-18).
  * Immutable.
@@ -20,7 +20,9 @@ public final class KeysetSpec {
         /** The page after the cursor's boundary row. */
         AFTER,
         /** The page before the cursor's boundary row. */
-        BEFORE
+        BEFORE,
+        /** The last page, with no cursor (R-PAG-29). */
+        LAST
     }
 
     private static final Object[] NO_VALUES = new Object[0];
@@ -38,6 +40,17 @@ public final class KeysetSpec {
         this.fingerprint = fingerprint;
         this.values = values;
         this.rowCursors = rowCursors;
+    }
+
+    /**
+     * The last {@code size} rows, in the query's order (R-PAG-29).
+     *
+     * @throws ModelQueryExecutionException {@code MQ2001} for a size outside {@code 1..Integer.MAX_VALUE - 1}
+     */
+    @Incubating
+    public static KeysetSpec last(int size) {
+        requireSize(size);
+        return new KeysetSpec(Direction.LAST, size, NO_FINGERPRINT, NO_VALUES, false);
     }
 
     /**
@@ -97,7 +110,7 @@ public final class KeysetSpec {
         }
     }
 
-    /** Where the page starts: the first page, after a cursor or before one (R-PAG-16). */
+    /** Where the page starts: the first or last page, after a cursor or before one (R-PAG-16). */
     @EngineFacing
     public Direction direction() {
         return direction;
@@ -112,16 +125,16 @@ public final class KeysetSpec {
     /** Whether a cursor was given, so {@link #fingerprint()} and {@link #values()} are meaningful. */
     @EngineFacing
     public boolean hasCursor() {
-        return direction != Direction.FIRST;
+        return direction == Direction.AFTER || direction == Direction.BEFORE;
     }
 
-    /** The decoded order fingerprint of the cursor, 8 bytes, or empty for the first page. */
+    /** The decoded order fingerprint of the cursor, 8 bytes, or empty without a cursor. */
     @EngineFacing
     public byte[] fingerprint() {
         return fingerprint.clone();
     }
 
-    /** The decoded values of the cursor, in keyset order; empty for the first page. */
+    /** The decoded values of the cursor, in keyset order; empty without a cursor. */
     @EngineFacing
     public Object[] values() {
         return values.clone();

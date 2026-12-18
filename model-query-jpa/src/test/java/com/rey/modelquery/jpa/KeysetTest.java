@@ -573,6 +573,27 @@ class KeysetTest {
     }
 
     @Test
+    void ac_pag_36_last_uses_look_ahead_only_for_previous_and_keeps_forward_cursor_order() {
+        try (var session = sessions.openSession()) {
+            var executor = ModelQueryExecutor.create(session, KeysetRowEntity.class, ModelQueryConfig.defaults());
+            var q = query(ID.asc());
+            var tail = executor.page(q, KeysetSpec.last(2));
+            assertThat(tail.content()).extracting(Row3::id).containsExactly(17L, 18L);
+            assertThat(tail.hasPrevious()).isTrue();
+            assertThat(tail.hasNext()).isFalse();
+            assertThat(tail.cursors()).isEmpty();
+            var previous = executor.page(q, KeysetSpec.before(tail.previousCursor().orElseThrow(), 1));
+            assertThat(previous.content()).extracting(Row3::id).containsExactly(16L);
+            var full = executor.page(q, KeysetSpec.last(rows.size()).withRowCursors());
+            assertThat(full.content()).isEqualTo(rows);
+            assertThat(full.hasPrevious()).isFalse();
+            assertThat(full.hasNext()).isFalse();
+            assertThat(full.cursors()).hasSameSizeAs(rows);
+            assertThat(tail.previousCursor()).contains(full.cursors().get(rows.size() - 2));
+        }
+    }
+
+    @Test
     void ac_pag_34_before_orders_a_proven_id_bare_even_with_explicit_null_precedence() {
         List<String> statements = new ArrayList<>();
         StatementInspector inspector = sql -> {

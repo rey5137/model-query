@@ -2061,9 +2061,10 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         Object[] cursor = keyset.hasCursor() ? forward.resolve(keyset.values(), q) : null;
         Object cursorKey = cursor == null ? null : forward.primaryKeyOf(cursor);
         checkFetchBuilds(q);
-        boolean before = keyset.direction() == KeysetSpec.Direction.BEFORE;
-        // before reads the same rows from the other side, in flipped order, and reverses them below (R-PAG-20).
-        Keyset<M> readKeyset = before ? forward.reversed() : forward;
+        // Both backward reads keep the forward order for cursor encoding (R-PAG-20, R-PAG-29).
+        boolean backward = keyset.direction() == KeysetSpec.Direction.BEFORE
+                || keyset.direction() == KeysetSpec.Direction.LAST;
+        Keyset<M> readKeyset = backward ? forward.reversed() : forward;
         Keyset.Beyond after = null;
         if (cursor != null) {
             // The cursor predicate joins the query's own restriction.
@@ -2103,7 +2104,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             Keys.keyOf(q, key, decoded.get(size));
         }
         List<Row> kept = lookAhead ? decoded.subList(0, size) : decoded;
-        if (before) {
+        if (backward) {
             // Drop the furthest look-ahead row, then reverse the rest into the query's order (R-PAG-20).
             kept = new ArrayList<>(kept);
             Collections.reverse(kept);
@@ -2136,10 +2137,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         Optional<String> previous = Optional.empty();
         Optional<String> next = Optional.empty();
         if (!content.isEmpty()) {
-            // A flag's cursor is the boundary row's, encoded once: the previous row of a `before` page and of an
-            // `after` page, and the next row when a look-ahead row was read (R-PAG-20, R-PAG-21).
-            boolean hasPrevious = before ? lookAhead : cursor != null;
-            boolean hasNext = before || lookAhead;
+            boolean hasPrevious = backward ? lookAhead : cursor != null;
+            boolean hasNext = backward ? cursor != null : lookAhead;
             if (hasPrevious) {
                 previous = Optional.of(cursors.isEmpty() ? forward.encode(q, fresh.get(0).row()) : cursors.get(0));
             }
