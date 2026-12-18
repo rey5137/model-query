@@ -55,6 +55,32 @@ class KeysetSliceTest {
         assertMq2001(() -> KeysetSpec.before("anything", 0));
     }
 
+    @Test
+    void ac_gql_07_requesting_row_cursors_copies_the_spec_and_preserves_the_position() {
+        String cursor = KeysetCursorCodec.encode(new byte[8], new Object[] {42L});
+        for (var spec : List.of(KeysetSpec.first(3), KeysetSpec.after(cursor, 4), KeysetSpec.before(cursor, 5))) {
+            var copy = spec.withRowCursors();
+            assertThat(spec.rowCursorsRequested()).isFalse();
+            assertThat(copy.rowCursorsRequested()).isTrue();
+            assertThat(copy.withRowCursors().rowCursorsRequested()).isTrue();
+            assertThat(copy.direction()).isEqualTo(spec.direction());
+            assertThat(copy.size()).isEqualTo(spec.size());
+            assertThat(copy.fingerprint()).isEqualTo(spec.fingerprint());
+            assertThat(copy.values()).isEqualTo(spec.values());
+        }
+    }
+
+    @Test
+    void ac_gql_07_row_cursors_are_copied_in_order_and_unmodifiable() {
+        var rows = List.of("a", "b");
+        var cursors = new ArrayList<>(List.of("first", "second"));
+        var page = KeysetSlice.of(rows, 2, Optional.empty(), Optional.empty(), cursors);
+        cursors.clear();
+        assertThat(page.cursors()).containsExactly("first", "second");
+        assertThatThrownBy(() -> page.cursors().clear()).isInstanceOf(UnsupportedOperationException.class);
+        assertThat(KeysetSlice.of(rows, 2, Optional.empty(), Optional.empty()).cursors()).isEmpty();
+    }
+
     private static void assertMq2001(ThrowingCallable call) {
         assertThatThrownBy(call).isInstanceOfSatisfying(ModelQueryExecutionException.class,
                 e -> assertThat(e.code()).isEqualTo(MqCode.MQ2001));

@@ -463,6 +463,23 @@ the following codes. Messages quote at most 64 characters of client input and es
 - `MQ1320` for a missing converter, a conversion failure, a null result or a result of the wrong type.
 - `MQ1321` for `like` on a non-String or a range comparison on a non-`Comparable` type.
 
+**R-FLT-33** *(D-332)* **Typed request filters.** `@Incubating RequestFilters#bindValues(Map<String, ?>)`
+binds a tree eagerly over the same allow-list and operators as R-FLT-30. A field entry is
+`{ name: { op: value } }`. `in` and `notIn` take non-empty lists, `isNull` takes a Boolean and other operators take
+one scalar. Nulls and empty strings are invalid operands and list elements (`MQ1319`). Strings keep literal
+commas. No key is reserved by default or by `reserving`.
+Each of `and`, `or` and `not` names a group unless it remains on the allow-list after exclusions, in which case
+it names a field and requires an operator object.
+
+Terms in one object are ANDed. `and` and `or` take lists of objects and `not` takes one object. The resulting
+fragment is one group for `Filters.apply`, ANDed with the application's terms even when the client supplies
+an `or`. More than eight nested groups or more than 64 operator terms across the tree raises `MQ1319`.
+
+An instance of the field's boxed `type()` binds unchanged. Otherwise a String goes through the configured
+`ValueConverter` and an integral or decimal number converts to a numeric type only when exact. R-FLT-31's
+message limits and codes apply. Unknown or excluded names raise `MQ1318`, malformed shapes `MQ1319`, failed
+or inexact conversions `MQ1320` and operators incompatible with the field type `MQ1321`.
+
 ## 8. Custom operators
 
 **R-FLT-20** *(D-167, D-168, `@Incubating`)* **`FilterOperator` and `op`.** A `FilterOperator<C, V>` is a named,

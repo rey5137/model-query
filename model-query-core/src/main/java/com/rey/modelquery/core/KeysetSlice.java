@@ -22,12 +22,15 @@ public final class KeysetSlice<M> {
     private final int size;
     private final Optional<String> previousCursor;
     private final Optional<String> nextCursor;
+    private final List<String> cursors;
 
-    private KeysetSlice(List<M> content, int size, Optional<String> previousCursor, Optional<String> nextCursor) {
+    private KeysetSlice(List<M> content, int size, Optional<String> previousCursor, Optional<String> nextCursor,
+            List<String> cursors) {
         this.content = content;
         this.size = size;
         this.previousCursor = previousCursor;
         this.nextCursor = nextCursor;
+        this.cursors = cursors;
     }
 
     /**
@@ -35,10 +38,25 @@ public final class KeysetSlice<M> {
      * Public for tests (R-PAG-16).
      */
     public static <M> KeysetSlice<M> of(List<M> content, int size, Optional<String> previous, Optional<String> next) {
+        return of(content, size, previous, next, List.of());
+    }
+
+    /** Builds a page with the requested row cursors in content order, or an empty list (R-PAG-28). */
+    @Incubating
+    @EngineFacing
+    public static <M> KeysetSlice<M> of(List<M> content, int size, Optional<String> previous, Optional<String> next,
+            List<String> cursors) {
         Objects.requireNonNull(content, "content");
         Objects.requireNonNull(previous, "previous");
         Objects.requireNonNull(next, "next");
-        return new KeysetSlice<>(Collections.unmodifiableList(new ArrayList<>(content)), size, previous, next);
+        return new KeysetSlice<>(Collections.unmodifiableList(new ArrayList<>(content)), size, previous, next,
+                List.copyOf(cursors));
+    }
+
+    /** An unmodifiable list of cursors in content order, empty unless requested by the spec (R-PAG-28). */
+    @Incubating
+    public List<String> cursors() {
+        return cursors;
     }
 
     /** The models of the page, in the query's order; an unmodifiable copy. */

@@ -75,6 +75,8 @@ aggregates, `MQ15xx` expressions (D-115), `MQ16xx` bulk writes, `MQ17xx` fetch p
 | `MQ1319` | Malformed request filter key or value. | `api/12` R-FLT-30, R-FLT-31, D-321 |
 | `MQ1320` | Request value cannot convert to the attribute type. | `api/12` R-FLT-30, R-FLT-31, D-321 |
 | `MQ1321` | Request operator incompatible with the column type. | `api/12` R-FLT-30, R-FLT-31, D-321 |
+| `MQ1322` | Invalid GraphQL connection arguments. | `integration/51` R-GQL-04, D-331 |
+| `MQ1323` | GraphQL selection cannot be mapped. | `integration/51` R-GQL-02, D-329 |
 | `MQ1401` | A selected non-aggregate column or expression does not fit the group-by | `api/13` R-AGG-08, R-AGG-14 |
 | `MQ1402` | Keyset paging or primary-key-first on a grouped query | `api/13` R-AGG-10 |
 | `MQ1403` | `Agg.sum` or `Agg.sumAsLong` over a column whose SQL sum type differs from the declared result type | `api/13` R-AGG-03 |
@@ -266,6 +268,7 @@ models and `generateInserts` (D-116, D-117, D-123). Codes are not repeated here 
 | `MQ4016` | The provider's `TreatRenderer` refuses a treated site for its shape, anchoring and uses on this line and strategy, or the engine refuses it whatever the renderer says: a `CHILD` statement, a treated bulk write `where` (including a detected Criteria treat in a wrapped update or delete filter, D-326) or returning model, a treated group key, aggregate argument or window argument, a `typeOf` read (select, order or group key) over a LEFT-joined node; a `typeOf` order on a `JOINED` root without a discriminator (Hibernate's table); a mapping variant or a composite id gates it; a `distinct()` query or a non-ALL set operation, nested ones included, would need the hidden id anchor, or a set operation needs it with a grouped, recursive or source-over-source branch, which can't select it, or with branches whose root ids differ in type; or the preflight finds the statement's translation narrowed or unrecognised. A wrapped filter refusal names the label and the type of the node being treated. Other site refusals name the model, attribute, shape, uses, root strategy and reason. Before any statement | `api/10` R-COL-35, R-COL-36, `engine/20` R-EXE-05, `vendor/40` R-VND-26, `api/14` R-WRT-11, D-154, D-326 |
 | `MQ4018` | Profile supports `RECURSIVE` but lacks `RECURSIVE_DERIVED_READ` at this version. | R-SRC-11, D-269 |
 | `MQ4019` | Profile supports `RECURSIVE` but lacks `CHECKED_TREE_READ` at this version. | R-SRC-11, D-303 |
+| `MQ4020` | GraphQL schema does not match the model mapping. | `integration/51` R-GQL-03, D-328 |
 
 For a recursive source read through another source, `MQ4018` precedes the root or joined tree check (`MQ4019`).
 Both precede `MQ4015` for a composite node key. A direct plain walk skips both version checks. These refusals

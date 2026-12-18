@@ -162,6 +162,14 @@ public enum MqCode {
     @Incubating
     MQ1321("Operator does not apply to request filter type"),
 
+    /** Invalid GraphQL connection arguments (R-GQL-04). */
+    @Incubating
+    MQ1322("Invalid GraphQL connection arguments"),
+
+    /** The GraphQL selection cannot be mapped (R-GQL-02). */
+    @Incubating
+    MQ1323("The GraphQL selection cannot be mapped"),
+
     /** A selected non-aggregate column or expression does not fit the group-by (R-AGG-08, R-AGG-14). */
     MQ1401("A selected non-aggregate column or expression does not fit the group-by"),
 
@@ -729,7 +737,11 @@ public enum MqCode {
 
     /** Checked tree reads can silently lose rows on this database version (D-303). */
     @Incubating
-    MQ4019("The database version cannot run a checked tree read");
+    MQ4019("The database version cannot run a checked tree read"),
+
+    /** The GraphQL schema does not match the model mapping (R-GQL-03). */
+    @Incubating
+    MQ4020("The GraphQL schema does not match the model mapping");
 
     private final String defaultMessage;
 

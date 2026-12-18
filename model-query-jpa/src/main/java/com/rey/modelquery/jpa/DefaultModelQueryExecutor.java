@@ -2113,6 +2113,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         }
         Set<Object> seen = new HashSet<>();
         List<Loaded<M>> fresh = new ArrayList<>(kept.size());
+        List<String> cursors = keyset.rowCursorsRequested() ? new ArrayList<>(kept.size()) : List.of();
         for (Row row : kept) {
             Object rowKey = Keys.keyOf(q, key, row);
             if (cursorKey != null && cursorKey.equals(rowKey)) {
@@ -2123,6 +2124,10 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             // A customizer's to-many join, or one R-EXE-16 leaves in the statement, repeats its root within the page,
             // and that repeat is dropped (R-PAG-02).
             if (seen.add(rowKey)) {
+                if (keyset.rowCursorsRequested()) {
+                    // Hidden order columns are available on the raw row, even on a reversed page (R-PAG-28).
+                    cursors.add(forward.encode(q, row));
+                }
                 fresh.add(new Loaded<>(built.map(row), row));
             }
         }
@@ -2135,19 +2140,15 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             // `after` page, and the next row when a look-ahead row was read (R-PAG-20, R-PAG-21).
             boolean hasPrevious = before ? lookAhead : cursor != null;
             boolean hasNext = before || lookAhead;
-            String firstCursor = hasPrevious ? forward.encode(q, fresh.get(0).row()) : null;
-            String lastCursor = hasNext ? forward.encode(q, fresh.get(fresh.size() - 1).row()) : null;
-            if (before) {
-                previous = hasPrevious ? Optional.of(firstCursor) : Optional.empty();
-                next = Optional.of(lastCursor);
-            } else if (cursor != null) {
-                previous = Optional.of(firstCursor);
-                next = hasNext ? Optional.of(lastCursor) : Optional.empty();
-            } else {
-                next = hasNext ? Optional.of(lastCursor) : Optional.empty();
+            if (hasPrevious) {
+                previous = Optional.of(cursors.isEmpty() ? forward.encode(q, fresh.get(0).row()) : cursors.get(0));
+            }
+            if (hasNext) {
+                int last = fresh.size() - 1;
+                next = Optional.of(cursors.isEmpty() ? forward.encode(q, fresh.get(last).row()) : cursors.get(last));
             }
         }
-        return KeysetSlice.of(content, size, previous, next);
+        return KeysetSlice.of(content, size, previous, next, cursors);
     }
 
     @Override

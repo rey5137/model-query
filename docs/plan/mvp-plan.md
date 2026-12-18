@@ -1220,14 +1220,14 @@ M46.2 follows M46.1; M46.4 follows M46.3.
 ## 47. M47 — GraphQL adapter → 0.21.0
 
 Spec: D-327..D-334, `rfc/0038` (accepted; spike `rfc/0038-spike-results.md`). Model: `architect-review` at the gate
-(the new module boundary and INV-7, the `@Incubating` surface, row-cursor positioning under R-PAG-26). M47.1 at
+(the new module boundary and INV-7, the `@Incubating` surface, row-cursor positioning under R-PAG-28). M47.1 at
 `opus` / `high`, M47.2 and M47.3 at `sonnet` / `high`, M47.4 at the default tier. Ships in 0.21.0 with M46 (D-334);
 the freeze moves to M48. Spec rows land with the slice that implements them; `integration/51-graphql.md` is created by
 M47.2.
 
 | Slice | Content | Done when |
 |---|---|---|
-| M47.1 | `@Incubating KeysetSpec#withRowCursors()` and `KeysetSlice#cursors()`, per-row encoding in `Keyset` before mapping; R-PAG-26; `@Incubating RequestFilters#bindValues` with `and`/`or`/`not` groups, R-FLT-33; `MQ1322`, `MQ1323`, `MQ4020` in `MqCode` and `reference/90` | the engine side of AC-GQL-07 (composite and hidden order keys), AC-GQL-11, AC-GQL-12 through `bindValues` green on every Tier-1 target and both lines |
+| M47.1 | `@Incubating KeysetSpec#withRowCursors()` and `KeysetSlice#cursors()`, per-row encoding in `Keyset` before mapping; R-PAG-28; `@Incubating RequestFilters#bindValues` with `and`/`or`/`not` groups, R-FLT-33; `MQ1322`, `MQ1323`, `MQ4020` in `MqCode` and `reference/90` | the engine side of AC-GQL-07 (composite and hidden order keys), AC-GQL-11, AC-GQL-12 through `bindValues` green on every Tier-1 target and both lines |
 | M47.2 | New module `model-query-graphql` (POM, BOM, `delivery/61`, INV-7, ArchUnit R-GQL-09), `GraphQlModel` `of`/`child`/`scalar`/`select`/`check`; `integration/51-graphql.md` with R-GQL-01..03, R-GQL-09..11; `SPEC.md` routing and the `GQL` area | AC-GQL-01..05 green on both lines |
 | M47.3 | `connection`, `GraphQlConnection`, R-GQL-04..07; `ModelQueryGraphQlErrors`, R-GQL-08 | AC-GQL-06..10, AC-GQL-13 green on every Tier-1 target and both lines |
 | M47.4 | Docs `graphql.md` (plain graphql-java and Spring for GraphQL tabs, CC-DOC-01, R-GQL-12), `comparison.md` GraphQL row, a `samples/` GraphQL app; the Spring for GraphQL nightly leg; `CHANGELOG.md` entries | AC-GQL-14 green in the nightly; docs build; AC audit green |
