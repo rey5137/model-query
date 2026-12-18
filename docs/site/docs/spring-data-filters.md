@@ -120,6 +120,10 @@ Except for the `isNull` flag, conversion targets the boxed Java attribute type. 
 an order status enum as a single letter, register a Spring converter from `String` to the enum to accept
 a custom spelling. JPA then handles the database representation.
 
+`RequestFilters.ValueConverter.standard()` parses ISO values for `LocalDate`, `LocalDateTime`, `LocalTime`,
+`Instant`, `OffsetDateTime`, `OffsetTime` and `ZonedDateTime`. Other `java.time` types raise `MQ1320` with this
+converter. `SpringFilters.request` uses the supplied Spring `ConversionService` instead.
+
 ## Return HTTP 400 for binding errors
 
 `bind` throws `ModelQueryDefinitionException` before execution. An unknown or excluded name gets the same
