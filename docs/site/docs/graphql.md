@@ -10,12 +10,13 @@ See `samples/graphql/src/main/java/com/rey/modelquery/sample/graphql/GraphQlShop
 
 ## Map and check the schema
 
-Start with the SDL object name and the generated field index. Register each to-many child under its field name.
-The shop maps `Order.items: [Item!]!` like this.
+Start with the SDL object name and the generated field index. On both stacks, pass the generated child field
+to `child`. Its element type must match the mapping at compile time. Use the same constant in the application
+fetch plan so the fields compare equal. The shop maps `Order.items: [Item!]!` as follows.
 
 ```java
 var model = GraphQlModel.<OrderEntity, Long, OrderWithItems>of("Order", QOrderWithItems.fields())
-        .child("items", GraphQlModel.of("Item", QItemView.fields()));
+        .child(QOrderWithItems.ITEMS, GraphQlModel.of("Item", QItemView.fields()));
 ```
 
 Mappings are immutable. Keep the return value of `child` or `scalar`. For example, if the schema declares
@@ -23,9 +24,10 @@ a custom decimal scalar, use `model.scalar(BigDecimal.class, "Decimal")` and reg
 in graphql-java. Built-in pairs include Java `Long` for `ID` and `Integer` for `Int`.
 
 Call `model.check(schema)` at startup after building the executable schema. It collects mismatches in one
-`MQ4020`. Map a to-one relationship as a nullable join with a presence key. A to-one child, a connection
+`MQ4020`, including a child field missing from or different from the indexed field of that name.
+Map a to-one relationship as a nullable join with a presence key. A to-one child, a connection
 over a child or arguments for paging each parent's items are unsupported. Unmappable selections fail with
-`MQ1323` before SQL. Check column nullability and the child element model separately.
+`MQ1323` before SQL. Check column nullability separately.
 
 ## Wire the same fetchers on both stacks
 
@@ -37,6 +39,7 @@ an invalid page to exercise the error handler. Use a request-scoped executor wit
 === "graphql-java"
 
     ```java
+    GraphQlModel<OrderItemEntity, Long, GqlLine> model = GraphQlModel.of("Line", QGqlLine.fields());
     var wiring = RuntimeWiring.newRuntimeWiring().type("Query", type -> type
             .dataFetcher("lines", env -> executor.list(model.select(env, list), Limit.unlimited()))
             .dataFetcher("page", env -> model.connection(env, executor, page, 100))).build();
@@ -48,6 +51,7 @@ an invalid page to exercise the error handler. Use a request-scoped executor wit
 === "Spring for GraphQL"
 
     ```java
+    GraphQlModel<OrderItemEntity, Long, GqlLine> model = GraphQlModel.of("Line", QGqlLine.fields());
     var wiring = RuntimeWiring.newRuntimeWiring().type("Query", type -> type
             .dataFetcher("lines", env -> executor.list(model.select(env, list), Limit.unlimited()))
             .dataFetcher("page", env -> model.connection(env, executor, page, 100))).build();
@@ -60,9 +64,20 @@ an invalid page to exercise the error handler. Use a request-scoped executor wit
     var spring = service.execute(request).block(Duration.ofSeconds(10)).getExecutionResult();
     ```
 
-`select(env, list)` merges repeated selections and aliases into a fetch plan. It preserves application
-filters, order, grouping, locking and source. Selecting an aggregate never changes grouping.
 The blocking call above is for the test. A Spring application can return the service's reactive result.
+
+## Which application restrictions apply
+
+Both `select` and `connection` keep the root query's filters, order, grouping, locking and source.
+Repeated selections and aliases merge. GraphQL chooses the columns and loads, and the engine adds required keys.
+
+- For a selected child already in the application plan, its filters, order and bounds still apply. This repeats
+  at every level. Selecting `items { id }` cannot bring back an item excluded by the application's item filter.
+- For a selected child absent from the plan, the mapping loads it with default settings. Include every child
+  that needs a visibility filter in the application plan. Selected value collections keep their application bounds.
+- Unselected loads do not run. GraphQL cannot select correlated children or maps.
+- An explicit `FetchPlan.join` or enricher anywhere in the application plan gives `MQ1323` before SQL because
+  it may read omitted columns. You can still select nested properties mapped with `@Join`.
 
 ## Page in either direction
 

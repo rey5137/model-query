@@ -4,10 +4,16 @@
 **Read when:** changing the adapter or its selection and paging contracts.
 **Owns:** `R-GQL-*`, `AC-GQL-*`. See also `api/12` R-FLT-33 and `engine/21` R-PAG-28.
 
-## 1. Mapping (D-328, D-329)
+## 1. Mapping (D-328, D-329, D-339, D-340)
 
 **R-GQL-01** `GraphQlModel<E, K, M>.select(env, application)` reads `env.getSelectionSet()` and calls
-`application.withFetch(plan)` (R-FCH-02), preserving filters, order, grouping, locking and source.
+`application.withFetch(plan)` (R-FCH-13), preserving root filters, order, grouping, locking and source.
+The selection determines columns and loads, plus required engine keys. Project any application plan onto it
+(R-FCH-26). Keep matching child filters, order and bounds recursively, and matching value bounds. A selected
+child absent from the application plan uses its mapping and the identity operator. Omit unselected loads.
+Correlated children and maps have no GraphQL selection path and never run. Reject an application join plan or
+enricher anywhere in the plan, even under an unselected child, with `MQ1323` before SQL (D-340).
+
 Resolve scalars with `FieldIndex.resolve`, nested `@Join` properties by complete dotted path (including entity joins
 such as `customer.label`, D-338) and registered children recursively with their own mapping. Merge aliases and
 repeated child selections. graphql-java applies fragments, inline fragments,
@@ -19,9 +25,10 @@ A join without an exposed presence key is unmappable (R-GQL-02, R-GQL-03).
 startup or arguments on a child field. Fetch plans cannot page each parent's children separately.
 
 **R-GQL-03** `of(objectType, fields)` maps a hand-written SDL object to a model's `FieldIndex`. Register a child
-by field name with `child(field, mapping)`. At startup, `check(schema)` walks that object and every child mapping.
-Report all mismatches together in one `MQ4020`, identifying each occurrence.
-`check` does not verify that a child mapping's model matches the child field's element model.
+with `child(ChildField<M, C> field, GraphQlModel<?, ?, C> mapping)`. The shared type parameter checks the
+element model at compile time. At startup, `check(schema)` walks that object and every child mapping.
+Report all mismatches together in one `MQ4020`, including a registered field missing from or unequal to the
+indexed child under that name. Selecting such a registration gives `MQ1323` before SQL (D-339).
 
 - Report fields absent from the index and scalar type mismatches. Built-ins pair String with String, Int with
   int/Integer/short, Float with double/float, Boolean with Boolean, ID with String/Long/Integer/UUID and enums by
@@ -38,8 +45,10 @@ neither argument, `after` with `last` and `before` with `first` with `MQ1322` be
 both sizes even where Relay permits them. Apply keyset restrictions unchanged, including grouping, null keys and
 to-many selections. Malformed cursors give `MQ2208` and another order gives `MQ2209` (R-PAG-19).
 
-**R-GQL-05** Apply `select` to `edges { node }` and execute one keyset page. Use `KeysetSpec.last(size)` for
-`last` without `before` (R-PAG-29). Request `withRowCursors()` only for a selected `edges { cursor }` or either
+**R-GQL-05** Apply `select` to `edges { node }` and execute one keyset page. The same application restrictions,
+load projection and refusals apply (R-GQL-01). Correlated children and maps remain unselectable and never run.
+Use `KeysetSpec.last(size)` for `last` without `before` (R-PAG-29).
+Request `withRowCursors()` only for a selected `edges { cursor }` or either
 `pageInfo` end (`startCursor`, `endCursor`). Take the ends from the first and last row cursors, empty on an empty
 page (R-PAG-28, D-337). Unselected edge cursors are null. Run `count` only for a selected `totalCount`.
 Typed client filters use `RequestFilters.bindValues` (R-FLT-33, D-332).
@@ -80,7 +89,7 @@ used by the current Spring for GraphQL release.
 | AC-GQL-02 | The statement inspector sees two statements for 50 parents with children on every target. |
 | AC-GQL-03 | A join selected only for `__typename` is non-null exactly when the joined row exists. |
 | AC-GQL-04 | Child arguments give `MQ1323` before any statement. |
-| AC-GQL-05 | `check` accepts matching SDL and reports every R-GQL-03 occurrence in one `MQ4020`. |
+| AC-GQL-05 | Check child typing at compile time. Accept matching SDL and collect all R-GQL-03 errors in one `MQ4020`. |
 | AC-GQL-06 | Both directions visit 1,000 rows once at sizes 1, 20 and 100 on every target and both lines. |
 | AC-GQL-07 | Each cursor resumes at its neighbour either way, including composite and hidden keys (R-PAG-28). |
 | AC-GQL-08 | All R-GQL-04 size and direction errors (`MQ1322`), malformed (`MQ2208`) and foreign (`MQ2209`) cursors. |
@@ -90,3 +99,5 @@ used by the current Spring for GraphQL release.
 | AC-GQL-12 | Client `or` in either order and `not` preserve tenant restrictions on IDs and counts. |
 | AC-GQL-13 | Each request code gives `BAD_REQUEST` with `extensions.code`. Internal errors hide the message. |
 | AC-GQL-14 | Nightly checks the same fetcher returns identical data under Spring for GraphQL 2.1 and graphql-java. |
+| AC-GQL-15 | List and connection keep child filters and order. Keep selected value bounds and omit other loads. |
+| AC-GQL-16 | Application join plans and enrichers, even beneath unselected children, give `MQ1323` before SQL. |

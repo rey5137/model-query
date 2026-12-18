@@ -21,11 +21,17 @@ import graphql.schema.GraphQLSchema;
 import graphql.schema.idl.RuntimeWiring;
 import graphql.schema.idl.SchemaGenerator;
 import graphql.schema.idl.SchemaParser;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import javax.tools.ToolProvider;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class GraphQlModelTest {
 
@@ -70,6 +76,8 @@ class GraphQlModelTest {
 
     private static final TableField<Order, Order> BUYER =
             TableField.<Order, Order>join(ROOT, "buyer", LEFT).named("buyer").presentBy(PrimaryKey.of(ID));
+    private static final Lines LINES = new Lines("lines", true);
+    private static final Lines LINE = new Lines("line", false);
     private static final FieldIndex<Order> FIELDS = FieldIndex.builder(Order.class)
             .select(ID, ColumnField.of(Order.class, ROOT, "price", Double.class),
                     ColumnField.of(Order.class, ROOT, "qty", Short.class),
@@ -77,11 +85,11 @@ class GraphQlModelTest {
                     ColumnField.of(Order.class, ROOT, "active", Boolean.class),
                     ColumnField.of(Order.class, ROOT, "state", State.class),
                     ColumnField.of(Order.class, BUYER, "name", String.class).named("name"))
-            .child(new Lines("lines", true)).build();
+            .child(LINES).build();
     private static final GraphQlModel<Order, Long, Order> BASE = GraphQlModel.of("Order", FIELDS);
     private static final GraphQlModel<Line, Long, Line> CHILD =
             GraphQlModel.of("Line", FieldIndex.builder(Line.class).select(SKU).build());
-    private static final GraphQlModel<Order, Long, Order> MODEL = BASE.child("lines", CHILD);
+    private static final GraphQlModel<Order, Long, Order> MODEL = BASE.child(LINES, CHILD);
 
     private static GraphQLSchema schema(String fields, String line) {
         return schema(fields, line, RuntimeWiring.newRuntimeWiring().build());
@@ -130,6 +138,40 @@ class GraphQlModelTest {
                         assertThat(error.getMessage()).containsOnlyOnce(occurrence);
                     }
                 });
+    }
+
+    @Test
+    void ac_gql_05_child_registration_requires_the_element_model_at_compile_time(@TempDir Path dir) throws IOException {
+        var source = dir.resolve("Registration.java");
+        var compiler = ToolProvider.getSystemJavaCompiler();
+        for (String model : List.of("Line", "Order")) {
+            Files.writeString(source, """
+                    import com.rey.modelquery.core.ChildField;
+                    import com.rey.modelquery.graphql.GraphQlModel;
+                    class Registration {
+                        record Order(String id) {}
+                        record Line(String id) {}
+                        void register(GraphQlModel<?, ?, Order> parent, ChildField<Order, Line> lines,
+                                GraphQlModel<?, ?, %s> mapping) {
+                            parent.child(lines, mapping);
+                        }
+                    }
+                    """.formatted(model));
+            var errors = new ByteArrayOutputStream();
+            int exit = compiler.run(null, null, errors, "-proc:none", "-d", dir.toString(), source.toString());
+            assertThat(exit).as(errors.toString()).isEqualTo(model.equals("Line") ? 0 : 1);
+            if (exit != 0) {
+                assertThat(errors.toString()).contains("parent.child(lines, mapping)", "Line", "Order");
+            }
+        }
+    }
+
+    @Test
+    void ac_gql_05_wrong_index_entry_fails_at_check_and_at_selection_without_check() {
+        var model = BASE.child(new Lines("lines", false), CHILD);
+        rejects(model, schema("lines: [Line]", "sku: String"), "Order.lines: registered child does not match");
+        rejectsSelection(model, request("lines: [Line]", "lines { sku }"), orders().select(SelectSet.of(ID)).build());
+        rejects(BASE.child(LINE, CHILD), schema("id: ID", "sku: String"), "Order.line: registered child");
     }
 
     @Test
@@ -185,8 +227,8 @@ class GraphQlModelTest {
     @Test
     void ac_gql_01_a_child_takes_precedence_over_a_named_set() {
         var index = FieldIndex.builder(Order.class).select(ID).set("lines", SelectSet.of(ID))
-                .child(new Lines("lines", true)).build();
-        var model = GraphQlModel.<Order, Long, Order>of("Order", index).child("lines", CHILD);
+                .child(LINES).build();
+        var model = GraphQlModel.<Order, Long, Order>of("Order", index).child(LINES, CHILD);
         model.check(schema("lines: [Line]", "sku: String"));
         var selected = model.select(request("lines: [Line]", "lines { sku }"),
                 orders().select(SelectSet.of(ID)).build());
@@ -198,8 +240,8 @@ class GraphQlModelTest {
 
     @Test
     void ac_gql_05_a_to_one_child_cannot_back_a_list() {
-        var index = FieldIndex.builder(Order.class).child(new Lines("line", false)).build();
-        var model = GraphQlModel.<Order, Long, Order>of("Order", index).child("line", CHILD);
+        var index = FieldIndex.builder(Order.class).child(LINE).build();
+        var model = GraphQlModel.<Order, Long, Order>of("Order", index).child(LINE, CHILD);
         rejects(model, schema("line: [Line]", "sku: String"), "Order.line: to-one child");
         rejectsSelection(model, request("line: [Line]", "line { sku }"),
                 orders().select(SelectSet.of(ID)).build());

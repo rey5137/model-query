@@ -165,6 +165,11 @@ public final class ChildLoad<M, C> {
     /** {@code from} with the parent statement's key source and the join filters its lifted paths replay. */
     private ChildLoad(ChildLoad<M, C> from, boolean keyReadAtRoot, TableField<?, ?> correlationScope,
             Map<JoinKey, List<Filter>> correlationJoinFilters) {
+        this(from, keyReadAtRoot, correlationScope, correlationJoinFilters, from.query);
+    }
+
+    private ChildLoad(ChildLoad<M, C> from, boolean keyReadAtRoot, TableField<?, ?> correlationScope,
+            Map<JoinKey, List<Filter>> correlationJoinFilters, ModelQuery<?, ?, C> query) {
         this.field = from.field;
         this.correlation = from.correlation;
         this.correlationLifts = from.correlationLifts;
@@ -173,10 +178,16 @@ public final class ChildLoad<M, C> {
         this.correlationJoinFilters = correlationJoinFilters;
         this.foreignKey = from.foreignKey;
         this.through = from.through;
-        this.query = from.query;
+        this.query = query;
         this.maxPerParent = from.maxPerParent;
         this.keyGroups = from.keyGroups;
         this.keyReadAtRoot = keyReadAtRoot;
+    }
+
+    /** Both child queries already select the foreign key or place their nested loads under the through join. */
+    ChildLoad<M, C> project(FetchPlan<C> selection) {
+        var plan = query.fetch().orElseThrow().project(selection);
+        return new ChildLoad<>(this, keyReadAtRoot, correlationScope, correlationJoinFilters, query.withFetch(plan));
     }
 
     /**

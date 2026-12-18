@@ -2,20 +2,31 @@ package com.rey.modelquery.tck.gql;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.rey.modelquery.core.Enricher;
+import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.KeysetSpec;
 import com.rey.modelquery.core.Limit;
+import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.ModelQueryConfigurationException;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.MqCode;
+import com.rey.modelquery.core.Op;
+import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.graphql.GraphQlModel;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
 import com.rey.modelquery.tck.col.JoinTestSupport;
 import com.rey.modelquery.tck.col.OrderEntity;
 import com.rey.modelquery.tck.col.OrderItemEntity;
+import com.rey.modelquery.tck.fch.OrderTwins;
+import com.rey.modelquery.tck.fch.QCardMaps;
+import com.rey.modelquery.tck.fch.QOrderPeers;
+import com.rey.modelquery.tck.fch.QOrderRef;
+import com.rey.modelquery.tck.fch.QOrderTwins;
 import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckTest;
 import com.rey.modelquery.tck.proc.CustomerView;
+import com.rey.modelquery.tck.proc.QCustomerView;
 import graphql.ExceptionWhileDataFetching;
 import graphql.ExecutionInput;
 import graphql.ExecutionResult;
@@ -33,6 +44,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.UnaryOperator;
 import org.hibernate.Session;
 import org.hibernate.SessionFactory;
 import org.hibernate.resource.jdbc.spi.StatementInspector;
@@ -42,7 +54,7 @@ class GqlSelectionTest {
 
     private static final GraphQlModel<OrderEntity, Long, GqlOrder> MODEL =
             GraphQlModel.<OrderEntity, Long, GqlOrder>of("Order", QGqlOrder.fields())
-                    .child("lines", GraphQlModel.of("Line", QGqlLine.fields()));
+                    .child(QGqlOrder.LINES, GraphQlModel.of("Line", QGqlLine.fields()));
     private static final String SDL = """
             type Query { orders: [Order!]! }
             type Order {
@@ -101,6 +113,131 @@ class GqlSelectionTest {
         });
         execute(schema, new Probe("tags", "a: tags b: tags", "", ""));
         assertThat(selected).containsExactly("tags");
+    }
+
+    private static <E, K, M> FetchPlan<M> selected(GraphQlModel<E, K, M> model, ModelQuery<E, K, M> application,
+            String types, String selection) {
+        var plans = new ArrayList<FetchPlan<M>>();
+        var schema = schema("type Query { orders: [Order] } " + types, env -> {
+            plans.add(model.select(env, application).fetch().orElseThrow());
+            return List.of();
+        });
+        model.check(schema);
+        var result = GraphQL.newGraphQL(schema).build().execute("{ orders { " + selection + " } }");
+        assertThat(result.getErrors()).isEmpty();
+        assertThat(plans).hasSize(1);
+        return plans.get(0);
+    }
+
+    @Test
+    void ac_gql_15_keeps_restrictions_at_two_levels_of_child_selection() {
+        var leaf = GraphQlModel.of("Leaf", QOrderTwins.fields());
+        var branch = GraphQlModel.of("Branch", QOrderTwins.fields()).child(QOrderTwins.SAME, leaf);
+        var model = GraphQlModel.<OrderEntity, Long, OrderTwins>of("Order", QOrderTwins.fields())
+                .child(QOrderTwins.SAME, branch);
+        var base = FetchPlan.of(QOrderTwins.ALL);
+        var child = base.child(QOrderTwins.SAME, base, q -> q.where(f -> f.eq(QOrderTwins.ID, 1L)).maxPerParent(2));
+        var application = QOrderTwins.query().fetch(base.child(QOrderTwins.SAME, child, q -> q.maxPerParent(3)))
+                .build();
+        var types = "type Order { same: [Branch] } type Branch { same: [Leaf] } type Leaf { id: ID }";
+        var plan = selected(model, application, types, "same { same { id } }");
+        var outer = plan.childLoads().get(0);
+        assertThat(outer.maxPerParent()).isEqualTo(3);
+        var inner = outer.query().fetch().orElseThrow().childLoads().get(0);
+        assertThat(inner.maxPerParent()).isEqualTo(2);
+        assertThat(inner.query().conditions().where()).hasSize(1);
+    }
+
+    @Test
+    void ac_gql_15_correlated_and_map_loads_have_no_selection_path() {
+        var peers = FetchPlan.of(QOrderPeers.ALL).child(QOrderPeers.LATER, FetchPlan.of(QOrderRef.ALL),
+                (f, outer) -> f.compare(QOrderRef.ID, Op.GT, outer.column(QOrderPeers.ID)), q -> q.unbounded());
+        var cards = FetchPlan.of(QCardMaps.ALL).map(QCardMaps.LABELS);
+        assertThat(selected(GraphQlModel.of("Order", QOrderPeers.fields()), QOrderPeers.query().fetch(peers).build(),
+                "type Order { id: ID }", "id").isSelectionOnly()).isTrue();
+        assertThat(selected(GraphQlModel.of("Order", QCardMaps.fields()), QCardMaps.query().fetch(cards).build(),
+                "type Order { id: ID }", "id").isSelectionOnly()).isTrue();
+    }
+
+    @Test
+    void ac_gql_15_only_selected_value_loads_keep_the_application_bound() {
+        var plan = FetchPlan.of(QGqlOrder.ALL).values(QGqlOrder.TAGS, q -> q.maxPerParent(3))
+                .child(QGqlOrder.LINES, FetchPlan.of(QGqlLine.ALL));
+        var application = QGqlOrder.query().fetch(plan).build();
+        var model = GraphQlModel.<OrderEntity, Long, GqlOrder>of("Order", QGqlOrder.fields());
+        var projected = selected(model, application, "type Order { tags: [String] }", "tags");
+        assertThat(projected.childLoads()).isEmpty();
+        assertThat(projected.valueLoads()).singleElement().satisfies(load -> {
+            assertThat(load.field()).isSameAs(QGqlOrder.TAGS);
+            assertThat(load.maxPerParent()).isEqualTo(3);
+        });
+        assertThat(selected(model, application, "type Order { id: ID }", "id").isSelectionOnly()).isTrue();
+    }
+
+    private static final String PAGE = SDL.replace("orders: [Order!]!", "orders(first: Int): Page!") + """
+            type Page { edges: [Edge!]! }
+            type Edge { node: Order! }
+            """;
+
+    @TckTest
+    void ac_gql_15_select_and_connection_keep_only_allowed_lines_in_application_order(TckDatabase db) {
+        var sql = new ArrayList<String>();
+        try (var factory = JoinTestSupport.sessionFactory(db); var session = inspecting(factory, sql)) {
+            var lines = reference(session, 1).get(0).lines();
+            assertThat(lines).hasSize(4);
+            var first = lines.get(0).id();
+            var second = lines.get(1).id();
+            var expected = Map.of("lines", List.of(Map.of("id", second.toString()), Map.of("id", first.toString())));
+            var plan = FetchPlan.of(QGqlOrder.ALL).values(QGqlOrder.TAGS)
+                    .child(QGqlOrder.LINES, FetchPlan.of(QGqlLine.ALL), q -> q
+                            .where(f -> f.lte(QGqlLine.ID, second)).orderBy(QGqlLine.ID.desc()).maxPerParent(2));
+            var builder = QGqlOrder.query().fetch(plan).where(f -> f.eq(QGqlOrder.ID, 1L)).orderBy(QGqlOrder.ID.asc());
+            var list = builder.build();
+            var page = builder.keyset().build();
+            var executor = ModelQueryExecutor.create(session, OrderEntity.class, ModelQueryConfig.defaults());
+            sql.clear();
+            var result = execute(schema(SDL, env -> executor.list(MODEL.select(env, list), Limit.unlimited())),
+                    new Probe("restricted", "lines { id }", "", ""));
+            assertThat((Object) result.getData()).isEqualTo(Map.of("orders", List.of(expected)));
+            assertThat(sql).hasSize(2);
+            sql.clear();
+            var graph = GraphQL.newGraphQL(schema(PAGE, env -> MODEL.connection(env, executor, page, 5))).build();
+            var connection = graph.execute("{ orders(first: 1) { edges { node { lines { id } } } } }");
+            assertThat(connection.getErrors()).isEmpty();
+            assertThat((Object) connection.getData()).isEqualTo(
+                    Map.of("orders", Map.of("edges", List.of(Map.of("node", expected)))));
+            assertThat(sql).hasSize(2);
+        }
+    }
+
+    @TckTest
+    void ac_gql_16_join_plans_and_enrichers_even_on_unselected_children_fail_before_sql(TckDatabase db) {
+        var sql = new ArrayList<String>();
+        try (var factory = JoinTestSupport.sessionFactory(db); var session = inspecting(factory, sql)) {
+            var executor = ModelQueryExecutor.create(session, OrderEntity.class, ModelQueryConfig.defaults());
+            var base = FetchPlan.of(QGqlOrder.ALL);
+            var join = base.join(QGqlOrder.CUSTOMER_JOIN, FetchPlan.of(SelectSet.of(QCustomerView.ID)));
+            var enrich = base.enrich(Enricher.of(UnaryOperator.identity(), QGqlOrder.STATUS));
+            var nested = base.child(QGqlOrder.LINES, FetchPlan.of(QGqlLine.ALL)
+                    .enrich(Enricher.of(UnaryOperator.identity(), QGqlLine.SKU)));
+            for (var plan : List.of(join, enrich, nested)) {
+                var builder = QGqlOrder.query().fetch(plan).orderBy(QGqlOrder.ID.asc());
+                var list = builder.build();
+                var page = builder.keyset().build();
+                sql.clear();
+                var schema = schema(SDL, env -> executor.list(MODEL.select(env, list), Limit.unlimited()));
+                var connection = schema(PAGE, env -> MODEL.connection(env, executor, page, 5));
+                var request = "{ orders(first: 1) { edges { node { id } } } }";
+                for (var result : List.of(GraphQL.newGraphQL(schema).build().execute("{ orders { id } }"),
+                        GraphQL.newGraphQL(connection).build().execute(request))) {
+                    assertThat(result.getErrors()).singleElement().isInstanceOfSatisfying(
+                            ExceptionWhileDataFetching.class, error -> assertThat(error.getException())
+                                    .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                                            e -> assertThat(e.code()).isEqualTo(MqCode.MQ1323)));
+                }
+                assertThat(sql).isEmpty();
+            }
+        }
     }
 
     @TckTest

@@ -61,6 +61,43 @@ public final class FetchPlan<M> {
     }
 
     /**
+     * Projects this plan onto {@code selection}'s columns and loads, in selection order. For equal child fields
+     * keep this plan's compiled child query and bound, projecting its fetch plan recursively. For equal value fields
+     * keep this plan's bound. Other loads, including maps, correlated children, joins and enrichers, come only
+     * from {@code selection}. Neither input changes.
+     *
+     * @throws ModelQueryDefinitionException as {@link ModelQuery#withFetch} does for a projected child query
+     * @implSpec R-FCH-26
+     */
+    @Incubating
+    public FetchPlan<M> project(FetchPlan<M> selection) {
+        Objects.requireNonNull(selection, "selection");
+        var projected = new ArrayList<ChildLoad<M, ?>>();
+        for (var selected : selection.children) {
+            projected.add(projectChild(selected));
+        }
+        var bounded = new ArrayList<ValueLoad<M, ?>>();
+        for (var selected : selection.values) {
+            bounded.add(values.stream().filter(load -> load.field().equals(selected.field()))
+                    .findFirst().orElse(selected));
+        }
+        return new FetchPlan<>(selection.select, List.copyOf(projected), List.copyOf(bounded), selection.maps,
+                selection.joins, selection.enrichers);
+    }
+
+    private <C> ChildLoad<M, C> projectChild(ChildLoad<M, C> selected) {
+        for (var load : children) {
+            if (!load.correlated() && load.field().equals(selected.field())) {
+                // The same ChildField<M, C> supplies both queries' element type.
+                @SuppressWarnings("unchecked")
+                var application = (ChildLoad<M, C>) load;
+                return application.project(selected.query().fetch().orElseThrow());
+            }
+        }
+        return selected;
+    }
+
+    /**
      * A copy that loads the child {@code field} with {@code plan}, ordered by the child's primary key.
      *
      * @throws ModelQueryDefinitionException {@code MQ1703} when the plan already loads {@code field}, and as

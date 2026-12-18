@@ -4233,6 +4233,7 @@ scope.
 → `rfc/0038`, `SPEC.md` INV-7, `delivery/61`, `integration/51` R-GQL-09, R-GQL-10.
 
 **D-328 — Schema-first mapping with a startup check (RFC 0038, 2026-12-18, user decision).**
+*D-339 supersedes registration by field name.*
 One immutable `GraphQlModel` per hand-written SDL object type, over the model's `FieldIndex`, with `child` and `scalar`
 mappings. `check(schema)` throws one `MQ4020` listing every missing field, scalar type mismatch, non-null object over
 an `Optional` `@Join`, list over a non-child and non-list over a child (8 of 13 spike mismatches). Column nullability
@@ -4240,7 +4241,7 @@ is not checked: the `FieldIndex` does not carry it; graphql-java's request-time 
 → `integration/51` R-GQL-03, R-GQL-11.
 
 **D-329 — Selection rules (RFC 0038, 2026-12-18, user decision).**
-`select` replaces only the application query's fetch plan; its `where`, order, grouping, locking and source stay.
+*D-340 supersedes replacement of the application fetch plan.* Root `where`, order, grouping, locking and source stay.
 Nested `@Join` objects resolve as dotted paths, children recursively; aliases and repeated child selections merge; a
 nested `@Join` selected only for `__typename` selects its presence key. A child field with arguments (per-parent
 paging) is `MQ1323` before any statement.
@@ -4305,6 +4306,20 @@ contributes selectable columns to that object and inherits its enclosing presenc
 object at that path. Incompatible join definitions remain errors. Narrowing preserves only reachable presence
 metadata. SQL join identity, scoped row mapping and cursor identity remain unchanged.
 → R-COL-15/23/24, R-GEN-33/43, R-QRY-14, R-GQL-01..03, R-PAG-19, D-196, D-213, D-216, D-227, D-335.
+
+**D-339 — Typed child registration (2026-12-18, user decision).**
+Replace the incubating string overload with `child(ChildField<M, C>, GraphQlModel<?, ?, C>)`. Pairing a generated
+field with another element model now fails compilation even if the SDL shapes match. Check the registered field
+against the indexed child as part of the aggregate `MQ4020`. Refuse a mismatched selection with `MQ1323`.
+→ R-GQL-03/11, AC-GQL-05, D-328.
+
+**D-340 — Project application loads onto GraphQL selections (2026-12-18, user decision).**
+Replacing the fetch plan could expose children excluded by application filters. Add incubating
+`FetchPlan.project(selection)` to retain compiled child restrictions recursively and value bounds. The selection
+owns columns and load membership. Only its maps, correlated children, joins and enrichers carry over. GraphQL
+cannot select maps or correlated children. It rejects application join plans and enrichers before SQL with
+`MQ1323` because they may read unselected columns. Apply the same rules to lists and connection nodes.
+→ R-FCH-26, AC-FCH-58, R-GQL-01/05, AC-GQL-15/16, D-329.
 
 ## 2. Open questions
 
