@@ -453,4 +453,73 @@ class FieldIndexTest {
         assertThat(index.names()).containsExactly(count.name(), "n2");
         assertThat(index.select(count.name())).containsSame(count);
     }
+
+    private static final TableField<Customer, Customer> BUYER = TableField.root(Customer.class);
+    private static final ColumnField<Customer, Customer, Long> NUMBER =
+            ColumnField.of(Customer.class, BUYER, "number", Long.class);
+    private static final ColumnField<Customer, Customer, String> REGION =
+            ColumnField.of(Customer.class, BUYER, "region", String.class);
+
+    @Test
+    void ac_col_23_presence_uses_the_ordered_key_not_a_named_set_or_an_id_convention() {
+        var table = CUSTOMER_TABLE.as("billing").presentBy(PrimaryKey.composite(REGION, NUMBER));
+        var name = CUSTOMER_NAME.withTable(OrderView.class, table);
+        var number = NUMBER.withTable(OrderView.class, table);
+        var region = REGION.withTable(OrderView.class, table);
+        var index = FieldIndex.builder(OrderView.class).select(ID, number, name, region)
+                .set("billing", SelectSet.of(name)).build();
+        assertThat(index.presenceKey("customer").orElseThrow().fields()).containsExactly(region, number);
+        for (String path : List.of("Customer", "customer.number", "billing", "unknown", "id", "")) {
+            assertThat(index.presenceKey(path)).isEmpty();
+        }
+        assertThatThrownBy(() -> index.presenceKey(null)).isInstanceOf(NullPointerException.class)
+                .hasMessage("joinPath");
+        assertThat(index().presenceKey("customer")).isEmpty();
+    }
+
+    @Test
+    void ac_col_24_narrowing_preserves_only_exposed_presence_metadata() {
+        var table = CUSTOMER_TABLE.presentBy(PrimaryKey.of(NUMBER));
+        var name = CUSTOMER_NAME.withTable(OrderView.class, table);
+        var number = NUMBER.withTable(OrderView.class, table).named("number");
+        var index = FieldIndex.builder(OrderView.class).select(ID, number, name)
+                .joinSet(table, SelectSet.of(name, number)).build();
+        var narrowed = index.only(List.of("id", "customer", "customer.name"));
+        assertThat(narrowed.set("customer").orElseThrow().fields()).containsExactly(name);
+        assertThat(narrowed.select("customer.number")).isEmpty();
+        assertThat(narrowed.resolve(List.of("customer.number")).unknown()).containsExactly("customer.number");
+        var again = narrowed.only(List.of("id", "customer.name"));
+        assertThat(again.presenceKey("customer").orElseThrow().fields()).containsExactly(number);
+        assertThat(again.only(List.of("id")).presenceKey("customer")).isEmpty();
+    }
+
+    @Test
+    void ac_col_25_explicit_registrations_are_isolated_and_conflicting_keys_are_rejected_on_lookup() {
+        var table = CUSTOMER_TABLE.presentBy(PrimaryKey.composite(REGION, NUMBER));
+        var builder = FieldIndex.builder(OrderView.class).select(ID).joinSet(table, SelectSet.of(ID));
+        var first = builder.build().only(List.of("customer", "id"));
+        var reversed = CUSTOMER_TABLE.presentBy(PrimaryKey.composite(NUMBER, REGION));
+        var conflict = builder.joinSet(reversed, SelectSet.of(ID)).build();
+        assertThatThrownBy(() -> conflict.presenceKey("customer")).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("OrderView.customer");
+        assertThat(first.presenceKey("customer").orElseThrow().fields()).containsExactly(
+                REGION.withTable(OrderView.class, table), NUMBER.withTable(OrderView.class, table));
+        var other = table.as("different");
+        var aliases = FieldIndex.builder(OrderView.class).select(CUSTOMER_NAME.withTable(OrderView.class, table))
+                .joinSet(other, SelectSet.of(ID)).build();
+        assertThatThrownBy(() -> aliases.presenceKey("customer")).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void ac_col_23_a_joined_root_exposes_its_own_key_and_the_key_of_its_enclosing_join() {
+        var parent = CUSTOMER_TABLE.presentBy(PrimaryKey.of(NUMBER));
+        var root = TableField.joinedEntity("internal", Customer.class).named("other")
+                .presentBy(PrimaryKey.of(REGION)).within(parent);
+        var index = FieldIndex.builder(OrderView.class).select(CUSTOMER_NAME.withTable(OrderView.class, root)).build();
+        assertThat(index.presenceKey("customer").orElseThrow().fields())
+                .containsExactly(NUMBER.withTable(OrderView.class, parent));
+        assertThat(index.presenceKey("other").orElseThrow().fields())
+                .containsExactly(REGION.withTable(OrderView.class, root));
+        assertThat(index.presenceKey("internal")).isEmpty();
+    }
 }

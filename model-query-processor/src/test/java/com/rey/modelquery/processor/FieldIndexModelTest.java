@@ -359,4 +359,23 @@ class FieldIndexModelTest {
         Field field = loader.loadClass(qModel).getField(name);
         return field.get(null);
     }
+
+    @Test
+    void ac_gen_21_nested_presence_keys_are_independent_of_generated_sets() throws Exception {
+        var compiled = compile(COUNTRY_ENTITY, CUSTOMER_ENTITY, ORDER_ENTITY, LINE_ENTITY, COUNTRY_VIEW, CUSTOMER_VIEW,
+                source("idx.NoSets", HEAD + """
+                        @QueryModel(root = OrderEntity.class, generateSelectSets = false)
+                        public record NoSets(@PrimaryKey Long id, @Join Optional<CustomerView> customer) {}
+                        """));
+        assertThat(compiled).succeeded();
+        var noSets = (FieldIndex<?>) classes(compiled).loadClass("idx.QNoSets").getMethod("fields").invoke(null);
+        assertThat(noSets.set("customer")).isEmpty();
+        for (var index : java.util.List.<FieldIndex<?>>of(fields("idx.QOrderView"), noSets)) {
+            var narrow = index.only(java.util.List.of("customer.country.name"));
+            assertThat(narrow.presenceKey("customer").orElseThrow().fields())
+                    .isEqualTo(java.util.List.of(index.select("customer.id").orElseThrow()));
+            assertThat(narrow.presenceKey("customer.country").orElseThrow().fields())
+                    .isEqualTo(java.util.List.of(index.select("customer.country.code").orElseThrow()));
+        }
+    }
 }

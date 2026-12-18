@@ -420,7 +420,8 @@ models generate no `fields()`.
 
 **R-GEN-33** *(D-121)* The generated code passes constants, never key strings, apart from the reserved set names `ALL`
 and `DEFAULT`. `FieldIndex` derives each key from the constant itself, with tier 1 of the rule `orderedBy` uses
-(R-QRY-14), through one helper both share. The index holds the following, in declaration order:
+(R-QRY-14), through one helper both share. Selectable columns expose model join presence keys even
+when select sets are disabled (R-COL-24, D-335). The index holds the following, in declaration order:
 
 | Kind | Key, derived by core | Included |
 |---|---|---|

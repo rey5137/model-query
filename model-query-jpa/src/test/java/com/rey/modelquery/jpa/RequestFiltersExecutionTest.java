@@ -9,6 +9,8 @@ import com.rey.modelquery.core.Filters;
 import com.rey.modelquery.core.LikeMode;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelQuery;
+import com.rey.modelquery.core.ModelQueryDefinitionException;
+import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.jpa.RequestFilters.ValueConverter;
@@ -170,6 +172,32 @@ class RequestFiltersExecutionTest {
         assertThat(rows(binder.bind(Map.of("total[gte]", List.of("10"), "total.gte", List.of("2")))))
                 .containsExactly(new Row(2L));
         assertThat(rows(binder.bind(Map.of("total[gte]", List.of("30"), "total.gte", List.of("2"))))).isEmpty();
+    }
+
+    @Test
+    void ac_gql_11_allowed_fields_take_precedence_over_group_names() {
+        for (String name : List.of("or", "and", "not")) {
+            var flag = column("active", Boolean.class).named(name);
+            var index = FieldIndex.builder(Row.class).select(ID, flag).build();
+            var binder = RequestFilters.over(index, ValueConverter.standard());
+            assertThat(rows(binder.bindValues(Map.of(name, Map.of("eq", true))))).containsExactly(new Row(1L));
+            var group = List.of(Map.of("id", Map.of("eq", 1L)));
+            var error = assertThrows(ModelQueryDefinitionException.class, () -> binder.bindValues(Map.of(name, group)));
+            assertThat(error.code()).isEqualTo(MqCode.MQ1319);
+        }
+    }
+
+    @Test
+    void ac_gql_11_or_is_a_group_when_absent_or_excluded() {
+        var flag = column("active", Boolean.class).named("or");
+        var excluded = FieldIndex.builder(Row.class).select(ID, flag).build().only(List.of("id"));
+        var absent = FieldIndex.builder(Row.class).select(ID).build();
+        var group = List.of(Map.of("id", Map.of("eq", 1L)), Map.of("id", Map.of("eq", 3L)));
+        for (var index : List.of(excluded, absent)) {
+            var binder = RequestFilters.over(index, ValueConverter.standard());
+            assertThat(rows(binder.bindValues(Map.of("or", group))))
+                    .containsExactlyInAnyOrder(new Row(1L), new Row(3L));
+        }
     }
 
     @Test

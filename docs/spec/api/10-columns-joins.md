@@ -618,6 +618,12 @@ exposes part of a model. A kept set holds only the select fields the narrowed in
 "id"))` can't select more than `id`. A name that is not a key (of `names()` or `filterNames()`), or a kept set left
 empty, throws `MQ1105` naming it and the index's `names()` and `filterNames()`.
 
+`@Incubating Optional<SelectSet<M>> presenceKey(String joinPath)` (D-335) returns the re-rooted key in component
+order for an exact, case-sensitive model join path exposed through a selectable column or explicit join set, including
+ancestors. Other paths and keyless joins give empty. Null raises `NullPointerException` and incompatible joins or
+keys on one path raise `IllegalStateException`. Narrowing retains only reachable joins. Hidden components remain
+available for presence checks alone, never by name or through expanded sets.
+
 ## 5. `Row` and `RowMapper`
 
 ```java

@@ -4279,6 +4279,14 @@ M47.4 at `sonnet` / `medium`; an `architect-review` at the gate covers the modul
 and row-cursor positioning.
 → `docs/plan/mvp-plan.md` §47, `delivery/62`.
 
+**D-335 — Model join presence lookup for schema-first adapters (2026-12-18, user decision).**
+`FieldIndex.presenceKey(String)` returns the complete re-rooted presence key of an exposed model join, derived from
+selectable columns and explicit join registrations independently of generated select sets. Narrowing retains presence
+metadata only for exposed joins, without making hidden keys selectable by name. Model joins have nullable object
+semantics under R-PROC-08, including hand-built mappings opting into that contract. GraphQL therefore needs neither
+model-class reflection nor a join descriptor. An unavailable presence key makes the object unmappable.
+→ R-COL-15/23/24, R-GEN-33, R-GQL-01..03, D-38, D-121, D-213, D-329.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

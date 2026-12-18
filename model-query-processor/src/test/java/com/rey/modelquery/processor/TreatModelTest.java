@@ -145,6 +145,7 @@ class TreatModelTest {
         // The downcast keeps its join's property path, so the join set and its columns index under it (D-55).
         assertThat(index(q).select("down.last4")).contains(field(q, "DOWN_LAST4"));
         assertThat(index(q).set("down")).isPresent();
+        assertThat(index(q).presenceKey("down").orElseThrow().fields()).containsExactly(field(q, "DOWN_ID"));
     }
 
     @Test

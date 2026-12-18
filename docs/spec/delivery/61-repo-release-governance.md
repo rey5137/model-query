@@ -29,6 +29,7 @@ model-query/
 ├── model-query-select-audit/        select audit agent and observer: call-site capture, tagging,
 │                                    unselected-read detection (jpa only, Byte Buddy shaded)
 ├── model-query-processor/           annotation processor                          (annotations, JavaPoet shaded)
+├── model-query-graphql/             schema-first adapter (jpa and graphql-java)
 ├── model-query-spring-data/         ModelQueryRepository + factory, Page/Pageable/Sort adapters
 ├── model-query-spring-boot-starter/ auto-configuration, properties, SPI beans
 ├── model-query-tck/                 Testcontainers suite per vendor
@@ -51,6 +52,8 @@ source tree ships in 0.1 and CI builds it (D-76); it is published to GitHub Page
 - `core` imports only `jakarta.persistence.*`, `com.rey.modelquery.annotations` and the JDK.
 - `jpa` does not import `org.hibernate.*`. Hibernate features are found with `ServiceLoader` and have a portable
   fallback.
+- `graphql` depends only on the public API of `jpa` and graphql-java. It imports neither `org.hibernate` nor
+  `org.springframework`. No production module depends on it (D-327, `integration/51` R-GQL-09).
 - Only `spring-*` modules import `org.springframework.*`.
 - `jakarta.validation` is an optional dependency of `jpa` only, used by `@ValidChanges` (`Future`, M6; `api/14`
   R-WRT-22). Generated change sets reference it only when it is on the model module's classpath.

@@ -230,4 +230,15 @@ class EntityJoinBelowJoinModelTest {
                 .contains("CUSTOMER_REGION_TABLE = CUSTOMER_REGION.root().named(\"region\")"
                         + ".presentBy(QRegionSummary.KEY)");
     }
+
+    @Test
+    void ac_gen_50_named_entity_root_exposes_the_model_property_and_not_the_join_name() throws Exception {
+        var compiled = compile(CUSTOMER_ENTITY, REGION_ENTITY, REGION_SUMMARY, CUSTOMER_SUMMARY);
+        assertThat(compiled).succeeded();
+        var type = ProcessorHarness.classes(compiled).loadClass("shop.QCustomerSummary");
+        var index = (com.rey.modelquery.core.FieldIndex<?>) type.getMethod("fields").invoke(null);
+        assertThat(index.presenceKey("regionRow").orElseThrow().fields())
+                .isEqualTo(List.of(index.select("regionRow.id").orElseThrow()));
+        assertThat(index.presenceKey("region")).isEmpty();
+    }
 }
