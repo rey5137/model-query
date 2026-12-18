@@ -33,8 +33,7 @@ public final class SpringFilters {
     public static <M> RequestFilters<M> request(FieldIndex<M> allowed, ConversionService conversion) {
         Objects.requireNonNull(allowed, "allowed");
         Objects.requireNonNull(conversion, "conversion");
-        return RequestFilters.over(allowed, (raw, type) -> conversion.convert(raw, type))
-                .reserving("page", "size", "sort");
+        return RequestFilters.over(allowed, conversion::convert);
     }
 
     /**
@@ -59,9 +58,7 @@ public final class SpringFilters {
      * @implSpec R-SPR-21
      */
     public static <M, E> UnaryOperator<Filters<M>> spec(String label, TableField<E, E> root, Specification<E> spec) {
-        checkLabel(label);
-        Objects.requireNonNull(root, "root");
-        Objects.requireNonNull(spec, "spec");
+        checkArguments(label, root, spec);
         return f -> f.isolated("spring-specification:" + label, root, (r, cb) -> spec.toPredicate(r, null, cb));
     }
 
@@ -76,16 +73,16 @@ public final class SpringFilters {
      * @implSpec R-SPR-22
      */
     public static <M, E> UnaryOperator<Filters<M>> direct(String label, TableField<E, E> root, Specification<E> spec) {
-        checkLabel(label);
-        Objects.requireNonNull(root, "root");
-        Objects.requireNonNull(spec, "spec");
+        checkArguments(label, root, spec);
         return f -> f.add(label, (ctx, cb) -> spec.toPredicate(ctx.ownRoot(root), null, cb));
     }
 
-    private static void checkLabel(String label) {
+    private static void checkArguments(String label, TableField<?, ?> root, Specification<?> spec) {
         if (label == null || label.isBlank()) {
             throw new ModelQueryDefinitionException(MqCode.MQ1301,
                     "SpringFilters received a " + (label == null ? "null" : "blank") + " label");
         }
+        Objects.requireNonNull(root, "root");
+        Objects.requireNonNull(spec, "spec");
     }
 }

@@ -92,9 +92,10 @@ public final class RequestFilters<M> {
     private UnaryOperator<Filters<M>> parse(String key, List<String> values) {
         var match = KEY.matcher(key);
         if (!match.matches()) throw error(MqCode.MQ1319, key);
+        String operator = match.group(2);
         Operator op;
         try {
-            op = match.group(2) == null ? Operator.eq : Operator.valueOf(match.group(2));
+            op = operator == null ? Operator.eq : Operator.valueOf(operator);
         } catch (IllegalArgumentException invalid) {
             throw error(MqCode.MQ1319, key);
         }
