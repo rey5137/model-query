@@ -260,6 +260,8 @@ returns an empty list. Without the option the list is empty and the engine encod
 `first`. Read up to `size + 1` rows in reverse order as for `before`, without a boundary predicate. Drop any
 look-ahead row and restore query order (R-PAG-20..22). Encode the previous cursor and any requested row cursors
 with the forward fingerprint, so both `before` and `after` accept them (R-PAG-19, R-PAG-28).
+Document in the Javadoc that `last` adds `KeysetSpec.Direction.LAST` and exhaustive switches must cover it
+(R-REL-07).
 
 ## 3. Primary-key-first deep paging
 

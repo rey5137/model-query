@@ -83,6 +83,13 @@ used by the current Spring for GraphQL release.
 
 ## 4. Acceptance criteria
 
+AC-GQL-06 assumes a stable eligible set. Adding or removing a row-eliminating `INNER` join through a later
+request's projection can change that set. Keep eligibility restrictions in application predicates across requests.
+Cursor validation remains as specified in R-PAG-19.
+
+For AC-GQL-10, request row cursors only for edge cursors or either page end (D-337).
+AC-GQL-11 uses the AC-FLT-40 type matrix and the binding rules in R-FLT-31 and R-FLT-33.
+
 | Id | Criterion |
 |---|---|
 | AC-GQL-01 | q1–q8 and q10 on list and keyset match JPQL. SQL selects only requested columns and engine keys. |
@@ -90,12 +97,12 @@ used by the current Spring for GraphQL release.
 | AC-GQL-03 | A join selected only for `__typename` is non-null exactly when the joined row exists. |
 | AC-GQL-04 | Child arguments give `MQ1323` before any statement. |
 | AC-GQL-05 | Check child typing at compile time. Accept matching SDL and collect all R-GQL-03 errors in one `MQ4020`. |
-| AC-GQL-06 | Both directions visit 1,000 rows once at sizes 1, 20 and 100 on every target and both lines. |
+| AC-GQL-06 | On a stable set of 1,000 rows, both walks visit each once at sizes 1, 20, 100 on all targets and lines. |
 | AC-GQL-07 | Each cursor resumes at its neighbour either way, including composite and hidden keys (R-PAG-28). |
 | AC-GQL-08 | All R-GQL-04 size and direction errors (`MQ1322`), malformed (`MQ2208`) and foreign (`MQ2209`) cursors. |
 | AC-GQL-09 | Check R-GQL-07 flags at both ends in both directions and after deleting a boundary row. |
-| AC-GQL-10 | Two statements with total, one without. Only selected edge or page cursors request row cursors. |
-| AC-GQL-11 | Match manual filters for all R-FLT-40 types, conversion, single `"a,b"` and offset time. Test each term. |
+| AC-GQL-10 | Without child loads, one statement. Selecting `totalCount` adds one count and returns the exact total. |
+| AC-GQL-11 | `bindValues` matches manual filters per term for AC-FLT-40 types, conversion, one `"a,b"` and offset time. |
 | AC-GQL-12 | Client `or` in either order and `not` preserve tenant restrictions on IDs and counts. |
 | AC-GQL-13 | Each request code gives `BAD_REQUEST` with `extensions.code`. Internal errors hide the message. |
 | AC-GQL-14 | Nightly checks the same fetcher returns identical data under Spring for GraphQL 2.1 and graphql-java. |
