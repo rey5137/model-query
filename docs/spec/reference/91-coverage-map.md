@@ -157,3 +157,4 @@ RFC 0004 (rey5137/model-query#29) is mapped the same way, by its own sections, a
 | D-263 | Map child value filters, filtered bounds and `MQ1714`; R-FCH-20, AC-FCH-47 to AC-FCH-49 | `api/15` R-FCH-20, `api/16` R-INS-06 |
 | RFC 0034 Part A (D-296, D-305) | Parameter diagnostics `MQ1512`, `MQ1513` and `MQ1514`, AC-COL-61 and AC-COL-74 | `api/10` R-COL-40, `api/15` R-FCH-18, `reference/90` §2 |
 | RFC 0034 B (D-299..D-302) | Source compositions, AC-SRC-77..80 | `api/17` R-SRC-02/12/16/21, `engine/20` R-EXE-03/15 |
+| RFC 0037 | Part B request filters, AC-FLT-40 to AC-FLT-43 | `api/12` R-FLT-30, R-FLT-31 |

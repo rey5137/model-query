@@ -145,6 +145,22 @@ public enum MqCode {
     @Incubating
     MQ1317("An isolated filter cannot fetch an association"),
 
+    /** Unknown request filter (R-FLT-31). */
+    @Incubating
+    MQ1318("Unknown request filter"),
+
+    /** Malformed request filter (R-FLT-31). */
+    @Incubating
+    MQ1319("Malformed request filter"),
+
+    /** Cannot convert request filter value (R-FLT-31). */
+    @Incubating
+    MQ1320("Cannot convert request filter value"),
+
+    /** Operator does not apply to request filter type (R-FLT-31). */
+    @Incubating
+    MQ1321("Operator does not apply to request filter type"),
+
     /** A selected non-aggregate column or expression does not fit the group-by (R-AGG-08, R-AGG-14). */
     MQ1401("A selected non-aggregate column or expression does not fit the group-by"),
 

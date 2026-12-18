@@ -427,6 +427,35 @@ or remove another `or` operand's rows. Joins within one condition keep their usu
 that must match the same joined row in one term. A `not` inside the condition drops UNKNOWN rows, while
 `Filters.not` around the term keeps them (R-FLT-05).
 
+**R-FLT-30** *(D-318, D-320)* **Request syntax.** In `model-query-jpa`,
+`@Incubating RequestFilters.over(allowed, converter)` binds names from `allowed.filterNames()` (R-COL-24).
+`bind(Map<String, ? extends List<String>>)` returns a fragment for `Filters.apply` that ANDs all terms.
+It skips `page`, `size` and `sort` by default. `reserving(String... keys)` returns a new binder replacing those
+keys. Every other key must bind. Unknown and excluded names get the same message without a list of allowed names.
+
+A key is `name` or `name[op]`. Only a final bracketed operator qualifies the name, so `total.gte` is a name and
+`total[gte]` a comparison. Clients can percent-encode brackets as `%5B` and `%5D` where raw brackets are rejected.
+Operators are `eq` (default), `ne`, `in`, `notIn`, `gt`, `gte`, `lt`, `lte`, `like` and `isNull`. Repeated values or
+comma lists turn `eq` and `in` into `in`, and `ne` and `notIn` into `notIn`. A literal comma cannot be expressed.
+Other operators take one value. `like` matches a substring with literal `%` and `_` (R-FLT-06). `isNull=true`
+tests for NULL and `isNull=false` for a non-null value.
+
+**R-FLT-31** *(D-318, D-320, D-321)* **Request types and errors.** Except for the flag of `isNull`, each value
+passes through `RequestFilters.ValueConverter.convert(raw, type)` with the column's boxed Java `type()`. For a
+JPA-converted column this is the attribute type. The binder checks the result with `type.isInstance` and calls
+the corresponding typed `Filters` method so the fragment renders exactly as the hand-written filter.
+`ValueConverter.standard()` handles strings, enum names, primitive and boxed numbers, Boolean (`true` or `false`),
+UUID, BigDecimal and ISO `java.time` values. A lambda can supply application conversions.
+
+`bind` raises `ModelQueryDefinitionException` before execution. `RequestFilters.requestErrors()` contains exactly
+the following codes. Messages quote at most 64 characters of client input and escape control characters.
+
+- `MQ1318` for an unknown or excluded name.
+- `MQ1319` for malformed brackets, trailing junk, an unknown operator, an empty value or list element, multiple
+  values for a single-value operator or an `isNull` flag other than `true` or `false`.
+- `MQ1320` for a missing converter, a conversion failure, a null result or a result of the wrong type.
+- `MQ1321` for `like` on a non-String or a range comparison on a non-`Comparable` type.
+
 ## 8. Custom operators
 
 **R-FLT-20** *(D-167, D-168, `@Incubating`)* **`FilterOperator` and `op`.** A `FilterOperator<C, V>` is a named,
@@ -548,6 +577,10 @@ collection means "none"; negation includes NULLs; `like` input is escaped; long 
 | AC-FLT-37 | `notDistinctFrom(col, (T) null)` renders `is null` and a non-null value `= ? and is not null`; `distinctFrom` renders both ways; each is two-valued, so under `not(...)` over a column with NULLs they return the rows the opposite operator returns, on every Tier-1 target and both lines (R-FLT-29). |
 | AC-FLT-38 | Two operands match NULL to NULL and treat a one-sided NULL as distinct, on every vendor, in `where`, under `not(...)` and in a correlated `exists`; MySQL and H2 render the native operator, PostgreSQL the portable form, and a provider without the hook, or a vendor without the fact, the portable form with no error (R-FLT-29, `vendor/40` R-VND-29, R-VND-30). |
 | AC-FLT-39 | An empty `Optional` still skips the null-safe filters and a null value throws no `MQ1301`; inspection records each operator with its value; a converter mismatch between two operands is `MQ1001` (R-FLT-29). |
+| AC-FLT-40 | Every operator over String, enum, `int`, Integer, Long, BigDecimal, Boolean, UUID, LocalDate, LocalDateTime, Instant and OffsetDateTime matches its hand-written filter. |
+| AC-FLT-41 | `customer.name[like]=ann%_` matches only the literal; `total[gte]=10` stays a range next to a field named `total.gte`. |
+| AC-FLT-42 | `MQ1318` for unknown and excluded names alike; `MQ1319`, `MQ1320`, `MQ1321` for each listed malformed case; every code in `requestErrors()`. |
+| AC-FLT-43 | `RequestFilters` with `ValueConverter.standard()` and with a lambda converter, no Spring on the class path (INV-8). |
 
 AC-FLT-15 includes compile-failure cases for a mismatched `C` and another model's lifted column, and cases for
 `MQ1309`, `MQ1310`, `MQ1311` (a path crossing a to-many join, checked at first resolution), `MQ1312` and `MQ1001`
