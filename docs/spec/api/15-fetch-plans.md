@@ -84,6 +84,7 @@ filters, order, key groups and bound. Recursively project its fetch plan onto th
 matching value fields keep the application's bound. Match by field equality. A load only in the selection stays
 unchanged. Omit loads only in the application. Map loads, correlated children, join plans and enrichers come
 solely from the selection. Neither input changes. The resulting plan is checked as usual (R-FCH-02/13).
+GraphQL checks grouping at the root and each matching child before projection (R-GQL-01).
 
 ## 2. Children
 

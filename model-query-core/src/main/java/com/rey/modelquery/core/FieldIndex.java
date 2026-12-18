@@ -199,7 +199,8 @@ public final class FieldIndex<M> {
      * onto this model (R-COL-24, D-335). Includes every component in primary-key order, without other columns
      * of the join or its ancestors.
      *
-     * <p>Returns empty for an unknown or unexposed path, a non-join, or a join without a presence key.
+     * <p>A keyless flat entity or source root at its enclosing join's path inherits that join's presence key
+     * (D-338). Returns empty for an unknown or unexposed path, a non-join, or a join without a presence key.
      *
      * @throws NullPointerException if joinPath is null
      * @throws IllegalStateException if incompatible join definitions claim the same property path
