@@ -536,6 +536,16 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
         }
     }
 
+    /** HAVING compares the recorded filter tree by label, even below a rounding aggregate (R-INS-04, D-325). */
+    InspectionKey inspectionKey() {
+        return new InspectionKey(kind, source, attribute, alias, converterClass(), sourceExpression, conditions,
+                inner == null ? null : inner.inspectionKey(), scale, orders);
+    }
+
+    record InspectionKey(Kind kind, JoinKey source, String attribute, String alias, Class<?> converter,
+            ExpressionField<?, ?> expression, List<Condition> conditions, InspectionKey inner, int scale,
+            List<OrderField<?, ?>> orders) {}
+
     @Override
     public boolean equals(Object o) {
         return o instanceof AggregateField<?, ?> other

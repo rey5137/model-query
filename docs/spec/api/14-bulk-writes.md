@@ -170,8 +170,10 @@ target as a possible read whenever the write's `where` renders a wrapped term, e
 before this path choice and before any statement, so a key-first and a single-statement write are refused alike on
 every vendor (`vendor/40` R-VND-26, AC-VND-20).
 With `model-query-hibernate` this includes a Criteria treat in a wrapped update or delete filter, even in a
-`SubSelect`'s own `where` (D-326). The restriction follows the filter into probes, key selects and entity
-loads. A hidden entity join alone does not trigger it. Insert-select source filters remain read filters.
+`SubSelect`'s own `where` (D-326). Both a treat on an implicit association path and a treated root of a
+Criteria subquery in the returned predicate count. The restriction follows the filter into probes, key selects
+and entity loads. An isolated write predicate that Hibernate cannot inspect is also refused. Plain predicates,
+joins and callback subqueries without treats remain eligible. Insert-select source filters remain read filters.
 
 **R-WRT-12** **No accidental full-table writes.** A builder chooses its rows with `where(...)` and `whereKey(s)(...)`,
 which combine with `AND`, or with `all()`, which excludes both: `all()` returns a stage with no `where`, and neither

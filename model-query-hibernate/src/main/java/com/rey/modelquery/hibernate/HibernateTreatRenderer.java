@@ -18,14 +18,17 @@ import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.ListJoin;
 import jakarta.persistence.criteria.MapJoin;
+import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
 import jakarta.persistence.criteria.SetJoin;
 import java.lang.annotation.Annotation;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -47,7 +50,12 @@ import org.hibernate.persister.entity.SingleTableEntityPersister;
 import org.hibernate.persister.entity.UnionSubclassEntityPersister;
 import org.hibernate.query.spi.QueryImplementor;
 import org.hibernate.query.spi.SqmQuery;
+import org.hibernate.query.sqm.spi.BaseSemanticQueryWalker;
+import org.hibernate.query.sqm.tree.domain.SqmPath;
+import org.hibernate.query.sqm.tree.domain.SqmTreatedPath;
 import org.hibernate.query.sqm.tree.from.SqmFrom;
+import org.hibernate.query.sqm.tree.predicate.SqmPredicate;
+import org.hibernate.query.sqm.tree.select.SqmQuerySpec;
 import org.hibernate.query.sqm.tree.select.SqmSelectStatement;
 import org.hibernate.type.Type;
 
@@ -219,7 +227,45 @@ final class HibernateTreatRenderer implements TreatRenderer {
     @Override
     @Incubating
     public boolean hasTreats(From<?, ?> node) {
-        return node instanceof SqmFrom<?, ?> from && !from.getSqmTreats().isEmpty();
+        return node instanceof SqmFrom<?, ?> from && (!from.getSqmTreats().isEmpty()
+                || treatedPath(from, Collections.newSetFromMap(new IdentityHashMap<>())));
+    }
+
+    // A treat of get("association") is registered on its parent as a reusable path, not a join (D-326).
+    private static boolean treatedPath(SqmPath<?> path, Set<SqmPath<?>> seen) {
+        return seen.add(path) && (path instanceof SqmTreatedPath<?, ?>
+                || path.getReusablePaths().stream().anyMatch(child -> treatedPath(child, seen)));
+    }
+
+    @Override
+    @Incubating
+    public boolean hasPredicateTreats(Predicate predicate) {
+        if (!(predicate instanceof SqmPredicate sqm)) {
+            return true;
+        }
+        var walker = new BaseSemanticQueryWalker() {
+            private boolean found;
+
+            @Override
+            public Object visitQuerySpec(SqmQuerySpec<?> spec) {
+                // A callback-created subquery owns a separate FROM tree, outside the wrapper's root.
+                if (spec.getFromClause().getRoots().stream().anyMatch(this::treatedTree)) {
+                    found = true;
+                    return spec;
+                }
+                return super.visitQuerySpec(spec);
+            }
+
+            private boolean treatedTree(SqmFrom<?, ?> from) {
+                return hasTreats(from) || from.getSqmJoins().stream().anyMatch(this::treatedTree);
+            }
+        };
+        try {
+            sqm.accept(walker);
+        } catch (UnsupportedOperationException unsupported) {
+            return true; // A write cannot admit a predicate Hibernate cannot inspect (D-326).
+        }
+        return walker.found;
     }
 
     /** Hibernate exposes treated branches separately from JPA joins (R-SPR-20, D-322). */

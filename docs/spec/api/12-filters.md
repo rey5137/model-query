@@ -450,7 +450,8 @@ JPA-converted column this is the attribute type. The binder checks the result wi
 the corresponding typed `Filters` method so the fragment renders exactly as the hand-written filter.
 `ValueConverter.standard()` handles strings, enum names, primitive and boxed numbers, Boolean (`true` or `false`),
 UUID, BigDecimal and ISO values for `LocalDate`, `LocalDateTime`, `LocalTime`, `Instant`, `OffsetDateTime`,
-`OffsetTime` and `ZonedDateTime`. Other `java.time` types raise `MQ1320` with the standard converter.
+`OffsetTime` and `ZonedDateTime`. Other non-enum `java.time` types (such as `Duration` or `YearMonth`) raise
+`MQ1320` with the standard converter; `java.time` enums such as `DayOfWeek` and `Month` convert by name.
 A lambda can supply application conversions.
 
 `bind` raises `ModelQueryDefinitionException` before execution. `RequestFilters.requestErrors()` contains exactly

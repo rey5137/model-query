@@ -98,8 +98,11 @@ is inspected.
 **R-INS-04** **The view is a value.** `conditions()` returns an immutable, thread-safe tree (INV-9), equal for two
 queries built from equal calls; `withFetch` and `orderedBy` copies share it. Columns compare as `ColumnField` does,
 expressions structurally (`api/10` R-COL-20), paths by their key, `CUSTOM` conditions by label alone, and
-`OPERATOR` conditions by their operator's identity with their columns and values (R-INS-13). Values are held by
-reference: a mutable value changed after the call (a `java.util.Date`) changes the view.
+`OPERATOR` conditions by their operator's identity with their columns and values (R-INS-13).
+For either aggregate operand in `having`, condition equality and hashing use the recorded filter structure.
+An isolated term compares by label even in a sub-select or below `Agg.round`. The aggregate itself keeps its
+isolated-call identity for selection (D-325). Values are held by reference. A mutable value changed after the
+call (a `java.util.Date`) changes the view.
 
 **R-INS-05** **Logs name conditions, never values.** `QueryConditions.toString()`, `Condition.toString()`, the D-95
 build log and the D-95 `update` and `delete` logs list each condition's kind and column, with values shown as `?`, since
