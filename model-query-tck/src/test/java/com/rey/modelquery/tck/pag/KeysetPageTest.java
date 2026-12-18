@@ -27,6 +27,7 @@ import com.rey.modelquery.jpa.ModelQueryExecutor;
 import com.rey.modelquery.tck.col.CompositeKeyItemEntity;
 import com.rey.modelquery.tck.col.CustomerEntity;
 import com.rey.modelquery.tck.col.JoinTestSupport;
+import com.rey.modelquery.tck.col.CompositeNodeEntity;
 import com.rey.modelquery.tck.col.KeysetTypeEntity;
 import com.rey.modelquery.tck.col.NullableKeyEntity;
 import com.rey.modelquery.tck.col.NullableSortEntity;
@@ -840,6 +841,67 @@ class KeysetPageTest {
                 assertThat(rows)
                         .isSortedAccordingTo(Comparator.comparing(OrderRow::status).thenComparing(OrderRow::id));
             }
+        }
+    }
+
+    private record NodeKey(Integer tenant, Long id) {}
+
+    @TckTest
+    void ac_pag_36_last_and_row_cursors_with_hidden_nullable_parent_and_composite_id(TckDatabase db) {
+        var root = TableField.root(CompositeNodeEntity.class);
+        var tenant = ColumnField.of(NodeKey.class, root, "tenantId", Integer.class);
+        var id = ColumnField.of(NodeKey.class, root, "id", Long.class);
+        var parent = ColumnField.of(NodeKey.class, root, "parentId", Long.class);
+        var nodes = ModelQuery.builder(root, row -> new NodeKey(row.get(tenant), row.get(id)))
+                .select(SelectSet.of(tenant, id))
+                .primaryKey(PrimaryKey.composite(tenant, id))
+                .keyset();
+        try (SessionFactory sf = JoinTestSupport.sessionFactory(db, "first")) {
+            sf.inSession(em -> {
+                em.getTransaction().begin();
+                try {
+                    // Tie on parent and id across tenants as well as on parent and tenant within the first.
+                    em.createNativeQuery("INSERT INTO composite_nodes (tenant_id, id, parent_id, name)"
+                            + " VALUES (2, 2, 1, 'peer')").executeUpdate();
+                    var executor =
+                            ModelQueryExecutor.create(em, CompositeNodeEntity.class, ModelQueryConfig.defaults());
+                    var children = List.of(new NodeKey(1, 2L), new NodeKey(1, 3L), new NodeKey(2, 2L),
+                            new NodeKey(1, 4L), new NodeKey(1, 5L), new NodeKey(1, 6L));
+                    for (var nulls : List.of(NullPrecedence.FIRST, NullPrecedence.LAST)) {
+                        var expected = new ArrayList<>(children);
+                        expected.add(nulls == NullPrecedence.FIRST ? 0 : children.size(), new NodeKey(1, 1L));
+                        var q = nodes.orderBy(parent.asc().nulls(nulls)).build();
+                        var all = executor.page(q, KeysetSpec.first(8).withRowCursors());
+                        assertThat(all.content()).isEqualTo(expected);
+                        assertThat(all.cursors()).hasSize(7).doesNotHaveDuplicates();
+                        for (int size : List.of(1, 5, 8)) {
+                            var tail = executor.page(q, KeysetSpec.last(size).withRowCursors());
+                            int start = Math.max(0, expected.size() - size);
+                            assertThat(tail.content()).isEqualTo(expected.subList(start, 7));
+                            assertThat(tail.cursors()).isEqualTo(all.cursors().subList(start, 7));
+                            assertThat(tail.hasPrevious()).isEqualTo(start > 0);
+                            assertThat(tail.hasNext()).isFalse();
+                        }
+                        for (int i = 0; i < expected.size(); i++) {
+                            String cursor = all.cursors().get(i);
+                            var before = executor.page(q, KeysetSpec.before(cursor, 8).withRowCursors());
+                            var after = executor.page(q, KeysetSpec.after(cursor, 8).withRowCursors());
+                            assertThat(before.content()).isEqualTo(expected.subList(0, i));
+                            assertThat(before.cursors()).isEqualTo(all.cursors().subList(0, i));
+                            assertThat(after.content()).isEqualTo(expected.subList(i + 1, 7));
+                            assertThat(after.cursors()).isEqualTo(all.cursors().subList(i + 1, 7));
+                        }
+                    }
+                    // The bare order puts the root first. Only the seventh row of the reverse read is NULL.
+                    var bare = nodes.orderBy(parent.asc()).build();
+                    assertThat(executor.page(bare, KeysetSpec.last(5)).content()).isEqualTo(children.subList(1, 6));
+                    assertThatThrownBy(() -> executor.page(bare, KeysetSpec.last(6).withRowCursors()))
+                            .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                    e -> assertThat(e.code()).isEqualTo(MqCode.MQ2202));
+                } finally {
+                    em.getTransaction().rollback();
+                }
+            });
         }
     }
 
