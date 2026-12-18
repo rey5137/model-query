@@ -150,8 +150,9 @@ keyset cursor: `MQ2208` malformed, `MQ2209` another order (R-PAG-19). The applic
 keyset (R-PAG-*'s refusals apply unchanged: grouped, NULL key, to-many selection).
 
 **R-GQL-05** `connection` runs `select` on the `edges { node }` selection, then one keyset page with
-`withRowCursors()` only if `edges { cursor }` is selected (otherwise each edge's cursor is `null` and only
-`pageInfo`'s ends are encoded), then `count` only if `totalCount` is selected. A row cursor for 1,000 edges cost
+`withRowCursors()` when the selection includes `edges { cursor }`, `pageInfo.startCursor` or `pageInfo.endCursor`.
+D-337 supersedes D-331's edge-only rule. Use the first and last row cursors for page ends and leave unselected
+edge cursors null. Run `count` only for a selected `totalCount`. A row cursor for 1,000 edges cost
 73.5–104.7 µs and about 577 KB per page in the spike; 20 edges, under 4 µs.
 
 **R-GQL-06** Traversal is the keyset page's: forward and backward walks over 1,000 rows at sizes 1, 20 and 100
@@ -203,6 +204,9 @@ DataFetchingEnvironment)` is the same mapping for a Spring for GraphQL `DataFetc
 | R-GQL-01 to R-GQL-08, R-PAG-28, R-FLT-33 | as above |
 | R-GQL-09 | `model-query-graphql` imports neither `org.springframework` nor `org.hibernate` (ArchUnit). |
 | R-GQL-10 | graphql-java 26.x is the compiled baseline; the nightly runs the TCK's GraphQL suite against the graphql-java version of the current Spring for GraphQL release. |
+AC-GQL-10 also checks that only edge cursor or page end selections request row cursors (D-337).
+AC-GQL-11 applies R-FLT-31 and R-FLT-33. Each conjunct excludes its own counterexample.
+
 | R-GQL-11 | A `GraphQlModel` is immutable (INV-9): `child` and `scalar` return a new mapping, so one is a `static final`. |
 | R-GQL-12 | The docs show each runnable snippet with plain graphql-java and Spring for GraphQL (CC-DOC-01). |
 | AC-GQL-01 | q1–q8 and q10 of the spike: the response equals the JPQL reference and the SQL selects only the selected columns plus engine keys, on list and keyset routes. |
@@ -210,12 +214,12 @@ DataFetchingEnvironment)` is the same mapping for a Spring for GraphQL `DataFetc
 | AC-GQL-03 | A nested `@Join` selected only for `__typename` is non-null for an existing row and null for a missing one. |
 | AC-GQL-04 | `MQ1323` for child arguments, before any statement. |
 | AC-GQL-05 | `check` reports each mismatch of R-GQL-03 in one `MQ4020`, and accepts the matching SDL; asserted per occurrence. |
-| AC-GQL-06 | Forward and backward traversal over 1,000 rows at sizes 1, 20, 100 returns every row once, every target, both lines. |
+| AC-GQL-06 | On a stable set of 1,000 rows, both walks visit each once at sizes 1, 20, 100 on all targets and lines. |
 | AC-GQL-07 | Every edge cursor, used as `after` and as `before`, starts or ends at the next or previous row (R-PAG-28), including a composite and a hidden order key. |
 | AC-GQL-08 | `MQ1322` for both, neither, zero, negative and over-`maxSize` sizes and mixed directions; `MQ2208`, `MQ2209` for a malformed and a foreign cursor. |
 | AC-GQL-09 | R-GQL-07's flags at both ends of the list, in both directions, and after a deleted boundary row. |
-| AC-GQL-10 | `totalCount` selected: two statements and the exact total; not selected: one. Edge cursors not selected: no row cursor encoded. |
-| AC-GQL-11 | `bindValues` matches the hand-written filter for every R-FLT-40 type, a converted column, `"a,b"` as one value and an offset timestamp; each conjunct excludes its own counterexample. |
+| AC-GQL-10 | Without child loads, one statement. Selecting `totalCount` adds one count and returns the exact total. |
+| AC-GQL-11 | `bindValues` matches manual filters per term for AC-FLT-40 types, conversion, one `"a,b"` and offset time. |
 | AC-GQL-12 | A client `or` in either branch order and a client `not` stay inside the application's tenant filter (ids and counts). |
 | AC-GQL-13 | `ModelQueryGraphQlErrors` maps each request code to `BAD_REQUEST` with `extensions.code`, and an internal code without its message. |
 | AC-GQL-14 | The same `DataFetcher` under Spring for GraphQL 2.1 returns the plain graphql-java response (nightly). |

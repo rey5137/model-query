@@ -4259,6 +4259,8 @@ else `MQ1322`; cursors keep `MQ2208`/`MQ2209`. The requested direction's flag is
 always `false` (permitted by the Relay specification), because R-PAG-21's `after → hasPrevious` claimed a page before
 the first edge. A deleted boundary row keeps its keyset position. `totalCount` runs `count` only when selected; row
 cursors are encoded only when `edges { cursor }` is selected.
+
+**Superseded by D-337** for row cursor encoding. Selecting either page end also requests row cursors.
 → `integration/51` R-GQL-04..07.
 
 **D-332 — Typed `where` through `RequestFilters#bindValues` (RFC 0038, 2026-12-18, user decision).**

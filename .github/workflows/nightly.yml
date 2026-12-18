@@ -65,9 +65,36 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: maven
-      - run: >
+      - name: Check the TCK classpath against Spring's graphql-java dependency
+        run: |
+          ./mvnw -B -ntp -P spring-graphql -pl model-query-tck -am dependency:tree \
+            -Dincludes=org.springframework.graphql:spring-graphql,com.graphql-java:graphql-java \
+            -DoutputFile=target/graphql-tree.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          tree = Path("model-query-tck/target/graphql-tree.txt").read_text().splitlines()
+          def version(artifact):
+              marker = f":{artifact}:jar:"
+              value, = [line.split(marker)[1].split(":")[0] for line in tree if marker in line]
+              return value
+
+          spring = version("spring-graphql")
+          repo = Path.home() / ".m2/repository/org/springframework/graphql/spring-graphql"
+          pom = ET.parse(repo / spring / f"spring-graphql-{spring}.pom")
+          expected, = [dep.findtext("{*}version") for dep in pom.findall("./{*}dependencies/{*}dependency")
+                       if dep.findtext("{*}groupId") == "com.graphql-java"
+                       and dep.findtext("{*}artifactId") == "graphql-java"]
+          actual = version("graphql-java")
+          if actual != expected:
+              raise SystemExit(f"Spring {spring} requires graphql-java {expected}, TCK resolved {actual}")
+          print(f"Spring {spring} and TCK use graphql-java {actual}")
+          PY
+      - name: Run GraphQL TCK including GqlSpringParityTest (AC-GQL-14)
+        run: >
           ./mvnw -B -ntp verify -pl model-query-tck -am
-          -P spring-graphql -Dtest='GqlSpringParityTest'
+          -P spring-graphql -Dtest='Gql*Test,GraphQl*Test'
           -Dsurefire.failIfNoSpecifiedTests=false
 
   matrix:
