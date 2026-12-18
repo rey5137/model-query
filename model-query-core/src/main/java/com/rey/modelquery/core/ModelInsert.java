@@ -389,7 +389,7 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
     public BuiltQuery<Object> buildKeySelect(CriteriaBuilder cb, RenderOptions options, PrimaryKey<Object, ?> key) {
         Class<?> source = requireSource().rootEntity();
         return WriteRendering.keySelect(null, definition.where().where(), Objects.requireNonNull(key, "key"), source,
-                cb, options, toString());
+                cb, options, toString(), false);
     }
 
     /**

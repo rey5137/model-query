@@ -420,7 +420,14 @@ public sealed interface Filters<M> permits FilterGroup {
     /**
      * Adds a labelled condition on a fresh root inside a correlated EXISTS (R-FLT-32, R-SPR-19).
      * Under {@code not}, NOT EXISTS keeps rows where the condition is UNKNOWN. Put any joins that must share
-     * a row in the same condition. Without model-query-hibernate a fetch under a treat goes unchecked.
+     * a row in the same condition. Without model-query-hibernate a fetch under a treat and a raw Criteria
+     * treat in a write go unchecked.
+     *
+     * <p>One operation can render the condition several times, including on later pages. Build the same predicate
+     * each time. Snapshot mutable inputs and the current time before execution, and never depend on the invocation
+     * count. Changing the predicate between pages can skip or repeat rows.
+     *
+     * @throws ModelQueryConfigurationException {@code MQ4016} for a detected treat in an update or delete filter
      *
      * @throws ModelQueryDefinitionException {@code MQ1316} for a non-root table or a forbidden render site,
      *     {@code MQ1317} for a fetch, {@code MQ1305} for a null predicate

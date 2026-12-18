@@ -87,6 +87,7 @@ public final class JoinContext {
         int repeatedExpressionBinds;
         boolean customCriteria;
         boolean wrappedFilter;
+        boolean writeWhere;
     }
 
     private final StatementState statementState;
@@ -1159,6 +1160,17 @@ public final class JoinContext {
         return (Root<E>) outerRoot;
     }
 
+    /** A write's filter keeps its restrictions in probes, key selects and nested sub-queries (R-WRT-11). */
+    List<Predicate> writeWhere(List<Filter> where) {
+        boolean previous = statementState.writeWhere;
+        statementState.writeWhere = true;
+        try {
+            return ConditionGroup.toPredicates(where, this);
+        } finally {
+            statementState.writeWhere = previous;
+        }
+    }
+
     /** An opaque predicate can navigate associations invisible to From.getJoins() (R-WRT-11). */
     boolean hasWrappedFilter() {
         return statementState.wrappedFilter;
@@ -1172,6 +1184,10 @@ public final class JoinContext {
     private void recordWrappedReads(From<?, ?> node, String label, Set<From<?, ?>> seen) {
         if (!seen.add(node)) {
             return;
+        }
+        if (statementState.writeWhere && renderOptions.treatRenderer().filter(r -> r.hasTreats(node)).isPresent()) {
+            throw new ModelQueryConfigurationException(MqCode.MQ4016, label + ": a wrapped filter treats "
+                    + node.getJavaType().getSimpleName() + " in a WRITE where clause (R-WRT-11)");
         }
         if (!node.getFetches().isEmpty()) {
             throw new ModelQueryDefinitionException(MqCode.MQ1317,

@@ -3,8 +3,12 @@ package com.rey.modelquery.core;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
 import java.math.BigDecimal;
 import java.util.Set;
+import java.util.function.BiFunction;
 import org.junit.jupiter.api.Test;
 
 /** An aggregate's {@code filter}: its recording, equality and refusals, before any Criteria query (R-AGG-17). */
@@ -41,6 +45,23 @@ class FilteredAggregateTest {
         assertThat(refunds).isNotEqualTo(sales).isNotEqualTo(Agg.sum(AMOUNT));
         assertThat(Agg.sum(AMOUNT)).isNotEqualTo(refunds);
         assertThat(refunds.name()).isEqualTo("sum(amount)");
+    }
+
+    @Test
+    void ac_agg_22_only_copies_share_an_isolated_call_even_when_the_callback_is_reused() {
+        BiFunction<Root<Order>, CriteriaBuilder, Predicate> render = (root, cb) -> cb.conjunction();
+        var a = SubSelect.of(ID).where(f -> f.isolated("match", ROOT, render));
+        var b = SubSelect.of(ID).where(f -> f.isolated("match", ROOT, render));
+        var plain = SubSelect.of(ID).where(f -> f.add("match", (ctx, cb) -> cb.conjunction()));
+        var another = SubSelect.of(ID).where(f -> f.add("match", (ctx, cb) -> cb.disjunction()));
+        assertThat(a).isEqualTo(b).isEqualTo(plain).hasSameHashCodeAs(b);
+        var count = Agg.count(ID).filter(f -> f.in(ID, a).in(ID, plain));
+        assertThat(count).isEqualTo(count.named("matches")).hasSameHashCodeAs(count.named("matches"))
+                .isEqualTo(Agg.count(ID).filter(f -> f.in(ID, a).in(ID, another)))
+                .isNotEqualTo(Agg.count(ID).filter(f -> f.in(ID, b).in(ID, plain)))
+                .isNotEqualTo(Agg.count(ID).filter(f -> f.in(ID, plain).in(ID, a)));
+        var both = Agg.count(ID).filter(f -> f.in(ID, a).in(ID, b));
+        assertThat(both).isNotEqualTo(Agg.count(ID).filter(f -> f.in(ID, b).in(ID, a)));
     }
 
     @Test

@@ -131,7 +131,7 @@ public final class Condition {
     private final List<?> boundValues;
     private final List<Condition> children;
     private final String label;
-    private final boolean isolated;
+    private final Object isolationToken;
     private final SubSelect<?, ?> subSelect;
     private final List<ScalarField<?, ?>> operands;
     /** The operator of an {@code OPERATOR}, compared by identity (R-INS-13). */
@@ -147,14 +147,14 @@ public final class Condition {
             TableField<?, ?> path, List<?> values, List<Condition> children, String label, SubSelect<?, ?> subSelect,
             List<? extends ScalarField<?, ?>> operands, FilterOperator<?, ?> operator) {
         this(kind, column, right, op, likeMode, path, values, children, label, subSelect, operands, operator, values,
-                false);
+                null);
     }
 
     @Incubating
     private Condition(Kind kind, SelectField<?, ?> column, SelectField<?, ?> right, Op op, LikeMode likeMode,
             TableField<?, ?> path, List<?> values, List<Condition> children, String label, SubSelect<?, ?> subSelect,
             List<? extends ScalarField<?, ?>> operands, FilterOperator<?, ?> operator, List<?> boundValues,
-            boolean isolated) {
+            Object isolationToken) {
         this.kind = kind;
         this.column = column;
         this.right = right;
@@ -165,7 +165,7 @@ public final class Condition {
         this.boundValues = boundValues == values ? this.values : List.copyOf(boundValues);
         this.children = List.copyOf(children);
         this.label = label;
-        this.isolated = isolated;
+        this.isolationToken = isolationToken;
         this.subSelect = subSelect;
         this.operands = List.copyOf(operands);
         this.operator = operator;
@@ -175,7 +175,7 @@ public final class Condition {
     @Incubating
     Condition withBoundValues(List<?> boundValues) {
         return new Condition(kind, column, right, op, likeMode, path, values, children, label, subSelect, operands,
-                operator, boundValues, isolated);
+                operator, boundValues, isolationToken);
     }
 
     @Incubating
@@ -250,11 +250,16 @@ public final class Condition {
     /** Still CUSTOM by label for inspection; CASE leaves the refusal to wrap at render time (R-SPR-20). */
     static Condition isolated(String label) {
         return new Condition(Kind.CUSTOM, null, null, null, null, null, List.of(), List.of(), label, null, List.of(),
-                null, List.of(), true);
+                null, List.of(), new Object());
     }
 
     boolean isolated() {
-        return isolated;
+        return isolationToken != null;
+    }
+
+    /** One token per isolated call, preserved by copies and ignored by inspection (R-AGG-17, R-INS-04). */
+    Object customKey() {
+        return isolated() ? isolationToken : Kind.CUSTOM;
     }
 
     /** What this condition records. */

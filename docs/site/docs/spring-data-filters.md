@@ -51,6 +51,16 @@ Both Spring adapters call `toPredicate(root, null, cb)`. Calling `query.distinct
 there throws `NullPointerException`. Return a predicate even for a no-op (`cb.conjunction()`), since a null
 predicate raises `MQ1305`.
 
+### Keep the predicate stable across pages
+
+A single page request can call `toPredicate` several times, for example to count rows and then load them.
+A keyset export can call it again on each page. Both `spec` and `direct` must build the same predicate each
+time. The same rule applies to `Filters.isolated`.
+
+Read the clock once before execution and copy mutable inputs, such as a set of allowed IDs. Use those values
+on every call. Never branch on the number of calls or reuse a Criteria predicate from a previous call.
+If the filter changes between pages, the result can skip rows or return them twice.
+
 ## Bind request parameters
 
 For example, `?status=OPEN&total%5Bgte%5D=10&customer.name%5Blike%5D=ann` selects open orders worth at least

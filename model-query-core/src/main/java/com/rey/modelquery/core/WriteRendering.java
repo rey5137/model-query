@@ -104,7 +104,7 @@ final class WriteRendering {
         if (rootTermsOnly) {
             for (Filter term : where) {
                 if (!probe(List.of(term), statement, root.getModel().getJavaType(), cb, options).joinsOrNests()) {
-                    predicates.addAll(ConditionGroup.toPredicates(List.of(term), ctx));
+                    predicates.addAll(ctx.writeWhere(List.of(term)));
                 }
             }
             return predicates;
@@ -112,11 +112,11 @@ final class WriteRendering {
         Subquery<Integer> sub = statement.subquery(Integer.class);
         Root<E> inner = sub.from(root.getModel().getJavaType());
         JoinContext innerCtx = JoinContext.of(inner, cb, sub, options);
-        List<Predicate> tree = ConditionGroup.toPredicates(where, innerCtx);
+        List<Predicate> tree = innerCtx.writeWhere(where);
         ctx.adoptForeignKeyReads(innerCtx); // a read in the sub-query is a read of the statement
         if (inner.getJoins().isEmpty()) {
             // Rendered again on the statement's root; the sub-query is dropped unused.
-            predicates.addAll(ConditionGroup.toPredicates(where, ctx));
+            predicates.addAll(ctx.writeWhere(where));
         } else {
             // Even with no predicate left: an INNER join the tree made narrows the rows, as it does on a read.
             var correlated = new ArrayList<Predicate>();
@@ -184,7 +184,7 @@ final class WriteRendering {
      * as a read renders it, joins included, with no order (R-WRT-11, R-WRT-17, D-63).
      */
     static <E, M> BuiltQuery<M> keySelect(List<Object> keys, List<Filter> where, PrimaryKey<M, ?> key,
-            Class<E> entity, CriteriaBuilder cb, RenderOptions options, String model) {
+            Class<E> entity, CriteriaBuilder cb, RenderOptions options, String model, boolean writeWhere) {
         CriteriaQuery<Tuple> query = cb.createTupleQuery();
         Root<E> from = query.from(entity);
         JoinContext joins = JoinContext.of(from, cb, query, options);
@@ -194,7 +194,7 @@ final class WriteRendering {
         if (keys != null) {
             predicates.add(key.in(keys, joins, cb, true));
         }
-        predicates.addAll(ConditionGroup.toPredicates(where, joins));
+        predicates.addAll(writeWhere ? joins.writeWhere(where) : ConditionGroup.toPredicates(where, joins));
         if (!predicates.isEmpty()) {
             query.where(predicates.toArray(Predicate[]::new));
         }
@@ -232,7 +232,7 @@ final class WriteRendering {
         Subquery<Integer> sub = statement.subquery(Integer.class);
         Root<?> inner = sub.from(entity);
         JoinContext ctx = JoinContext.of(inner, cb, sub, options);
-        ConditionGroup.toPredicates(where, ctx);
+        ctx.writeWhere(where);
         return new Probe(!inner.getJoins().isEmpty(), ctx);
     }
 

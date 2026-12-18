@@ -128,7 +128,8 @@ selects no untreated root id, are `MQ4016` before any statement; selecting the r
 admits them, and `unionAll` is unaffected. An `@IdClass` or `@EmbeddedId` root with a treated statement is `MQ4016`:
 the anchor and the count were measured over a single id attribute. Every other treated statement, a grouped one, a
 fetch plan's child statement, a join plan or an enricher, a bulk write's `where` and a returning model among them, is
-refused before the first statement by the engine or its `TreatRenderer` (`vendor/40` R-VND-26). An `add(...)`
+refused before the first statement by the engine or its `TreatRenderer` (`vendor/40` R-VND-26). This includes a
+detected Criteria treat in a wrapped update or delete filter (R-WRT-11, D-326). An `add(...)`
 predicate records no column, so no site reports what it reads: a subtype treat it reaches is `MQ4016` while its
 statement renders, before that statement runs (D-156).
 

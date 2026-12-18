@@ -27,6 +27,12 @@ public interface TreatRenderer {
         return List.of();
     }
 
+    /** Whether this node has a treated branch, excluding provider-hidden joins (R-WRT-11, R-VND-26). */
+    @Incubating
+    default boolean hasTreats(From<?, ?> node) {
+        return false;
+    }
+
     /** The reason a site cannot preserve treated-path semantics, or empty when admitted (R-VND-26). */
     @Incubating
     Optional<String> refusal(TreatSite site);
