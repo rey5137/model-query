@@ -31,12 +31,14 @@ import java.util.regex.Pattern;
 /**
  * Binds request parameters to an AND fragment over an allow-list.
  *
- * @implSpec R-FLT-30, R-FLT-31
+ * @implSpec R-FLT-30, R-FLT-31, R-FLT-33
  */
 @Incubating
 public final class RequestFilters<M> {
     private static final Pattern KEY = Pattern.compile("([^\\[\\]]+)(?:\\[([a-zA-Z]+)\\])?");
     private static final int INPUT_LIMIT = 64;
+    private static final int MAX_DEPTH = 8;
+    private static final int MAX_TERMS = 64;
     private final FieldIndex<M> allowed;
     private final ValueConverter converter;
     private final Set<String> reserved;
@@ -79,26 +81,103 @@ public final class RequestFilters<M> {
             if (key == null) throw error(MqCode.MQ1319, "null");
             if (!reserved.contains(key)) terms.add(parse(key, values));
         });
+        return conjunction(terms);
+    }
+
+    /**
+     * Binds a typed tree of field operators and {@code and}, {@code or}, {@code not} groups for {@link Filters#apply}.
+     * Names are never reserved and strings are never split at commas.
+     *
+     * @throws ModelQueryDefinitionException for a request error (MQ1318 through MQ1321)
+     * @implSpec R-FLT-33
+     */
+    @Incubating
+    public UnaryOperator<Filters<M>> bindValues(Map<String, ?> input) {
+        return new Tree().group(input, 0);
+    }
+
+    private UnaryOperator<Filters<M>> conjunction(List<UnaryOperator<Filters<M>>> terms) {
         return filters -> {
             for (var term : terms) filters = term.apply(filters);
             return filters;
         };
     }
 
+    // The term budget belongs to a single bind, shared by all branches, never to the reusable binder.
+    private final class Tree {
+        private int count;
+
+        UnaryOperator<Filters<M>> group(Object input, int depth) {
+            if (depth > MAX_DEPTH || !(input instanceof Map<?, ?> map) || depth > 0 && map.isEmpty()) {
+                throw error(MqCode.MQ1319, "group");
+            }
+            var terms = new ArrayList<UnaryOperator<Filters<M>>>();
+            for (var entry : map.entrySet()) {
+                if (!(entry.getKey() instanceof String name) || name.isEmpty()) throw error(MqCode.MQ1319, "name");
+                Object value = entry.getValue();
+                var field = allowed.filter(name);
+                if (field.isPresent()) {
+                    if (!(value instanceof Map<?, ?> ops) || ops.isEmpty()) throw error(MqCode.MQ1319, name);
+                    for (var operation : ops.entrySet()) {
+                        if (++count > MAX_TERMS || !(operation.getKey() instanceof String key)) {
+                            throw error(MqCode.MQ1319, name);
+                        }
+                        Operator op = operator(key, key);
+                        terms.add(term(name, field.get(), op, operands(name, op, operation.getValue()), true));
+                    }
+                    continue;
+                }
+                switch (name) {
+                    case "and", "or" -> {
+                        if (!(value instanceof List<?> list) || list.isEmpty()) throw error(MqCode.MQ1319, name);
+                        var branches = new ArrayList<UnaryOperator<Filters<M>>>();
+                        for (Object child : list) branches.add(group(child, depth + 1));
+                        terms.add(name.equals("and") ? conjunction(branches) : f -> f.or(branches));
+                    }
+                    case "not" -> {
+                        var child = group(value, depth + 1);
+                        terms.add(f -> f.not(child));
+                    }
+                    default -> throw error(MqCode.MQ1318, name);
+                }
+            }
+            return conjunction(terms);
+        }
+    }
+
+    private static List<?> operands(String name, Operator op, Object value) {
+        if (op == Operator.in || op == Operator.notIn) {
+            if (!(value instanceof List<?> list) || list.isEmpty()) throw error(MqCode.MQ1319, name);
+            for (Object item : list) requireScalar(name, item);
+            return list;
+        }
+        requireScalar(name, value);
+        if (op == Operator.isNull && !(value instanceof Boolean)) throw error(MqCode.MQ1319, name);
+        return List.of(value);
+    }
+
+    private static void requireScalar(String name, Object value) {
+        if (value == null || value instanceof Map<?, ?> || value instanceof List<?> || "".equals(value)) {
+            throw error(MqCode.MQ1319, name);
+        }
+    }
+
     private enum Operator {
         eq, ne, in, notIn, gt, gte, lt, lte, like, isNull
+    }
+
+    private static Operator operator(String operator, String key) {
+        try {
+            return Operator.valueOf(operator);
+        } catch (IllegalArgumentException invalid) {
+            throw error(MqCode.MQ1319, key);
+        }
     }
 
     private UnaryOperator<Filters<M>> parse(String key, List<String> values) {
         var match = KEY.matcher(key);
         if (!match.matches()) throw error(MqCode.MQ1319, key);
-        String operator = match.group(2);
-        Operator op;
-        try {
-            op = operator == null ? Operator.eq : Operator.valueOf(operator);
-        } catch (IllegalArgumentException invalid) {
-            throw error(MqCode.MQ1319, key);
-        }
+        Operator op = match.group(2) == null ? Operator.eq : operator(match.group(2), key);
         var field = allowed.filter(match.group(1)).orElseThrow(() -> error(MqCode.MQ1318, key));
         if (values == null || values.isEmpty()) throw error(MqCode.MQ1319, key);
         var parts = new ArrayList<String>();
@@ -116,16 +195,18 @@ public final class RequestFilters<M> {
                 default -> throw error(MqCode.MQ1319, key);
             };
         }
-        return term(key, field, op, parts);
+        return term(key, field, op, parts, false);
     }
 
     @SuppressWarnings("unchecked") // The Java type checks below establish the like and range bounds.
-    private <C> UnaryOperator<Filters<M>> term(String key, ScalarField<M, C> field, Operator op, List<String> parts) {
+    private <C> UnaryOperator<Filters<M>> term(String key, ScalarField<M, C> field, Operator op, List<?> parts,
+            boolean typed) {
         if (op == Operator.isNull) {
-            return switch (parts.get(0)) {
+            String flag = parts.get(0).toString();
+            return switch (flag) {
                 case "true" -> f -> f.isNull(field);
                 case "false" -> f -> f.isNotNull(field);
-                default -> throw error(MqCode.MQ1319, parts.get(0));
+                default -> throw error(MqCode.MQ1319, flag);
             };
         }
         Class<?> type = boxed(field.type());
@@ -135,16 +216,17 @@ public final class RequestFilters<M> {
             default -> true;
         };
         if (!compatible) throw error(MqCode.MQ1321, key);
-        var values = parts.stream().map(raw -> (C) convert(raw, type)).toList();
+        var values = parts.stream().map(raw -> (C) (typed ? typedValue(raw, type, key) : convert((String) raw, type)))
+                .toList();
+        if (op == Operator.in) return f -> f.in(field, values);
+        if (op == Operator.notIn) return f -> f.notIn(field, values);
         C value = values.get(0);
         return switch (op) {
             case eq -> f -> f.eq(field, value);
             case ne -> f -> f.ne(field, value);
-            case in -> f -> f.in(field, values);
-            case notIn -> f -> f.notIn(field, values);
             case like -> f -> f.like((ScalarField<M, String>) field, (String) value, LikeMode.CONTAINS);
             case gt, gte, lt, lte -> range(field, op, value);
-            case isNull -> throw new AssertionError(op);
+            case isNull, in, notIn -> throw new AssertionError(op);
         };
     }
 
@@ -160,6 +242,40 @@ public final class RequestFilters<M> {
             case lte -> f -> f.lte(column, bound);
             default -> throw new AssertionError(op);
         };
+    }
+
+    private Object typedValue(Object raw, Class<?> type, String key) {
+        if (type.isInstance(raw)) return raw;
+        if (raw instanceof String text) return convert(text, type);
+        if (raw instanceof Number number && Number.class.isAssignableFrom(type)) {
+            try {
+                return exact(number, type);
+            } catch (ArithmeticException | NumberFormatException invalid) {
+                throw error(MqCode.MQ1320, key);
+            }
+        }
+        throw error(MqCode.MQ1320, key);
+    }
+
+    private static Number exact(Number number, Class<?> type) {
+        // Compare the actual binary value, not its shortest round-tripping decimal spelling.
+        BigDecimal value = number instanceof Float || number instanceof Double
+                ? new BigDecimal(number.doubleValue()) : new BigDecimal(number.toString());
+        if (type == BigDecimal.class) return value;
+        if (type == BigInteger.class) return value.toBigIntegerExact();
+        if (type == Long.class) return value.longValueExact();
+        if (type == Integer.class) return value.intValueExact();
+        if (type == Short.class) return value.shortValueExact();
+        if (type == Byte.class) return value.byteValueExact();
+        if (type == Float.class) {
+            float result = value.floatValue();
+            if (new BigDecimal(result).compareTo(value) == 0) return result;
+        }
+        if (type == Double.class) {
+            double result = value.doubleValue();
+            if (new BigDecimal(result).compareTo(value) == 0) return result;
+        }
+        throw new ArithmeticException();
     }
 
     private Object convert(String raw, Class<?> type) {

@@ -4250,7 +4250,7 @@ paging) is `MQ1323` before any statement.
 `KeysetSpec#withRowCursors()` makes the keyset page encode every returned row's cursor through the existing codec and
 fingerprint, before mapping, exposed as `KeysetSlice#cursors()` (empty unless asked). No executor method is added, so
 every route to a keyset page has them. Cursor `i` positions as the end cursor of a page ending at row `i`.
-→ `engine/21` R-PAG-16, R-PAG-26.
+→ `engine/21` R-PAG-16, R-PAG-28.
 
 **D-331 — Relay arguments and flags (RFC 0038, 2026-12-18, user decision).**
 Exactly one of `first` and `last`, in 1..`maxSize`, with `after` only beside `first` and `before` only beside `last`,

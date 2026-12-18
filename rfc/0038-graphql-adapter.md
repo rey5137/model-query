@@ -6,7 +6,7 @@
     to it and lists `GQL` among the areas.
   - **`SPEC.md` INV-7:** `graphql` depends on `jpa` only (public types) plus graphql-java; no module depends on it.
     **`delivery/61`:** the module list and the BOM gain `model-query-graphql`.
-  - **`engine/21`:** R-PAG-16 gains `KeysetSpec#withRowCursors()`; new R-PAG-26 (a cursor per row); R-PAG-21 is
+  - **`engine/21`:** R-PAG-16 gains `KeysetSpec#withRowCursors()`; new R-PAG-28 (a cursor per row); R-PAG-21 is
     unchanged (the adapter's Relay flags are R-GQL-07's, not the engine's).
   - **`api/12`:** new R-FLT-33 (`RequestFilters#bindValues`, typed values with `and`/`or`/`not` groups);
     R-FLT-30/31's codes and allow-list are reused.
@@ -133,7 +133,7 @@ public record GraphQlConnection<M>(List<Edge<M>> edges, PageInfo pageInfo, Optio
 }
 ```
 
-**R-PAG-26** A keyset page whose spec says `withRowCursors()` encodes each returned row's keyset values with the
+**R-PAG-28** A keyset page whose spec says `withRowCursors()` encodes each returned row's keyset values with the
 page's fingerprint through `KeysetCursorCodec`, before mapping, so hidden order keys need not be selected into the
 model. Cursor `i` positions exactly as the end cursor of a page ending at row `i` would: `after(cursors().get(i))`
 starts at row `i + 1`, `before(...)` ends at row `i - 1`. The look-ahead row gets none. `MQ2210` applies per row. A
@@ -196,7 +196,7 @@ DataFetchingEnvironment)` is the same mapping for a Spring for GraphQL `DataFetc
 
 | Id | Statement |
 |---|---|
-| R-GQL-01 to R-GQL-08, R-PAG-26, R-FLT-33 | as above |
+| R-GQL-01 to R-GQL-08, R-PAG-28, R-FLT-33 | as above |
 | R-GQL-09 | `model-query-graphql` imports neither `org.springframework` nor `org.hibernate` (ArchUnit). |
 | R-GQL-10 | graphql-java 26.x is the compiled baseline; the nightly runs the TCK's GraphQL suite against the graphql-java version of the current Spring for GraphQL release. |
 | R-GQL-11 | A `GraphQlModel` is immutable (INV-9): `child` and `scalar` return a new mapping, so one is a `static final`. |
@@ -207,7 +207,7 @@ DataFetchingEnvironment)` is the same mapping for a Spring for GraphQL `DataFetc
 | AC-GQL-04 | `MQ1323` for child arguments, before any statement. |
 | AC-GQL-05 | `check` reports each mismatch of R-GQL-03 in one `MQ4020`, and accepts the matching SDL; asserted per occurrence. |
 | AC-GQL-06 | Forward and backward traversal over 1,000 rows at sizes 1, 20, 100 returns every row once, every target, both lines. |
-| AC-GQL-07 | Every edge cursor, used as `after` and as `before`, starts or ends at the next or previous row (R-PAG-26), including a composite and a hidden order key. |
+| AC-GQL-07 | Every edge cursor, used as `after` and as `before`, starts or ends at the next or previous row (R-PAG-28), including a composite and a hidden order key. |
 | AC-GQL-08 | `MQ1322` for both, neither, zero, negative and over-`maxSize` sizes and mixed directions; `MQ2208`, `MQ2209` for a malformed and a foreign cursor. |
 | AC-GQL-09 | R-GQL-07's flags at both ends of the list, in both directions, and after a deleted boundary row. |
 | AC-GQL-10 | `totalCount` selected: two statements and the exact total; not selected: one. Edge cursors not selected: no row cursor encoded. |
@@ -220,7 +220,7 @@ DataFetchingEnvironment)` is the same mapping for a Spring for GraphQL `DataFetc
 
 | Slice | Content | Tier |
 |---|---|---|
-| M47.1 | `KeysetSpec#withRowCursors`, `KeysetSlice#cursors`, per-row encoding in `Keyset`; R-PAG-26; `RequestFilters#bindValues`, R-FLT-33; `MQ1322`, `MQ1323`, `MQ4020` in `MqCode`; AC-GQL-07 (engine side), AC-GQL-11, AC-GQL-12 through `bindValues` | `opus` / `high` (paging correctness, public API) |
+| M47.1 | `KeysetSpec#withRowCursors`, `KeysetSlice#cursors`, per-row encoding in `Keyset`; R-PAG-28; `RequestFilters#bindValues`, R-FLT-33; `MQ1322`, `MQ1323`, `MQ4020` in `MqCode`; AC-GQL-07 (engine side), AC-GQL-11, AC-GQL-12 through `bindValues` | `opus` / `high` (paging correctness, public API) |
 | M47.2 | New module `model-query-graphql` (POM, BOM, ArchUnit R-GQL-09), `GraphQlModel` `of`/`child`/`scalar`/`select`/`check`; AC-GQL-01 to AC-GQL-05 | `sonnet` / `high` |
 | M47.3 | `connection`, `GraphQlConnection`, R-GQL-04 to R-GQL-07; `ModelQueryGraphQlErrors`; AC-GQL-06 to AC-GQL-10, AC-GQL-13 on every target | `sonnet` / `high` |
 | M47.4 | Docs page with both tabs, `comparison.md`, a `samples/` GraphQL app; the Spring for GraphQL nightly leg, AC-GQL-14 | `sonnet` / `medium` |
@@ -231,7 +231,7 @@ Model: `architect-review` at the M47 gate (new module boundary, `@Incubating` su
 
 Done before this draft: `rfc/0038-spike-results.md`, data in `rfc/0038-spike-data/`. The spike module stays on its
 local branch. Its `EdgeCodec` encodes only the fixture's single `Long` key with the package-private fingerprint; the
-shipped row cursors come from `Keyset.encode` before mapping (R-PAG-26). Its proposed `pageWithCursors` executor
+shipped row cursors come from `Keyset.encode` before mapping (R-PAG-28). Its proposed `pageWithCursors` executor
 method became a `KeysetSpec` option here (D-330), so no executor interface grows.
 
 ## Compatibility

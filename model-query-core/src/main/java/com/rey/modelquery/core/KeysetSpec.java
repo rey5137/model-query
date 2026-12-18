@@ -30,12 +30,14 @@ public final class KeysetSpec {
     private final int size;
     private final byte[] fingerprint;
     private final Object[] values;
+    private final boolean rowCursors;
 
-    private KeysetSpec(Direction direction, int size, byte[] fingerprint, Object[] values) {
+    private KeysetSpec(Direction direction, int size, byte[] fingerprint, Object[] values, boolean rowCursors) {
         this.direction = direction;
         this.size = size;
         this.fingerprint = fingerprint;
         this.values = values;
+        this.rowCursors = rowCursors;
     }
 
     /**
@@ -45,7 +47,7 @@ public final class KeysetSpec {
      */
     public static KeysetSpec first(int size) {
         requireSize(size);
-        return new KeysetSpec(Direction.FIRST, size, NO_FINGERPRINT, NO_VALUES);
+        return new KeysetSpec(Direction.FIRST, size, NO_FINGERPRINT, NO_VALUES, false);
     }
 
     /**
@@ -72,7 +74,20 @@ public final class KeysetSpec {
 
     private static KeysetSpec withCursor(Direction direction, String cursor, int size) {
         KeysetCursorCodec.Decoded decoded = KeysetCursorCodec.decode(cursor);
-        return new KeysetSpec(direction, size, decoded.fingerprint(), decoded.values());
+        return new KeysetSpec(direction, size, decoded.fingerprint(), decoded.values(), false);
+    }
+
+    /** A copy requesting one cursor per content element in {@link KeysetSlice#cursors()} (R-PAG-28). */
+    @Incubating
+    public KeysetSpec withRowCursors() {
+        return new KeysetSpec(direction, size, fingerprint, values, true);
+    }
+
+    /** Whether the engine should encode every returned row's cursor (R-PAG-28). */
+    @Incubating
+    @EngineFacing
+    public boolean rowCursorsRequested() {
+        return rowCursors;
     }
 
     private static void requireSize(int size) {

@@ -43,7 +43,12 @@ import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckFixture;
 import com.rey.modelquery.tck.harness.TckTest;
 import com.rey.modelquery.tck.sql.SqlSnapshots;
+import jakarta.persistence.AttributeConverter;
+import jakarta.persistence.Convert;
+import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
@@ -807,6 +812,109 @@ class KeysetPageTest {
                         .isSortedAccordingTo(Comparator.comparing(OrderRow::status).thenComparing(OrderRow::id));
             }
         }
+    }
+
+    @TckTest
+    void ac_gql_07_each_row_cursor_seeks_both_ways_for_id_composite_and_hidden_orders(TckDatabase db) {
+        // The total wraps between orders 75 and 76, so the hidden key changes the order even in this small window.
+        var seven = ORDER_ROWS.where(f -> f.gte(ORDER_ID, 73L).lte(ORDER_ID, 79L));
+        checkRowCursors(db, seven.orderBy(ORDER_ID.asc()).build(), "o.id");
+        checkRowCursors(db, seven.orderBy(ORDER_STATUS.asc(), ORDER_ID.desc()).build(), "o.status, o.id desc");
+        checkRowCursors(db, seven.orderBy(ORDER_TOTAL.desc()).build(), "o.total desc, o.id desc");
+    }
+
+    @TckTest
+    void ac_gql_07_repeated_roots_get_one_cursor_each(TckDatabase db) {
+        var q = ORDER_ROWS.customize(JoinTestSupport.itemJoin("P001")).orderBy(ORDER_ID.asc()).build();
+        withExecutor(db, OrderEntity.class, executor -> {
+            var page = executor.page(q, KeysetSpec.first(8).withRowCursors());
+            assertThat(page.content()).hasSize(2);
+            assertThat(page.cursors()).hasSize(2).doesNotHaveDuplicates();
+            assertThat(executor.page(q, KeysetSpec.after(page.cursors().get(0), 1)).content())
+                    .containsExactly(page.content().get(1));
+            assertThat(page.nextCursor()).contains(page.cursors().get(1));
+        });
+    }
+
+    @Entity
+    @Table(name = "orders")
+    public static class WideOrder {
+        @Id Long id;
+        @Convert(converter = WideStatus.class) String status;
+    }
+
+    // Give one raw order key an oversized Java representation without changing the fixture's storage.
+    public static class WideStatus implements AttributeConverter<String, String> {
+        @Override
+        public String convertToDatabaseColumn(String value) {
+            return value == null ? null : value.stripTrailing();
+        }
+
+        @Override
+        public String convertToEntityAttribute(String value) {
+            return "PAID".equals(value) ? value + " ".repeat(KeysetCursorCodec.MAX_CURSOR_LENGTH) : value;
+        }
+    }
+
+    @TckTest
+    void ac_gql_07_mq2210_applies_to_requested_content_cursors_only(TckDatabase db) {
+        var root = TableField.root(WideOrder.class);
+        var id = ColumnField.of(OrderRow.class, root, "id", Long.class);
+        var status = ColumnField.of(OrderRow.class, root, "status", String.class);
+        var q = ModelQuery.builder(root, row -> new OrderRow(row.get(id), row.get(status)))
+                .select(SelectSet.of(id, status)).primaryKey(PrimaryKey.of(id))
+                .where(f -> f.lte(id, 4L)).orderBy(status.asc()).keyset().build();
+        try (var factory = JoinTestSupport.sessionFactory(db, WideOrder.class); var em = factory.openSession()) {
+            var executor = ModelQueryExecutor.create(em, WideOrder.class, ModelQueryConfig.defaults());
+            var plain = executor.page(q, KeysetSpec.first(4));
+            assertThat(plain.content()).extracting(OrderRow::id).containsExactly(3L, 4L, 1L, 2L);
+            assertThat(plain.content().get(2).status()).hasSizeGreaterThan(KeysetCursorCodec.MAX_CURSOR_LENGTH);
+            var page = executor.page(q, KeysetSpec.first(2).withRowCursors());
+            assertThat(page.cursors()).hasSize(2);
+            assertThatThrownBy(() -> executor.page(q, KeysetSpec.first(4).withRowCursors()))
+                    .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                            e -> assertThat(e.code()).isEqualTo(MqCode.MQ2210))
+                    .hasMessageContaining("keyset column status");
+        }
+    }
+
+    private static void checkRowCursors(TckDatabase db, ModelQuery<OrderEntity, ?, OrderRow> q, String order) {
+        List<Long> ids = new ArrayList<>();
+        inSession(db, em -> ids.addAll(em.createQuery(
+                "select o.id from OrderEntity o where o.id between 73 and 79 order by " + order, Long.class)
+                .getResultList()));
+        assertThat(ids).hasSize(7);
+        withExecutor(db, OrderEntity.class, executor -> {
+            var plain = executor.page(q, KeysetSpec.first(3));
+            assertThat(plain.cursors()).isEmpty();
+            var first = executor.page(q, KeysetSpec.first(3).withRowCursors());
+            assertThat(first.nextCursor()).isEqualTo(plain.nextCursor());
+            var middle = executor.page(q, KeysetSpec.after(first.nextCursor().orElseThrow(), 3).withRowCursors());
+            var last = executor.page(q, KeysetSpec.after(middle.nextCursor().orElseThrow(), 3).withRowCursors());
+            assertThat(flatten(List.of(first, middle, last))).extracting(OrderRow::id).containsExactlyElementsOf(ids);
+            var back = executor.page(q, KeysetSpec.before(last.previousCursor().orElseThrow(), 3).withRowCursors());
+            assertThat(back.content()).isEqualTo(middle.content());
+            assertThat(back.cursors()).isEqualTo(middle.cursors());
+            for (var page : List.of(first, middle, last, back)) {
+                assertThat(page.cursors()).hasSameSizeAs(page.content());
+                page.previousCursor().ifPresent(c -> assertThat(c).isEqualTo(page.cursors().get(0)));
+                page.nextCursor().ifPresent(c ->
+                        assertThat(c).isEqualTo(page.cursors().get(page.cursors().size() - 1)));
+                for (int i = 0; i < page.content().size(); i++) {
+                    int at = ids.indexOf(page.content().get(i).id());
+                    String cursor = page.cursors().get(i);
+                    var after = executor.page(q, KeysetSpec.after(cursor, 1));
+                    var before = executor.page(q, KeysetSpec.before(cursor, 1));
+                    assertThat(after.content()).extracting(OrderRow::id)
+                            .containsExactlyElementsOf(ids.subList(at + 1, Math.min(at + 2, ids.size())));
+                    assertThat(before.content()).extracting(OrderRow::id)
+                            .containsExactlyElementsOf(ids.subList(Math.max(0, at - 1), at));
+                }
+            }
+            var empty = executor.page(q, KeysetSpec.after(last.cursors().get(0), 3).withRowCursors());
+            assertThat(empty.content()).isEmpty();
+            assertThat(empty.cursors()).isEmpty();
+        });
     }
 
     // ---- support

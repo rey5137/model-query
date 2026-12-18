@@ -120,7 +120,8 @@ nullable `of(...)`. `KeysetSlice<M>` is a final class, not a record, so accessor
 `Optional<String>`, never `null`, with `hasNext() == nextCursor().isPresent()` and the same for previous, and
 `of(content, size, previous, next)` is public for tests. The size range is `1..Integer.MAX_VALUE - 1`, because the
 engine reads size + 1 rows; anything else reuses `MQ2001` (R-EXE-06). `page(q, KeysetSpec)` on a query without
-`keyset()` (`api/11` R-QRY-03) throws `MQ2207` before any query runs.
+`keyset()` (`api/11` R-QRY-03) throws `MQ2207` before any query runs. For per-row cursors, `KeysetSpec` adds
+`@Incubating KeysetSpec withRowCursors()` and `KeysetSlice<M>` adds `@Incubating List<String> cursors()` (R-PAG-28).
 
 **R-PAG-17 — A cursor is position only.** It carries the raw values (`Row.raw`, R-COL-11) of every keyset key — the
 order columns plus the primary key appended as the tie-breaker (R-PAG-04) — of the boundary row, with no direction:
@@ -242,6 +243,16 @@ warning does. It is logged, never thrown: a concurrent commit between count and 
 COMMITTED. The message names that cause and advises REPEATABLE READ or a snapshot around the call. An empty page
 past the end, an early page whose rows fit the total, an uncounted page, keyset paging, export and `count(q)` alone
 are unchecked. It cannot detect an overcount or a count and content that lose the same rows.
+
+**R-PAG-28** *(D-330)* **Row cursors.** `withRowCursors()` returns a copy of the spec requesting one cursor per
+content element. `cursors()` is unmodifiable and follows content order, including on a `before` page (R-PAG-20).
+The engine encodes each retained root once, before mapping, from its raw keyset values including hidden order
+columns. It uses the forward order's fingerprint and the boundary cursor codec (R-PAG-17..19). `MQ2210` applies
+per row. The look-ahead row and repeats dropped under R-PAG-02 get no cursor.
+
+Cursor `i` positions as the end cursor of a page ending at row `i`. On unchanged rows, `after` starts at the next
+row and `before` ends at the previous row. R-PAG-21's flags and boundary cursors are unchanged. An empty page
+returns an empty list. Without the option the list is empty and the engine encodes only the required boundaries.
 
 ## 3. Primary-key-first deep paging
 
