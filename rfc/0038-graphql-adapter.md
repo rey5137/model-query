@@ -1,6 +1,8 @@
 # RFC 0038 — A GraphQL adapter: selections as fetch plans, Relay connections, typed `where`
 
 - **Status:** accepted (2026-12-18, D-327 to D-334).
+- **Gate amendment (D-339, D-340).** Typed child fields replace string registration. Both lists and connections
+  project application loads recursively. See R-GQL-01/03/05 and R-FCH-26 for the final rules.
 - **Affects:**
   - **New `integration/51-graphql.md`:** area `GQL`, R-GQL-01 to R-GQL-12, AC-GQL-01 to AC-GQL-14. `SPEC.md` routes
     to it and lists `GQL` among the areas.
@@ -10,7 +12,7 @@
     unchanged (the adapter's Relay flags are R-GQL-07's, not the engine's).
   - **`api/12`:** new R-FLT-33 (`RequestFilters#bindValues`, typed values with `and`/`or`/`not` groups);
     R-FLT-30/31's codes and allow-list are reused.
-  - **`api/15`:** R-FCH-02 gains one note: an adapter's plan replaces the query's plan, never its `where` or order.
+  - **`api/15`:** R-FCH-26 adds `FetchPlan.project` for application restrictions on selected loads.
   - **`reference/90`:** new `MQ1322` (connection arguments), `MQ1323` (an unmappable selection), `MQ4020` (schema
     check).
   - **`reference/92`:** D-327 to D-334.
@@ -37,8 +39,9 @@ ask for is read:
 
 ```java
 // Once, at startup: a hand-written SDL type per model, checked against the model's fields (MQ4020)
-static final GraphQlModel<Order, Long, OrderView> ORDERS = GraphQlModel.of("Order", QOrderView.FIELDS)
-        .child("lines", GraphQlModel.of("Line", QLineView.FIELDS));
+static final GraphQlModel<Order, Long, OrderView> ORDERS =
+        GraphQlModel.<Order, Long, OrderView>of("Order", QOrderView.fields())
+        .child(QOrderView.LINES, GraphQlModel.of("Line", QLineView.fields()));
 ORDERS.check(schema);
 
 // The root DataFetcher: the application's query (tenant filter, order) + the client's selection and where
@@ -85,7 +88,7 @@ holds no Spring code; Spring for GraphQL runs the same `DataFetcher` (INV-8).
 // model-query-graphql, @Incubating; depends on model-query-jpa and com.graphql-java:graphql-java only
 public final class GraphQlModel<E, K, M> {
     public static <E, K, M> GraphQlModel<E, K, M> of(String objectType, FieldIndex<M> fields);
-    public GraphQlModel<E, K, M> child(String field, GraphQlModel<?, ?, ?> child);   // a @Child, by FieldIndex name
+    public <C> GraphQlModel<E, K, M> child(ChildField<M, C> field, GraphQlModel<?, ?, C> mapping);
     public GraphQlModel<E, K, M> scalar(Class<?> javaType, String graphQlType);      // beyond the built-in pairs
     public void check(GraphQLSchema schema);                                          // MQ4020, every mismatch at once
     public ModelQuery<E, K, M> select(DataFetchingEnvironment env, ModelQuery<E, K, M> application);
@@ -95,7 +98,8 @@ public final class GraphQlModel<E, K, M> {
 ```
 
 **R-GQL-01** `select` reads `env.getSelectionSet()` and keeps the application query's `where`, order, grouping,
-locking and source; it replaces only its fetch plan (`withFetch`). A scalar field resolves through
+locking and source. It projects the application plan onto the selection before calling `withFetch`, retaining
+child filters, order and bounds and value bounds. A scalar field resolves through
 `FieldIndex.resolve`; a nested object over a `@Join` model resolves as its dotted property path (`customer { name }`
 is `customer.name`); a field registered with `child` becomes a child plan built recursively from the child's own
 mapping. Aliases of one field merge, and so do several sub-selections of one child; fragments, inline fragments and

@@ -45,12 +45,18 @@ public final class GraphQlModel<E, K, M> {
 
     private record ScalarPair(Class<?> javaType, String graphQlType) {}
 
+    private record Child<M, C>(ChildField<M, C> field, GraphQlModel<?, ?, C> mapping) {
+        private FetchPlan<M> attach(FetchPlan<M> plan, List<SelectedField> selection) {
+            return plan.child(field, mapping.plan(selection));
+        }
+    }
+
     private final String objectType;
     private final FieldIndex<M> fields;
-    private final Map<String, GraphQlModel<?, ?, ?>> children;
+    private final Map<String, Child<M, ?>> children;
     private final Set<ScalarPair> scalars;
 
-    private GraphQlModel(String objectType, FieldIndex<M> fields, Map<String, GraphQlModel<?, ?, ?>> children,
+    private GraphQlModel(String objectType, FieldIndex<M> fields, Map<String, Child<M, ?>> children,
             Set<ScalarPair> scalars) {
         this.objectType = objectType;
         this.fields = fields;
@@ -64,10 +70,12 @@ public final class GraphQlModel<E, K, M> {
                 Objects.requireNonNull(fields, "fields"), Map.of(), Set.of());
     }
 
-    /** Returns a mapping with a child registered by its index name (R-GQL-01, R-GQL-11). */
-    public GraphQlModel<E, K, M> child(String field, GraphQlModel<?, ?, ?> child) {
+    /** Registers an indexed child with a mapping for its element model (R-GQL-03, R-GQL-11). */
+    public <C> GraphQlModel<E, K, M> child(ChildField<M, C> field, GraphQlModel<?, ?, C> mapping) {
+        Objects.requireNonNull(field, "field");
+        Objects.requireNonNull(mapping, "mapping");
         var copy = new LinkedHashMap<>(children);
-        copy.put(Objects.requireNonNull(field, "field"), Objects.requireNonNull(child, "child"));
+        copy.put(field.name(), new Child<>(field, mapping));
         return new GraphQlModel<>(objectType, fields, Map.copyOf(copy), scalars);
     }
 
@@ -79,7 +87,7 @@ public final class GraphQlModel<E, K, M> {
         return new GraphQlModel<>(objectType, fields, children, Set.copyOf(copy));
     }
 
-    /** Replaces only the application's fetch plan, rejecting unmappable selections before SQL (R-GQL-01, R-GQL-02). */
+    /** Projects the application's fetch plan, rejecting unmappable selections before SQL (R-GQL-01, R-GQL-02). */
     public ModelQuery<E, K, M> select(DataFetchingEnvironment env, ModelQuery<E, K, M> application) {
         Objects.requireNonNull(env, "env");
         Objects.requireNonNull(application, "application");
@@ -136,6 +144,7 @@ public final class GraphQlModel<E, K, M> {
     }
 
     private ModelQuery<E, K, M> select(List<SelectedField> selection, ModelQuery<E, K, M> application) {
+        application.fetch().ifPresent(plan -> checkLoads(plan, objectType));
         var plan = plan(selection);
         // Without explicit keys, replacing the selection can add or remove grouping (R-AGG-07).
         boolean grouped = !application.groupBy().isEmpty()
@@ -143,7 +152,17 @@ public final class GraphQlModel<E, K, M> {
         if (application.isGrouped() != grouped) {
             throw new ModelQueryDefinitionException(MqCode.MQ1323, objectType + ": selection would change grouping");
         }
-        return application.withFetch(plan);
+        return application.withFetch(application.fetch().map(existing -> existing.project(plan)).orElse(plan));
+    }
+
+    private static void checkLoads(FetchPlan<?> plan, String path) {
+        if (!plan.joinPlans().isEmpty() || !plan.enrichers().isEmpty()) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1323, path
+                    + ": application join plans and enrichers may require unselected columns");
+        }
+        for (var child : plan.childLoads()) {
+            child.query().fetch().ifPresent(nested -> checkLoads(nested, path + "." + child.field().name()));
+        }
     }
 
     private FetchPlan<M> plan(List<SelectedField> selection) {
@@ -152,19 +171,12 @@ public final class GraphQlModel<E, K, M> {
         // resolve gives sets precedence over children. Only scalar names go through it (R-GQL-01).
         var plan = FetchPlan.of(fields.resolve(walk.scalars).select().with(walk.presence));
         for (var entry : walk.nested.entrySet()) {
-            plan = attach(plan, fields.child(entry.getKey()).orElseThrow(), entry.getValue());
+            plan = children.get(entry.getKey()).attach(plan, entry.getValue());
         }
         for (var path : walk.values) {
             plan = plan.values(fields.valueChild(path).orElseThrow());
         }
         return plan;
-    }
-
-    @SuppressWarnings("unchecked")
-    private <C> FetchPlan<M> attach(FetchPlan<M> plan, ChildField<M, C> field, List<SelectedField> selection) {
-        // The registration pairs this indexed child with the mapping of its element model.
-        var mapping = (GraphQlModel<?, ?, C>) children.get(field.name());
-        return plan.child(field, mapping.plan(selection));
     }
 
     /** One request's merged aliases. Collect all child occurrences before descending into their mapping. */
@@ -180,6 +192,10 @@ public final class GraphQlModel<E, K, M> {
                     continue;
                 }
                 String path = prefix + field.getName();
+                var registered = children.get(path);
+                if (registered != null && !matchesIndex(registered)) {
+                    throw new ModelQueryDefinitionException(MqCode.MQ1323, registrationError(path));
+                }
                 var match = match(path, field.getType());
                 if (match.error() != null) {
                     throw new ModelQueryDefinitionException(MqCode.MQ1323,
@@ -227,11 +243,19 @@ public final class GraphQlModel<E, K, M> {
         }
         // Check even a child whose parent field has the wrong shape.
         children.forEach((name, child) -> {
-            if (fields.child(name).isEmpty()) {
-                errors.add(objectType + "." + name + ": registered child missing from FieldIndex");
+            if (!matchesIndex(child)) {
+                errors.add(registrationError(name));
             }
-            child.check(schema, errors);
+            child.mapping().check(schema, errors);
         });
+    }
+
+    private boolean matchesIndex(Child<M, ?> child) {
+        return fields.child(child.field().name()).filter(child.field()::equals).isPresent();
+    }
+
+    private String registrationError(String name) {
+        return objectType + "." + name + ": registered child does not match FieldIndex";
     }
 
     private void checkFields(GraphQLObjectType object, String prefix, List<String> errors) {
@@ -264,10 +288,11 @@ public final class GraphQlModel<E, K, M> {
             if (!child.get().isToMany()) {
                 return new Match<>("to-one child cannot back a list");
             }
-            var mapping = children.get(path);
-            if (mapping == null) {
+            var registered = children.get(path);
+            if (registered == null) {
                 return new Match<>("missing child mapping for " + actual);
             }
+            var mapping = registered.mapping();
             boolean matches = list && element instanceof GraphQLObjectType object
                     && mapping.objectType.equals(object.getName());
             return new Match<>(matches ? null : "expected a list of " + mapping.objectType + ", found " + actual);

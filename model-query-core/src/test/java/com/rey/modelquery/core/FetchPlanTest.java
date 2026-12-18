@@ -134,6 +134,54 @@ class FetchPlanTest {
         return ModelQuery.builder(ROOT, row -> new InvoiceView()).primaryKey(KEY);
     }
 
+    @Test
+    void ac_fch_58_project_keeps_compiled_queries_recursively_and_takes_the_selected_columns() {
+        var base = FetchPlan.of(SelectSet.of(CUSTOMER_ID));
+        var invoices = FetchPlan.of(SelectSet.of(STATUS)).child(LINES, LINE, q -> q
+                .where(f -> f.eq(LINE_ID, 1L)).orderBy(LINE_ID.desc()).maxPerParent(2));
+        var application = base.child(INVOICES, invoices, q -> q.maxPerParent(3));
+        var selection = FetchPlan.of(SelectSet.of(CUSTOMER_NAME)).child(INVOICES,
+                FetchPlan.of(SelectSet.of(NUMBER)).child(LINES, FetchPlan.of(SelectSet.of(LINE_INVOICE_ID)),
+                        q -> q.maxPerParent(8)));
+
+        var result = application.project(selection);
+        assertThat(result.select().fields()).containsExactly(CUSTOMER_NAME);
+        var invoice = result.childLoads().get(0);
+        assertThat(invoice.maxPerParent()).isEqualTo(3);
+        assertThat(invoice.query().select().fields()).isEqualTo(List.of(NUMBER, INVOICES.foreignKey().orElseThrow()));
+        var line = invoice.query().fetch().orElseThrow().childLoads().get(0);
+        var original = invoices.childLoads().get(0);
+        assertThat(line.maxPerParent()).isEqualTo(2);
+        assertThat(line.query().select().fields()).isEqualTo(List.of(LINE_INVOICE_ID));
+        assertThat(line.query().conditions().where()).hasSize(1).isEqualTo(original.query().conditions().where());
+        assertThat(line.query().orderBy()).isEqualTo(List.of(LINE_ID.desc()));
+        assertThat(original.query().select().fields()).isEqualTo(List.of(LINE_ID, LINE_INVOICE_ID));
+        assertThat(selection.childLoads().get(0).query().fetch().orElseThrow().childLoads().get(0).maxPerParent())
+                .isEqualTo(8);
+    }
+
+    @Test
+    void ac_fch_58_project_keeps_value_bounds_and_only_selected_loads_in_selection_order() {
+        var tags = valueField("tags");
+        var labels = valueField("labels");
+        var base = FetchPlan.of(SelectSet.of(ID));
+        var application = base.values(tags, q -> q.maxPerParent(3)).map(mapField("prices"))
+                .join(CUSTOMER_JOIN, CUSTOMER).enrich(Enricher.of(UnaryOperator.identity(), NUMBER));
+        var selection = base.child(LINES, LINE).values(labels, q -> q.maxPerParent(5)).values(tags);
+        var result = application.project(selection);
+        assertThat(result.valueLoads()).extracting(ValueLoad::maxPerParent).containsExactly(5, 3);
+        assertThat(result.childLoads().get(0)).isSameAs(selection.childLoads().get(0));
+        assertThat(result.mapLoads()).isEmpty();
+        assertThat(result.joinPlans()).isEmpty();
+        assertThat(result.enrichers()).isEmpty();
+        assertThat(result.project(base).isSelectionOnly()).isTrue();
+        assertThat(selection.valueLoads().get(1).maxPerParent()).isZero();
+        var reverse = selection.project(application);
+        assertThat(reverse.joinPlans()).isEqualTo(application.joinPlans());
+        assertThat(reverse.enrichers()).isEqualTo(application.enrichers());
+        assertThat(reverse.mapLoads()).isEqualTo(application.mapLoads());
+    }
+
     // ---- AC-FCH-05: re-rooting
 
     @Test

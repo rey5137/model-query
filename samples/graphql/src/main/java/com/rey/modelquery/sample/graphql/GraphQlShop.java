@@ -45,7 +45,7 @@ public final class GraphQlShop {
             ShopTour.seed(session);
             var executor = ModelQueryExecutor.create(session, OrderEntity.class, ModelQueryConfig.defaults());
             var model = GraphQlModel.<OrderEntity, Long, OrderWithItems>of("Order", QOrderWithItems.fields())
-                    .child("items", GraphQlModel.of("Item", QItemView.fields()));
+                    .child(QOrderWithItems.ITEMS, GraphQlModel.of("Item", QItemView.fields()));
             var list = QOrderWithItems.query().select(QOrderWithItems.ALL).orderBy(QOrderWithItems.ID.asc()).build();
             var page = QOrderWithItems.query().select(QOrderWithItems.ALL).keyset()
                     .orderBy(QOrderWithItems.ID.asc()).build();
