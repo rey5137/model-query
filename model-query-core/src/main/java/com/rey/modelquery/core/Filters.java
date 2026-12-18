@@ -3,6 +3,7 @@ package com.rey.modelquery.core;
 import com.rey.modelquery.annotations.Incubating;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -415,4 +416,17 @@ public sealed interface Filters<M> permits FilterGroup {
      * @implSpec R-INS-03
      */
     Filters<M> add(String label, BiFunction<JoinContext, CriteriaBuilder, Predicate> custom);
+
+    /**
+     * Adds a labelled condition on a fresh root inside a correlated EXISTS (R-FLT-32, R-SPR-19).
+     * Under {@code not}, NOT EXISTS keeps rows where the condition is UNKNOWN. Put any joins that must share
+     * a row in the same condition. Without model-query-hibernate a fetch under a treat goes unchecked.
+     *
+     * @throws ModelQueryDefinitionException {@code MQ1316} for a non-root table or a forbidden render site,
+     *     {@code MQ1317} for a fetch, {@code MQ1305} for a null predicate
+     * @implSpec R-FLT-32
+     */
+    @Incubating
+    <E> Filters<M> isolated(String label, TableField<E, E> root,
+            BiFunction<Root<E>, CriteriaBuilder, Predicate> condition);
 }

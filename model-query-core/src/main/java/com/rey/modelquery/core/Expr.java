@@ -571,6 +571,9 @@ public final class Expr {
 
     /** {@code MQ1505} for {@code add}, {@code exists}, a sub-select or an {@code op} in a CASE condition (R-COL-17). */
     private static void checkCaseCondition(Condition condition) {
+        if (condition.isolated()) {
+            return; // JoinContext.wrap reports MQ1316 with the term's label (R-SPR-20).
+        }
         if (ExpressionField.containsCorrelated(condition)) {
             throw new ModelQueryDefinitionException(MqCode.MQ1505,
                     "cases(...).when(...) cannot use a correlated value in its condition");

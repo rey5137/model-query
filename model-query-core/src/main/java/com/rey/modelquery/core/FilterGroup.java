@@ -3,6 +3,7 @@ package com.rey.modelquery.core;
 import com.rey.modelquery.core.Condition.Kind;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -613,18 +614,35 @@ final class FilterGroup<M> extends ConditionGroup<M, Filters<M>> implements Filt
 
     @Override
     public Filters<M> add(String label, BiFunction<JoinContext, CriteriaBuilder, Predicate> custom) {
+        checkLabel(label);
+        return addCustom(Condition.custom(label), custom);
+    }
+
+    @Override
+    public <E> Filters<M> isolated(String label, TableField<E, E> root,
+            BiFunction<Root<E>, CriteriaBuilder, Predicate> condition) {
+        checkLabel(label);
+        Objects.requireNonNull(root, "root");
+        Objects.requireNonNull(condition, "condition");
+        if (root.rootEntity() == null || root.isJoinedEntity() || root.isJoinedSource()) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1316,
+                    label + ": isolated(...) needs a root table, but received " + root.describe());
+        }
+        return addCustom(Condition.isolated(label), (ctx, cb) -> ctx.wrap(root, condition));
+    }
+
+    private void checkLabel(String label) {
         checkOpen();
         if (label == null || label.isBlank()) {
             throw new ModelQueryDefinitionException(MqCode.MQ1301, "add(label, ...) received a "
                     + (label == null ? "null" : "blank") + " label; name the custom filter, or use add(...)");
         }
-        return addCustom(Condition.custom(label), custom);
     }
 
     private Filters<M> addCustom(Condition condition, BiFunction<JoinContext, CriteriaBuilder, Predicate> custom) {
         Objects.requireNonNull(custom, "custom");
         return record(condition, ctx -> {
-            Predicate predicate = ctx.custom(() -> custom.apply(ctx, ctx.cb()));
+            Predicate predicate = ctx.custom(condition, () -> custom.apply(ctx, ctx.cb()));
             if (predicate == null) {
                 throw new ModelQueryDefinitionException(MqCode.MQ1305,
                         "add(...): the custom predicate returned null; skip it explicitly with when(...)");

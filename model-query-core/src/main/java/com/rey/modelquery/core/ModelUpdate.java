@@ -269,7 +269,8 @@ public final class ModelUpdate<E, M> {
 
     /**
      * The entity types the sub-queries of the statement {@link #buildWrite(CriteriaBuilder, RenderOptions, BiFunction)}
-     * renders read: the root's own when the {@code where} tree needs a join (R-WRT-10), and each type an
+     * renders read: the root's own when the {@code where} tree needs a join (R-WRT-10)
+     * or a wrapped term may read it implicitly (R-WRT-11), and each type an
      * {@code exists(...)} path joins; empty when it renders none. An executor runs the update key-first where the
      * database refuses a sub-query reading the root's table and one of these shares the root's hierarchy or table
      * (R-WRT-11, R-VND-11, D-109).

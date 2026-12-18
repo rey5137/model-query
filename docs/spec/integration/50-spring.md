@@ -124,6 +124,32 @@ helper of a third-party library, whose frame is then the site (`api/16` R-INS-14
 executor's calls after `SpringPaging` has translated the `Pageable` (R-SPR-04), so no package-private Spring type
 becomes public. There is no starter property, and the starter does not depend on `model-query-portability` (INV-7).
 
+**R-SPR-19** *(D-317, D-322)* `@EngineFacing JoinContext#wrap(TableField<E, E> root,
+BiFunction<Root<E>, CriteriaBuilder, Predicate> render)` resolves the outer root in the current context. On every
+render it creates a fresh sub-query on the enclosing statement, with an inner root of the same entity type. It
+returns `EXISTS` over the conjunction of `cb.equal(innerRoot, outerRoot)` and the predicate rendered on the inner
+root. Entity equality covers every id part, including embedded and `@IdClass` ids. No Criteria node survives a render
+(INV-9). The sub-query reads the root and every entity its join tree reaches (R-WRT-11). When a sibling term joins
+a to-many, the wrapped term goes into the semi-join (R-EXE-16).
+
+**R-SPR-20** *(D-319, D-322)* A wrapped term may appear in the `where` of a query, a `SubSelect`, a source
+query body or a bulk update or delete. At render time `MQ1316` names the term and the reason in the following cases.
+
+- The table does not resolve to the statement's own entity root. This includes a join, a path through a join,
+  a different entity type, a projected source and a recursive CTE root.
+- The root is correlated, including inside a path `exists` or a child correlation. The correlation callback of
+  `exists(SubSelect, ...)` or `notExists(SubSelect, ...)` also refuses a wrapped term. The `SubSelect`'s own
+  `where` still accepts one.
+- There is no enclosing statement, as in `JoinContext.of(root, cb)` or an `ON CONFLICT` where.
+- The term is in an `Expr.when` condition or an aggregate filter, where the root id may be ungrouped.
+
+After rendering, a fetch anywhere on the inner root or its join tree is `MQ1317`. The walk also follows
+`@Incubating TreatRenderer#treatedBranches(From)` from the render options. Its default is an empty list.
+`model-query-hibernate` supplies treated branches and entity joins Hibernate omits from `From.getJoins()`, so
+the walk checks fetches and records reads there too. Without it a fetch under `treat` goes unchecked, and
+joins hidden from JPA escape both checks.
+A null predicate reaches the same `MQ1305` guard as `Filters.add`.
+
 ## 2. `Pageable` and `Sort`
 
 **R-SPR-04** A `Pageable` converts to a `PageSpec` and its `Sort` to a `SortSpec`, applied with
@@ -265,3 +291,11 @@ configurer that sets either keeps the shared entries only by passing them along.
 | AC-SPR-20 | In a read-write transaction, each locked repository read (`findAll(q, Limit)`, `findOne`, `findFirst`, `findByKey`, `findAllByKeys`) renders the same SQL as the executor (lock clause included) and returns its rows; `findPage` and `findKeysetPage` on a locked query throw `MQ2211` before any statement; a locked `findOne` with no transaction throws `MQ2102`; a locked `findAllByKeys` and `findByKey` over a query with key groups return the ungrouped rows (R-SPR-16, D-210). |
 | AC-SPR-21 | With `modelquery.target-vendors=postgresql`, two eager factories on H2 fail startup with one `MQ4012` naming both beans before any repository is checked; a `ModelQueryConfigurer` declaring the list fails at the repository's `ModelQueryExecutor.create` with `MQ4012`, and is not called by the startup check; with no repository over a factory, a configurer's list does not fail startup; a list holding H2 starts and the repositories work; a lazy factory is skipped and `ModelQueryExecutor.create` over it is `MQ4012`; an unknown name is `MQ4001` and an empty value `MQ4003`; an application `ModelQueryConfig` bean with the property set is `MQ4006`; with an application `ChunkTransactions` bean on the factory's `PlatformTransactionManager`, a list holding H2 starts and a failing list fails startup with `MQ4012`; a second factory created early by a bean and failing is named in the same `MQ4012`; with `spring.data.jpa.repositories.bootstrap-mode=deferred` the wrong-vendor factory is checked after the singletons are instantiated, startup does not wait for its background build before then, and the failure is `MQ4012`; an application `ModelQueryConfig` bean with a wrong-vendor factory is `MQ4006`, not `MQ4012`; these contexts hold no repository, which would check the factory on its own creation (R-SPR-17). |
 | AC-SPR-22 | Two `ModelQueryExecutorDecorator` beans declared against their `@Order` wrap the executor of each of two repositories of different roots on its first call, the first in order innermost over the executor `ModelQueryExecutor.create` builds, and each repository call passes the last first; each decorator is given the repository's root, the shared `EntityManager` bound to the repository's transaction, its factory and the config the `ModelQueryConfigurer` returned; a fragment the starter adds to a plain `JpaRepositoryFactoryBean` subclass is decorated alike. A decorator that rethrows leaves the application the exception, as Spring translated it, that it gets with no decorator. An eager repository creates no `@Lazy` decorator bean at startup and decorates on its first call, once per repository, and off the target vendors still fails startup with `MQ4012`; a decorator bean that needs a repository makes no creation cycle; under a `LAZY` or `DEFERRED` bootstrap neither the executor nor a decorator is created before the first call, and off the target vendors that call is `MQ4012`; a decorator returning `null` fails the first call with a `NullPointerException` naming its class and the root; with a decorator returning `null`, one throwing, or a decorator bean failing to be created, eight concurrent first calls and a later one all fail with the same throwable and each decorator, and the failing bean's creation, runs once (R-SPR-18, D-223). |
+| AC-SPR-23 | A wrapped Specification over a plural join returns the same ids and total as the JPQL `EXISTS` reference on list, COUNT page, primary-key-first page, keyset both directions, count, grouped, export and stream (S4_PLURAL, S4_HAVING). |
+| AC-SPR-24 | IMPLICIT, TREATED and REPLAY Specifications return each id once and the reference total; ENTITY (a JPA 3.2 entity join) on the Hibernate 7.4 line. |
+| AC-SPR-25 | A Specification navigating a nullable to-one inside one `Filters.or` operand keeps the other operand's rows (OR_PATH, OR_JOIN). |
+| AC-SPR-26 | `Filters.not` over a wrapped term keeps UNKNOWN rows; `Specification.not` inside it drops them. |
+| AC-SPR-27 | A simple, embedded and `@IdClass` id correlate on every id part (S4_IDCLASS, S4_EMBEDDED decoys). |
+| AC-SPR-28 | `MQ1316` on a join field (at definition), a projected source, a term inside `Filters.exists`, a statement-less context, an `ON CONFLICT` where, a `CASE` condition and an aggregate filter; `MQ1317` on a fetch, and on a fetch under `treat` with `model-query-hibernate`; `MQ1305` on a null result. |
+| AC-SPR-30 | On MySQL, a bulk update and a bulk delete with a wrapped term run key-first and change exactly the rows `list` returns (R-WRT-11, mirroring AC-FLT-16). |
+| AC-SPR-31 | A wrapped term in a `SubSelect`'s and a source query's `where` filters that statement's own root. |

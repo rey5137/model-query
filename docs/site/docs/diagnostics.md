@@ -73,6 +73,8 @@ throws when it affects no rows (see [Bulk writes](bulk-writes.md)).
 | `MQ1311` | A lifted path starts at another root at definition time or crosses a to-many join at first resolution. |
 | `MQ1313` | A custom operator renderer or preparation returned null or threw; see below. |
 | `MQ1315` | Invalid full-text configuration identifier at the factory call; see below. |
+| `MQ1316` | A wrapped filter needs the statement's own entity root and a supported render site. |
+| `MQ1317` | A wrapped filter fetched an association in its sub-query. |
 | `MQ1401` | Grouped query: selected non-aggregate column is not in the group-by. |
 | `MQ1402` | Grouped query: keyset paging or primary-key-first not allowed. |
 | `MQ1403` | Grouped query: Agg.sum or Agg.sumAsLong over a column whose SQL sum type differs from the result type. |
@@ -179,6 +181,13 @@ For `MQ1313`, the message names the operator and column; a thrown `RuntimeExcept
 when adding the filter, rendering when building the statement. A `ModelQueryException` keeps its own code.
 `MQ1315` requires ASCII letters, digits and underscores, starting with a letter or underscore, with at most one schema
 qualifier (`english`, `public.my_config`). Null, blank, quoted, `$` and non-ASCII names are refused (AC-FLT-32).
+
+For `MQ1316`, pass the query's own root table to `Filters.isolated` and put the term in its `where`. Move it
+out of `exists`, a CASE condition, an aggregate filter or an `ON CONFLICT` where. A projected source has no
+entity root to correlate. Apply the filter in the source query's own `where` instead.
+
+For `MQ1317`, replace `fetch` with `join` in the isolated condition. A fetch cannot load an association from
+an `EXISTS` sub-query. Without `model-query-hibernate`, the check cannot see fetches under `treat`.
 
 For `MQ1502`, expression values exclude null, `Optional`, arrays, `Collection`, `Map`, `Date`, `Calendar`, enums and
 entities. Operator values always exclude `Optional`, `Collection` and `Map`. Without a mapping-aware binder, only

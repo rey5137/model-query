@@ -137,6 +137,14 @@ public enum MqCode {
     @Incubating
     MQ1315("A full-text configuration must be a plain, optionally schema-qualified SQL identifier"),
 
+    /** An isolated filter outside a statement's own entity root (R-SPR-20). */
+    @Incubating
+    MQ1316("An isolated filter needs the statement's own entity root in a where clause"),
+
+    /** A fetch in an isolated filter's sub-query (R-SPR-20). */
+    @Incubating
+    MQ1317("An isolated filter cannot fetch an association"),
+
     /** A selected non-aggregate column or expression does not fit the group-by (R-AGG-08, R-AGG-14). */
     MQ1401("A selected non-aggregate column or expression does not fit the group-by"),
 
