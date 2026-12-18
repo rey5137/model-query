@@ -1114,7 +1114,7 @@ public final class JoinContext {
     public <E> Predicate wrap(TableField<E, E> table, BiFunction<Root<E>, CriteriaBuilder, Predicate> render) {
         Objects.requireNonNull(table, "table");
         Objects.requireNonNull(render, "render");
-        String label = custom == null ? table.describe() : custom.label().orElseGet(table::describe);
+        String label = filterLabel(table);
         if (query == null) {
             throw cannotWrap(label, "there is no enclosing statement");
         }
@@ -1150,7 +1150,11 @@ public final class JoinContext {
     @EngineFacing
     public <E> Root<E> ownRoot(TableField<E, E> table) {
         Objects.requireNonNull(table, "table");
-        return ownRoot(table, custom == null ? table.describe() : custom.label().orElseGet(table::describe));
+        return ownRoot(table, filterLabel(table));
+    }
+
+    private String filterLabel(TableField<?, ?> table) {
+        return custom == null ? table.describe() : custom.label().orElseGet(table::describe);
     }
 
     @SuppressWarnings("unchecked") // The entity class matches the root model and resolution is identical.
