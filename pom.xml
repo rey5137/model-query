@@ -372,6 +372,13 @@
 
     <profiles>
         <profile>
+            <id>spring-data-4</id>
+            <properties>
+                <spring-data-jpa.version>4.0.0</spring-data-jpa.version>
+                <spring-boot.version>4.0.0</spring-boot.version>
+            </properties>
+        </profile>
+        <profile>
             <id>spike-rfc0019</id>
             <activation>
                 <activeByDefault>false</activeByDefault>

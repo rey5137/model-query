@@ -610,7 +610,13 @@ public final class TableField<P, T> {
                 + (alias.isEmpty() ? "" : ", alias '" + alias + "'") + ")";
     }
 
-    String describe() {
+    /**
+     * Stable table description for diagnostic labels.
+     *
+     * @implSpec R-SPR-21
+     */
+    @EngineFacing
+    public String describe() {
         if (subtype != null) {
             return parent.describe() + ".treat(" + subtype.getSimpleName() + ".class)";
         }
