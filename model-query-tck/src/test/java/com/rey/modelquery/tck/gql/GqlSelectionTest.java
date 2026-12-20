@@ -513,6 +513,7 @@ class GqlSelectionTest {
         var sql = new ArrayList<String>();
         try (var factory = JoinTestSupport.sessionFactory(db); var session = inspecting(factory, sql)) {
             String changed = SDL.replace("first: Int", "first: String, after: String")
+                    .replace("tags:", "tags(first: String):")
                     .replace("status: String!", "status: Int absent: String")
                     .replace("customer: Customer", "customer: Customer!");
             var schema = schema(changed, fetcher(session, 3, false));
@@ -522,7 +523,7 @@ class GqlSelectionTest {
                         assertThat(e.getMessage()).contains("Order.status", "Order.absent", "Order.customer");
                     });
             var graph = GraphQL.newGraphQL(schema).build();
-            for (String fields : List.of("lines { id }", "lines(first: null) { id }",
+            for (String fields : List.of("tags", "lines { id }", "lines(first: null) { id }",
                     "lines(after: \"x\") { sku }", "absent", "status", "customer { name }")) {
                 sql.clear();
                 var result = graph.execute("{ orders { " + fields + " } }");

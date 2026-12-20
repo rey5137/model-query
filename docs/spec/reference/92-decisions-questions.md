@@ -4378,8 +4378,9 @@ regardless of the values in the request.
 **D-348 — Repeated operands and padding in ranked rounds (RFC 0039, 2026-12-20, user decision).**
 The one-key check and round sizing use the same bind count. An emulated null test repeats the order operand
 in both the window and the outer order. The new `@Incubating` provider method `NullPrecedenceRenderer#emulates`
-defaults to false. Hibernate checks the direction, dialect and explicit or configured null precedence. With no
-renderer, charge both repeats for explicit precedence, a conservative estimate that can overcount.
+charges explicit precedence by default because a renderer can decline and leave the portable CASE to repeat
+the operand. Hibernate checks the direction, dialect and explicit or configured null precedence. Without a
+renderer, charge both repeats for explicit precedence or a provider-reported default, even on native dialects.
 
 Charge provider padding for user lists in both copies of a ranked filter. A key guard that already charged
 the outer copy covers that copy once. A ranked child needs a bound from `EntityJoinRenderer#keyGuardPaddingBinds`
@@ -4394,7 +4395,8 @@ Direct callers can bypass GraphQL validation. Before replacing a matching child'
 
 **D-350 — Changed child argument declarations (2026-12-20).**
 A schema replacement can change the type of `first` after startup. Check its declaration on each selected
-child even when the argument is omitted. An absent declaration with no argument remains valid.
+child even when the argument is omitted. As at startup, a value child rejects any declaration of `first`.
+An absent declaration with no argument remains valid.
 → `integration/51` R-GQL-02, AC-GQL-04, D-344.
 
 ## 2. Open questions

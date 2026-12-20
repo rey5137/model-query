@@ -5720,7 +5720,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         }
         selected.add(renderer.window(cb, rank).alias("childRank"));
         body.query().orderBy(List.of()).multiselect(selected);
-        outer.joins().addRankedBinds(body, load.query().orderBy(), reference ? 0 : keys.size());
+        outer.joins().addRankedBinds(body, load.query().orderBy(), reference ? 0 : keys.size(),
+                providerNulls.orElse(NullPrecedence.DEFAULT) != NullPrecedence.DEFAULT);
 
         // Repeated pairs share one rank. DISTINCT keeps their copies out of the round limit (R-FCH-27).
         if (outer.query().getRoots().stream().anyMatch(DefaultModelQueryExecutor::hasToManyJoin)) {

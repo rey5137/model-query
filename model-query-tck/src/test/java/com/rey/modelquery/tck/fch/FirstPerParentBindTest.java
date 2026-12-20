@@ -162,6 +162,35 @@ class FirstPerParentBindTest {
                 Map.of(AvailableSettings.DEFAULT_NULL_ORDERING, "last"));
     }
 
+    @TckTest
+    void ac_fch_60_declined_order_charges_the_portable_case(TckDatabase db) {
+        var order = Expr.coalesce(QLine.QUANTITY, 0).asc().nullsLast();
+        var query = orders(1, c -> c.orderBy(order).firstPerParent(2));
+        NoNullPrecedenceProviderSupport.declining(() -> assertBudget(db, query, Map.of(), 12));
+    }
+
+    @TckTest
+    void ac_fch_60_configured_default_without_renderer_limits_preflight_and_rounds(TckDatabase db) {
+        var order = Expr.coalesce(QLine.QUANTITY, 0).asc();
+        var query = orders(2, c -> c.orderBy(order).firstPerParent(2));
+        var settings = Map.<String, Object>of(AvailableSettings.DEFAULT_NULL_ORDERING, "last");
+        NoNullPrecedenceProviderSupport.serving(() -> {
+            assertRefused(db, query, settings, 8);
+            var config = ModelQueryConfig.defaults().vendorProfiles(List.of(limited(db, 100, 8)));
+            var sql = SqlSnapshots.capture(db, ds -> {
+                try (var factory = JoinTestSupport.sessionFactory(ds, settings)) {
+                    factory.inSession(em -> assertThat(ModelQueryExecutor.create(em, OrderEntity.class, config)
+                            .list(query, Limit.unlimited())).extracting(OrderLines::id).containsExactly(1L, 2L));
+                }
+            });
+            assertThat(sql).hasSize(3);
+            assertThat(sql.subList(1, 3)).allSatisfy(round -> {
+                assertThat(round).contains("dense_rank()");
+                assertThat(FetchTestSupport.binds(round)).isEqualTo(round.contains("case when") ? 8 : 6);
+            });
+        });
+    }
+
     private static void assertOrderBudget(TckDatabase db, ModelQuery<OrderEntity, Long, OrderLines> query,
             Map<String, Object> settings) {
         var sql = rankedSql(db, query, settings, ModelQueryConfig.defaults());
@@ -197,6 +226,11 @@ class FirstPerParentBindTest {
         assertThat(sql).hasSize(2);
         assertThat(FetchTestSupport.binds(sql.get(1))).isEqualTo(binds);
 
+        assertRefused(db, query, settings, binds);
+    }
+
+    private static void assertRefused(TckDatabase db, ModelQuery<OrderEntity, Long, OrderLines> query,
+            Map<String, Object> settings, int binds) {
         var refused = ModelQueryConfig.defaults().vendorProfiles(List.of(limited(db, 100, binds - 1)));
         var statements = SqlSnapshots.capture(db, ds -> {
             try (var factory = JoinTestSupport.sessionFactory(ds, settings)) {

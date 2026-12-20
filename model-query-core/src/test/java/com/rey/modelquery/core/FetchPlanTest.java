@@ -199,7 +199,7 @@ class FetchPlanTest {
         var inner = projected.childLoads().get(0).query().fetch().orElseThrow().childLoads().get(0);
         var excessive = FetchPlan.of(SelectSet.of(NUMBER)).child(LINES, LINE, q -> q.firstPerParent(3));
         assertCode(() -> base.child(invoices, restricted).projectCapped(base.child(invoices, excessive)),
-                MqCode.MQ1716, "MQ1716: InvoiceView.lines: firstPerParent(3) exceeds maxPerParent(2)");
+                MqCode.MQ1716, "MQ1716: CustomerView.invoices.lines: firstPerParent(3) exceeds maxPerParent(2)");
         assertThat(inner.firstPerParent()).isOne();
         assertThat(inner.query().conditions().where()).hasSize(1);
     }

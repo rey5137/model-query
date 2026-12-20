@@ -71,7 +71,7 @@ public final class FetchPlan<M> {
      */
     @Incubating
     public FetchPlan<M> project(FetchPlan<M> selection) {
-        return project(selection, false);
+        return project(selection, false, "");
     }
 
     /**
@@ -82,14 +82,14 @@ public final class FetchPlan<M> {
      */
     @Incubating
     public FetchPlan<M> projectCapped(FetchPlan<M> selection) {
-        return project(selection, true);
+        return project(selection, true, "");
     }
 
-    private FetchPlan<M> project(FetchPlan<M> selection, boolean capped) {
+    FetchPlan<M> project(FetchPlan<M> selection, boolean capped, String parent) {
         Objects.requireNonNull(selection, "selection");
         var projected = new ArrayList<ChildLoad<M, ?>>();
         for (var selected : selection.children) {
-            projected.add(projectChild(selected, capped));
+            projected.add(projectChild(selected, capped, parent));
         }
         var bounded = new ArrayList<ValueLoad<M, ?>>();
         for (var selected : selection.values) {
@@ -100,13 +100,13 @@ public final class FetchPlan<M> {
                 selection.joins, selection.enrichers);
     }
 
-    private <C> ChildLoad<M, C> projectChild(ChildLoad<M, C> selected, boolean capped) {
+    private <C> ChildLoad<M, C> projectChild(ChildLoad<M, C> selected, boolean capped, String parent) {
         for (var load : children) {
             if (!load.correlated() && load.field().equals(selected.field())) {
                 // The same ChildField<M, C> supplies both queries' element type.
                 @SuppressWarnings("unchecked")
                 var application = (ChildLoad<M, C>) load;
-                return application.project(selected, capped);
+                return application.project(selected, capped, parent);
             }
         }
         return selected;

@@ -633,7 +633,8 @@ public final class JoinContext {
 
     /** The ranked body binds its own values and repeats the statement's key parameters (R-FCH-27). */
     @EngineFacing
-    public void addRankedBinds(BuiltQuery<?> body, List<? extends OrderField<?, ?>> orders, int keys) {
+    public void addRankedBinds(BuiltQuery<?> body, List<? extends OrderField<?, ?>> orders, int keys,
+            boolean configuredNulls) {
         addSubqueryBinds(body.joins());
         int extra = keys;
         // The outer order references a position and the window drops its selection (D-80).
@@ -647,7 +648,7 @@ public final class JoinContext {
                 }
                 if (renderOptions.nullPrecedenceRenderer()
                         .map(renderer -> renderer.emulates(body.query(), order.ascending(), order.nulls()))
-                        .orElse(order.nulls() != NullPrecedence.DEFAULT)) {
+                        .orElse(configuredNulls || order.nulls() != NullPrecedence.DEFAULT)) {
                     extra += 2 * expression.binds();
                 }
             }
