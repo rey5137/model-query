@@ -26,7 +26,7 @@ in graphql-java. Built-in pairs include Java `Long` for `ID` and `Integer` for `
 Call `model.check(schema)` at startup after building the executable schema. It collects mismatches in one
 `MQ4020`, including a child field missing from or different from the indexed field of that name.
 Map a to-one relationship as a nullable join with a presence key. A to-one child, a connection
-over a child or arguments for paging each parent's items are unsupported. Unmappable selections fail with
+over a child and child arguments other than `first` are unsupported. Unmappable selections fail with
 `MQ1323` before SQL. Check column nullability separately.
 
 ## Wire the same fetchers on both stacks
@@ -78,6 +78,30 @@ Repeated selections and aliases merge. GraphQL chooses the columns and loads, an
 - Unselected loads do not run. GraphQL cannot select correlated children or maps.
 - An explicit `FetchPlan.join` or enricher anywhere in the application plan gives `MQ1323` before SQL because
   it may read omitted columns. You can still select nested properties mapped with `@Join`.
+
+## Limit items per order
+
+Declare `items(first: Int): [Item!]!` on `Order`. Both stacks use the same selection. Each order gets up to
+three items in the child query's order. Nested lists can have their own limits.
+
+=== "graphql-java"
+
+    ```graphql
+    { orders { items(first: 3) { id } } }
+    ```
+
+=== "Spring for GraphQL"
+
+    ```graphql
+    { orders { items(first: 3) { id } } }
+    ```
+
+A smaller application `firstPerParent` wins quietly. With `maxPerParent(5)`, requesting three replaces the
+maximum with a cap of three. Requesting six fails with `MQ1323` before SQL. So do nonpositive limits and
+aliases that disagree on the limit, including one alias omitting it when the other supplies a cap.
+
+Omitting `first` uses the schema default if declared. Otherwise omission and explicit `null` keep the application
+bound. Use `first: Int!` to require a non-null limit. Startup checks report any other child argument in `MQ4020`.
 
 ## Page in either direction
 

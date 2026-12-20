@@ -4358,6 +4358,11 @@ M48.4 and M48.5 at the default tier; an `architect-review` at the gate covers th
 and bind sizing.
 → `docs/plan/mvp-plan.md` §48, `delivery/62`.
 
+**D-346 — Capped fetch plan projection (RFC 0039, 2026-12-20, user decision; amends R-FCH-26).**
+Keep `project` unchanged. GraphQL checks the application maximum before calling `projectCapped`, which merges
+selected caps recursively while retaining application restrictions and any smaller application cap.
+→ `api/15` R-FCH-28, AC-FCH-58, D-344.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

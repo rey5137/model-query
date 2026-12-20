@@ -10,6 +10,7 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 - `ChildQuery#firstPerParent(n)` keeps up to `n` distinct children per parent in child order (RFC 0039).
   `MQ1715` flags unsupported ranked children, `MQ4014` a missing source renderer and `MQ4015` missing window functions.
+- GraphQL child lists accept `first`. `FetchPlan#projectCapped` preserves stricter application caps (RFC 0039).
 - `model-query-graphql` maps GraphQL selections to fetch plans with `GraphQlModel`, serves Relay connections
   with `GraphQlModel#connection` and maps exceptions to GraphQL errors with `ModelQueryGraphQlErrors` (RFC 0038).
 - `KeysetSpec#withRowCursors` requests one cursor per row in `KeysetSlice#cursors`. `KeysetSpec.last` starts

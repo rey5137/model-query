@@ -71,10 +71,25 @@ public final class FetchPlan<M> {
      */
     @Incubating
     public FetchPlan<M> project(FetchPlan<M> selection) {
+        return project(selection, false);
+    }
+
+    /**
+     * As {@link #project}, applying selected first-per-parent caps recursively. A smaller application cap wins.
+     * The caller checks that a requested cap does not exceed an application maxPerParent bound.
+     *
+     * @implSpec R-FCH-28
+     */
+    @Incubating
+    public FetchPlan<M> projectCapped(FetchPlan<M> selection) {
+        return project(selection, true);
+    }
+
+    private FetchPlan<M> project(FetchPlan<M> selection, boolean capped) {
         Objects.requireNonNull(selection, "selection");
         var projected = new ArrayList<ChildLoad<M, ?>>();
         for (var selected : selection.children) {
-            projected.add(projectChild(selected));
+            projected.add(projectChild(selected, capped));
         }
         var bounded = new ArrayList<ValueLoad<M, ?>>();
         for (var selected : selection.values) {
@@ -85,13 +100,13 @@ public final class FetchPlan<M> {
                 selection.joins, selection.enrichers);
     }
 
-    private <C> ChildLoad<M, C> projectChild(ChildLoad<M, C> selected) {
+    private <C> ChildLoad<M, C> projectChild(ChildLoad<M, C> selected, boolean capped) {
         for (var load : children) {
             if (!load.correlated() && load.field().equals(selected.field())) {
                 // The same ChildField<M, C> supplies both queries' element type.
                 @SuppressWarnings("unchecked")
                 var application = (ChildLoad<M, C>) load;
-                return application.project(selected.query().fetch().orElseThrow());
+                return application.project(selected, capped);
             }
         }
         return selected;

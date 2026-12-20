@@ -135,6 +135,25 @@ class FetchPlanTest {
     }
 
     @Test
+    void ac_fch_58_project_capped_merges_bounds_without_changing_inputs() {
+        var base = FetchPlan.of(SelectSet.of(ID));
+        var selection = base.child(LINES, LINE, q -> q.firstPerParent(3));
+        var loud = base.child(LINES, LINE, q -> q.maxPerParent(4));
+        var strict = base.child(LINES, LINE, q -> q.firstPerParent(2));
+        assertThat(strict.projectCapped(selection).childLoads().get(0).firstPerParent()).isEqualTo(2);
+        for (var application : List.of(base, loud, base.child(LINES, LINE, q -> q.unbounded()),
+                base.child(LINES, LINE, q -> q.firstPerParent(5)))) {
+            var load = application.projectCapped(selection).childLoads().get(0);
+            assertThat(load.firstPerParent()).isEqualTo(3);
+            assertThat(load.maxPerParent()).isZero();
+        }
+        assertThat(loud.project(selection).childLoads().get(0).maxPerParent()).isEqualTo(4);
+        assertThat(loud.projectCapped(base.child(LINES, LINE)).childLoads().get(0).maxPerParent()).isEqualTo(4);
+        assertThat(loud.childLoads().get(0).maxPerParent()).isEqualTo(4);
+        assertThat(selection.childLoads().get(0).firstPerParent()).isEqualTo(3);
+    }
+
+    @Test
     void ac_fch_58_project_keeps_key_groups() {
         var from = QueryParam.of("from", Long.class);
         var groups = KeyGroups.by(Long.class, key -> key).bind(from, key -> key).assumeInRange();
@@ -162,6 +181,11 @@ class FetchPlanTest {
                 .isEqualTo(restricted.childLoads().get(0).query().conditions().where());
         assertThat(nested.maxPerParent()).isEqualTo(2);
         assertThat(nested.underJoin()).isSameAs(nested);
+        var capped = FetchPlan.of(SelectSet.of(NUMBER)).child(LINES, LINE, q -> q.firstPerParent(1));
+        var projected = base.child(invoices, restricted).projectCapped(base.child(invoices, capped));
+        var inner = projected.childLoads().get(0).query().fetch().orElseThrow().childLoads().get(0);
+        assertThat(inner.firstPerParent()).isOne();
+        assertThat(inner.query().conditions().where()).hasSize(1);
     }
 
     @Test
