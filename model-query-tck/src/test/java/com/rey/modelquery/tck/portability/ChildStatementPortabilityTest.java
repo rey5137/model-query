@@ -68,6 +68,9 @@ class ChildStatementPortabilityTest {
     private static final OfflineUnit INLINE = OfflineUnit.ofClasses(ChildEntities.ALL, List.of(),
             Map.of("hibernate.criteria.value_handling_mode", "inline"));
 
+    private static final String CORRELATED_ROOTS = "from tree_line (\\w+)(?:,| cross join )tree_order (\\w+)";
+    private static final String CORRELATED_MATCH = " where \\1\\.id>\\2\\.id and \\2\\.id in \\(\\?,\\?\\)";
+
     private static final QueryParam<String> STATUS_FROM = QueryParam.of("statusFrom", String.class);
     private static final QueryParam<String> NAME_FROM = QueryParam.of("nameFrom", String.class);
 
@@ -85,8 +88,7 @@ class ChildStatementPortabilityTest {
     @Test
     void ac_ins_17_a_three_level_plan_renders_each_child_depth_first_on_two_placeholder_keys() {
         var q = QTreeCustomer.query().fetch(tree()).build();
-        List<CallResult> bound = run(BOUND, list("TREE", ChildEntities.TreeCustomerEntity.class, q));
-        List<CallResult> inline = run(INLINE, list("TREE", ChildEntities.TreeCustomerEntity.class, q));
+        var bound = runUncapped(list("TREE", ChildEntities.TreeCustomerEntity.class, q));
         for (Target target : TARGETS) {
             List<CallResult> lines = on(bound, target);
             assertThat(lines).extracting(CallResult::child).containsExactly(concat("", TREE_PATHS));
@@ -98,9 +100,49 @@ class ChildStatementPortabilityTest {
             assertThat(lines.get(2).line()).startsWith("TREE child orders.lines on " + target + ": REACHED select ")
                     .contains("tree_line");
             assertThat(lines.get(4).detail()).contains("join tree_customer"); // through the association
-            // Under value_handling_mode=inline every key stays a parameter: the same text as bound (D-177).
-            assertThat(on(inline, target)).extracting(CallResult::line)
-                    .containsExactlyElementsOf(lines.stream().map(CallResult::line).toList());
+        }
+    }
+
+    @Test
+    void ac_ins_17_capped_grouped_keyed_and_correlated_children_rank_both_placeholder_keys() {
+        var groups = KeyGroups.by(Long.class, (Long key) -> key).bind(STATUS_FROM, g -> g == -1L ? "all" : null)
+                .groupWhen((keys, count) -> true, -1L).assumeInRange();
+        var orders = FetchPlan.of(QTreeOrder.ALL)
+                .child(QTreeOrder.LINES, FetchPlan.of(QTreeLine.ALL), c -> c.firstPerParent(2))
+                .child(QTreeOrder.MATCHING_LINES, FetchPlan.of(QTreeLine.ALL),
+                        (f, outer) -> f.compare(QTreeLine.ID, Op.GT, outer.column(QTreeOrder.ID)),
+                        c -> c.firstPerParent(2));
+        var plan = FetchPlan.of(QTreeCustomer.ALL).child(QTreeCustomer.ORDERS, orders, c -> c
+                .where(f -> f.compare(QTreeOrder.STATUS, Op.GTE, Expr.param(STATUS_FROM))).keyGroups(groups)
+                .firstPerParent(2));
+        var call = list("CAPPED", ChildEntities.TreeCustomerEntity.class, QTreeCustomer.query().fetch(plan).build());
+        var bound = run(BOUND, call);
+        var inline = run(INLINE, call);
+        assertThat(inline).extracting(CallResult::line).containsExactlyElementsOf(bound.stream()
+                .map(line -> line.line().replace("childRank<=?", "childRank<=2")).toList());
+        for (var results : List.of(bound, inline)) {
+            String rank = results == inline ? "childRank<=2" : "childRank<=?";
+            for (Target target : TARGETS) {
+                var lines = on(results, target);
+                if (target.equals(MARIADB)) {
+                    assertThat(lines).singleElement().satisfies(line -> assertThat(line.line())
+                            .startsWith("CAPPED on " + MARIADB + ": REFUSED MQ4015"));
+                    continue;
+                }
+                assertThat(lines).allSatisfy(line -> assertThat(line.outcome()).as(line.line())
+                        .isEqualTo(Outcome.REACHED));
+                assertThat(lines).extracting(CallResult::child)
+                        .containsExactly("", "orders", "orders.lines", "orders.matchingLines");
+                assertThat(lines.subList(1, 4)).allSatisfy(line -> {
+                    assertThat(line.firstStatementOnly()).isFalse();
+                    assertThat(line.detail()).contains("dense_rank() over(partition by ")
+                            .containsSubsequence("in (?,?)", "in (?,?)", rank);
+                });
+                assertThat(lines.get(1).detail()).containsSubsequence("status>=?", "in (?,?)", "status>=?", "in (?,?)");
+                // H2 nests the ranked body between the outer roots and their WHERE.
+                assertThat(lines.get(3).detail()).containsPattern(CORRELATED_ROOTS + CORRELATED_MATCH)
+                        .containsPattern(CORRELATED_ROOTS + "(?:,| cross join ).*" + CORRELATED_MATCH);
+            }
         }
     }
 
@@ -111,13 +153,12 @@ class ChildStatementPortabilityTest {
                 (f, outer) -> f.compare(QTreeLine.ID, Op.GT, outer.column(QTreeOrder.ID)), ChildQuery::unbounded);
         var q = QTreeCustomer.query().fetch(FetchPlan.of(QTreeCustomer.ALL).child(QTreeCustomer.ORDERS, orders))
                 .build();
-        List<CallResult> results = run(BOUND, list("CORRELATED", ChildEntities.TreeCustomerEntity.class, q));
+        List<CallResult> results = runUncapped(list("CORRELATED", ChildEntities.TreeCustomerEntity.class, q));
         for (Target target : TARGETS) {
             List<CallResult> lines = on(results, target);
             assertThat(lines).extracting(CallResult::child).containsExactly("", "orders", "orders.matchingLines");
             assertThat(lines).allSatisfy(line -> assertThat(line.outcome()).isEqualTo(Outcome.REACHED));
-            assertThat(lines.get(2).detail()).containsPattern("from tree_line (\\w+)(?:,| cross join )tree_order "
-                    + "(\\w+) where \\1\\.id>\\2\\.id and \\2\\.id in \\(\\?,\\?\\)");
+            assertThat(lines.get(2).detail()).containsPattern(CORRELATED_ROOTS + CORRELATED_MATCH);
         }
     }
 
@@ -181,14 +222,12 @@ class ChildStatementPortabilityTest {
     void ac_ins_17_a_child_under_a_join_nested_model_is_walked_under_the_join_path() {
         var plan = FetchPlan.of(QOrderWithTree.ALL).join(QOrderWithTree.CUSTOMER_JOIN, tree());
         var q = QOrderWithTree.query().fetch(plan).build();
-        for (OfflineUnit unit : List.of(BOUND, INLINE)) {
-            List<CallResult> results = run(unit, list("NESTED", ChildEntities.TreeOrderEntity.class, q));
-            for (Target target : TARGETS) {
-                List<CallResult> lines = on(results, target);
-                assertThat(lines).extracting(CallResult::child).containsExactly(concat("",
-                        TREE_PATHS.stream().map(path -> "customer." + path).toList()));
-                assertThat(lines).allSatisfy(line -> assertThat(line.outcome()).isEqualTo(Outcome.REACHED));
-            }
+        List<CallResult> results = runUncapped(list("NESTED", ChildEntities.TreeOrderEntity.class, q));
+        for (Target target : TARGETS) {
+            List<CallResult> lines = on(results, target);
+            assertThat(lines).extracting(CallResult::child).containsExactly(concat("",
+                    TREE_PATHS.stream().map(path -> "customer." + path).toList()));
+            assertThat(lines).allSatisfy(line -> assertThat(line.outcome()).isEqualTo(Outcome.REACHED));
         }
     }
 
@@ -196,7 +235,7 @@ class ChildStatementPortabilityTest {
     void ac_ins_17_a_source_rooted_parent_refused_on_mariadb_walks_no_child_there() {
         var plan = FetchPlan.of(QTreeOrderFeed.ALL).child(QTreeOrderFeed.LINES, FetchPlan.of(QTreeLine.ALL));
         var q = QTreeOrderFeed.query(QTreeOrderSource.source().build()).fetch(plan).build();
-        List<CallResult> results = run(BOUND, list("FEED", TreeOrderSource.class, q));
+        List<CallResult> results = runUncapped(list("FEED", TreeOrderSource.class, q));
         for (Target target : TARGETS) {
             List<CallResult> lines = on(results, target);
             if (target.equals(MARIADB)) {
@@ -227,11 +266,9 @@ class ChildStatementPortabilityTest {
         // A failing value of the second placeholder's group is never asked: only the first placeholder's group is.
         var otherGroupFails = KeyGroups.by(Long.class, (Long customer) -> customer % 3)
                 .bind(STATUS_FROM, g -> g == 1 ? null : "s").assumeInRange();
-        for (OfflineUnit unit : List.of(BOUND, INLINE)) {
-            assertGroupedChild(unit, grouped(null, verifyMissing), "orders.buyer", "tree_customer");
-            for (var groups : List.of(groupWhen, assumeInRange, lookupWithCatchAll, otherGroupFails)) {
-                assertGroupedChild(unit, grouped(groups, null), "orders", "tree_order");
-            }
+        assertGroupedChild(grouped(null, verifyMissing), "orders.buyer", "tree_customer");
+        for (var groups : List.of(groupWhen, assumeInRange, lookupWithCatchAll, otherGroupFails)) {
+            assertGroupedChild(grouped(groups, null), "orders", "tree_order");
         }
     }
 
@@ -249,7 +286,7 @@ class ChildStatementPortabilityTest {
         Map<KeyGroups<?, ?>, String> codes = Map.of(lookup, "MQ2607", nullValue, "MQ1502", throwingGroup,
                 "java.lang.NullPointerException", throwingValue, "java.lang.IllegalStateException: no status for 0");
         codes.forEach((groups, code) -> {
-            List<CallResult> results = run(BOUND, list("GROUPED", ChildEntities.TreeCustomerEntity.class,
+            List<CallResult> results = runUncapped(list("GROUPED", ChildEntities.TreeCustomerEntity.class,
                     QTreeCustomer.query().fetch(grouped(groups, null)).build()));
             for (Target target : TARGETS) {
                 List<CallResult> lines = on(results, target);
@@ -272,32 +309,30 @@ class ChildStatementPortabilityTest {
             plan = plan.child(child, FetchPlan.of(QKeyChildRow.ALL));
         }
         var q = QKeyParentRow.query().fetch(plan).build();
-        for (OfflineUnit unit : List.of(BOUND, INLINE)) {
-            List<CallResult> results = run(unit, list("KEYS", ChildEntities.KeyParentEntity.class, q));
-            for (Target target : TARGETS) {
-                Map<String, CallResult> lines = new LinkedHashMap<>();
-                on(results, target).forEach(line -> lines.put(line.child(), line));
-                assertThat(lines.keySet()).containsExactly("", "byInt", "byStr", "byUuid", "byDate", "byColor",
-                        "byMono", "byNothing", "byCode", "byBytes");
-                for (String path : List.of("byInt", "byStr", "byUuid", "byDate", "byColor")) {
-                    assertThat(lines.get(path).outcome()).as(path).isEqualTo(Outcome.REACHED);
-                    assertThat(lines.get(path).detail()).as(path).contains("in (?,?)");
-                }
-                assertThat(lines.get("byMono").outcome()).isEqualTo(Outcome.REACHED);
-                assertThat(lines.get("byMono").detail()).contains("in (?)").doesNotContain("in (?,?)");
-                Map<String, Class<?>> none = Map.of("byNothing", ChildEntities.Nothing.class, "byCode",
-                        ChildEntities.Code.class, "byBytes", byte[].class);
-                none.forEach((path, type) -> assertThat(lines.get(path).line()).startsWith("KEYS child " + path
-                        + " on " + target + ": HARNESS_ERROR the checker can't build a placeholder key of "
-                        + type.getName() + " for "));
+        List<CallResult> results = runUncapped(list("KEYS", ChildEntities.KeyParentEntity.class, q));
+        for (Target target : TARGETS) {
+            Map<String, CallResult> lines = new LinkedHashMap<>();
+            on(results, target).forEach(line -> lines.put(line.child(), line));
+            assertThat(lines.keySet()).containsExactly("", "byInt", "byStr", "byUuid", "byDate", "byColor",
+                    "byMono", "byNothing", "byCode", "byBytes");
+            for (String path : List.of("byInt", "byStr", "byUuid", "byDate", "byColor")) {
+                assertThat(lines.get(path).outcome()).as(path).isEqualTo(Outcome.REACHED);
+                assertThat(lines.get(path).detail()).as(path).contains("in (?,?)");
             }
+            assertThat(lines.get("byMono").outcome()).isEqualTo(Outcome.REACHED);
+            assertThat(lines.get("byMono").detail()).contains("in (?)").doesNotContain("in (?,?)");
+            Map<String, Class<?>> none = Map.of("byNothing", ChildEntities.Nothing.class, "byCode",
+                    ChildEntities.Code.class, "byBytes", byte[].class);
+            none.forEach((path, type) -> assertThat(lines.get(path).line()).startsWith("KEYS child " + path
+                    + " on " + target + ": HARNESS_ERROR the checker can't build a placeholder key of "
+                    + type.getName() + " for "));
         }
     }
 
     @Test
     void ac_ins_17_a_count_page_walks_its_children_once_after_both_statements_and_count_walks_none() {
         var q = QTreeCustomer.query().fetch(tree()).build();
-        List<CallResult> page = run(BOUND, DryCall.of("PAGE", ChildEntities.TreeCustomerEntity.class,
+        List<CallResult> page = runUncapped(DryCall.of("PAGE", ChildEntities.TreeCustomerEntity.class,
                 x -> x.page(q, PageSpec.ofOffset(0, 5), CountMode.COUNT), false));
         List<CallResult> count = run(BOUND, DryCall.of("COUNT", ChildEntities.TreeCustomerEntity.class,
                 x -> x.count(q), false));
@@ -356,9 +391,8 @@ class ChildStatementPortabilityTest {
     }
 
     /** Every child of {@code plan} reached, the grouped one at {@code path} in one round on both placeholders. */
-    private static void assertGroupedChild(OfflineUnit unit, FetchPlan<TreeCustomer> plan, String path,
-            String table) {
-        List<CallResult> results = run(unit, list("GROUPED", ChildEntities.TreeCustomerEntity.class,
+    private static void assertGroupedChild(FetchPlan<TreeCustomer> plan, String path, String table) {
+        List<CallResult> results = runUncapped(list("GROUPED", ChildEntities.TreeCustomerEntity.class,
                 QTreeCustomer.query().fetch(plan).build()));
         for (Target target : TARGETS) {
             List<CallResult> lines = on(results, target);
@@ -412,6 +446,13 @@ class ChildStatementPortabilityTest {
 
     private static <E> DryCall list(String label, Class<E> root, ModelQuery<E, ?, ?> q) {
         return DryCall.of(label, root, x -> x.list(q, Limit.of(10)), false);
+    }
+
+    private static List<CallResult> runUncapped(DryCall call) {
+        var bound = run(BOUND, call);
+        assertThat(run(INLINE, call)).extracting(CallResult::line)
+                .containsExactlyElementsOf(bound.stream().map(CallResult::line).toList());
+        return bound;
     }
 
     private static List<CallResult> run(OfflineUnit unit, DryCall call) {

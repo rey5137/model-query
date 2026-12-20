@@ -15,6 +15,7 @@ import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.ModelQueryConfigurationException;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.MqCode;
+import com.rey.modelquery.core.Op;
 import com.rey.modelquery.core.PageSpec;
 import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.SelectSet;
@@ -32,11 +33,14 @@ import com.rey.modelquery.tck.col.TreatTestSupport.Card;
 import com.rey.modelquery.tck.col.TreatTestSupport.Payment;
 import com.rey.modelquery.tck.fch.CustomerOrders;
 import com.rey.modelquery.tck.fch.OrderLines;
+import com.rey.modelquery.tck.fch.OrderRef;
 import com.rey.modelquery.tck.fch.QBuyer;
 import com.rey.modelquery.tck.fch.QCustomerOrders;
 import com.rey.modelquery.tck.fch.QLabelOrders;
 import com.rey.modelquery.tck.fch.QOrderBuyer;
 import com.rey.modelquery.tck.fch.QOrderLines;
+import com.rey.modelquery.tck.fch.QOrderPeers;
+import com.rey.modelquery.tck.fch.QOrderRef;
 import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckTest;
 import com.rey.modelquery.tck.sql.SqlSnapshots;
@@ -50,6 +54,26 @@ import org.hibernate.SessionFactory;
 class FirstPerParentRefusalTest {
 
     private static final FetchPlan<OrderLines> ORDERS = FetchPlan.of(QOrderLines.ALL);
+
+    @TckTest
+    void ac_fch_61_an_extra_root_in_a_keyed_customizer_is_refused_before_sql(TckDatabase db) {
+        var custom = new Field<>(QCustomerOrders.ID, QOrderLines.ID,
+                QOrderLines.query().customize((spec, joins, query, cb, phase) -> query.from(OrderItemEntity.class)));
+        refused(db, customers(custom, ORDERS));
+    }
+
+    @TckTest
+    void ac_fch_61_a_correlated_order_through_items_and_a_correlated_optional_fail_before_sql(TckDatabase db) {
+        var code = ColumnField.of(OrderRef.class, QOrderRef.ITEMS_TABLE, "productCode", String.class);
+        var list = FetchPlan.of(QOrderPeers.ALL).child(QOrderPeers.LATER, FetchPlan.of(QOrderRef.ALL),
+                (f, outer) -> f.compare(QOrderRef.ID, Op.GT, outer.column(QOrderPeers.ID)),
+                c -> c.orderBy(code.asc()).firstPerParent(1));
+        var optional = FetchPlan.of(QOrderPeers.ALL).child(QOrderPeers.NEXT, FetchPlan.of(QOrderRef.ALL),
+                (f, outer) -> f.compare(QOrderRef.ID, Op.EQ, outer.column(QOrderPeers.ID)),
+                c -> c.firstPerParent(1));
+        refused(db, QOrderPeers.query().where(f -> f.eq(QOrderPeers.ID, -1L)).fetch(list).build(),
+                QOrderPeers.query().where(f -> f.eq(QOrderPeers.ID, -1L)).fetch(optional).build());
+    }
 
     @TckTest
     void ac_fch_61_a_cap_needs_a_renderer_and_window_support(TckDatabase db) {

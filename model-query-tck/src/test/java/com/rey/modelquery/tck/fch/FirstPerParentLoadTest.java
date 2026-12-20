@@ -7,14 +7,20 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.rey.modelquery.annotations.Child;
 import com.rey.modelquery.annotations.PrimaryKey;
 import com.rey.modelquery.annotations.QueryModel;
+import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.Expr;
 import com.rey.modelquery.core.FetchPlan;
+import com.rey.modelquery.core.KeyGroups;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.ModelQueryExecutionException;
 import com.rey.modelquery.core.MqCode;
+import com.rey.modelquery.core.Op;
+import com.rey.modelquery.core.QueryParam;
+import com.rey.modelquery.jpa.DifferentialHooks;
 import com.rey.modelquery.tck.col.CompositeNodeEntity;
 import com.rey.modelquery.tck.col.CustomerEntity;
+import com.rey.modelquery.tck.col.JoinTestSupport;
 import com.rey.modelquery.tck.col.OrderEntity;
 import com.rey.modelquery.tck.harness.DifferentialDatabases;
 import com.rey.modelquery.tck.harness.TckDatabase;
@@ -51,6 +57,48 @@ public class FirstPerParentLoadTest {
             sql.execute("insert into customers values (1)");
             sql.execute("insert into composite_nodes values (1,2,1,'second'), (1,1,1,null)");
         }
+    }
+
+    @TckTest
+    void ac_fch_60_correlated_ties_close_by_child_key_and_short_lists_survive(TckDatabase db) {
+        var status = ColumnField.of(OrderRef.class, QOrderRef.ROOT, "status", String.class);
+        var plan = FetchPlan.of(QOrderPeers.ALL).child(QOrderPeers.LATER, FetchPlan.of(QOrderRef.ALL),
+                (f, outer) -> f.compare(QOrderRef.ID, Op.LT, outer.column(QOrderPeers.ID)),
+                c -> c.orderBy(status.asc()).firstPerParent(2));
+        var query = QOrderPeers.query().where(f -> f.in(QOrderPeers.ID, List.of(1L, 2L, 12L)))
+                .orderBy(QOrderPeers.ID.asc()).fetch(plan).build();
+        withExecutor(JoinTestSupport.dataSource(db), OrderEntity.class, executor -> {
+            for (var reader : List.of(executor,
+                    DifferentialHooks.reference(executor, DifferentialHooks.Reference.CORRELATED_CHILD))) {
+                var parents = reader.list(query, Limit.unlimited());
+                assertThat(parents).extracting(OrderPeers::id).containsExactly(1L, 2L, 12L);
+                assertThat(parents.get(0).later()).isEmpty();
+                assertThat(parents.get(1).later()).extracting(OrderRef::id).containsExactly(1L);
+                // Orders 3, 7 and 11 all have the first status, CANCELLED.
+                assertThat(parents.get(2).later()).extracting(OrderRef::id).containsExactly(3L, 7L);
+            }
+        });
+    }
+
+    @TckTest
+    void ac_fch_60_through_groups_filter_before_ranking_and_keep_empty_lists(TckDatabase db) {
+        var minimum = QueryParam.of("minimum", Long.class);
+        var groups = KeyGroups.by(Long.class, (Long key) -> key == 2 ? Long.MAX_VALUE : 4L)
+                .bind(minimum, value -> value).assumeInRange();
+        var plan = FetchPlan.of(QOrderLabelSet.ALL).child(QOrderLabelSet.LABELS, FetchPlan.of(QLabelView.ALL),
+                c -> c.where(f -> f.compare(QLabelView.ID, Op.GTE, Expr.param(minimum)))
+                        .keyGroups(groups).firstPerParent(1));
+        var query = QOrderLabelSet.query().where(f -> f.lte(QOrderLabelSet.ID, 3L)).orderBy(QOrderLabelSet.ID.asc())
+                .fetch(plan).build();
+        var sql = SqlSnapshots.capture(db, ds -> withExecutor(ds, OrderEntity.class, executor -> {
+            var orders = executor.list(query, Limit.unlimited());
+            assertThat(orders).extracting(OrderLabelSet::id).containsExactly(1L, 2L, 3L);
+            assertThat(orders.get(0).labels()).extracting(LabelView::id).containsExactly(4L);
+            assertThat(orders.get(1).labels()).isEmpty();
+            assertThat(orders.get(2).labels()).extracting(LabelView::id).containsExactly(4L);
+        }));
+        assertThat(sql).hasSize(3);
+        assertThat(sql.subList(1, 3)).extracting(FetchTestSupport::binds).containsExactly(8L, 6L);
     }
 
     @TckTest

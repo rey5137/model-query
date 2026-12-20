@@ -92,7 +92,7 @@ before the parent statement even on an empty page (D-138), refuse with `MQ1715` 
 - A to-many join remaining after R-EXE-16, including one for an order term, selected column, filter or fetch-plan key.
   The `foreignKey` or `through` path matching the parent is allowed, including across multiple collections.
   The exemption covers only the match. A term reusing the same collection still counts as a read through it.
-- A to-many join added by the child customizer.
+- A to-many join or an extra root added by the child customizer.
 - A child without a primary key or an `Optional` child.
 - A grouped child query.
 - A treated node in the ranked body.
@@ -120,6 +120,16 @@ one-key check adds two binds before the parent statement (`MQ1307`, D-138).
 At most `keys × n` rows may come back. Set `setMaxResults(keys × n + 1)` and count distinct children per parent
 as in R-FCH-11. Reaching that limit or reading more than `n` distinct children for a parent is `MQ2603` naming
 `firstPerParent(n)`.
+
+*Amended by D-342:* In a correlated two-root round (R-FCH-25), partition and match on the parent key selected
+last. Build the lifted correlation in both the ranked body and the outer query and charge its binds in both.
+With `correlatedChildRounds` off, each statement has one parent. Keep the ranked root, with the correlation and
+parent key inside both copies of the `EXISTS`. The rank needs no partition and the root matches on the child key
+alone. The round limit remains `n + 1`.
+
+For a keyed or `through` child with key groups (R-FCH-18), each key belongs to one round. Bind the group's
+values in every copy of the filter, including the ranked body. Size a `groupWhen` catch-all round at the same
+two binds per key. `assumeInRange` keeps its meaning. Key groups on a correlated child remain `MQ1711`.
 
 ## 2. Children
 
@@ -554,21 +564,30 @@ Run `FetchPlanTest.ac_fch_58_*`.
 replaced by `maxPerParent`/`unbounded`, `MQ2001` below 1. R-FCH-27 closes ties by the whole child key and respects
 null precedence. Parents with fewer than `n` children keep them all, including an empty list. A repeated pair in a
 many-to-many bag or two paths through two collections to the same child take only one rank.
-Run `FetchPlanTest.ac_fch_59_*`, `CorrelatedChildStatementTest.ac_fch_59_*` and `FirstPerParentLoadTest`.
+Run `FetchPlanTest.ac_fch_59_*` and `FirstPerParentLoadTest`.
 
 **AC-FCH-60.** The keyed and `through` rounds match the ranked SQL per vendor, including the filtered body and
 the collection round's `DISTINCT`. A capped load also runs inside an element plan. Each round returns at most
 `keys × n` rows, charges the fixed binds and both key matches, and fails with `MQ1307` before the parent statement
 when one key cannot fit. Reaching the round limit or exceeding the per-parent count raises `MQ2603` naming the cap.
 Three equal rounds at the bind limit rebind the keys in both the ranked body and the outer query.
+The correlated two-root round and the one-parent reference match the ranked SQL per vendor, including the lifted
+correlation in both copies. Both close ties by the child key and keep short and empty lists. A key-grouped round
+matches the ranked SQL per vendor and applies the group's filter in both copies. Check `assumeInRange` through
+an association and the `groupWhen` catch-all at the bind limit. The three-round rebind check covers both the
+two-root round and the catch-all. The one-key check charges both copies of the correlation or group filter.
 Run `FirstPerParentStatementTest`, `FirstPerParentBindTest`, `FirstPerParentLoadTest.ac_fch_60_*`,
-`KeyJoinExecutionTest.ac_fch_60_*`, `ElementChildTest.ac_fch_60_*` and
-`CorrelatedChildStatementTest.ac_fch_60_*`.
+`KeyJoinExecutionTest.ac_fch_60_*`, `ElementChildTest.ac_fch_60_*`, `CorrelatedChildStatementTest.ac_fch_60_*`
+and `ChildStatementPortabilityTest.ac_ins_17_capped_*`.
 
 **AC-FCH-61.** Each refusal in R-FCH-27 raises `MQ1715`, a missing provider renderer raises `MQ4014` and a
 profile without windows raises `MQ4015`, all before the parent statement even on an empty page.
-Run `FetchPlanTest.ac_fch_61_*`, `CorrelatedChildStatementTest.ac_fch_61_*`, `FirstPerParentLoadTest.ac_fch_61_*`
-and `FirstPerParentRefusalTest`.
+Check `MQ1715` for a correlated child with a to-many order term, an optional result, a string parent key or a
+treated node in the correlation, and for a key-grouped child reading through a collection outside the match.
+Check that an extra root added by a child customizer raises `MQ1715` on a keyed child and on a correlated child
+with `correlatedChildRounds` on and off. Check the renderer requirement on direct, nested and key-grouped loads.
+Run `FetchPlanTest.ac_fch_61_*`, `CorrelatedChildStatementTest.ac_fch_61_*`, `FirstPerParentLoadTest.ac_fch_61_*`,
+`FirstPerParentRefusalTest.ac_fch_61_*` and `ChildStatementPortabilityTest.ac_ins_17_capped_*`.
 
 **AC-FCH-02.** A plain or through child with a duplicate checked key fails before child mapping and deduplication.
 A grouped child fails even when `HAVING` eliminates the group (R-SRC-27).
