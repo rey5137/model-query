@@ -5280,7 +5280,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         // catch-all run, which an ungrouped call reads, sizes it, and a call left grouped drops that one statement.
         KeyRun ungrouped = groups == null || (groups.rule().isEmpty() && switches.keyGroups()) ? null
                 : new KeyRun(keys, groups.catchAll().orElseThrow()); // groupWhen and the reference require one
-        boolean reference = load.correlated() && !switches.correlatedChildRounds();
+        boolean reference = load.correlated() && (!switches.correlatedChildRounds()
+                || load.firstPerParent() > 0 && !switches.firstPerParentRounds());
         var rounds = new ChildRounds<>(load, q, em.getCriteriaBuilder(), reference);
         int size = rounds.size(ungrouped != null && (byGroup.size() > 1 || !switches.keyGroups())
                 ? ungrouped : byGroup.get(0));
@@ -5474,7 +5475,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
          */
         int size(KeyRun first) {
             int perKey = childKeyBinds(load);
-            int maxKeys = reference ? 1 : keyLimits.clamp(0, perKey, OptionalInt.empty());
+            boolean single = reference || load.firstPerParent() > 0 && !switches.firstPerParentRounds();
+            int maxKeys = single ? 1 : keyLimits.clamp(0, perKey, OptionalInt.empty());
             List<Object> roundKeys = first.keys().subList(0, Math.min(first.keys().size(), maxKeys));
             BuiltQuery<C> built = childRound(load, cb, roundKeys, first.values(), reference);
             var validation = childKeyCheck(load, built, roundKeys.size());
@@ -5482,7 +5484,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             int ownBinds = Math.max(0, query.getParameters().size() + childExtraBinds(load, built, validation)
                     - roundKeys.size() * perKey);
             size = keyLimits.clamp(ownBinds, perKey, OptionalInt.empty());
-            if (reference) {
+            if (single) {
                 size = 1;
             }
             if (roundKeys.size() <= size) {

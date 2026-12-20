@@ -100,9 +100,10 @@ throws when it affects no rows (see [Bulk writes](bulk-writes.md)).
 | `MQ1704` | A fetch plan with a child, at any join depth, on a grouped query. |
 | `MQ1705` | A join plan selects an aggregate, which cannot be re-rooted under the join. |
 | `MQ1708` | A key-group definition that does not fit its child or query, at the plan build for a child and at `build()` for a query, before any statement: a key type unequal to the key's attribute type, a group param nothing reads or that the model also binds, `verifyMissing` with no `bind` or on a to-many child, or a group param read in a way the child or query does not allow. See [Child loads over partitioned tables](fetch-plans.md#child-loads-over-partitioned-tables) and [Key groups](reading-keys.md#key-groups-on-a-partitioned-table). |
-| `MQ1711` | A [correlated child](correlated-children.md#limits-checked-before-the-parent-runs) omits both `maxPerParent(n)` and `unbounded()`, uses key groups, lifts through an entity join, source join, treated node or join whose `joinFilter` reads a `QueryParam`, uses a lift in another correlation or the child's own filters, order, selection, join filters or nested plans, reads a `QueryParam` in its correlation, or has a hand-written child query that is grouped or has no primary key. A join whose `joinFilter` reads a `QueryParam` fails when the parent query is built. Embedded steps and lifts in the customizer are detected when building the child statement, still before the parent runs. |
+| `MQ1711` | A [correlated child](correlated-children.md#limits-checked-before-the-parent-runs) omits a bound (`maxPerParent(n)`, `firstPerParent(n)` or `unbounded()`), uses key groups, lifts through an entity join, source join, treated node or join whose `joinFilter` reads a `QueryParam`, uses a lift in another correlation or the child's own filters, order, selection, join filters or nested plans, reads a `QueryParam` in its correlation, or has a hand-written child query that is grouped or has no primary key. A join whose `joinFilter` reads a `QueryParam` fails when the parent query is built. Embedded steps and lifts in the customizer are detected when building the child statement, still before the parent runs. |
 | `MQ1713` | A value, map or element child's statement joins a collection besides its element collection, which would repeat its values; an element child whose `isElement()` disagrees with its join, or a map child whose `isElementModel()` and `elementQuery()` disagree; at the plan build, before the parent's statement. |
 | `MQ1714` | A map child's non-empty filter needs an `@ElementModel` value; the map has basic values. Refused when the fetch plan is built, before any statement. |
+| `MQ1715` | The child cannot be [ranked per parent](fetch-plans.md#first-n-children-per-parent). |
 | `MQ1601` | Bulk write: no predicate left after skipping rows, or a conflict arbiter's `where(...)` whose filters were all skipped. |
 | `MQ1602` | Bulk write: column is assigned twice. |
 | `MQ1603` | Bulk write: `set(column, null)` called; NULL must be written with `setNull`. |
@@ -367,6 +368,9 @@ See [Models and QModels](models.md).
 | `MQ4013` | The [portability check](portability.md) cannot boot your unit offline for a target: no provider support for its vendor, a vendor with no offline boot (Oracle, SQL Server, `OTHER`), or a version that is not numeric. |
 | `MQ4014` | Missing provider renderer, source check or custom operator feature support; see below. |
 | `MQ4015` | The vendor lacks a source, operator or aggregate feature, an entity join anchored on a joined source lacks `CTE`, or a recursive source exceeds its depth limit. |
+
+For `firstPerParent`, `MQ4014` means the source renderer is missing. Add `model-query-hibernate`.
+`MQ4015` means the database profile lacks window functions. Both checks precede the parent statement.
 
 For `MQ4014`, `ProviderSupport#sources()` is empty, there is no `ProviderSupport`, or the provider's `SourceRenderer`
 returned no duplicate-key check for `tree(...)`. An operator requiring a feature also needs an operator gate and a

@@ -932,7 +932,7 @@ class CorrelatedChildStatementTest {
     /** {@code executor} with {@code correlatedChildRounds} off: each parent through the reference (R-FCH-25). */
     private static <E> ModelQueryExecutor<E> reference(ModelQueryExecutor<E> executor) {
         return ((DefaultModelQueryExecutor<E>) executor).withSwitches(
-                new EngineSwitches(true, true, true, true, true, true, false), UnaryOperator.identity());
+                new EngineSwitches(true, true, true, true, true, true, false, true), UnaryOperator.identity());
     }
 
     private static ModelQueryConfig bindLimit(int limit) {

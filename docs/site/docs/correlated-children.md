@@ -47,6 +47,10 @@ var query = QOrderPeers.query().where(f -> f.between(QOrderPeers.ID, 995L, 1004L
 as you build the immutable plan. `Outer.column` lifts a parent column into the child's predicate, where
 `Filters#compare` compares the two columns. Naming the same child twice fails with `MQ1703`.
 
+For a preview, replace `.maxPerParent(4)` with [`.firstPerParent(4)`](fetch-plans.md#first-n-children-per-parent).
+Each parent keeps its first four distinct matches in child order. The database ranks them after applying the
+correlation. This requires a keyed list, the Hibernate renderer and window functions.
+
 **Choose a bound that every parent should satisfy.** With `maxPerParent(4)`, a fifth match fails the load
 with `MQ2603`. You never get a truncated list. A round with ten parent keys also has a safety cap of 41 rows
 (`keys × n + 1`). Reaching that cap raises `MQ2603` even if a to-many order produced repeats that would later

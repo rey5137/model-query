@@ -589,6 +589,16 @@ with `correlatedChildRounds` on and off. Check the renderer requirement on direc
 Run `FetchPlanTest.ac_fch_61_*`, `CorrelatedChildStatementTest.ac_fch_61_*`, `FirstPerParentLoadTest.ac_fch_61_*`,
 `FirstPerParentRefusalTest.ac_fch_61_*` and `ChildStatementPortabilityTest.ac_ins_17_capped_*`.
 
+**AC-FCH-62.** Compare capped loads with one ranked statement per parent in rows, child order, membership
+and failures. Check a keyed load against a source with `ROW_NUMBER` partitioned by parent and filtered by rank.
+Cover ties, null precedence, short and empty lists, repeated pairs, multiple collections, correlation, key groups
+and their fallback, a filter-only join, a customizer predicate, composite keys, grandchildren, repeated rounds,
+offset and keyset pages, primary-key-first, export and `byKeys`. Compare `MQ2201` for a null child key.
+Detect each planted fault independently.
+Omit the child key on ties, drop the parent partition, take one extra rank, use `ROW_NUMBER` on a repeated
+pair or reuse the first round's keys in the CTE.
+Run `FirstPerParentDifferentialTest`.
+
 **AC-FCH-02.** A plain or through child with a duplicate checked key fails before child mapping and deduplication.
 A grouped child fails even when `HAVING` eliminates the group (R-SRC-27).
 Run `KeyJoinExecutionTest.ac_fch_02_*` and `ac_src_73_grouped_child_checks_an_erased_group`.
