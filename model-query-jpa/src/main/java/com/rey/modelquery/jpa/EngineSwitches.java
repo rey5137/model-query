@@ -10,9 +10,10 @@ final class EngineSwitches {
     private final boolean keyGroups;
     private final boolean keyJoinProof;
     private final boolean correlatedChildRounds;
+    private final boolean firstPerParentRounds;
 
     EngineSwitches(boolean inlineCount, boolean groupedCount, boolean directMapping, boolean primaryKeyFirst,
-            boolean keyGroups, boolean keyJoinProof, boolean correlatedChildRounds) {
+            boolean keyGroups, boolean keyJoinProof, boolean correlatedChildRounds, boolean firstPerParentRounds) {
         this.inlineCount = inlineCount;
         this.groupedCount = groupedCount;
         this.directMapping = directMapping;
@@ -20,10 +21,15 @@ final class EngineSwitches {
         this.keyGroups = keyGroups;
         this.keyJoinProof = keyJoinProof;
         this.correlatedChildRounds = correlatedChildRounds;
+        this.firstPerParentRounds = firstPerParentRounds;
+    }
+
+    boolean firstPerParentRounds() {
+        return firstPerParentRounds;
     }
 
     static EngineSwitches defaults() {
-        return new EngineSwitches(true, true, true, true, true, true, true);
+        return new EngineSwitches(true, true, true, true, true, true, true, true);
     }
 
     boolean inlineCount() {

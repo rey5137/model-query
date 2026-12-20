@@ -70,6 +70,7 @@ whole fixture and assert the multiset of visited keys.
 | Child key without the join | R-FCH-04, D-266, D-271 | `CHILD_KEY_WITHOUT_JOIN` or the same-package render hook keeps the parent join | None | invert the child key predicate |
 | Key-join proof | R-VND-34, D-276 | `KEY_JOIN_PROOF` keeps checks | MQ2213 on duplicates | drop the unproved row guard |
 | Correlated children | R-FCH-25, D-283, D-286 | `CORRELATED_CHILD` loads each parent alone through a correlated sub-select | MQ1711, MQ1309, MQ1310 and MQ1311 on empty pages; MQ3409 at compile time | group rows without the per-parent dedupe, drop one correlation conjunct, key a round on the model's `@PrimaryKey`, resolve a self-correlation's lift on the child root, render a lifted join `INNER` |
+| First n per parent | R-FCH-27, D-341–D-343 | `FIRST_PER_PARENT` | MQ1715, MQ4014, MQ4015, MQ2201 | See AC-FCH-62 |
 | Source chains | R-SRC-09 | List, count and full page sequences in one run | MQ1901, MQ2212 | repeat an offset row |
 
 ## 3. CI

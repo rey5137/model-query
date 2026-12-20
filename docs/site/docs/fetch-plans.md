@@ -276,14 +276,50 @@ The child's order is closed by its primary key, which is also the default order.
 so a filter through a to-many join does not repeat it. A to-one child without a `@PrimaryKey` is not
 deduplicated: reached through a to-many path it fails with `MQ2601` on repeated rows, so give it a `@PrimaryKey`.
 
+### First n children per parent
+
+Use `firstPerParent(2)` to show up to two lines per order. This example filters out quantities above seven,
+then keeps the two highest quantities. The line key breaks ties. An order with one matching line keeps it,
+and an order with no matches gets an empty list.
+
+=== "Plain JPA"
+
+    ```java
+    var plan = FetchPlan.of(QOrderLines.ALL).child(QOrderLines.ITEMS, FetchPlan.of(QLine.ALL),
+            c -> c.where(f -> f.lte(QLine.QUANTITY, 7)).orderBy(QLine.QUANTITY.desc()).firstPerParent(2));
+    var query = QOrderLines.query().fetch(plan).orderBy(QOrderLines.ID.asc()).build();
+    var orders = executor.list(query, Limit.of(100));
+    ```
+
+=== "Spring repository"
+
+    ```java
+    var plan = FetchPlan.of(QOrderLines.ALL).child(QOrderLines.ITEMS, FetchPlan.of(QLine.ALL),
+            c -> c.where(f -> f.lte(QLine.QUANTITY, 7)).orderBy(QLine.QUANTITY.desc()).firstPerParent(2));
+    var query = QOrderLines.query().fetch(plan).orderBy(QOrderLines.ID.asc()).build();
+    var orders = orderRepository.findAll(query, Limit.of(100));
+    ```
+
+The database ranks distinct children within each parent. A repeated link takes one place. Without an explicit
+order, the child primary key determines which rows survive. Use a positive limit. The last call to
+`firstPerParent`, `maxPerParent` or `unbounded` wins.
+
+This incubating feature requires `model-query-hibernate` for the source renderer (`MQ4014`) and a database
+profile with window functions (`MQ4015`). Both checks run even for an empty parent page.
+
+[`MQ1715`](diagnostics.md) means the plan cannot rank this child. Use a keyed list with a non-string parent
+key. Grouped queries, treated nodes, source models and source joins are unsupported. Key groups are allowed.
+A `foreignKey` or `through` match can cross collections. Any other to-many join left after filter rewriting,
+including a read through the same collection, is refused. A customizer cannot add a to-many join or another root.
+
 ## What to know
 
 - **A child not in the plan reads as empty.** A model holds `List.of()` or `Optional.empty()` until its child is loaded.
   A model from a query without the plan, or with a plan that omits the child, looks the same as a parent that has no
   children. Do not read an empty list as "none exist" unless the plan loads that child.
-- **Children are unbounded without `maxPerParent`.** A page of 50 parents loads every child of those 50. With
+- **Children are unbounded by default.** A page of 50 parents loads every child of those 50. With
   `maxPerParent(n)`, a parent with more than `n` children, or a statement that reads its row cap, fails with `MQ2603`
-  instead of loading them. Set it on every child whose size you do not control.
+  instead of loading them. Use `firstPerParent(n)` when a partial list is expected.
 - **One consistent snapshot only inside a transaction.** A page and each child load are separate statements. Outside a
   transaction they are separate reads, and a child can change between them. Run the call in a read-only transaction to
   read all of them from one snapshot. Child loads run on the same `EntityManager`, inside your transaction if there is

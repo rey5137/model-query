@@ -76,6 +76,7 @@ public final class GeneratedEntities {
         @ManyToOne
         @JoinColumn(name = "order_id", foreignKey = @ForeignKey(ConstraintMode.NO_CONSTRAINT))
         public Order order;
+        @Column(name = "order_id", insertable = false, updatable = false) public Long parentId;
         @Column(name = "group_key") public Integer groupKey;
         @Column(name = "product_code") public String productCode;
         @Column(name = "key_tenant") public Long keyTenant;

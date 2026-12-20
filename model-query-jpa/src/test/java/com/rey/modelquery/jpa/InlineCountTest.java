@@ -492,7 +492,7 @@ class InlineCountTest {
 
     private static ModelQueryExecutor<KeysetRowEntity> withoutGroupedCount(EntityManager em) {
         var executor = new DefaultModelQueryExecutor<>(em, KeysetRowEntity.class, ModelQueryConfig.defaults());
-        var switches = new EngineSwitches(true, false, true, true, true, true, true);
+        var switches = new EngineSwitches(true, false, true, true, true, true, true, true);
         return executor.withSwitches(switches, options -> options);
     }
 
