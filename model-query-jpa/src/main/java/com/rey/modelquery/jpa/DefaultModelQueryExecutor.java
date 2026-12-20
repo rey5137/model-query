@@ -3787,8 +3787,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
 
         BuiltQuery<C> built = load.build(cb, renderOptions);
         Set<Join<?, ?>> keyPath = Collections.newSetFromMap(new IdentityHashMap<>());
-        Path<?> key = load.field().foreignKey().isPresent()
-                ? load.field().foreignKey().orElseThrow().path(built.joins())
+        var foreignKey = load.field().foreignKey();
+        Path<?> key = foreignKey.isPresent()
+                ? foreignKey.orElseThrow().path(built.joins())
                 : TableField.root(child.rootEntity()).resolve(built.joins());
         for (Path<?> path = key; path != null; path = path.getParentPath()) {
             if (path instanceof Join<?, ?> join) {
@@ -3927,10 +3928,15 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         return load.firstPerParent() > 0 ? load.firstPerParent() : load.maxPerParent();
     }
 
+    // Only the provider's maxResults is clamped to an int. MQ2603 checks the full cap.
+    private static long childRowCap(int keyCount, int bound) {
+        return (long) keyCount * bound + 1;
+    }
+
     private CheckedKeyStatement childKeyCheck(ChildLoad<?, ?> load, BuiltQuery<?> built, int keyCount) {
         int bound = childBound(load);
         int maxRows = bound <= 0 ? Integer.MAX_VALUE
-                : (int) Math.min((long) keyCount * bound + 1, Integer.MAX_VALUE);
+                : (int) Math.min(childRowCap(keyCount, bound), Integer.MAX_VALUE);
         return keyCheck(load, built, load.query().isGrouped(), OptionalInt.empty(), maxRows);
     }
 
@@ -5562,7 +5568,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         private void read(List<Object> roundKeys, BuiltQuery<C> built, RowSelection selection,
                 TypedQuery<Tuple> query, CheckedKeyStatement validation) {
             int bound = childBound(load);
-            long cap = (long) roundKeys.size() * bound + 1;
+            long cap = childRowCap(roundKeys.size(), bound);
             if (bound > 0 && validation == null) {
                 query.setMaxResults((int) Math.min(cap, Integer.MAX_VALUE));
             }
@@ -5673,8 +5679,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      */
     private <C> BuiltQuery<C> childRound(ChildLoad<?, C> load, CriteriaBuilder cb,
             List<Object> roundKeys, Map<QueryParam<?>, Object> values, boolean reference) {
-        BuiltQuery<C> built = reference ? load.buildReference(cb, renderOptions, roundKeys.get(0))
-                : load.build(cb, renderOptions, values);
+        BuiltQuery<C> built = buildChildStatement(load, cb, roundKeys, values, reference);
         if (load.firstPerParent() > 0) {
             rankChildRound(load, built, cb, roundKeys, values, reference);
         } else if (reference) {
@@ -5685,13 +5690,17 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         return built;
     }
 
+    private <C> BuiltQuery<C> buildChildStatement(ChildLoad<?, C> load, CriteriaBuilder cb,
+            List<Object> keys, Map<QueryParam<?>, Object> values, boolean reference) {
+        return reference ? load.buildReference(cb, renderOptions, keys.get(0)) : load.build(cb, renderOptions, values);
+    }
+
     /** An empty key list is shape preflight, which charges both occurrences of one key separately (D-138). */
     private <C> void rankChildRound(ChildLoad<?, C> load, BuiltQuery<C> outer, CriteriaBuilder cb,
             List<Object> keys, Map<QueryParam<?>, Object> values, boolean reference) {
         SourceRenderer renderer = renderOptions.sourceRenderer().orElseThrow();
         // Each reference binds its one parent inside EXISTS. Only a batched round shares a key list (R-FCH-25).
-        BuiltQuery<C> body = reference ? load.buildReference(cb, renderOptions, keys.get(0))
-                : load.build(cb, renderOptions, values);
+        BuiltQuery<C> body = buildChildStatement(load, cb, keys, values, reference);
         if (!reference && !keys.isEmpty()) {
             var match = load.keyMatch(outer, keys);
             restrictToKeys(outer, cb, match.apply(load.keyExpression(outer)));
