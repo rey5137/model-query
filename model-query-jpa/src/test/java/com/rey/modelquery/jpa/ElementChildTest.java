@@ -37,6 +37,7 @@ class ElementChildTest {
 
     @Embeddable
     static class Element {
+        Long ownerKey;
         String label;
         Element() {}
         Element(String value) { this.label = value; }
@@ -51,6 +52,8 @@ class ElementChildTest {
     static final ColumnField<Parent, Owner, Long> ID = ColumnField.of(Parent.class, ROOT, "id", Long.class);
     private static final ColumnField<MapParent, Owner, Long> MAP_ID =
             ColumnField.of(MapParent.class, ROOT, "id", Long.class);
+    static final ColumnField<Row, Element, Long> OWNER_KEY =
+            ColumnField.of(Row.class, ELEMENT, "ownerKey", Long.class);
     static final ColumnField<Row, Element, String> VALUE =
             ColumnField.of(Row.class, ELEMENT, "label", String.class);
     static final ChildField<Parent, Row> CHILD = new ChildField<>() {

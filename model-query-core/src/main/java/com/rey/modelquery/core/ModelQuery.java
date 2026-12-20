@@ -578,9 +578,18 @@ public final class ModelQuery<E, K, M> {
      */
     BuiltQuery<M> buildQuery(CriteriaBuilder cb, Phase phase, RenderOptions options,
             Map<QueryParam<?>, Object> perRound, ColumnField<?, ?, ?> associationKey, ColumnField<?, ?, ?> parentKey) {
-        BuiltQuery<M> built = assemble(cb, phase, options, perRound, associationKey, parentKey);
+        return buildQuery(cb, phase, options, perRound, associationKey, parentKey, null);
+    }
+
+    BuiltQuery<M> buildQuery(CriteriaBuilder cb, Phase phase, RenderOptions options,
+            Map<QueryParam<?>, Object> perRound, ColumnField<?, ?, ?> associationKey, ColumnField<?, ?, ?> parentKey,
+            ChildLoad<?, M> ranked) {
+        BuiltQuery<M> built = assemble(cb, phase, options, perRound, associationKey, parentKey, ranked);
         if (customizer != null) {
             customize(built, cb, phase);
+        }
+        if (ranked != null) {
+            built.joins().rankedKey(null);
         }
         return built;
     }
@@ -658,7 +667,7 @@ public final class ModelQuery<E, K, M> {
      *
      * @throws ModelQueryDefinitionException {@code MQ1509} naming the first such column
      */
-    private void checkDistinctSequences() {
+    void checkDistinctSequences() {
         for (SelectField<M, ?> column : modelColumns) {
             if (column instanceof ExpressionField<?, ?> expression && expression.readsSequence()) {
                 throw new ModelQueryDefinitionException(MqCode.MQ1509, modelName() + ": " + column.name()
@@ -820,11 +829,12 @@ public final class ModelQuery<E, K, M> {
 
     /** Selection, predicate, grouping and ordering of {@code phase}, before any customizer runs. */
     private BuiltQuery<M> assemble(CriteriaBuilder cb, Phase phase, RenderOptions given) {
-        return assemble(cb, phase, given, Map.of(), null, null);
+        return assemble(cb, phase, given, Map.of(), null, null, null);
     }
 
     private BuiltQuery<M> assemble(CriteriaBuilder cb, Phase phase, RenderOptions given,
-            Map<QueryParam<?>, Object> perRound, ColumnField<?, ?, ?> associationKey, ColumnField<?, ?, ?> parentKey) {
+            Map<QueryParam<?>, Object> perRound, ColumnField<?, ?, ?> associationKey, ColumnField<?, ?, ?> parentKey,
+            ChildLoad<?, M> ranked) {
         RenderOptions options = bound(given, perRound);
         if (phase == Phase.PRIMARY_KEY && primaryKey == null) {
             throw new ModelQueryExecutionException(MqCode.MQ2203, modelName() + ": phase PRIMARY_KEY needs a primary "
@@ -839,6 +849,7 @@ public final class ModelQuery<E, K, M> {
         Root<E> from = query.from(root.rootEntity());
         JoinContext joins = JoinContext.readOf(from, cb, query, options);
         joins.keyByAssociation(associationKey, parentKey);
+        joins.rankedKey(ranked);
         return assemble(query, joins, phase, null, List.of(), joinSources(query, joins, from, from));
     }
 
@@ -1537,7 +1548,7 @@ public final class ModelQuery<E, K, M> {
         return false;
     }
 
-    private static boolean hasToManyJoin(From<?, ?> from) {
+    static boolean hasToManyJoin(From<?, ?> from) {
         for (Join<?, ?> join : from.getJoins()) {
             if (join.getAttribute() instanceof PluralAttribute<?, ?, ?> || hasToManyJoin(join)) {
                 return true;

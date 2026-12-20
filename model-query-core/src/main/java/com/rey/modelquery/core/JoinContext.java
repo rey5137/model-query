@@ -200,6 +200,8 @@ public final class JoinContext {
     private final List<Join<?, ?>> toManyJoins = new ArrayList<>();
     /** Where {@link #recordingToMany} collects the plural joins a render reads, or {@code null}. */
     private List<Join<?, ?>> touchedToMany;
+    private ChildLoad<?, ?> rankedChild;
+    private boolean selectingRankKey;
 
     private JoinContext(From<?, ?> root, Class<?> rootType, CriteriaBuilder cb, CommonAbstractCriteria query,
             JoinKey rootKey, Set<JoinKey> required, RenderOptions renderOptions, Set<Class<?>> existsJoined) {
@@ -626,6 +628,30 @@ public final class JoinContext {
         Expression<?> rendered = java.util.Objects.requireNonNull(render.get(), "rendered");
         expressions.put(key, new RenderedExpression(rendered, field));
         return rendered;
+    }
+
+    /** The ranked body binds its own values and repeats the statement's key parameters (R-FCH-27). */
+    @EngineFacing
+    public void addRankedBinds(BuiltQuery<?> body, List<? extends OrderField<?, ?>> orders, int keys) {
+        addSubqueryBinds(body.joins());
+        int extra = keys;
+        // The outer order references the selected item by position. The window keeps the expression
+        // but drops its selection. Neither is a second rendering of the expression (D-80).
+        var seen = new HashSet<ExpressionField<?, ?>>();
+        for (var order : orders) {
+            if (order.column() instanceof ExpressionField<?, ?> expression) {
+                extra -= expression.binds();
+                if (seen.add(expression)) {
+                    extra -= expression.binds();
+                }
+            }
+        }
+        if (body.hasKeyJoinChecks()) {
+            extra += renderOptions.entityJoinRenderer().orElseThrow().keyGuardPaddingBinds(body.query())
+                    .orElseThrow(() -> new ModelQueryConfigurationException(MqCode.MQ4014,
+                            "the provider cannot bound bind padding for a ranked child key join"));
+        }
+        statementState.repeatedExpressionBinds += extra;
     }
 
     /** The additional binds from repeated expressions and collection parameter expansion (R-COL-19, D-80). */
@@ -1584,7 +1610,29 @@ public final class JoinContext {
         return join;
     }
 
+    void rankedKey(ChildLoad<?, ?> child) {
+        rankedChild = child;
+    }
+
+    /** Only reading the foreign key itself may cross a collection in a ranked keyed load (R-FCH-27). */
+    Expression<?> selection(SelectField<?, ?> column) {
+        if (rankedChild == null || !column.equals(rankedChild.field().foreignKey().orElseThrow())) {
+            return column.expression(this);
+        }
+        selectingRankKey = true;
+        try {
+            return column.expression(this);
+        } finally {
+            selectingRankKey = false;
+        }
+    }
+
     private void touch(From<?, ?> from) {
+        if (rankedChild != null && !selectingRankKey && from instanceof Join<?, ?> join
+                && join.getAttribute() instanceof PluralAttribute<?, ?, ?>) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1715, rankedChild + ": firstPerParent cannot rank "
+                    + "a read through the collection " + join.getAttribute().getName() + " outside the key match");
+        }
         if (touchedToMany != null && from instanceof Join<?, ?> join
                 && join.getAttribute() instanceof PluralAttribute<?, ?, ?> && !touchedToMany.contains(join)) {
             touchedToMany.add(join);

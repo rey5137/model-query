@@ -47,6 +47,7 @@ import com.rey.modelquery.core.QueryParam;
 import com.rey.modelquery.core.RecursiveCte;
 import com.rey.modelquery.core.RecursiveSpec;
 import com.rey.modelquery.core.RenderOptions;
+import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.core.TreatChecks;
 import com.rey.modelquery.core.TrustedKey;
 import com.rey.modelquery.core.StatementShape;
@@ -3757,25 +3758,68 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         }
     }
 
-    // M48.2 replaces this
-    private static void requireExecutableChild(ChildLoad<?, ?> load) {
-        // Element children skip checkFirstRun, so walk their nested plans and joins here too.
-        var plans = new ArrayDeque<FetchPlan<?>>();
-        if (load.firstPerParent() > 0) {
-            throw new IllegalStateException("firstPerParent is not executable yet (R-FCH-27)");
+    /** Checks the actual joins left by R-EXE-16 and the customizer before any parent statement (R-FCH-27). */
+    private <C> BuiltQuery<C> checkedChild(ChildLoad<?, C> load) {
+        CriteriaBuilder cb = em.getCriteriaBuilder();
+        if (load.firstPerParent() == 0) {
+            return load.build(cb, renderOptions);
         }
-        load.query().fetch().ifPresent(plans::add);
-        while (!plans.isEmpty()) {
-            var plan = plans.remove();
-            plan.joinPlans().forEach(join -> plans.add(join.plan()));
-            plan.childLoads().forEach(DefaultModelQueryExecutor::requireExecutableChild);
+        var child = load.query();
+        if (!load.field().isToMany()) {
+            throw cannotRank(load, "an Optional child");
+        }
+        if (load.field().key().attributeType() == String.class) {
+            throw cannotRank(load, "a String parent key");
+        }
+        if (child.source().isPresent() || child.joinsSource()) {
+            throw cannotRank(load, "a source model or a source join");
+        }
+        TreatChecks.check(load); // Includes the correlation even for a direct ChildStatements.run.
+
+        // Check the child's own joins even when its correlation cannot yet be ranked.
+        BuiltQuery<C> built = load.correlated() ? child.buildQuery(cb, Phase.MODEL, renderOptions)
+                : load.build(cb, renderOptions);
+        Set<Join<?, ?>> keyPath = Collections.newSetFromMap(new IdentityHashMap<>());
+        Path<?> key = load.field().foreignKey().isPresent()
+                ? load.field().foreignKey().orElseThrow().path(built.joins())
+                : TableField.root(child.rootEntity()).resolve(built.joins());
+        for (Path<?> path = key; path != null; path = path.getParentPath()) {
+            if (path instanceof Join<?, ?> join) {
+                keyPath.add(join);
+            }
+        }
+        for (Root<?> root : built.query().getRoots()) {
+            toManyJoinOutside(root, keyPath).ifPresent(join -> {
+                throw cannotRank(load, "a to-many join outside the key path: " + joinName(join));
+            });
+        }
+        requireRankedRound(load);
+        if (renderOptions.sourceRenderer().isEmpty()) {
+            throw new ModelQueryConfigurationException(MqCode.MQ4014,
+                    load + ": firstPerParent needs a provider SourceRenderer");
+        }
+        if (!vendor.profile().sources(SourceFeature.WINDOW)) {
+            throw new ModelQueryConfigurationException(MqCode.MQ4015, load + ": firstPerParent needs window "
+                    + "support (VendorProfile#sources(SourceFeature.WINDOW)) on " + vendor.detectedVendor());
+        }
+        return built;
+    }
+
+    private static ModelQueryDefinitionException cannotRank(ChildLoad<?, ?> load, String reason) {
+        return new ModelQueryDefinitionException(MqCode.MQ1715, load + ": firstPerParent cannot rank " + reason);
+    }
+
+    // M48.3 replaces this
+    private static void requireRankedRound(ChildLoad<?, ?> load) {
+        if (load.correlated() || load.keyGroups().isPresent()) {
+            throw new IllegalStateException("firstPerParent on a correlated child or key groups is not executable yet "
+                    + "(R-FCH-27, M48.3)");
         }
     }
 
     /** {@link #checkFetchBuilds(ModelQuery)} over {@code plan}'s children and join plans. */
     private <M> void checkBuilds(FetchPlan<M> plan, List<TrustedKey> audits) {
         for (ChildLoad<M, ?> load : plan.childLoads()) {
-            requireExecutableChild(load);
             childExecutor(load).checkChildBuild(load, audits);
         }
         for (ValueLoad<M, ?> load : plan.valueLoads()) {
@@ -3837,8 +3881,11 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     /** Builds {@code load}'s statement as {@link #childrenOf} does and checks it binds one key within the limit. */
     private <M, C> void checkChildBuild(ChildLoad<M, C> load, List<TrustedKey> audits) {
         // Built first, so a field whose isElement() disagrees with its join is refused before anything else (D-259).
-        BuiltQuery<C> built = load.build(em.getCriteriaBuilder(), renderOptions);
-        if (!load.field().isElement()) {
+        BuiltQuery<C> built = checkedChild(load);
+        if (load.field().isElement()) {
+            // An element has no entity root for checkFirstRun, but its nested loads still need preflight.
+            load.query().fetch().ifPresent(plan -> checkBuilds(plan, audits));
+        } else {
             checkFirstRun(load.query()); // the child's own phases and plan, its nested children included
         }
         load.requireBindableKeys(built); // the keys bind after the parent statement ran (R-FLT-08)
@@ -3848,9 +3895,13 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             withinBindLimit(load, keyCheckBinds(validation), 0);
             preflightRead(load.query(), "child load", built, validation);
         } else {
-            selectKeyJoinGuards(load.query(), built);
+            if (load.firstPerParent() > 0) {
+                rankChildRound(load, built, em.getCriteriaBuilder(), List.of(), Map.of());
+            } else {
+                selectKeyJoinGuards(load.query(), built);
+            }
             int ownBinds = em.createQuery(built.query()).getParameters().size() + childExtraBinds(load, built, null);
-            withinBindLimit(load, ownBinds + 1, 0);
+            withinBindLimit(load, ownBinds + childKeyBinds(load), 0);
         }
         if (trustedFetchAudits != null) {
             // A key group's round may supply bindings unavailable during shape preflight.
@@ -3861,15 +3912,24 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         }
     }
 
+    private static int childKeyBinds(ChildLoad<?, ?> load) {
+        return load.firstPerParent() > 0 ? 2 : 1;
+    }
+
+    private static int childBound(ChildLoad<?, ?> load) {
+        return load.firstPerParent() > 0 ? load.firstPerParent() : load.maxPerParent();
+    }
+
     private CheckedKeyStatement childKeyCheck(ChildLoad<?, ?> load, BuiltQuery<?> built, int keyCount) {
-        int maxRows = load.maxPerParent() <= 0 ? Integer.MAX_VALUE
-                : (int) Math.min((long) keyCount * load.maxPerParent() + 1, Integer.MAX_VALUE);
+        int bound = childBound(load);
+        int maxRows = bound <= 0 ? Integer.MAX_VALUE
+                : (int) Math.min((long) keyCount * bound + 1, Integer.MAX_VALUE);
         return keyCheck(load, built, load.query().isGrouped(), OptionalInt.empty(), maxRows);
     }
 
     private static int childExtraBinds(ChildLoad<?, ?> load, BuiltQuery<?> built, CheckedKeyStatement validation) {
         // The wrapper includes bounds in its criteria. Otherwise reserve a bind for the provider's LIMIT.
-        return validation == null ? built.joins().repeatedExpressionBinds() + (load.maxPerParent() > 0 ? 1 : 0)
+        return validation == null ? built.joins().repeatedExpressionBinds() + (childBound(load) > 0 ? 1 : 0)
                 : validation.repeatedBinds();
     }
 
@@ -5214,7 +5274,6 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      */
     private <E2, C> Map<Object, List<C>> childrenOf(ChildLoad<?, C> load, ModelQuery<E2, ?, C> q,
             List<Object> keys) {
-        requireExecutableChild(load);
         checkElementFlag(load);
         if (!load.field().isElement()) {
             checkFirstRun(q);
@@ -5269,8 +5328,11 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      */
     @Override
     public <C> void runChildLoad(ChildLoad<?, C> load, List<Object> keys) {
-        requireExecutableChild(load);
-        childExecutor(load).childRun(load, load.query(), keys);
+        var executor = childExecutor(load);
+        if (load.firstPerParent() > 0 || load.field().isElement()) {
+            executor.checkChildBuild(load, new ArrayList<>());
+        }
+        executor.childRun(load, load.query(), keys);
     }
 
     /**
@@ -5418,20 +5480,15 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
          * that round is kept to read when it fits, and built again smaller when it doesn't.
          */
         int size(KeyRun first) {
-            int maxKeys = reference ? 1 : keyLimits.clamp(0, 1, OptionalInt.empty());
+            int perKey = childKeyBinds(load);
+            int maxKeys = reference ? 1 : keyLimits.clamp(0, perKey, OptionalInt.empty());
             List<Object> roundKeys = first.keys().subList(0, Math.min(first.keys().size(), maxKeys));
             BuiltQuery<C> built = childRound(load, cb, roundKeys, first.values(), reference);
             var validation = childKeyCheck(load, built, roundKeys.size());
-            TypedQuery<Tuple> query;
-            if (validation == null) {
-                query = em.createQuery(built.query());
-                bindValues(query, built.joins(), built.query().getParameters());
-            } else {
-                query = bindKeyStatement(built, validation);
-            }
+            TypedQuery<Tuple> query = bindChild(built, validation);
             int ownBinds = Math.max(0, query.getParameters().size() + childExtraBinds(load, built, validation)
-                    - roundKeys.size());
-            size = keyLimits.clamp(ownBinds, 1, OptionalInt.empty());
+                    - roundKeys.size() * perKey);
+            size = keyLimits.clamp(ownBinds, perKey, OptionalInt.empty());
             if (reference) {
                 size = 1;
             }
@@ -5458,30 +5515,33 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 // Reuse only within this key group, at the same bind count; a short tail is built separately.
                 if (keyParameter != null && roundKeys.size() == roundSize) {
                     bind(query, keyParameter, roundKeys);
-                    query = checkedChild(built, query, validation);
                 } else if (run == probed && from == 0) {
                     built = probeBuilt;
                     selection = mappingSelection(q, built);
                     validation = probeValidation;
-                    query = checkedChild(built, probe, validation);
+                    query = probe;
                     keyParameter = probeKeyParameter;
                     probed = null;
                 } else {
                     built = childRound(load, cb, roundKeys, run.values(), reference);
                     selection = mappingSelection(q, built);
                     validation = childKeyCheck(load, built, roundKeys.size());
-                    query = validation == null ? create(load, built) : create(load, built, validation);
+                    query = bindChild(built, validation);
                     keyParameter = keyParameter(built, roundKeys);
                 }
                 roundSize = roundKeys.size();
+                checked(load, query, null, null, childExtraBinds(load, built, validation));
                 read(roundKeys, built, selection, query, validation);
             }
         }
 
-        private TypedQuery<Tuple> checkedChild(BuiltQuery<C> built, TypedQuery<Tuple> query,
-                CheckedKeyStatement validation) {
-            int binds = validation == null ? built.joins().repeatedExpressionBinds() : validation.repeatedBinds();
-            return checked(load, query, null, null, binds);
+        private TypedQuery<Tuple> bindChild(BuiltQuery<C> built, CheckedKeyStatement validation) {
+            if (validation != null) {
+                return bindKeyStatement(built, validation);
+            }
+            TypedQuery<Tuple> query = em.createQuery(built.query());
+            bindValues(query, built.joins(), built.query().getParameters());
+            return query;
         }
 
         private ParameterExpression<?> keyParameter(BuiltQuery<C> built, List<Object> keys) {
@@ -5492,8 +5552,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
 
         private void read(List<Object> roundKeys, BuiltQuery<C> built, RowSelection selection,
                 TypedQuery<Tuple> query, CheckedKeyStatement validation) {
-            long cap = (long) roundKeys.size() * load.maxPerParent() + 1;
-            if (load.maxPerParent() > 0 && validation == null) {
+            int bound = childBound(load);
+            long cap = (long) roundKeys.size() * bound + 1;
+            if (bound > 0 && validation == null) {
                 query.setMaxResults((int) Math.min(cap, Integer.MAX_VALUE));
             }
             List<Tuple> tuples = rows(load, built, query, validation);
@@ -5504,7 +5565,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 kept.put(key, Set.of());
             }
             int matched = 0;
-            Map<Object, Integer> read = load.maxPerParent() > 0 ? new HashMap<>() : null;
+            Map<Object, Integer> read = bound > 0 ? new HashMap<>() : null;
             for (Tuple tuple : tuples) {
                 Row row = selection.row(tuple);
                 // The reference's parent key is inside EXISTS. The caller read it raw from the parent statement.
@@ -5550,7 +5611,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 }
             }
             parentsFound += matched;
-            if (load.maxPerParent() > 0) {
+            if (bound > 0) {
                 checkBound(load, roundKeys.size(), tuples.size() >= cap, kept, read);
             }
         }
@@ -5609,8 +5670,78 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             return built;
         }
         BuiltQuery<C> built = load.build(cb, renderOptions, values);
-        restrictChildRound(load, built, cb, roundKeys);
+        if (load.firstPerParent() > 0) {
+            rankChildRound(load, built, cb, roundKeys, values);
+        } else {
+            restrictChildRound(load, built, cb, roundKeys);
+        }
         return built;
+    }
+
+    /** An empty key list is shape preflight, which charges both occurrences of one key separately (D-138). */
+    private <C> void rankChildRound(ChildLoad<?, C> load, BuiltQuery<C> outer, CriteriaBuilder cb,
+            List<Object> keys, Map<QueryParam<?>, Object> values) {
+        SourceRenderer renderer = renderOptions.sourceRenderer().orElseThrow();
+        BuiltQuery<C> body = load.build(cb, renderOptions, values);
+        if (!keys.isEmpty()) {
+            var match = load.keyMatch(outer, keys);
+            restrictToKeys(outer, cb, match.apply(load.keyExpression(outer)));
+            restrictToKeys(body, cb, match.apply(load.keyExpression(body)));
+        }
+        finishChildRound(load, outer);
+        appendStableOrder(load.query(), body);
+        body.query().getRoots().forEach(root -> requireRankTargets(root, cb));
+        Expression<?> parent = load.keyExpression(body);
+        var rank = new WindowSpec(WindowFunction.DENSE_RANK, null, List.of(parent),
+                body.query().getOrderList(), WindowFrame.NONE, 0, null);
+        var columns = load.query().primaryKey().orElseThrow().columns();
+        var selected = new ArrayList<Selection<?>>();
+        String parentAlias = null;
+        for (int i = 0; i < columns.size(); i++) {
+            var path = columns.get(i).path(body.joins());
+            String alias = "child" + i;
+            selected.add(path.alias(alias));
+            if (path == parent) {
+                parentAlias = alias; // A second alias would rename the first selection.
+            }
+        }
+        if (parentAlias == null) {
+            parentAlias = "parentKey";
+            selected.add(parent.alias(parentAlias));
+        }
+        selected.add(renderer.window(cb, rank).alias("childRank"));
+        body.query().orderBy(List.of()).multiselect(selected);
+        outer.joins().addRankedBinds(body, load.query().orderBy(), keys.size());
+
+        // Repeated pairs share one rank. DISTINCT keeps their copies out of the round limit (R-FCH-27).
+        if (outer.query().getRoots().stream().anyMatch(DefaultModelQueryExecutor::hasToManyJoin)) {
+            outer.query().distinct(true);
+        }
+        Root<Tuple> ranked = renderer.from(outer.query(), renderer.register(outer.query(), body.query()));
+        var predicates = new ArrayList<Predicate>();
+        for (int i = 0; i < columns.size(); i++) {
+            // A null model key must reach Keys.keyOf (MQ2201), even when the entity id is non-null.
+            var left = ranked.get("child" + i);
+            var right = columns.get(i).path(outer.joins());
+            predicates.add(renderOptions.nullSafeEqualityRenderer()
+                    .map(rendererForKey -> rendererForKey.notDistinctFrom(cb, left, right))
+                    .orElseGet(() -> cb.or(cb.equal(left, right), cb.and(cb.isNull(left), cb.isNull(right)))));
+        }
+        predicates.add(cb.equal(ranked.get(parentAlias), load.keyExpression(outer)));
+        predicates.add(cb.le(ranked.<Long>get("childRank"), load.firstPerParent()));
+        restrictToKeys(outer, cb, cb.and(predicates.toArray(Predicate[]::new)));
+    }
+
+    // A provider can read an id from the link table alone once the other selections are gone.
+    // Keep the INNER join so a dangling link cannot take a rank (R-FCH-27).
+    private static void requireRankTargets(From<?, ?> from, CriteriaBuilder cb) {
+        for (Join<?, ?> join : from.getJoins()) {
+            if (join.getJoinType() == JoinType.INNER && join.getOn() == null
+                    && join.getAttribute() instanceof PluralAttribute<?, ?, ?>) {
+                join.on(cb.isNotNull(join));
+            }
+            requireRankTargets(join, cb);
+        }
     }
 
     private <C> void restrictChildRound(ChildLoad<?, C> load, BuiltQuery<C> built, CriteriaBuilder cb,
@@ -5625,12 +5756,12 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     }
 
     /**
-     * Throws {@code MQ2603} when a key of a round has more distinct children than {@code maxPerParent}, or the round
-     * read its cap of keys × {@code maxPerParent} + 1 rows, and names the key with the most rows read (R-FCH-11).
+     * Throws {@code MQ2603} when a key has more distinct children than its bound or the round read its cap of
+     * keys × bound + 1 rows, and names the key with the most rows read (R-FCH-11, R-FCH-27).
      */
-    private static void checkBound(ChildLoad<?, ?> load, int keys, boolean capped, Map<Object, Set<Object>> kept,
+    static void checkBound(ChildLoad<?, ?> load, int keys, boolean capped, Map<Object, Set<Object>> kept,
             Map<Object, Integer> read) {
-        int bound = load.maxPerParent();
+        int bound = childBound(load);
         Object over = null;
         Object most = null;
         for (Map.Entry<Object, Integer> entry : read.entrySet()) {
@@ -5641,6 +5772,13 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             if (most == null || entry.getValue() > read.get(most)) {
                 most = key;
             }
+        }
+        if (load.firstPerParent() > 0 && (over != null || capped)) {
+            String detail = over != null ? "key " + over + " has " + kept.get(over).size() + " distinct children"
+                    : "a round of " + keys + " keys read its cap of " + keys + " x " + bound + " + 1 rows, key "
+                            + most + " the most, " + read.get(most);
+            throw new ModelQueryExecutionException(MqCode.MQ2603, load + ": firstPerParent(" + bound
+                    + ") exceeded: " + detail);
         }
         if (over != null) {
             throw new ModelQueryExecutionException(MqCode.MQ2603, load + ": key " + over + " has "

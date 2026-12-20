@@ -766,6 +766,16 @@ public final class TreatChecks {
         if (found || !seen.add(child)) {
             return;
         }
+        if (!detecting && child.firstPerParent() > 0) {
+            // Include the through path and correlation, stopping at the next child statement (R-FCH-27).
+            var rank = new TreatChecks(null, null, StatementShape.CHILD, false, false);
+            rank.detecting = true;
+            rank.childLoad(child);
+            if (rank.found) {
+                throw new ModelQueryDefinitionException(MqCode.MQ1715,
+                        child + ": firstPerParent cannot rank a treated node");
+            }
+        }
         String previousOwner = owner;
         owner = child.toString();
         try {

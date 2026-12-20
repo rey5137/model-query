@@ -372,6 +372,10 @@ public enum MqCode {
     @Incubating
     MQ1714("A map child's filter needs an @ElementModel value"),
 
+    /** A child cannot be ranked safely by firstPerParent (R-FCH-27, D-343). */
+    @Incubating
+    MQ1715("firstPerParent cannot rank this child"),
+
     /**
      * An insert column not mapped, mapped twice or from a column with another converter, set twice or set though
      * the model has it, or not on the root; {@code lockKeys()} on insert-values; or {@code insertReturningKeys} with

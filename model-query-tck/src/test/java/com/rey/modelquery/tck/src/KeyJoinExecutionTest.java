@@ -449,6 +449,45 @@ class KeyJoinExecutionTest {
         }
     }
 
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("targets")
+    void ac_fch_60_the_ranked_join_filter_also_needs_padding(TckTarget target) throws SQLException {
+        var statements = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = KeyJoinFixture.factoryWithInListPadding(scratch.database(), sql -> {
+                    statements.add(SqlSnapshots.normalize(sql));
+                    return sql;
+                }, OrderLine.class, Sku.class)) {
+            seed(factory);
+            var join = keyJoin(CODE, JoinKind.LEFT);
+            var name = ColumnField.of(Row.class, join.root(), "name", String.class);
+            var parent = queryBuilder(join).where(f -> f.eq(ID, 1L)).build();
+            var plan = FetchPlan.of(parent.select());
+            var child = children(false, () -> queryBuilder(join)
+                    .joinFilter(join, f -> f.in(name, List.of("visible", "hidden", "absent"))));
+            var query = parent.withFetch(plan.child(child, plan, q -> q.firstPerParent(1)));
+            // Three padded IN lists (outer, guard and CTE), two key matches, rank and limit.
+            var tight = ModelQueryConfig.defaults().vendorProfiles(
+                    List.of(FetchTestSupport.limited(scratch.database(), 1024, 16)));
+            var refused = ModelQueryConfig.defaults().vendorProfiles(
+                    List.of(FetchTestSupport.limited(scratch.database(), 1024, 15)));
+            factory.inSession(session -> {
+                var atLimit = ModelQueryExecutor.create(session, OrderLine.class, tight);
+                statements.clear();
+                assertThat(atLimit.one(query).orElseThrow().children()).extracting(Row::id).containsExactly(2L);
+                assertThat(statements).hasSize(2);
+                assertThat(statements.get(1).chars().filter(c -> c == '?').count()).isEqualTo(16);
+
+                var executor = ModelQueryExecutor.create(session, OrderLine.class, refused);
+                statements.clear();
+                assertThatThrownBy(() -> executor.one(query))
+                        .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                                e -> assertThat(e.code()).isEqualTo(MqCode.MQ1307));
+                assertThat(statements).isEmpty();
+            });
+        }
+    }
+
     @ParameterizedTest(name = "{0}, {1}")
     @MethodSource("paddedPageTargets")
     void ac_src_73_padded_key_join_filter_binds_count_before_a_page_runs(TckTarget target, Phase phase)
