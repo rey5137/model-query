@@ -72,9 +72,6 @@ import org.junit.jupiter.params.provider.ValueSource;
  */
 class CorrelatedChildStatementTest {
 
-    private static final String DEFERRED_CAP =
-            "firstPerParent on a correlated child or key groups is not executable yet (R-FCH-27, M48.3)";
-
     record Parent(Long id, List<Row> rows) {}
 
     record Row(Long id, Integer b) {}
@@ -541,6 +538,22 @@ class CorrelatedChildStatementTest {
     }
 
     @Test
+    void ac_fch_61_an_extra_root_in_a_correlated_customizer_is_refused_on_both_paths_before_sql() {
+        var plan = correlatedRows(() -> childRows().customize((spec, joins, query, cb, phase) ->
+                query.from(KeysetRowEntity.class)),
+                (f, outer) -> f.compare(ID, Op.GT, outer.column(PARENT_ID)), q -> q.firstPerParent(1));
+        var query = parents().where(f -> f.eq(PARENT_ID, -1L)).fetch(plan).build();
+        withExecutor(executor -> {
+            for (var reader : List.of(executor, reference(executor))) {
+                assertThatThrownBy(() -> reader.page(query, PageSpec.of(0, 1), CountMode.NO_COUNT))
+                        .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                                e -> assertThat(e.code()).isEqualTo(MqCode.MQ1715));
+            }
+        });
+        assertThat(SQL).isEmpty();
+    }
+
+    @Test
     void ac_fch_61_a_keyed_cap_without_the_hibernate_module_needs_a_renderer() {
         var field = keyedField(() -> ModelQuery.builder(TAGGED_ROOT, row -> new Row(row.get(TAGGED_ID), null))
                 .primaryKey(PrimaryKey.of(TAGGED_ID)));
@@ -555,7 +568,7 @@ class CorrelatedChildStatementTest {
     }
 
     @Test
-    void ac_fch_61_a_string_parent_key_precedes_the_correlation_deferral() {
+    void ac_fch_61_a_string_parent_key_cannot_partition_a_correlated_round() {
         var root = TableField.root(CollatedParentEntity.class);
         var id = ColumnField.of(CollatedParent.class, root, "id", String.class);
         var field = correlatedField(id, CorrelatedChildStatementTest::childRows, true,
@@ -573,7 +586,7 @@ class CorrelatedChildStatementTest {
     }
 
     @Test
-    void ac_fch_61_key_groups_are_deferred_only_after_the_collection_check() {
+    void ac_fch_61_key_groups_check_collections_before_requiring_a_renderer() {
         var groups = KeyGroups.by(Long.class, (Long key) -> key).bind(BOUND_ID, key -> key).assumeInRange();
         var field = keyedField(() -> ModelQuery.builder(TAGGED_ROOT, row -> new Row(row.get(TAGGED_ID), null))
                 .primaryKey(PrimaryKey.of(TAGGED_ID)));
@@ -589,7 +602,9 @@ class CorrelatedChildStatementTest {
                     failure.isInstanceOfSatisfying(ModelQueryDefinitionException.class,
                             e -> assertThat(e.code()).isEqualTo(MqCode.MQ1715));
                 } else {
-                    failure.isInstanceOf(IllegalStateException.class).hasMessage(DEFERRED_CAP);
+                    failure.isInstanceOfSatisfying(ModelQueryConfigurationException.class,
+                            e -> assertThat(e.code()).isEqualTo(MqCode.MQ4014))
+                            .hasMessageContaining("SourceRenderer");
                 }
             });
             assertThat(SQL).isEmpty();
@@ -597,7 +612,7 @@ class CorrelatedChildStatementTest {
     }
 
     @Test
-    void ac_fch_61_a_treat_only_in_the_correlation_precedes_the_direct_statement_deferral() {
+    void ac_fch_61_a_treat_only_in_the_correlation_refuses_a_direct_statement() {
         class Subtype extends KeysetRowEntity {}
         var treated = ColumnField.of(Row.class, ROOT.treat(Subtype.class), "id", Long.class);
         var plan = correlatedRows(CorrelatedChildStatementTest::childRows,
@@ -610,24 +625,33 @@ class CorrelatedChildStatementTest {
     }
 
     @Test
-    void ac_fch_59_a_statement_run_refuses_a_capped_child_before_sql() {
+    void ac_fch_61_a_capped_correlated_statement_needs_a_renderer() {
         var plan = correlatedRows(CorrelatedChildStatementTest::childRows,
                 (f, outer) -> f.compare(ID, Op.EQ, outer.column(PARENT_ID)), q -> q.firstPerParent(1));
         var load = parents().fetch(plan).build().fetch().orElseThrow().childLoads().get(0);
         withExecutor(executor -> assertThatThrownBy(() -> ChildStatements.run(executor, load, List.of(1L)))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessage(DEFERRED_CAP));
+                .isInstanceOfSatisfying(ModelQueryConfigurationException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ4014))
+                .hasMessageContaining("SourceRenderer"));
         assertThat(SQL).isEmpty();
     }
 
     @Test
-    void ac_fch_59_a_cap_below_an_element_child_is_refused_before_the_parent_statement() {
+    void ac_fch_61_a_correlated_cap_below_an_element_child_needs_a_renderer() {
         var ownerKey = ElementChildTest.OWNER_KEY;
-        var rows = correlatedField(ownerKey, () -> ModelQuery.builder(TAGGED_ROOT,
-                row -> new Row(row.get(TAGGED_ID), null)).primaryKey(PrimaryKey.of(TAGGED_ID)),
-                true, (element, list) -> element);
-        var elements = FetchPlan.of(SelectSet.of(ownerKey)).child(rows, FetchPlan.of(SelectSet.of(TAGGED_ID)),
-                (f, outer) -> f.compare(TAGGED_ID, Op.EQ, outer.column(ownerKey)), q -> q.firstPerParent(1));
+        // A correlation needs an entity parent (R-FCH-25). Reach it by the element's owner key.
+        ChildField<ElementChildTest.Row, Parent> owners = new ChildField<>() {
+            public String name() { return "owners"; }
+            public ColumnField<ElementChildTest.Row, ?, ?> key() { return ownerKey; }
+            public Optional<ColumnField<Parent, ?, ?>> foreignKey() { return Optional.of(PARENT_ID); }
+            public Optional<TableField<?, ?>> through() { return Optional.empty(); }
+            public boolean isToMany() { return true; }
+            public ModelQuery.Builder<?, ?, Parent> query() { return parents(); }
+            public ElementChildTest.Row with(ElementChildTest.Row row, List<Parent> parents) { return row; }
+        };
+        var rows = correlatedRows(CorrelatedChildStatementTest::childRows,
+                (f, outer) -> f.compare(ID, Op.EQ, outer.column(PARENT_ID)), q -> q.firstPerParent(1));
+        var elements = FetchPlan.of(SelectSet.of(ownerKey)).child(owners, rows);
         var id = ElementChildTest.ID;
         var plan = FetchPlan.of(SelectSet.of(id)).child(ElementChildTest.CHILD, elements);
         var query = ModelQuery.builder(ElementChildTest.ROOT,
@@ -635,13 +659,14 @@ class CorrelatedChildStatementTest {
                 .primaryKey(PrimaryKey.of(id)).fetch(plan).build();
         withExecutor(ElementChildTest.Owner.class, executor ->
                 assertThatThrownBy(() -> executor.list(query, Limit.unlimited()))
-                        .isInstanceOf(IllegalStateException.class)
-                        .hasMessage(DEFERRED_CAP));
+                        .isInstanceOfSatisfying(ModelQueryConfigurationException.class,
+                                e -> assertThat(e.code()).isEqualTo(MqCode.MQ4014))
+                        .hasMessageContaining("SourceRenderer"));
         assertThat(SQL).isEmpty();
     }
 
     @Test
-    void ac_fch_59_a_direct_or_nested_cap_is_refused_before_the_parent_statement() {
+    void ac_fch_61_a_direct_or_nested_correlated_cap_needs_a_renderer_before_the_parent_statement() {
         var parentId = ColumnField.of(NestedParent.class, ROOT, "id", Long.class);
         var child = correlatedField(parentId, CorrelatedChildStatementTest::parents, true,
                 (parent, rows) -> new NestedParent(parent.id(), rows));
@@ -655,8 +680,9 @@ class CorrelatedChildStatementTest {
             var query = ModelQuery.builder(ROOT, row -> new NestedParent(row.get(parentId), List.of()))
                     .primaryKey(PrimaryKey.of(parentId)).fetch(plan).build();
             withExecutor(executor -> assertThatThrownBy(() -> executor.list(query, Limit.unlimited()))
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessage(DEFERRED_CAP));
+                    .isInstanceOfSatisfying(ModelQueryConfigurationException.class,
+                            e -> assertThat(e.code()).isEqualTo(MqCode.MQ4014))
+                    .hasMessageContaining("SourceRenderer"));
             assertThat(SQL).isEmpty();
         }
     }

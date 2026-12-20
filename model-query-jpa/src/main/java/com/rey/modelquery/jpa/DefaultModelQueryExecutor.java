@@ -3758,7 +3758,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         }
     }
 
-    /** Checks the actual joins left by R-EXE-16 and the customizer before any parent statement (R-FCH-27). */
+    /** Checks the roots and joins left by R-EXE-16 and the customizer before any parent statement (R-FCH-27). */
     private <C> BuiltQuery<C> checkedChild(ChildLoad<?, C> load) {
         CriteriaBuilder cb = em.getCriteriaBuilder();
         if (load.firstPerParent() == 0) {
@@ -3776,9 +3776,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         }
         TreatChecks.check(load); // Includes the correlation even for a direct ChildStatements.run.
 
-        // Check the child's own joins even when its correlation cannot yet be ranked.
-        BuiltQuery<C> built = load.correlated() ? child.buildQuery(cb, Phase.MODEL, renderOptions)
-                : load.build(cb, renderOptions);
+        BuiltQuery<C> built = load.build(cb, renderOptions);
         Set<Join<?, ?>> keyPath = Collections.newSetFromMap(new IdentityHashMap<>());
         Path<?> key = load.field().foreignKey().isPresent()
                 ? load.field().foreignKey().orElseThrow().path(built.joins())
@@ -3788,12 +3786,15 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 keyPath.add(join);
             }
         }
-        for (Root<?> root : built.query().getRoots()) {
+        var roots = built.query().getRoots();
+        if (roots.size() > (load.correlated() ? 2 : 1)) {
+            throw cannotRank(load, "an extra root added by the child customizer");
+        }
+        for (Root<?> root : roots) {
             toManyJoinOutside(root, keyPath).ifPresent(join -> {
                 throw cannotRank(load, "a to-many join outside the key path: " + joinName(join));
             });
         }
-        requireRankedRound(load);
         if (renderOptions.sourceRenderer().isEmpty()) {
             throw new ModelQueryConfigurationException(MqCode.MQ4014,
                     load + ": firstPerParent needs a provider SourceRenderer");
@@ -3807,14 +3808,6 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
 
     private static ModelQueryDefinitionException cannotRank(ChildLoad<?, ?> load, String reason) {
         return new ModelQueryDefinitionException(MqCode.MQ1715, load + ": firstPerParent cannot rank " + reason);
-    }
-
-    // M48.3 replaces this
-    private static void requireRankedRound(ChildLoad<?, ?> load) {
-        if (load.correlated() || load.keyGroups().isPresent()) {
-            throw new IllegalStateException("firstPerParent on a correlated child or key groups is not executable yet "
-                    + "(R-FCH-27, M48.3)");
-        }
     }
 
     /** {@link #checkFetchBuilds(ModelQuery)} over {@code plan}'s children and join plans. */
@@ -3896,7 +3889,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             preflightRead(load.query(), "child load", built, validation);
         } else {
             if (load.firstPerParent() > 0) {
-                rankChildRound(load, built, em.getCriteriaBuilder(), List.of(), Map.of());
+                rankChildRound(load, built, em.getCriteriaBuilder(), List.of(), Map.of(), false);
             } else {
                 selectKeyJoinGuards(load.query(), built);
             }
@@ -5664,14 +5657,12 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      */
     private <C> BuiltQuery<C> childRound(ChildLoad<?, C> load, CriteriaBuilder cb,
             List<Object> roundKeys, Map<QueryParam<?>, Object> values, boolean reference) {
-        if (reference) {
-            BuiltQuery<C> built = load.buildReference(cb, renderOptions, roundKeys.get(0));
-            finishChildRound(load, built);
-            return built;
-        }
-        BuiltQuery<C> built = load.build(cb, renderOptions, values);
+        BuiltQuery<C> built = reference ? load.buildReference(cb, renderOptions, roundKeys.get(0))
+                : load.build(cb, renderOptions, values);
         if (load.firstPerParent() > 0) {
-            rankChildRound(load, built, cb, roundKeys, values);
+            rankChildRound(load, built, cb, roundKeys, values, reference);
+        } else if (reference) {
+            finishChildRound(load, built);
         } else {
             restrictChildRound(load, built, cb, roundKeys);
         }
@@ -5680,10 +5671,12 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
 
     /** An empty key list is shape preflight, which charges both occurrences of one key separately (D-138). */
     private <C> void rankChildRound(ChildLoad<?, C> load, BuiltQuery<C> outer, CriteriaBuilder cb,
-            List<Object> keys, Map<QueryParam<?>, Object> values) {
+            List<Object> keys, Map<QueryParam<?>, Object> values, boolean reference) {
         SourceRenderer renderer = renderOptions.sourceRenderer().orElseThrow();
-        BuiltQuery<C> body = load.build(cb, renderOptions, values);
-        if (!keys.isEmpty()) {
+        // Each reference binds its one parent inside EXISTS. Only a batched round shares a key list (R-FCH-25).
+        BuiltQuery<C> body = reference ? load.buildReference(cb, renderOptions, keys.get(0))
+                : load.build(cb, renderOptions, values);
+        if (!reference && !keys.isEmpty()) {
             var match = load.keyMatch(outer, keys);
             restrictToKeys(outer, cb, match.apply(load.keyExpression(outer)));
             restrictToKeys(body, cb, match.apply(load.keyExpression(body)));
@@ -5691,8 +5684,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         finishChildRound(load, outer);
         appendStableOrder(load.query(), body);
         body.query().getRoots().forEach(root -> requireRankTargets(root, cb));
-        Expression<?> parent = load.keyExpression(body);
-        var rank = new WindowSpec(WindowFunction.DENSE_RANK, null, List.of(parent),
+        Expression<?> parent = reference ? null : load.keyExpression(body);
+        var rank = new WindowSpec(WindowFunction.DENSE_RANK, null, reference ? List.of() : List.of(parent),
                 body.query().getOrderList(), WindowFrame.NONE, 0, null);
         var columns = load.query().primaryKey().orElseThrow().columns();
         var selected = new ArrayList<Selection<?>>();
@@ -5705,13 +5698,13 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 parentAlias = alias; // A second alias would rename the first selection.
             }
         }
-        if (parentAlias == null) {
+        if (parent != null && parentAlias == null) {
             parentAlias = "parentKey";
             selected.add(parent.alias(parentAlias));
         }
         selected.add(renderer.window(cb, rank).alias("childRank"));
         body.query().orderBy(List.of()).multiselect(selected);
-        outer.joins().addRankedBinds(body, load.query().orderBy(), keys.size());
+        outer.joins().addRankedBinds(body, load.query().orderBy(), reference ? 0 : keys.size());
 
         // Repeated pairs share one rank. DISTINCT keeps their copies out of the round limit (R-FCH-27).
         if (outer.query().getRoots().stream().anyMatch(DefaultModelQueryExecutor::hasToManyJoin)) {
@@ -5727,7 +5720,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     .map(rendererForKey -> rendererForKey.notDistinctFrom(cb, left, right))
                     .orElseGet(() -> cb.or(cb.equal(left, right), cb.and(cb.isNull(left), cb.isNull(right)))));
         }
-        predicates.add(cb.equal(ranked.get(parentAlias), load.keyExpression(outer)));
+        if (parentAlias != null) {
+            predicates.add(cb.equal(ranked.get(parentAlias), load.keyExpression(outer)));
+        }
         predicates.add(cb.le(ranked.<Long>get("childRank"), load.firstPerParent()));
         restrictToKeys(outer, cb, cb.and(predicates.toArray(Predicate[]::new)));
     }

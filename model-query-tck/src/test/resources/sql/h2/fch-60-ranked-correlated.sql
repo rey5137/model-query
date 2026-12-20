@@ -1,0 +1,2 @@
+select oe1_0.id from orders oe1_0 where oe1_0.id in (?,?) order by 1
+select oe3_0.id,oe4_0.id from orders oe3_0,orders oe4_0,(select oe1_0.id,oe2_0.id,dense_rank() over(partition by oe2_0.id order by oe1_0.id desc) from orders oe1_0,orders oe2_0 where oe1_0.id<oe2_0.id and oe1_0.id>=? and oe2_0.id in (?,?)) cte01_0(child0,parentKey,childRank) where oe3_0.id<oe4_0.id and oe3_0.id>=? and oe4_0.id in (?,?) and cte01_0.child0 is not distinct from oe3_0.id and cte01_0.parentKey=oe4_0.id and cte01_0.childRank<=? order by 1 desc fetch first ? rows only
