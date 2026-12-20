@@ -498,8 +498,8 @@ public enum MqCode {
     MQ1912("A join filter must read only its LEFT join's own columns, values and constants, "
             + "and no INNER join may read through it"),
 
-    /** A page size or {@code maxPerParent} that is not positive, or a limit that is negative (R-EXE-06, R-FCH-11). */
-    MQ2001("A page or chunk size and maxPerParent must be positive, and a limit must not be negative"),
+    /** Nonpositive page size, maxPerParent or firstPerParent, or a negative limit (R-EXE-06, R-FCH-11). */
+    MQ2001("Page and chunk sizes, maxPerParent and firstPerParent must be positive, and limits nonnegative"),
 
     /** A negative offset (R-EXE-06). */
     MQ2002("An offset must not be negative"),

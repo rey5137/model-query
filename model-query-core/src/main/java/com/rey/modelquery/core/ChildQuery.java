@@ -17,12 +17,14 @@ import java.util.function.UnaryOperator;
 @Incubating
 public final class ChildQuery<C> {
 
-    private static final ChildQuery<?> EMPTY = new ChildQuery<>(List.of(), List.of(), 0, null, null, false);
+    private static final ChildQuery<?> EMPTY = new ChildQuery<>(List.of(), List.of(), 0, null, null, false, 0);
 
     private final List<Filter> where;
     private final List<OrderField<C, ?>> orderBy;
-    /** The most children per parent, or 0 for no bound. */
+    /** The threshold for MQ2603, or 0 for no threshold. */
     private final int maxPerParent;
+    /** The number to keep per parent, or 0 for no cap. */
+    private final int firstPerParent;
     /** The child model's root entity, so a correlation checks a lifted column against it, or {@code null}. */
     private final Class<?> rootEntity;
     /** How the load groups its keys and binds each group's values, or {@code null} for no grouping (R-FCH-18). */
@@ -31,13 +33,14 @@ public final class ChildQuery<C> {
     private final boolean unbounded;
 
     private ChildQuery(List<Filter> where, List<OrderField<C, ?>> orderBy, int maxPerParent, Class<?> rootEntity,
-            KeyGroups<?, ?> keyGroups, boolean unbounded) {
+            KeyGroups<?, ?> keyGroups, boolean unbounded, int firstPerParent) {
         this.where = where;
         this.orderBy = orderBy;
         this.maxPerParent = maxPerParent;
         this.rootEntity = rootEntity;
         this.keyGroups = keyGroups;
         this.unbounded = unbounded;
+        this.firstPerParent = firstPerParent;
     }
 
     /** A child load with no filter, the default order and no bound. */
@@ -48,7 +51,7 @@ public final class ChildQuery<C> {
 
     /** As {@link #empty()}, with {@code rootEntity} as the child model's root entity (R-FLT-17). */
     static <C> ChildQuery<C> empty(Class<?> rootEntity) {
-        return new ChildQuery<>(List.of(), List.of(), 0, rootEntity, null, false);
+        return new ChildQuery<>(List.of(), List.of(), 0, rootEntity, null, false, 0);
     }
 
     /**
@@ -57,7 +60,7 @@ public final class ChildQuery<C> {
      */
     public ChildQuery<C> where(UnaryOperator<Filters<C>> filters) {
         return new ChildQuery<>(FilterGroup.collect(rootEntity, Objects.requireNonNull(filters, "filters")), orderBy,
-                maxPerParent, rootEntity, keyGroups, unbounded);
+                maxPerParent, rootEntity, keyGroups, unbounded, firstPerParent);
     }
 
     /** The child order, replacing any set before; a load closes it with the child's primary key (R-FCH-04). */
@@ -67,11 +70,12 @@ public final class ChildQuery<C> {
         for (OrderField<C, ?> order : Objects.requireNonNull(orderBy, "orderBy")) {
             copy.add(Objects.requireNonNull(order, "orderBy element"));
         }
-        return new ChildQuery<>(where, List.copyOf(copy), maxPerParent, rootEntity, keyGroups, unbounded);
+        return new ChildQuery<>(where, List.copyOf(copy), maxPerParent, rootEntity, keyGroups,
+                unbounded, firstPerParent);
     }
 
     /**
-     * Bounds the children of one parent at {@code n} (R-FCH-11).
+     * Replaces any earlier bound and fails above {@code n} children per parent (R-FCH-11).
      *
      * @throws ModelQueryExecutionException {@code MQ2001} when {@code n} is not positive
      */
@@ -79,17 +83,34 @@ public final class ChildQuery<C> {
         if (n < 1) {
             throw new ModelQueryExecutionException(MqCode.MQ2001, "maxPerParent(" + n + ") must be positive");
         }
-        return new ChildQuery<>(where, orderBy, n, rootEntity, keyGroups, false);
+        return new ChildQuery<>(where, orderBy, n, rootEntity, keyGroups, false, 0);
     }
 
     /**
-     * Allows any number of children per parent, replacing an earlier {@link #maxPerParent}. A keyed child is unbounded
-     * without it; a correlated child must choose one of the two, since a range correlation can match every child to
-     * every parent ({@code MQ1711}, R-FCH-25).
+     * Keeps the first {@code n} distinct children per parent in child order, replacing any earlier bound (R-FCH-11).
+     *
+     * @throws ModelQueryExecutionException {@code MQ2001} if {@code n} is below one
+     */
+    @Incubating
+    public ChildQuery<C> firstPerParent(int n) {
+        if (n < 1) {
+            throw new ModelQueryExecutionException(MqCode.MQ2001, "firstPerParent(" + n + ") must be positive");
+        }
+        return new ChildQuery<>(where, orderBy, 0, rootEntity, keyGroups, false, n);
+    }
+
+    /** The number to keep per parent, or 0 for no cap. */
+    int firstPerParent() {
+        return firstPerParent;
+    }
+
+    /**
+     * Allows any number of children per parent, replacing any earlier bound. A keyed child defaults to this.
+     * A correlated child must choose a bound explicitly ({@code MQ1711}, R-FCH-25).
      */
     @Incubating
     public ChildQuery<C> unbounded() {
-        return new ChildQuery<>(where, orderBy, 0, rootEntity, keyGroups, true);
+        return new ChildQuery<>(where, orderBy, 0, rootEntity, keyGroups, true, 0);
     }
 
     /** Whether {@link #unbounded()} was the last bound written. */
@@ -107,7 +128,7 @@ public final class ChildQuery<C> {
     @Incubating
     public ChildQuery<C> keyGroups(KeyGroups<?, ?> keyGroups) {
         return new ChildQuery<>(where, orderBy, maxPerParent, rootEntity,
-                Objects.requireNonNull(keyGroups, "keyGroups"), unbounded);
+                Objects.requireNonNull(keyGroups, "keyGroups"), unbounded, firstPerParent);
     }
 
     /** The key groups, or {@code null} for no grouping. */
@@ -125,7 +146,7 @@ public final class ChildQuery<C> {
         return orderBy;
     }
 
-    /** The most children per parent, or 0 for no bound. */
+    /** The threshold for MQ2603, or 0 for no threshold. */
     int bound() {
         return maxPerParent;
     }

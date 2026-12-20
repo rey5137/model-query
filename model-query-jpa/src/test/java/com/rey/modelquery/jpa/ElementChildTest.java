@@ -46,14 +46,14 @@ class ElementChildTest {
     record Parent(Long id, List<Row> elements) {}
     record MapParent(Long id, Map<String, Row> mapElements) {}
 
-    private static final TableField<Owner, Owner> ROOT = TableField.root(Owner.class);
+    static final TableField<Owner, Owner> ROOT = TableField.root(Owner.class);
     private static final TableField<Element, Element> ELEMENT = TableField.root(Element.class);
-    private static final ColumnField<Parent, Owner, Long> ID = ColumnField.of(Parent.class, ROOT, "id", Long.class);
+    static final ColumnField<Parent, Owner, Long> ID = ColumnField.of(Parent.class, ROOT, "id", Long.class);
     private static final ColumnField<MapParent, Owner, Long> MAP_ID =
             ColumnField.of(MapParent.class, ROOT, "id", Long.class);
-    private static final ColumnField<Row, Element, String> VALUE =
+    static final ColumnField<Row, Element, String> VALUE =
             ColumnField.of(Row.class, ELEMENT, "label", String.class);
-    private static final ChildField<Parent, Row> CHILD = new ChildField<>() {
+    static final ChildField<Parent, Row> CHILD = new ChildField<>() {
         public String name() { return "elements"; }
         public ColumnField<Parent, ?, ?> key() { return ID; }
         public Optional<ColumnField<Row, ?, ?>> foreignKey() { return Optional.empty(); }

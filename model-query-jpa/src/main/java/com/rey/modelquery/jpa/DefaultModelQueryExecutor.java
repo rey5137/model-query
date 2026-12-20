@@ -3757,9 +3757,25 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         }
     }
 
+    // M48.2 replaces this
+    private static void requireExecutableChild(ChildLoad<?, ?> load) {
+        // Element children skip checkFirstRun, so walk their nested plans and joins here too.
+        var plans = new ArrayDeque<FetchPlan<?>>();
+        if (load.firstPerParent() > 0) {
+            throw new IllegalStateException("firstPerParent is not executable yet (R-FCH-27)");
+        }
+        load.query().fetch().ifPresent(plans::add);
+        while (!plans.isEmpty()) {
+            var plan = plans.remove();
+            plan.joinPlans().forEach(join -> plans.add(join.plan()));
+            plan.childLoads().forEach(DefaultModelQueryExecutor::requireExecutableChild);
+        }
+    }
+
     /** {@link #checkFetchBuilds(ModelQuery)} over {@code plan}'s children and join plans. */
     private <M> void checkBuilds(FetchPlan<M> plan, List<TrustedKey> audits) {
         for (ChildLoad<M, ?> load : plan.childLoads()) {
+            requireExecutableChild(load);
             childExecutor(load).checkChildBuild(load, audits);
         }
         for (ValueLoad<M, ?> load : plan.valueLoads()) {
@@ -5198,6 +5214,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      */
     private <E2, C> Map<Object, List<C>> childrenOf(ChildLoad<?, C> load, ModelQuery<E2, ?, C> q,
             List<Object> keys) {
+        requireExecutableChild(load);
         checkElementFlag(load);
         if (!load.field().isElement()) {
             checkFirstRun(q);
@@ -5252,6 +5269,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      */
     @Override
     public <C> void runChildLoad(ChildLoad<?, C> load, List<Object> keys) {
+        requireExecutableChild(load);
         childExecutor(load).childRun(load, load.query(), keys);
     }
 

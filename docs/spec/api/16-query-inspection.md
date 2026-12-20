@@ -113,12 +113,15 @@ The text format is not API.
 and AssertJ and nothing else (INV-7); its assertions use `conditions()`, `select()`, `orderBy()` and
 `fetch().map(FetchPlan::select)`, never an internal type. It needs no `EntityManager`, metamodel or database.
 `conditions()` covers the query's own `where` and `having` only; a fetch plan's child queries are asserted through
-`assertThatQuery(q).child(field)`, which reads `FetchPlan.childLoads()` and each `ChildLoad`'s field, query and
-`maxPerParent`, an `@EngineFacing` read (D-104); the other is `Outer.reference`, through which `outer(col)` builds the
+`assertThatQuery(q).child(field)`, which reads `FetchPlan.childLoads()` and each `ChildLoad`'s field, query,
+`maxPerParent` and `firstPerParent` (`@EngineFacing`, D-104, D-341). Each bound reads zero when absent.
+Another engine read is `Outer.reference`, through which `outer(col)` builds the
 lifted column it matches (R-INS-08, D-112). It asserts the child query's filters and order
 (the `ChildQuery`'s, without the key match or the primary-key tie-breaker), its selection (the child plan's own, then
 the child's `foreignKey` unless already selected, then its join plans', R-FCH-05; a `through` child adds no
-`foreignKey`, R-FCH-14) and its `maxPerParent`, with the same matchers; a field the plan doesn't load fails, naming the
+`foreignKey`, R-FCH-14) and its bound. `hasFirstPerParent(n)` (`@Incubating`) asserts the cap and names the actual
+bound or its absence on failure. Both `hasMaxPerParent` and `hasNoMaxPerParent` fail on a capped child, naming
+the cap. A field the plan doesn't load fails, naming the
 children it loads. `child(field)` also takes a correlated child's `CorrelatedChildField` (`@Incubating`), whose
 `ChildQueryAssert#hasCorrelation` (`@Incubating`) asserts the correlation `ChildLoad#correlation` reads, another
 `@EngineFacing` read, as a multiset with each lift matched by `outer(col)`; a keyed child has none (`api/15` R-FCH-25,
@@ -585,7 +588,7 @@ that class loader (D-242), so nothing attaches later.
 | AC-INS-04 | `conditions().toString()` and the build log of a query with an `eq` on a string column contain the column and `?`, not the value (R-INS-05). |
 | AC-INS-05 | A unit test in `model-query-test` asserts a query captured from a mocked `ModelQueryExecutor`, with no persistence provider on its test classpath (R-INS-06, R-INS-07). |
 | AC-INS-06 | A failing `hasFilters` names the missing and the unexpected conditions (R-INS-07). |
-| AC-INS-07 | `assertThatQuery(q).child(field)` asserts that child query's filters, order, selection and `maxPerParent`, and a failure names the child; a field the plan doesn't load fails, naming the children the plan loads; a correlated child's `hasCorrelation` matches its correlation apart from its filters, and a keyed child has none (R-INS-06, D-104, D-287). |
+| AC-INS-07 | `assertThatQuery(q).child(field)` asserts that child query's filters, order, selection and bound (`maxPerParent` or `firstPerParent`), and a failure names the child; a field the plan doesn't load fails, naming the children the plan loads; a correlated child's `hasCorrelation` matches its correlation apart from its filters, and a keyed child has none (R-INS-06, D-104, D-287). |
 | AC-INS-08 | Each of the four `*_SUBSELECT` kinds records its column, `subSelect()` and correlation; `Outer.referenced` returns the lifted column; sub-selects built from equal calls are equal; the new matchers match them and a failure prints the tree (R-INS-08, D-112). |
 | AC-INS-09 | A filter over an expression records its kind with the expression as `column()`. `toString` and the build log show `?` for its values. An `eq` matcher built from equal `Expr` calls matches, and a failing one prints the tree (R-INS-09, R-INS-04, R-INS-05). |
 | AC-INS-10 | On both Hibernate lines with no container, the TCK unit boots offline for H2, PostgreSQL, MySQL and MariaDB, with no version and with a full one (the dialect then at that version), recording no JDBC call, booted once per unit and target however many threads ask, a failed boot booted again on the next request; a unit's `hibernate.hbm2ddl.auto=create` and `scripts.action=create` are overridden (no script written), an explicit `hibernate.dialect` is overridden by the target's, and a unit `hibernate.connection.provider_class` is overridden so a call reaches the stub; a reached statement is recorded once through Hibernate's exception wrapping; a `ProviderSupport` without `offlineProperties`, and a boot that reaches JDBC (the metadata flag or H2's temporary-table settings dropped), are `MQ4013`, and so is a class list naming a provider not on the class path (R-INS-10, `vendor/40` R-VND-20). |

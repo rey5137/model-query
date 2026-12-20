@@ -22,13 +22,16 @@ public final class ChildQueryAssert<C> extends AbstractAssert<ChildQueryAssert<C
     /** The load, as the plan names it: the parent model and the child field. */
     private final String child;
     private final int maxPerParent;
+    private final int firstPerParent;
     /** A correlated child's correlation; empty for a keyed or {@code through} child. */
     private final List<Condition> correlation;
 
-    ChildQueryAssert(ModelQuery<?, ?, C> query, String child, int maxPerParent, List<Condition> correlation) {
+    ChildQueryAssert(ModelQuery<?, ?, C> query, String child, int maxPerParent, int firstPerParent,
+            List<Condition> correlation) {
         super(query, ChildQueryAssert.class);
         this.child = child;
         this.maxPerParent = maxPerParent;
+        this.firstPerParent = firstPerParent;
         this.correlation = correlation;
     }
 
@@ -92,12 +95,21 @@ public final class ChildQueryAssert<C> extends AbstractAssert<ChildQueryAssert<C
         return this;
     }
 
+    /** The child keeps the first {@code expected} distinct children per parent (R-FCH-11). */
+    @Incubating
+    public ChildQueryAssert<C> hasFirstPerParent(int expected) {
+        if (firstPerParent == 0 || firstPerParent != expected) {
+            failWithMessage("Expecting %s to keep the first %s per parent, but %s", subject(), expected, bound());
+        }
+        return this;
+    }
+
     /**
      * At most {@code expected} children are loaded per parent (R-FCH-11). On a correlated child, {@code 0} reads as
      * {@code unbounded()} written.
      */
     public ChildQueryAssert<C> hasMaxPerParent(int expected) {
-        if (maxPerParent != expected) {
+        if (firstPerParent != 0 || maxPerParent != expected) {
             failWithMessage("Expecting %s to load at most %s children per parent, but %s", subject(), expected,
                     bound());
         }
@@ -106,7 +118,7 @@ public final class ChildQueryAssert<C> extends AbstractAssert<ChildQueryAssert<C
 
     /** The child has no {@code maxPerParent}: every matching child is loaded. */
     public ChildQueryAssert<C> hasNoMaxPerParent() {
-        if (maxPerParent != 0) {
+        if (firstPerParent != 0 || maxPerParent != 0) {
             failWithMessage("Expecting %s to have no maxPerParent, but %s", subject(), bound());
         }
         return this;
@@ -117,6 +129,9 @@ public final class ChildQueryAssert<C> extends AbstractAssert<ChildQueryAssert<C
     }
 
     private String bound() {
+        if (firstPerParent != 0) {
+            return "it keeps the first " + firstPerParent + " per parent";
+        }
         return maxPerParent == 0 ? "it has none" : "it loads at most " + maxPerParent;
     }
 

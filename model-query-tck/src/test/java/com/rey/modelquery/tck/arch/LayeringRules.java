@@ -47,12 +47,12 @@ final class LayeringRules {
     private static final Pattern FAULT_NAME = Pattern.compile("(^fault|Fault|(?:^|_)FAULT)");
     /**
      * The {@code @EngineFacing} members {@code test} may call: to assert a child query (D-104), a value or map load
-     * (D-257), a correlated child's correlation (D-287), and to build the lifted column {@code outer(col)} matches
-     * (D-112, R-INS-08).
+     * (D-257), a correlated child's correlation (D-287), a child's cap (D-341), and to build the lifted column
+     * {@code outer(col)} matches (D-112, R-INS-08).
      */
     private static final Set<String> ENGINE_READS = Set.of("com.rey.modelquery.core.FetchPlan.childLoads",
             CHILD_LOAD + ".field", CHILD_LOAD + ".query", CHILD_LOAD + ".maxPerParent", CHILD_LOAD + ".toString",
-            CHILD_LOAD + ".correlation",
+            CHILD_LOAD + ".correlation", CHILD_LOAD + ".firstPerParent",
             "com.rey.modelquery.core.FetchPlan.valueLoads", VALUE_LOAD + ".field", VALUE_LOAD + ".maxPerParent",
             VALUE_LOAD + ".toString", "com.rey.modelquery.core.FetchPlan.mapLoads", MAP_LOAD + ".field",
             MAP_LOAD + ".maxPerParent", MAP_LOAD + ".toString", "com.rey.modelquery.core.Outer.reference");
