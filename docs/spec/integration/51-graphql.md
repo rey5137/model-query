@@ -30,6 +30,8 @@ A join without an exposed presence key is unmappable (R-GQL-02, R-GQL-03).
 startup. *Amended by D-344:* Reject child arguments other than R-GQL-01's `first`, values below one, values above
 an application maximum (name the field path and maximum), and conflicting values across merged selections,
 including a supplied cap alongside no cap. Equal caps merge into one load. Child fields remain lists.
+*Amended by D-350:* On each selected child, reject a declared `first` other than `Int` or `Int!` with `MQ1323`
+even when omitted. A child without a `first` declaration still accepts a selection without arguments.
 
 **R-GQL-03** `of(objectType, fields)` maps a hand-written SDL object to a model's `FieldIndex`. Register a child
 with `child(ChildField<M, C> field, GraphQlModel<?, ?, C> mapping)`. The shared type parameter checks the
@@ -105,7 +107,7 @@ AC-GQL-11 uses the AC-FLT-40 type matrix and the binding rules in R-FLT-31 and R
 | AC-GQL-01 | q1–q8 and q10 on list and keyset match JPQL. SQL selects only requested columns and engine keys. |
 | AC-GQL-02 | The statement inspector sees two statements for 50 parents with children on every target. |
 | AC-GQL-03 | A join selected only for `__typename` is non-null exactly when the joined row exists. |
-| AC-GQL-04 | Child arguments other than a supported `first` give `MQ1323` before any statement. |
+| AC-GQL-04 | Unsupported arguments or an invalid `first` declaration, even if omitted, give `MQ1323` before SQL. |
 | AC-GQL-05 | Check child typing at compile time. Accept matching SDL and collect all R-GQL-03 errors in one `MQ4020`. |
 | AC-GQL-06 | On a stable set of 1,000 rows, both walks visit each once at sizes 1, 20, 100 on all targets and lines. |
 | AC-GQL-07 | Each cursor resumes at its neighbour either way, including composite and hidden keys (R-PAG-28). |

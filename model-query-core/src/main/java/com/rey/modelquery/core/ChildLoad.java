@@ -203,6 +203,10 @@ public final class ChildLoad<M, C> {
 
     /** Both child queries already select the foreign key or place their nested loads under the through join. */
     ChildLoad<M, C> project(ChildLoad<M, C> selected, boolean capped) {
+        if (capped && maxPerParent > 0 && selected.firstPerParent > maxPerParent) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1716, this + ": firstPerParent("
+                    + selected.firstPerParent + ") exceeds maxPerParent(" + maxPerParent + ")");
+        }
         var selection = selected.query.fetch().orElseThrow();
         var application = query.fetch().orElseThrow();
         var plan = capped ? application.projectCapped(selection) : application.project(selection);

@@ -141,7 +141,8 @@ class FetchPlanTest {
         var loud = base.child(LINES, LINE, q -> q.maxPerParent(4));
         var strict = base.child(LINES, LINE, q -> q.firstPerParent(2));
         assertThat(strict.projectCapped(selection).childLoads().get(0).firstPerParent()).isEqualTo(2);
-        for (var application : List.of(base, loud, base.child(LINES, LINE, q -> q.unbounded()),
+        for (var application : List.of(base, loud, base.child(LINES, LINE, q -> q.maxPerParent(3)),
+                base.child(LINES, LINE, q -> q.unbounded()),
                 base.child(LINES, LINE, q -> q.firstPerParent(5)))) {
             var load = application.projectCapped(selection).childLoads().get(0);
             assertThat(load.firstPerParent()).isEqualTo(3);
@@ -151,6 +152,18 @@ class FetchPlanTest {
         assertThat(loud.projectCapped(base.child(LINES, LINE)).childLoads().get(0).maxPerParent()).isEqualTo(4);
         assertThat(loud.childLoads().get(0).maxPerParent()).isEqualTo(4);
         assertThat(selection.childLoads().get(0).firstPerParent()).isEqualTo(3);
+    }
+
+    @Test
+    void ac_fch_58_project_capped_refuses_to_raise_the_application_maximum() {
+        var base = FetchPlan.of(SelectSet.of(ID));
+        var application = base.child(LINES, LINE, q -> q.maxPerParent(2));
+        var selection = base.child(LINES, LINE, q -> q.firstPerParent(5));
+        assertCode(() -> application.projectCapped(selection), MqCode.MQ1716,
+                "MQ1716: InvoiceView.lines: firstPerParent(5) exceeds maxPerParent(2)");
+        var load = application.project(selection).childLoads().get(0);
+        assertThat(load.maxPerParent()).isEqualTo(2);
+        assertThat(load.firstPerParent()).isZero();
     }
 
     @Test
@@ -184,6 +197,9 @@ class FetchPlanTest {
         var capped = FetchPlan.of(SelectSet.of(NUMBER)).child(LINES, LINE, q -> q.firstPerParent(1));
         var projected = base.child(invoices, restricted).projectCapped(base.child(invoices, capped));
         var inner = projected.childLoads().get(0).query().fetch().orElseThrow().childLoads().get(0);
+        var excessive = FetchPlan.of(SelectSet.of(NUMBER)).child(LINES, LINE, q -> q.firstPerParent(3));
+        assertCode(() -> base.child(invoices, restricted).projectCapped(base.child(invoices, excessive)),
+                MqCode.MQ1716, "MQ1716: InvoiceView.lines: firstPerParent(3) exceeds maxPerParent(2)");
         assertThat(inner.firstPerParent()).isOne();
         assertThat(inner.query().conditions().where()).hasSize(1);
     }

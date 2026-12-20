@@ -522,7 +522,7 @@ class GqlSelectionTest {
                         assertThat(e.getMessage()).contains("Order.status", "Order.absent", "Order.customer");
                     });
             var graph = GraphQL.newGraphQL(schema).build();
-            for (String fields : List.of("lines(first: null) { id }",
+            for (String fields : List.of("lines { id }", "lines(first: null) { id }",
                     "lines(after: \"x\") { sku }", "absent", "status", "customer { name }")) {
                 sql.clear();
                 var result = graph.execute("{ orders { " + fields + " } }");
