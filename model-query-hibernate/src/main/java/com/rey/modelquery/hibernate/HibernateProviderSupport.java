@@ -88,6 +88,7 @@ import org.hibernate.query.criteria.JpaPredicate;
 import org.hibernate.query.criteria.ValueHandlingMode;
 import org.hibernate.query.sqm.function.SqmFunctionRegistry;
 import org.hibernate.query.sqm.tree.expression.SqmOrderedSetAggregateFunction;
+import org.hibernate.query.sqm.tree.select.SqmSelectStatement;
 import org.hibernate.query.sqm.tree.select.SqmSortSpecification;
 
 /**
@@ -217,7 +218,7 @@ public final class HibernateProviderSupport implements ProviderSupport {
 
     @Override
     public Optional<NullPrecedenceRenderer> nullPrecedence() {
-        return Optional.of(HibernateProviderSupport::order);
+        return Optional.of(NullOrders.INSTANCE);
     }
 
     /**
@@ -245,6 +246,9 @@ public final class HibernateProviderSupport implements ProviderSupport {
 
     /** {@code configured} as a precedence; empty for {@code NONE} or no setting at all. Both enums name the same. */
     private static Optional<NullPrecedence> precedenceOf(Enum<?> configured) {
+        if (configured == null) {
+            return Optional.empty();
+        }
         return switch (configured.name()) {
             case "FIRST" -> Optional.of(NullPrecedence.FIRST);
             case "LAST" -> Optional.of(NullPrecedence.LAST);
@@ -386,18 +390,47 @@ public final class HibernateProviderSupport implements ProviderSupport {
         return parts;
     }
 
-    /** {@code expression} ordered with {@code precedence}, or empty for another provider's builder. */
-    static Optional<Order> order(CriteriaBuilder cb, Expression<?> expression, boolean ascending,
-            NullPrecedence precedence) {
-        if (!(cb instanceof HibernateCriteriaBuilder hibernate) || !(expression instanceof JpaExpression<?> sorted)) {
-            return Optional.empty();
+    private enum NullOrders implements NullPrecedenceRenderer {
+        INSTANCE;
+
+        @Override
+        public Optional<Order> order(CriteriaBuilder cb, Expression<?> expression, boolean ascending,
+                NullPrecedence precedence) {
+            if (!(cb instanceof HibernateCriteriaBuilder hibernate)
+                    || !(expression instanceof JpaExpression<?> sorted)) {
+                return Optional.empty();
+            }
+            return Optional.of(hibernate.sort(sorted, ascending ? SortDirection.ASCENDING : SortDirection.DESCENDING,
+                    hibernatePrecedence(precedence)));
         }
-        return Optional.of(hibernate.sort(sorted, ascending ? SortDirection.ASCENDING : SortDirection.DESCENDING,
-                switch (precedence) {
-                    case DEFAULT -> org.hibernate.query.NullPrecedence.NONE;
-                    case FIRST -> org.hibernate.query.NullPrecedence.FIRST;
-                    case LAST -> org.hibernate.query.NullPrecedence.LAST;
-                }));
+
+        @Override
+        @Incubating
+        public boolean emulates(CriteriaQuery<?> query, boolean ascending, NullPrecedence precedence) {
+            if (!(query instanceof SqmSelectStatement<?> sqm)) {
+                return precedence != NullPrecedence.DEFAULT;
+            }
+            var factory = sqm.nodeBuilder().getTypeConfiguration().getSessionFactory();
+            Dialect dialect = factory.getJdbcServices().getDialect();
+            if (dialect.supportsNullPrecedence()) {
+                return false;
+            }
+            // Hibernate omits even an explicit precedence when it matches the dialect's ordering (D-348).
+            if (precedence == NullPrecedence.DEFAULT) {
+                precedence = precedenceOf(configuredNullPrecedence(factory.getSessionFactoryOptions()))
+                        .orElse(NullPrecedence.DEFAULT);
+            }
+            var direction = ascending ? SortDirection.ASCENDING : SortDirection.DESCENDING;
+            return !hibernatePrecedence(precedence).isDefaultOrdering(direction, dialect.getNullOrdering());
+        }
+
+        private static org.hibernate.query.NullPrecedence hibernatePrecedence(NullPrecedence precedence) {
+            return switch (precedence) {
+                case DEFAULT -> org.hibernate.query.NullPrecedence.NONE;
+                case FIRST -> org.hibernate.query.NullPrecedence.FIRST;
+                case LAST -> org.hibernate.query.NullPrecedence.LAST;
+            };
+        }
     }
 
     /** {@link HibernateInsertSupport}: the generator from the persister, and the insert statements (R-VND-14). */

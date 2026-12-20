@@ -20,12 +20,17 @@ import com.rey.modelquery.core.PageSpec;
 import com.rey.modelquery.core.QueryParam;
 import com.rey.modelquery.jpa.DifferentialHooks;
 import com.rey.modelquery.jpa.ModelQueryConfig;
+import com.rey.modelquery.jpa.ModelQueryExecutor;
+import com.rey.modelquery.tck.col.JoinTestSupport;
 import com.rey.modelquery.tck.col.OrderEntity;
 import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckTest;
+import com.rey.modelquery.tck.portability.NoNullPrecedenceProviderSupport;
 import com.rey.modelquery.tck.sql.SqlSnapshots;
 import java.util.List;
+import java.util.Map;
 import java.util.function.UnaryOperator;
+import org.hibernate.cfg.AvailableSettings;
 
 class FirstPerParentBindTest {
     private static ModelQuery<OrderEntity, Long, OrderLines> orders(long last, UnaryOperator<ChildQuery<Line>> child) {
@@ -128,6 +133,83 @@ class FirstPerParentBindTest {
                         .satisfies(order -> assertThat(order.items()).hasSize(2))));
         assertThat(sql).hasSize(2);
         assertThat(FetchTestSupport.binds(sql.get(1))).isEqualTo(6);
+    }
+
+    @TckTest
+    void ac_fch_60_explicit_nulls_last_charges_both_discriminators_when_emulated(TckDatabase db) {
+        var order = Expr.coalesce(QLine.QUANTITY, 0).asc().nullsLast();
+        assertOrderBudget(db, orders(1, c -> c.orderBy(order).firstPerParent(2)), Map.of());
+    }
+
+    @TckTest
+    void ac_fch_60_explicit_nulls_first_costs_no_extra_binds_when_it_matches_the_dialect(TckDatabase db) {
+        var order = Expr.coalesce(QLine.QUANTITY, 0).asc().nullsFirst();
+        assertOrderBudget(db, orders(1, c -> c.orderBy(order).firstPerParent(2)), Map.of());
+    }
+
+    @TckTest
+    void ac_fch_60_portable_null_test_charges_both_repeated_operands(TckDatabase db) {
+        var order = Expr.coalesce(QLine.QUANTITY, 0).asc().nullsLast();
+        var query = orders(1, c -> c.orderBy(order).firstPerParent(2));
+        // The portable CASE also budgets its two results in each order.
+        NoNullPrecedenceProviderSupport.serving(() -> assertBudget(db, query, Map.of(), 12));
+    }
+
+    @TckTest
+    void ac_fch_60_configured_nulls_last_charges_both_discriminators_when_emulated(TckDatabase db) {
+        var order = Expr.coalesce(QLine.QUANTITY, 0).asc();
+        assertOrderBudget(db, orders(1, c -> c.orderBy(order).firstPerParent(2)),
+                Map.of(AvailableSettings.DEFAULT_NULL_ORDERING, "last"));
+    }
+
+    private static void assertOrderBudget(TckDatabase db, ModelQuery<OrderEntity, Long, OrderLines> query,
+            Map<String, Object> settings) {
+        var sql = rankedSql(db, query, settings, ModelQueryConfig.defaults());
+        assertThat(sql).hasSize(2);
+        String round = sql.get(1);
+        int renderings = round.contains("case when") ? 4 : 2;
+        assertThat(round).contains("dense_rank()");
+        assertThat(round.split("coalesce\\(", -1)).hasSize(renderings + 1);
+        assertBudget(db, query, settings, 4 + renderings);
+    }
+
+    @TckTest
+    void ac_fch_60_an_ordinary_in_filter_charges_padding_in_both_copies(TckDatabase db) {
+        var query = orders(1, c -> c.where(f -> f.in(QLine.QUANTITY, List.of(1, 2, 3))).firstPerParent(2));
+        assertBudget(db, query, Map.of(AvailableSettings.IN_CLAUSE_PARAMETER_PADDING, true), 12);
+    }
+
+    private static List<String> rankedSql(TckDatabase db, ModelQuery<OrderEntity, Long, OrderLines> query,
+            Map<String, Object> settings, ModelQueryConfig config) {
+        return SqlSnapshots.capture(db, ds -> {
+            try (var factory = JoinTestSupport.sessionFactory(ds, settings)) {
+                factory.inSession(em -> assertThat(ModelQueryExecutor.create(em, OrderEntity.class, config)
+                        .list(query, Limit.unlimited())).singleElement()
+                        .satisfies(order -> assertThat(order.items()).hasSize(2)));
+            }
+        });
+    }
+
+    private static void assertBudget(TckDatabase db, ModelQuery<OrderEntity, Long, OrderLines> query,
+            Map<String, Object> settings, int binds) {
+        var tight = ModelQueryConfig.defaults().vendorProfiles(List.of(limited(db, 100, binds)));
+        var sql = rankedSql(db, query, settings, tight);
+        assertThat(sql).hasSize(2);
+        assertThat(FetchTestSupport.binds(sql.get(1))).isEqualTo(binds);
+
+        var refused = ModelQueryConfig.defaults().vendorProfiles(List.of(limited(db, 100, binds - 1)));
+        var statements = SqlSnapshots.capture(db, ds -> {
+            try (var factory = JoinTestSupport.sessionFactory(ds, settings)) {
+                factory.inSession(em -> {
+                    var executor = ModelQueryExecutor.create(em, OrderEntity.class, refused);
+                    assertThatThrownBy(() -> executor.list(query, Limit.unlimited()))
+                            .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                                    e -> assertThat(e.code()).isEqualTo(MqCode.MQ1307))
+                            .hasMessageContaining("OrderLines.items: a statement binds " + binds + " values");
+                });
+            }
+        });
+        assertThat(statements).isEmpty();
     }
 
     @TckTest

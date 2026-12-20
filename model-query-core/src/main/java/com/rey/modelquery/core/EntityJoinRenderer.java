@@ -34,7 +34,8 @@ public interface EntityJoinRenderer {
     }
 
     /**
-     * Bounds the extra bind slots provider padding can add to filters in a checked statement (R-SRC-27).
+     * Bounds the extra bind slots provider padding can add to filters in a checked statement or either part of a
+     * ranked child round (R-SRC-27, R-FCH-27).
      * An empty result refuses the statement with {@code MQ4014}.
      */
     @Incubating

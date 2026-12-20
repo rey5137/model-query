@@ -58,6 +58,12 @@ than by database (dialect detection, the grouped count, native null precedence, 
 is the separate `ProviderSupport` SPI in `jpa.spi`, which `model-query-hibernate` implements (D-34, D-36). How
 streaming fetches and which tables an entity reads are provider mechanics too (D-108, D-109).
 
+`NullPrecedenceRenderer#order` renders the requested null precedence. Its `@Incubating` companion
+`boolean emulates(CriteriaQuery<?> query, boolean ascending, NullPrecedence precedence)` defaults to false.
+It reports whether the order repeats the operand in a null test. Hibernate considers the dialect's ordering
+and the configured default when the request uses `DEFAULT`. Without a renderer, ranked rounds conservatively
+charge the extra operands for explicit precedence, which can overcount (R-FCH-27, D-348).
+
 **R-VND-01** Every vendor-specific behaviour the engine needs is a method here. No vendor name and no
 `if (vendor == …)` exists anywhere else (INV-6). A new behaviour is a new method with a default, never a cast to a
 concrete profile.

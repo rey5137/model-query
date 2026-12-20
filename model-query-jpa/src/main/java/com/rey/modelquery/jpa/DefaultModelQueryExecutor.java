@@ -122,6 +122,7 @@ import jakarta.persistence.metamodel.Metamodel;
 import jakarta.persistence.metamodel.PluralAttribute;
 import jakarta.persistence.metamodel.SingularAttribute;
 import java.lang.reflect.AnnotatedElement;
+import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.sql.Time;
 import java.sql.Timestamp;
@@ -3768,8 +3769,16 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         if (!load.field().isToMany()) {
             throw cannotRank(load, "an Optional child");
         }
-        if (load.field().key().attributeType() == String.class) {
+        // A SQL partition can merge keys that are distinct in the parent map (D-347).
+        Class<?> keyType = load.field().key().attributeType();
+        if (keyType == String.class) {
             throw cannotRank(load, "a String parent key");
+        }
+        if (keyType == BigDecimal.class) {
+            throw cannotRank(load, "a BigDecimal parent key");
+        }
+        if (keyType == Float.class || keyType == Double.class || keyType == float.class || keyType == double.class) {
+            throw cannotRank(load, "a floating-point parent key");
         }
         if (child.source().isPresent() || child.joinsSource()) {
             throw cannotRank(load, "a source model or a source join");
@@ -3798,6 +3807,11 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         if (renderOptions.sourceRenderer().isEmpty()) {
             throw new ModelQueryConfigurationException(MqCode.MQ4014,
                     load + ": firstPerParent needs a provider SourceRenderer");
+        }
+        if (renderOptions.entityJoinRenderer().map(renderer -> renderer.keyGuardPaddingBinds(built.query()))
+                .orElseGet(OptionalInt::empty).isEmpty()) {
+            throw new ModelQueryConfigurationException(MqCode.MQ4014,
+                    load + ": the provider cannot bound bind padding for a ranked child");
         }
         if (!vendor.profile().sources(SourceFeature.WINDOW)) {
             throw new ModelQueryConfigurationException(MqCode.MQ4015, load + ": firstPerParent needs window "

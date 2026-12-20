@@ -10,7 +10,10 @@ import com.rey.modelquery.core.ChildField;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.CountMode;
 import com.rey.modelquery.core.Enricher;
+import com.rey.modelquery.core.ExportOptions;
 import com.rey.modelquery.core.FetchPlan;
+import com.rey.modelquery.core.KeysetSpec;
+import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.ModelQueryConfigurationException;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
@@ -24,6 +27,7 @@ import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
 import com.rey.modelquery.jpa.spi.SourceFeature;
+import com.rey.modelquery.jpa.vendor.ChildStatements;
 import com.rey.modelquery.tck.col.CustomerEntity;
 import com.rey.modelquery.tck.col.JoinTestSupport;
 import com.rey.modelquery.tck.col.OrderEntity;
@@ -43,11 +47,13 @@ import com.rey.modelquery.tck.fch.QOrderPeers;
 import com.rey.modelquery.tck.fch.QOrderRef;
 import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckTest;
+import com.rey.modelquery.tck.portability.NoEntityJoinProviderSupport;
 import com.rey.modelquery.tck.sql.SqlSnapshots;
 import java.util.List;
 import java.util.Optional;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.criteria.JoinType;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.hibernate.SessionFactory;
 
 /** R-FCH-27 checks the child even when the page has no parents (D-138). */
@@ -97,6 +103,37 @@ class FirstPerParentRefusalTest {
                         .hasMessageContaining("SourceFeature.WINDOW"));
             }
         });
+        assertThat(sql).isEmpty();
+    }
+
+    @TckTest
+    void ac_fch_61_ranked_preflight_needs_a_padding_bound_even_without_an_in_filter(TckDatabase db) {
+        var builder = QCustomerOrders.query().orderBy(QCustomerOrders.ID.asc()).fetch(FetchPlan.of(QCustomerOrders.ALL)
+                .child(QCustomerOrders.ORDERS, ORDERS, c -> c.firstPerParent(1)));
+        var query = builder.build();
+        var keyset = builder.keyset().build();
+        var load = query.fetch().orElseThrow().childLoads().get(0);
+        var sql = SqlSnapshots.capture(db, ds -> NoEntityJoinProviderSupport.serving(() -> {
+            try (var factory = JoinTestSupport.sessionFactory(ds)) {
+                factory.inSession(em -> {
+                    var executor = ModelQueryExecutor.create(em, CustomerEntity.class, ModelQueryConfig.defaults());
+                    List<ThrowingCallable> calls = List.of(
+                            () -> executor.list(query, Limit.of(0)),
+                            () -> executor.first(query),
+                            () -> executor.one(query),
+                            () -> executor.one(query, 1L),
+                            () -> executor.byKeys(query, List.of()),
+                            () -> executor.page(query, PageSpec.of(0, 1), CountMode.COUNT),
+                            () -> executor.page(keyset, KeysetSpec.first(1)),
+                            () -> executor.export(query, ExportOptions.of(1), page -> page, row -> { }),
+                            () -> ChildStatements.run(executor, load, List.of(1L)));
+                    calls.forEach(call -> assertThatThrownBy(call)
+                            .isInstanceOfSatisfying(ModelQueryConfigurationException.class,
+                                    e -> assertThat(e.code()).isEqualTo(MqCode.MQ4014))
+                            .hasMessageContaining("cannot bound bind padding for a ranked child"));
+                });
+            }
+        }));
         assertThat(sql).isEmpty();
     }
 

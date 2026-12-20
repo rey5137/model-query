@@ -104,6 +104,8 @@ before the parent statement even on an empty page (D-138), refuse with `MQ1715` 
 - A treated node in the ranked body.
 - A child over a source model or with a source join.
 - A `String` parent key, since a collation can put distinct keys in the same partition.
+- *Amended by D-347:* A `BigDecimal`, `Float`, `Double`, `float` or `double` parent key. A partition can merge
+  Java keys that differ in decimal scale or the sign of zero.
 
 The round requires `SourceFeature.WINDOW` (`MQ4015`) and a provider `SourceRenderer` (`MQ4014`), checked at the
 same point as for window sources (R-SRC-11). There is no in-memory fallback.
@@ -122,6 +124,11 @@ each key and all fixed JDBC binds, including provider padding on checked joins i
 order operands where rendered, the rank bound and the provider's limit bind. A positional order adds no bind.
 Size the round at two binds per key after fixed binds, retaining the IN-list limit. The
 one-key check adds two binds before the parent statement (`MQ1307`, D-138).
+
+*Amended by D-348:* Both the one-key check and round sizing charge the order expression again in the window
+and the outer order when the provider emulates explicit or configured null precedence. Both copies of the
+child filter include provider padding on ordinary lists too, counting each copy once even with a key guard.
+Preflight requires a provider padding bound even without an `IN` filter (`MQ4014` before the parent statement).
 
 At most `keys × n` rows may come back. Set `setMaxResults(keys × n + 1)` and count distinct children per parent
 as in R-FCH-11. Reaching that limit or reading more than `n` distinct children for a parent is `MQ2603` naming
@@ -583,6 +590,11 @@ correlation in both copies. Both close ties by the child key and keep short and 
 matches the ranked SQL per vendor and applies the group's filter in both copies. Check `assumeInRange` through
 an association and the `groupWhen` catch-all at the bind limit. The three-round rebind check covers both the
 two-root round and the catch-all. The one-key check charges both copies of the correlation or group filter.
+For one key, ordering by a one-bind `coalesce` with the Hibernate renderer costs six binds in total, eight
+when it emulates null precedence (explicit or configured). The portable `CASE` fixture uses twelve. A padded
+three-value filter costs twelve in the ordinary fixture and sixteen in the checked join fixture. Each fits
+its JDBC placeholder count and fails one below with `MQ1307`.
+
 Run `FirstPerParentStatementTest`, `FirstPerParentBindTest`, `FirstPerParentLoadTest.ac_fch_60_*`,
 `KeyJoinExecutionTest.ac_fch_60_*`, `ElementChildTest.ac_fch_60_*`, `CorrelatedChildStatementTest.ac_fch_60_*`
 and `ChildStatementPortabilityTest.ac_ins_17_capped_*`.
@@ -593,8 +605,11 @@ Check `MQ1715` for a correlated child with a to-many order term, an optional res
 treated node in the correlation, and for a key-grouped child reading through a collection outside the match.
 Check that an extra root added by a child customizer raises `MQ1715` on a keyed child and on a correlated child
 with `correlatedChildRounds` on and off. Check the renderer requirement on direct, nested and key-grouped loads.
+Correlated rounds reject decimal and floating-point parent keys before SQL. A source renderer without a
+padding bound fails even for an unfiltered child. The dry run also reports the decimal and missing-bound cases.
+
 Run `FetchPlanTest.ac_fch_61_*`, `CorrelatedChildStatementTest.ac_fch_61_*`, `FirstPerParentLoadTest.ac_fch_61_*`,
-`FirstPerParentRefusalTest.ac_fch_61_*` and `ChildStatementPortabilityTest.ac_ins_17_capped_*`.
+`FirstPerParentKeyTest`, `FirstPerParentRefusalTest.ac_fch_61_*` and `ChildStatementPortabilityTest.ac_ins_17_capped_*`.
 
 **AC-FCH-62.** Compare capped loads with one ranked statement per parent in rows, child order, membership
 and failures. Check a keyed load against a source with `ROW_NUMBER` partitioned by parent and filtered by rank.

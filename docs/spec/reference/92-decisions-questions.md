@@ -4341,10 +4341,14 @@ form loses rows on H2; the CTE-read form (no join back) missed the 1.2x threshol
 faster on PostgreSQL; a streamed Java trim was 1.6 to 5.4x slower with the index, so there is no Java fallback.
 → `api/15` R-FCH-27, AC-FCH-60, `rfc/0039-spike-results.md`.
 
+*Amended by D-348:* Count repeated null tests and provider padding in the ranked bind budget.
+
 **D-343 — Refusals of a capped child (RFC 0039, 2026-12-20, user decision).**
 `MQ1715` for a capped child the rank cannot count or that is not measured (seven cases); `MQ4014` and `MQ4015` as for
 window sources; no in-memory fallback.
 → `api/15` AC-FCH-61, `reference/90`.
+
+*Amended by D-347:* The partition key refusals also cover decimal and floating-point keys.
 
 **D-344 — GraphQL `first` on a child list field (RFC 0039, 2026-12-20, user decision; amends D-329).**
 `first: Int` or `Int!` on a child list field is the cap. A stricter application cap wins; a `first` over an
@@ -4362,6 +4366,25 @@ and bind sizing.
 Keep `project` unchanged. GraphQL checks the application maximum before calling `projectCapped`, which merges
 selected caps recursively while retaining application restrictions and any smaller application cap.
 → `api/15` R-FCH-28, AC-FCH-58, D-344.
+
+**D-347 — Numeric partition keys (RFC 0039, 2026-12-20, user decision).**
+Java keeps `BigDecimal` keys such as `1.0` and `1.00` distinct by scale. Boxed floating-point keys distinguish
+`-0.0` from `0.0`. SQL can put each pair in one partition, so the rank can discard a parent's rows before the
+loader sees them. Refuse a `BigDecimal`, `Float`, `Double`, `float` or `double` parent key with `MQ1715` before SQL,
+regardless of the values in the request.
+→ `api/15` R-FCH-27, AC-FCH-61, D-343.
+
+**D-348 — Repeated operands and padding in ranked rounds (RFC 0039, 2026-12-20, user decision).**
+The one-key check and round sizing use the same bind count. An emulated null test repeats the order operand
+in both the window and the outer order. The new `@Incubating` provider method `NullPrecedenceRenderer#emulates`
+defaults to false. Hibernate checks the direction, dialect and explicit or configured null precedence. With no
+renderer, charge both repeats for explicit precedence, a conservative estimate that can overcount.
+
+Charge provider padding for user lists in both copies of a ranked filter. A key guard that already charged
+the outer copy covers that copy once. A ranked child needs a bound from `EntityJoinRenderer#keyGuardPaddingBinds`
+even without an `IN` filter. A missing bound fails preflight with `MQ4014` before the parent statement and
+also fails the portability dry run. A one-key round over budget fails with `MQ1307`.
+→ `api/12` R-FLT-09, `api/15` R-FCH-27, AC-FCH-60, AC-FCH-61, `vendor/40`, D-342.
 
 ## 2. Open questions
 
