@@ -1,7 +1,7 @@
 # RFC 0039 — The first n children per parent
 
-- **Status:** draft for acceptance: revised after one architect review and the acceptance spike (first run and
-  re-spike, `rfc/0039-spike-results.md`).
+- **Status:** accepted (2026-12-20, D-341 to D-345), after one architect review and the acceptance spike (first run
+  and re-spike, `rfc/0039-spike-results.md`).
 - **Affects:**
   - **`api/15`:** R-FCH-04 (`ChildQuery#firstPerParent(n)` beside `maxPerParent` and `unbounded`); R-FCH-05 (a
     capped round's size); R-FCH-11 (a quiet cap next to the loud bound); R-FCH-14 and R-FCH-18 (`through` children and
@@ -334,4 +334,4 @@ same SQL. A request passing `first` on a child field is `MQ1323` today; after th
 
 ## Unresolved questions
 
-None. D-341 to D-345 are proposed above for acceptance after the spike.
+None. D-341 to D-345 were proposed in the draft and accepted by the user (2026-12-20).
