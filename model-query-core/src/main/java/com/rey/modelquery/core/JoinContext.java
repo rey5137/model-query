@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.BiFunction;
@@ -635,8 +636,8 @@ public final class JoinContext {
     public void addRankedBinds(BuiltQuery<?> body, List<? extends OrderField<?, ?>> orders, int keys) {
         addSubqueryBinds(body.joins());
         int extra = keys;
-        // The outer order references the selected item by position. The window keeps the expression
-        // but drops its selection. Neither is a second rendering of the expression (D-80).
+        // The outer order references a position and the window drops its selection (D-80).
+        // An emulated null test renders the operand again in both orders (D-348).
         var seen = new HashSet<ExpressionField<?, ?>>();
         for (var order : orders) {
             if (order.column() instanceof ExpressionField<?, ?> expression) {
@@ -644,14 +645,26 @@ public final class JoinContext {
                 if (seen.add(expression)) {
                     extra -= expression.binds();
                 }
+                if (renderOptions.nullPrecedenceRenderer()
+                        .map(renderer -> renderer.emulates(body.query(), order.ascending(), order.nulls()))
+                        .orElse(order.nulls() != NullPrecedence.DEFAULT)) {
+                    extra += 2 * expression.binds();
+                }
             }
         }
-        if (body.hasKeyJoinChecks()) {
-            extra += renderOptions.entityJoinRenderer().orElseThrow().keyGuardPaddingBinds(body.query())
-                    .orElseThrow(() -> new ModelQueryConfigurationException(MqCode.MQ4014,
-                            "the provider cannot bound bind padding for a ranked child key join"));
+        extra += rankedPadding(body.query());
+        // KeyJoinGuard.select already charged the outer filters when it added the guard columns.
+        if (keyGuardProjection.checks().isEmpty()) {
+            extra += rankedPadding((CriteriaQuery<?>) query);
         }
         statementState.repeatedExpressionBinds += extra;
+    }
+
+    private int rankedPadding(CriteriaQuery<?> statement) {
+        return renderOptions.entityJoinRenderer().map(renderer -> renderer.keyGuardPaddingBinds(statement))
+                .orElseGet(OptionalInt::empty)
+                .orElseThrow(() -> new ModelQueryConfigurationException(MqCode.MQ4014,
+                        "the provider cannot bound bind padding for a ranked child"));
     }
 
     /** The additional binds from repeated expressions and collection parameter expansion (R-COL-19, D-80). */

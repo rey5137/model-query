@@ -215,6 +215,9 @@ within the limits but which a user's own lists must leave room for (`vendor/41`)
 expression's binds too, once per rendering (an `Expr.value` binds one, R-COL-26; a memoised expression renders once,
 R-COL-19).
 
+*Amended by D-348:* In a `firstPerParent` round the library also counts provider padding of the caller's
+lists in both copies of the child filter, including any padding already counted by a key guard (R-FCH-27).
+
 ## 6. Joins created inside `or` and `not`
 
 **R-FLT-10** *(was R14)* A join first needed inside `or` or `not` is resolved as LEFT. An INNER join created for one
