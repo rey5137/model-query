@@ -418,6 +418,21 @@ class FetchPlanTest {
     }
 
     @Test
+    void ac_fch_61_a_cap_needs_an_ungrouped_child_with_a_primary_key() {
+        var plan = FetchPlan.of(SelectSet.of(ID));
+        var keyless = childField("lines", ID, LINE_INVOICE_ID,
+                () -> ModelQuery.builder(LINE_ROOT, row -> new LineView()));
+        var grouped = childField("lines", ID, LINE_INVOICE_ID,
+                () -> ModelQuery.builder(LINE_ROOT, row -> new LineView()).groupBy(LINE_INVOICE_ID));
+        var totals = FetchPlan.of(SelectSet.<LineView>of(LINE_INVOICE_ID, Agg.count(LINE_ROOT)));
+        String prefix = "MQ1715: InvoiceView.lines: firstPerParent needs an ungrouped child with a primary key, found ";
+        assertCode(() -> plan.child(keyless, LINE, q -> q.firstPerParent(1)), MqCode.MQ1715,
+                prefix + "no primary key");
+        assertCode(() -> plan.child(grouped, totals, q -> q.firstPerParent(1)), MqCode.MQ1715,
+                prefix + "a grouped child");
+    }
+
+    @Test
     void ac_fch_59_the_last_bound_wins_without_changing_the_original() {
         ChildQuery<LineView> empty = ChildQuery.empty();
         var max = empty.maxPerParent(5);

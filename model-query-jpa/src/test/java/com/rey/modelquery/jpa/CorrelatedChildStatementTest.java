@@ -13,8 +13,10 @@ import com.rey.modelquery.core.Expr;
 import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.Filters;
 import com.rey.modelquery.core.JoinField;
+import com.rey.modelquery.core.KeyGroups;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelQuery;
+import com.rey.modelquery.core.ModelQueryConfigurationException;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.ModelQueryExecutionException;
 import com.rey.modelquery.core.MqCode;
@@ -45,6 +47,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
@@ -68,6 +71,9 @@ import org.junit.jupiter.params.provider.ValueSource;
  * grouping, dedupe, bound and refusals the rounds share with keyed children (api/15 R-FCH-25, R-FCH-11; AC-FCH-57).
  */
 class CorrelatedChildStatementTest {
+
+    private static final String DEFERRED_CAP =
+            "firstPerParent on a correlated child or key groups is not executable yet (R-FCH-27, M48.3)";
 
     record Parent(Long id, List<Row> rows) {}
 
@@ -515,24 +521,113 @@ class CorrelatedChildStatementTest {
     }
 
     @Test
+    void ac_fch_60_a_broken_rank_exceeding_either_bound_names_the_cap() {
+        var field = keyedField(() -> ModelQuery.builder(TAGGED_ROOT, row -> new Row(row.get(TAGGED_ID), null))
+                .primaryKey(PrimaryKey.of(TAGGED_ID)));
+        var load = FetchPlan.of(SelectSet.of(PARENT_ID)).child(field, FetchPlan.of(SelectSet.of(TAGGED_ID)),
+                q -> q.firstPerParent(2)).childLoads().get(0);
+        // Three distinct children of one key, still below the five-row round limit.
+        assertThatThrownBy(() -> DefaultModelQueryExecutor.checkBound(load, 2, false,
+                Map.of(1L, Set.of(1L, 2L, 3L), 2L, Set.of()), Map.of(1L, 3)))
+                .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ2603))
+                .hasMessageContaining("firstPerParent(2)").hasMessageContaining("key 1 has 3 distinct children");
+        // A repeated pair reaches the round limit without exceeding either distinct count.
+        assertThatThrownBy(() -> DefaultModelQueryExecutor.checkBound(load, 2, true,
+                Map.of(1L, Set.of(1L, 2L), 2L, Set.of(3L, 4L)), Map.of(1L, 3, 2L, 2)))
+                .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ2603))
+                .hasMessageContaining("firstPerParent(2)").hasMessageContaining("cap of 2 x 2 + 1 rows");
+    }
+
+    @Test
+    void ac_fch_61_a_keyed_cap_without_the_hibernate_module_needs_a_renderer() {
+        var field = keyedField(() -> ModelQuery.builder(TAGGED_ROOT, row -> new Row(row.get(TAGGED_ID), null))
+                .primaryKey(PrimaryKey.of(TAGGED_ID)));
+        var plan = FetchPlan.of(SelectSet.of(PARENT_ID)).child(field, FetchPlan.of(SelectSet.of(TAGGED_ID)),
+                q -> q.where(f -> f.eq(TAG, "a")).firstPerParent(1));
+        var query = parents().where(f -> f.eq(PARENT_ID, -1L)).fetch(plan).build();
+        withExecutor(executor -> assertThatThrownBy(() -> executor.page(query, PageSpec.of(0, 1), CountMode.NO_COUNT))
+                .isInstanceOfSatisfying(ModelQueryConfigurationException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ4014))
+                .hasMessageContaining("SourceRenderer"));
+        assertThat(SQL).isEmpty();
+    }
+
+    @Test
+    void ac_fch_61_a_string_parent_key_precedes_the_correlation_deferral() {
+        var root = TableField.root(CollatedParentEntity.class);
+        var id = ColumnField.of(CollatedParent.class, root, "id", String.class);
+        var field = correlatedField(id, CorrelatedChildStatementTest::childRows, true,
+                (parent, rows) -> new CollatedParent(parent.id(), rows));
+        var plan = FetchPlan.of(SelectSet.of(id)).child(field, FetchPlan.of(SelectSet.of(ID, B)),
+                (f, outer) -> f.isNotNull(outer.column(id)), q -> q.firstPerParent(1));
+        var query = ModelQuery.builder(root, row -> new CollatedParent(row.get(id), List.of()))
+                .primaryKey(PrimaryKey.of(id)).where(f -> f.eq(id, "missing")).fetch(plan).build();
+        withExecutor(CollatedParentEntity.class, executor ->
+                assertThatThrownBy(() -> executor.page(query, PageSpec.of(0, 1), CountMode.NO_COUNT))
+                        .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                                e -> assertThat(e.code()).isEqualTo(MqCode.MQ1715))
+                        .hasMessageContaining("String parent key"));
+        assertThat(SQL).isEmpty();
+    }
+
+    @Test
+    void ac_fch_61_key_groups_are_deferred_only_after_the_collection_check() {
+        var groups = KeyGroups.by(Long.class, (Long key) -> key).bind(BOUND_ID, key -> key).assumeInRange();
+        var field = keyedField(() -> ModelQuery.builder(TAGGED_ROOT, row -> new Row(row.get(TAGGED_ID), null))
+                .primaryKey(PrimaryKey.of(TAGGED_ID)));
+        for (boolean order : List.of(false, true)) {
+            var plan = FetchPlan.of(SelectSet.of(PARENT_ID)).child(field, FetchPlan.of(SelectSet.of(TAGGED_ID)),
+                    q -> (order ? q.orderBy(TAG.asc()) : q)
+                            .where(f -> f.compare(TAGGED_ID, Op.GTE, Expr.param(BOUND_ID)))
+                            .keyGroups(groups).firstPerParent(1));
+            var query = parents().where(f -> f.eq(PARENT_ID, -1L)).fetch(plan).build();
+            withExecutor(executor -> {
+                var failure = assertThatThrownBy(() -> executor.page(query, PageSpec.of(0, 1), CountMode.NO_COUNT));
+                if (order) {
+                    failure.isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                            e -> assertThat(e.code()).isEqualTo(MqCode.MQ1715));
+                } else {
+                    failure.isInstanceOf(IllegalStateException.class).hasMessage(DEFERRED_CAP);
+                }
+            });
+            assertThat(SQL).isEmpty();
+        }
+    }
+
+    @Test
+    void ac_fch_61_a_treat_only_in_the_correlation_precedes_the_direct_statement_deferral() {
+        class Subtype extends KeysetRowEntity {}
+        var treated = ColumnField.of(Row.class, ROOT.treat(Subtype.class), "id", Long.class);
+        var plan = correlatedRows(CorrelatedChildStatementTest::childRows,
+                (f, outer) -> f.compare(treated, Op.EQ, outer.column(PARENT_ID)), q -> q.firstPerParent(1));
+        var load = parents().fetch(plan).build().fetch().orElseThrow().childLoads().get(0);
+        withExecutor(executor -> assertThatThrownBy(() -> ChildStatements.run(executor, load, List.of(1L)))
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ1715)));
+        assertThat(SQL).isEmpty();
+    }
+
+    @Test
     void ac_fch_59_a_statement_run_refuses_a_capped_child_before_sql() {
         var plan = correlatedRows(CorrelatedChildStatementTest::childRows,
                 (f, outer) -> f.compare(ID, Op.EQ, outer.column(PARENT_ID)), q -> q.firstPerParent(1));
         var load = parents().fetch(plan).build().fetch().orElseThrow().childLoads().get(0);
         withExecutor(executor -> assertThatThrownBy(() -> ChildStatements.run(executor, load, List.of(1L)))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessage("firstPerParent is not executable yet (R-FCH-27)"));
+                .hasMessage(DEFERRED_CAP));
         assertThat(SQL).isEmpty();
     }
 
     @Test
     void ac_fch_59_a_cap_below_an_element_child_is_refused_before_the_parent_statement() {
-        var label = ElementChildTest.VALUE;
-        var rows = correlatedField(label, () -> ModelQuery.builder(TAGGED_ROOT,
+        var ownerKey = ElementChildTest.OWNER_KEY;
+        var rows = correlatedField(ownerKey, () -> ModelQuery.builder(TAGGED_ROOT,
                 row -> new Row(row.get(TAGGED_ID), null)).primaryKey(PrimaryKey.of(TAGGED_ID)),
                 true, (element, list) -> element);
-        var elements = FetchPlan.of(SelectSet.of(label)).child(rows, FetchPlan.of(SelectSet.of(TAGGED_ID)),
-                (f, outer) -> f.compare(TAG, Op.EQ, outer.column(label)), q -> q.firstPerParent(1));
+        var elements = FetchPlan.of(SelectSet.of(ownerKey)).child(rows, FetchPlan.of(SelectSet.of(TAGGED_ID)),
+                (f, outer) -> f.compare(TAGGED_ID, Op.EQ, outer.column(ownerKey)), q -> q.firstPerParent(1));
         var id = ElementChildTest.ID;
         var plan = FetchPlan.of(SelectSet.of(id)).child(ElementChildTest.CHILD, elements);
         var query = ModelQuery.builder(ElementChildTest.ROOT,
@@ -541,7 +636,7 @@ class CorrelatedChildStatementTest {
         withExecutor(ElementChildTest.Owner.class, executor ->
                 assertThatThrownBy(() -> executor.list(query, Limit.unlimited()))
                         .isInstanceOf(IllegalStateException.class)
-                        .hasMessage("firstPerParent is not executable yet (R-FCH-27)"));
+                        .hasMessage(DEFERRED_CAP));
         assertThat(SQL).isEmpty();
     }
 
@@ -561,7 +656,7 @@ class CorrelatedChildStatementTest {
                     .primaryKey(PrimaryKey.of(parentId)).fetch(plan).build();
             withExecutor(executor -> assertThatThrownBy(() -> executor.list(query, Limit.unlimited()))
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("firstPerParent is not executable yet (R-FCH-27)"));
+                    .hasMessage(DEFERRED_CAP));
             assertThat(SQL).isEmpty();
         }
     }

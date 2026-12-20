@@ -13,6 +13,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiConsumer;
+import java.util.function.Function;
 
 /**
  * One child a {@link FetchPlan} loads: its field, the child query it runs and its bound. The child query is built
@@ -100,6 +101,7 @@ public final class ChildLoad<M, C> {
                     MqCode.MQ1512.code().length() + 2) + hint + "; use the child model's "
                     + "ModelQuery.Builder#bind or, for eligible predicates, ChildQuery#keyGroups", e);
         }
+        checkRankKey(load);
         if (through != null && query.isGrouped()) {
             // The parent's key would need a GROUP BY of its own (MQ3406, MQ3407).
             throw new ModelQueryDefinitionException(MqCode.MQ1704, this + ": a child loaded through an association "
@@ -150,6 +152,7 @@ public final class ChildLoad<M, C> {
             refuseCorrelation("its correlation reads a QueryParam, which a correlation does not support");
         }
         this.query = field.query().forChildren(plan, load.filters(), load.order()).build();
+        checkRankKey(load);
         if (query.isGrouped() || query.primaryKey().isEmpty()) {
             // The processor checks this for a generated field (MQ3409); the per-parent dedupe keys rows by the
             // primary key, and the two-root statement groups by the child's keys alone (D-288).
@@ -163,6 +166,14 @@ public final class ChildLoad<M, C> {
                     + "compare a child column with outer.column(...) of the parent");
         }
         correlationLifts.forEach(this::checkLiftPath);
+    }
+
+    // R-FCH-27 takes precedence over the grouped through and correlated child checks.
+    private void checkRankKey(ChildQuery<C> load) {
+        if (load.firstPerParent() > 0 && (query.isGrouped() || query.primaryKey().isEmpty())) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1715, this + ": firstPerParent needs an ungrouped "
+                    + "child with a primary key, found " + (query.isGrouped() ? "a grouped child" : "no primary key"));
+        }
     }
 
     /** {@code from} with the parent statement's key source and the join filters its lifted paths replay. */
@@ -351,10 +362,15 @@ public final class ChildLoad<M, C> {
                 throw e.childRefusal();
             }
         }
-        return through == null
-                ? query.buildQuery(cb, Phase.MODEL, options, values, foreignKey, keyReadAtRoot ? field.key() : null)
+        var built = through == null
+                ? query.buildQuery(cb, Phase.MODEL, options, values, foreignKey, keyReadAtRoot ? field.key() : null,
+                        firstPerParent > 0 ? this : null)
                 : query.buildThroughQuery(cb, options, through, field.key(), values, field.isElement(),
                         field.isOrderedElement(), toString());
+        if (firstPerParent > 0 && built.query().getRoots().stream().anyMatch(ModelQuery::hasToManyJoin)) {
+            query.checkDistinctSequences();
+        }
+        return built;
     }
 
     /**
@@ -401,17 +417,23 @@ public final class ChildLoad<M, C> {
      * mapping, else {@code MQ1502} naming the fetch key and the column before any statement (R-FLT-08, D-177).
      */
     public Predicate keyIn(BuiltQuery<C> built, List<Object> keys) {
-        Expression<?> expression = keyExpression(built);
+        return keyMatch(built, keys).apply(keyExpression(built));
+    }
+
+    /** The same operands for both key matches, so one rebind reaches both halves of a ranked round (R-FCH-27). */
+    public Function<Expression<?>, Predicate> keyMatch(BuiltQuery<C> built, List<Object> keys) {
         JoinContext joins = built.joins();
         if (!joins.renderOptions().inlinesValues()) {
             @SuppressWarnings("unchecked")
             Expression<Collection<?>> parameter = (Expression<Collection<?>>) joins.collectionParameter(keys);
-            return expression.in(parameter);
+            return path -> path.in(parameter);
         }
         ColumnField<?, ?, ?> column = keyColumn();
-        return expression.in(keys.stream()
+        Expression<?> expression = keyExpression(built);
+        Expression<?>[] operands = keys.stream()
                 .map(key -> ValueOperands.attributeOperand(joins, column, expression, key, keyLabel(column)))
-                .toArray(Expression<?>[]::new));
+                .toArray(Expression<?>[]::new);
+        return path -> path.in(operands);
     }
 
     /**
@@ -429,7 +451,7 @@ public final class ChildLoad<M, C> {
     }
 
     /** The expression of {@code built} the parent keys are matched against. */
-    private Expression<?> keyExpression(BuiltQuery<C> built) {
+    public Expression<?> keyExpression(BuiltQuery<C> built) {
         return foreignKey == null ? built.parentKey() : foreignKey.path(built.joins());
     }
 

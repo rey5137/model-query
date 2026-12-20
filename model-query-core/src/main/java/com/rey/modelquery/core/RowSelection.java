@@ -117,7 +117,7 @@ public final class RowSelection {
         var result = new ArrayList<Selection<?>>(aliases.size());
         var selected = new HashSet<String>();
         aliases.forEach((column, alias) -> {
-            Expression<?> expression = column.expression(ctx);
+            Expression<?> expression = ctx.selection(column);
             if (selected.add(alias)) {
                 result.add(expression.alias(alias));
             }

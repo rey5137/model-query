@@ -86,6 +86,41 @@ unchanged. Omit loads only in the application. Map loads, correlated children, j
 solely from the selection. Neither input changes. The resulting plan is checked as usual (R-FCH-02/13).
 GraphQL checks grouping at the root and each matching child before projection (R-GQL-01).
 
+**R-FCH-27** *(D-341, D-342, D-343)* A child with `firstPerParent(n)` needs a ranked round. At plan build,
+before the parent statement even on an empty page (D-138), refuse with `MQ1715` for any of the following.
+
+- A to-many join remaining after R-EXE-16, including one for an order term, selected column, filter or fetch-plan key.
+  The `foreignKey` or `through` path matching the parent is allowed, including across multiple collections.
+  The exemption covers only the match. A term reusing the same collection still counts as a read through it.
+- A to-many join added by the child customizer.
+- A child without a primary key or an `Optional` child.
+- A grouped child query.
+- A treated node in the ranked body.
+- A child over a source model or with a source join.
+- A `String` parent key, since a collation can put distinct keys in the same partition.
+
+The round requires `SourceFeature.WINDOW` (`MQ4015`) and a provider `SourceRenderer` (`MQ4014`), checked at the
+same point as for window sources (R-SRC-11). There is no in-memory fallback.
+
+Build the child twice by the same round path, including its joins, filters, customizer, key match and stable order.
+The ranked CTE selects every child primary-key column, the parent key and `DENSE_RANK()` partitioned by the parent
+key in that body's order, including null precedence (D-9) and the child key tie-breakers. The partition key is the
+`foreignKey` or the raw parent key for a `through` child. Read the CTE as a second top-level root, matching the
+parent key and every child key column and requiring rank at most `n`. Project shared key paths once. Compare child
+key components null-safely so a null still reaches `MQ2201`. Keep the target join so a missing target takes no
+rank. A repeated pair shares one rank. Across a collection the outer statement uses `SELECT DISTINCT` so copies
+cannot consume the round limit. R-COL-28 applies to that selection (`MQ1509`).
+
+Rebind the shared key parameter in both matches on every equal-size round (R-FCH-05). Charge both occurrences of
+each key and all fixed JDBC binds, including provider padding on checked joins in both statements, filter and
+order operands where rendered, the rank bound and the provider's limit bind. A positional order adds no bind.
+Size the round at two binds per key after fixed binds, retaining the IN-list limit. The
+one-key check adds two binds before the parent statement (`MQ1307`, D-138).
+
+At most `keys × n` rows may come back. Set `setMaxResults(keys × n + 1)` and count distinct children per parent
+as in R-FCH-11. Reaching that limit or reading more than `n` distinct children for a parent is `MQ2603` naming
+`firstPerParent(n)`.
+
 ## 2. Children
 
 **R-FCH-03** `@Child` marks a field of a `@QueryModel` filled from another `@QueryModel`'s rows. `key`, an attribute
@@ -516,8 +551,24 @@ Check value bounds, selection order, added and omitted loads, joins, enrichers a
 Run `FetchPlanTest.ac_fch_58_*`.
 
 **AC-FCH-59.** `firstPerParent` keeps the first `n` distinct children per parent in the child order, replaces and is
-replaced by `maxPerParent`/`unbounded`, `MQ2001` below 1. The per-parent load runs from R-FCH-27 (M48.2).
-Run `FetchPlanTest.ac_fch_59_*` and `CorrelatedChildStatementTest.ac_fch_59_*`.
+replaced by `maxPerParent`/`unbounded`, `MQ2001` below 1. R-FCH-27 closes ties by the whole child key and respects
+null precedence. Parents with fewer than `n` children keep them all, including an empty list. A repeated pair in a
+many-to-many bag or two paths through two collections to the same child take only one rank.
+Run `FetchPlanTest.ac_fch_59_*`, `CorrelatedChildStatementTest.ac_fch_59_*` and `FirstPerParentLoadTest`.
+
+**AC-FCH-60.** The keyed and `through` rounds match the ranked SQL per vendor, including the filtered body and
+the collection round's `DISTINCT`. A capped load also runs inside an element plan. Each round returns at most
+`keys × n` rows, charges the fixed binds and both key matches, and fails with `MQ1307` before the parent statement
+when one key cannot fit. Reaching the round limit or exceeding the per-parent count raises `MQ2603` naming the cap.
+Three equal rounds at the bind limit rebind the keys in both the ranked body and the outer query.
+Run `FirstPerParentStatementTest`, `FirstPerParentBindTest`, `FirstPerParentLoadTest.ac_fch_60_*`,
+`KeyJoinExecutionTest.ac_fch_60_*`, `ElementChildTest.ac_fch_60_*` and
+`CorrelatedChildStatementTest.ac_fch_60_*`.
+
+**AC-FCH-61.** Each refusal in R-FCH-27 raises `MQ1715`, a missing provider renderer raises `MQ4014` and a
+profile without windows raises `MQ4015`, all before the parent statement even on an empty page.
+Run `FetchPlanTest.ac_fch_61_*`, `CorrelatedChildStatementTest.ac_fch_61_*`, `FirstPerParentLoadTest.ac_fch_61_*`
+and `FirstPerParentRefusalTest`.
 
 **AC-FCH-02.** A plain or through child with a duplicate checked key fails before child mapping and deduplication.
 A grouped child fails even when `HAVING` eliminates the group (R-SRC-27).
