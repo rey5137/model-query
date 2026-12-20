@@ -4244,7 +4244,7 @@ is not checked: the `FieldIndex` does not carry it; graphql-java's request-time 
 *D-340 supersedes replacement of the application fetch plan.* Root `where`, order, grouping, locking and source stay.
 Nested `@Join` objects resolve as dotted paths, children recursively; aliases and repeated child selections merge; a
 nested `@Join` selected only for `__typename` selects its presence key. A child field with arguments (per-parent
-paging) is `MQ1323` before any statement.
+paging) is `MQ1323` before any statement. *Amended by D-344:* `first: Int` on a child list field is the per-parent cap.
 → `integration/51` R-GQL-01, R-GQL-02, `api/15` R-FCH-02.
 
 **D-330 — Row cursors are a `KeysetSpec` option (RFC 0038, 2026-12-18, user decision).**
@@ -4323,6 +4323,38 @@ cannot select maps or correlated children. It rejects application join plans and
 `MQ1323` because they may read unselected columns. Apply the same rules to lists and connection nodes.
 Reject a selection that changes grouping at the root or any projected child with `MQ1323` before SQL (R-AGG-07).
 → R-FCH-26, AC-FCH-58, R-GQL-01/05, AC-GQL-15/16, D-329.
+
+**D-341 — `ChildQuery#firstPerParent(n)` (RFC 0039, 2026-12-20, user decision).**
+A quiet cap: the first `n` distinct children per parent in the child order closed by the child key. One bound among
+`maxPerParent`, `unbounded` and `firstPerParent`; the last written wins. Keyed, many-to-many, `through` and
+correlated `List` children, with key groups; no explicit `orderBy` required.
+→ `api/15` R-FCH-27, AC-FCH-59, D-344.
+
+**D-342 — The ranked round (RFC 0039, 2026-12-20, user decision).**
+The round's own query is registered as a `DENSE_RANK` CTE and read as a top-level root, joined to the child by the
+parent key and every child key column and sharing the statement's key parameter, through the existing
+`SourceRenderer#register` and `#from`; no new SPI method. `SELECT DISTINCT` when the path crosses a collection.
+Every actual JDBC bind is charged in sizing and in the one-key check. The acceptance spike chose it: the semi-join
+form loses rows on H2; the CTE-read form (no join back) missed the 1.2x threshold on MySQL (1.02x) though it was 2.2x
+faster on PostgreSQL; a streamed Java trim was 1.6 to 5.4x slower with the index, so there is no Java fallback.
+→ `api/15` R-FCH-27, AC-FCH-60, `rfc/0039-spike-results.md`.
+
+**D-343 — Refusals of a capped child (RFC 0039, 2026-12-20, user decision).**
+`MQ1715` for a capped child the rank cannot count or that is not measured (seven cases); `MQ4014` and `MQ4015` as for
+window sources; no in-memory fallback.
+→ `api/15` AC-FCH-61, `reference/90`.
+
+**D-344 — GraphQL `first` on a child list field (RFC 0039, 2026-12-20, user decision; amends D-329).**
+`first: Int` or `Int!` on a child list field is the cap. A stricter application cap wins; a `first` over an
+application `maxPerParent` is `MQ1323`, as are disagreeing merged selections; every other child argument stays
+refused. `check` accepts `first: Int` and `Int!` only.
+→ `integration/51` R-GQL-01, AC-GQL-17, AC-GQL-18, D-329, D-341.
+
+**D-345 — RFC 0039 is M48 in 0.21.0 and the freeze moves to M49 (2026-12-20, user decision).**
+0.21.0 is unreleased and held; it ships M46, M47 and M48 together. M48.2 and M48.3 run at `opus` / `high`; M48.1,
+M48.4 and M48.5 at the default tier; an `architect-review` at the gate covers the ranked round's paging correctness
+and bind sizing.
+→ `docs/plan/mvp-plan.md` §48, `delivery/62`.
 
 ## 2. Open questions
 
