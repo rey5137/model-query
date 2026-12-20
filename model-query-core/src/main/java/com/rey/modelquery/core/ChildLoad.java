@@ -202,14 +202,18 @@ public final class ChildLoad<M, C> {
     }
 
     /** Both child queries already select the foreign key or place their nested loads under the through join. */
-    ChildLoad<M, C> project(ChildLoad<M, C> selected, boolean capped) {
+    ChildLoad<M, C> project(ChildLoad<M, C> selected, boolean capped, String parent) {
+        String path = parent;
+        if (capped) {
+            path = parent.isEmpty() ? toString() : parent + "." + field.name();
+        }
         if (capped && maxPerParent > 0 && selected.firstPerParent > maxPerParent) {
-            throw new ModelQueryDefinitionException(MqCode.MQ1716, this + ": firstPerParent("
+            throw new ModelQueryDefinitionException(MqCode.MQ1716, path + ": firstPerParent("
                     + selected.firstPerParent + ") exceeds maxPerParent(" + maxPerParent + ")");
         }
         var selection = selected.query.fetch().orElseThrow();
         var application = query.fetch().orElseThrow();
-        var plan = capped ? application.projectCapped(selection) : application.project(selection);
+        var plan = application.project(selection, capped, path);
         return new ChildLoad<>(this, keyReadAtRoot, correlationScope, correlationJoinFilters, query.withFetch(plan),
                 capped ? selected.firstPerParent : 0);
     }

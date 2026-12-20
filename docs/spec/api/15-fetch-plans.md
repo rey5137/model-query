@@ -91,8 +91,9 @@ with one exception at every depth. For a matching ordinary child with a selected
 `firstPerParent(min(k, n))` over an application `firstPerParent(k)`, or `firstPerParent(n)` over an unbounded
 child or `maxPerParent(m)`. Without a selected cap keep the application bound.
 Selection-only children retain their queries. Neither input changes.
-*Amended by D-349:* At every depth, reject `n > m` with `MQ1716` before returning a plan. Name the child path,
-requested cap and application maximum. Equal and smaller caps pass. Ordinary `project` ignores selected caps.
+*Amended by D-349:* At every depth, reject `n > m` with `MQ1716` before returning a plan. Name the full path
+from the root model through all enclosing children, the requested cap and the application maximum.
+Equal and smaller caps pass. Ordinary `project` ignores selected caps.
 
 **R-FCH-27** *(D-341, D-342, D-343)* A child with `firstPerParent(n)` needs a ranked round. At plan build,
 before the parent statement even on an empty page (D-138), refuse with `MQ1715` for any of the following.

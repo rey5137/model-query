@@ -23,9 +23,13 @@ public interface NullPrecedenceRenderer {
      */
     Optional<Order> order(CriteriaBuilder cb, Expression<?> expression, boolean ascending, NullPrecedence precedence);
 
-    /** Whether the provider repeats the operand for a null test, including a configured default (R-FCH-27). */
+    /**
+     * Whether a null test repeats the operand, including for a configured default (R-FCH-27). The default charges
+     * explicit precedence because {@code order} may decline and trigger the portable CASE. Override to account for
+     * configured defaults or to omit the charge when native rendering is certain.
+     */
     @Incubating
     default boolean emulates(CriteriaQuery<?> query, boolean ascending, NullPrecedence precedence) {
-        return false;
+        return precedence != NullPrecedence.DEFAULT;
     }
 }

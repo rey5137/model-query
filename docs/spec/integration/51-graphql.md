@@ -31,7 +31,8 @@ startup. *Amended by D-344:* Reject child arguments other than R-GQL-01's `first
 an application maximum (name the field path and maximum), and conflicting values across merged selections,
 including a supplied cap alongside no cap. Equal caps merge into one load. Child fields remain lists.
 *Amended by D-350:* On each selected child, reject a declared `first` other than `Int` or `Int!` with `MQ1323`
-even when omitted. A child without a `first` declaration still accepts a selection without arguments.
+even when omitted. On a value child, reject any declaration of `first` with `MQ1323`, including `Int` and `Int!`.
+A child without a `first` declaration still accepts a selection without arguments.
 
 **R-GQL-03** `of(objectType, fields)` maps a hand-written SDL object to a model's `FieldIndex`. Register a child
 with `child(ChildField<M, C> field, GraphQlModel<?, ?, C> mapping)`. The shared type parameter checks the

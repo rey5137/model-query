@@ -59,10 +59,12 @@ is the separate `ProviderSupport` SPI in `jpa.spi`, which `model-query-hibernate
 streaming fetches and which tables an entity reads are provider mechanics too (D-108, D-109).
 
 `NullPrecedenceRenderer#order` renders the requested null precedence. Its `@Incubating` companion
-`boolean emulates(CriteriaQuery<?> query, boolean ascending, NullPrecedence precedence)` defaults to false.
-It reports whether the order repeats the operand in a null test. Hibernate considers the dialect's ordering
+`boolean emulates(CriteriaQuery<?> query, boolean ascending, NullPrecedence precedence)` reports whether a
+null test repeats the operand. It defaults to true for explicit precedence because a renderer may decline
+and trigger the portable CASE. Override it for known native rendering and configured defaults.
+Hibernate considers the dialect's ordering
 and the configured default when the request uses `DEFAULT`. Without a renderer, ranked rounds conservatively
-charge the extra operands for explicit precedence, which can overcount (R-FCH-27, D-348).
+charge the extra operands for explicit precedence or a provider-reported default (R-FCH-27, D-348).
 
 **R-VND-01** Every vendor-specific behaviour the engine needs is a method here. No vendor name and no
 `if (vendor == …)` exists anywhere else (INV-6). A new behaviour is a new method with a default, never a cast to a
