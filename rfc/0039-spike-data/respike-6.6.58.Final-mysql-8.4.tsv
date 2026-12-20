@@ -1,0 +1,70 @@
+form	case	metric	value
+matrix_root	keyed	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	keyed	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_cte_read	keyed	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_cte_read	keyed	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_stream	keyed	mapped_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	keyed	reference_equal_parents	12
+matrix_cte_read	keyed	reference_equal_parents	12
+matrix_stream	keyed	reference_equal_parents	12
+matrix_source	window	keyed_equal_parents	12
+matrix_source	window	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_source	window	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	nulls_first	window	dense_rank() over(partition by si1_0.parent_id order by case when (si1_0.score) is null then 0 else 1 end,si1_0.score desc,si1_0.id)
+matrix_root	nulls_first	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	nulls_first	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_cte_read	nulls_first	window	dense_rank() over(partition by si1_0.parent_id order by case when (si1_0.score) is null then 0 else 1 end,si1_0.score desc,si1_0.id)
+matrix_cte_read	nulls_first	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_cte_read	nulls_first	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_stream	nulls_first	mapped_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	nulls_first	reference_equal_parents	12
+matrix_cte_read	nulls_first	reference_equal_parents	12
+matrix_stream	nulls_first	reference_equal_parents	12
+matrix_root	correlated	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	correlated	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_cte_read	correlated	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_cte_read	correlated	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_stream	correlated	mapped_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	correlated	reference_equal_parents	12
+matrix_cte_read	correlated	reference_equal_parents	12
+matrix_stream	correlated	reference_equal_parents	12
+matrix_root	customizer	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	customizer	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_cte_read	customizer	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_cte_read	customizer	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_stream	customizer	mapped_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	customizer	reference_equal_parents	12
+matrix_cte_read	customizer	reference_equal_parents	12
+matrix_stream	customizer	reference_equal_parents	12
+matrix_root	groups	expected_per_round	[4, 3, 3, 4, 2, 2]
+matrix_root	groups	actual_per_round	[4, 3, 3, 4, 2, 2]
+matrix_cte_read	groups	expected_per_round	[4, 3, 3, 4, 2, 2]
+matrix_cte_read	groups	actual_per_round	[4, 3, 3, 4, 2, 2]
+matrix_stream	groups	mapped_per_round	[4, 3, 3, 4, 2, 2]
+matrix_root	groups	reference_equal_parents	12
+matrix_cte_read	groups	reference_equal_parents	12
+matrix_stream	groups	reference_equal_parents	12
+matrix_root	catch_all	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	catch_all	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_cte_read	catch_all	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_cte_read	catch_all	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_stream	catch_all	mapped_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	catch_all	reference_equal_parents	12
+matrix_cte_read	catch_all	reference_equal_parents	12
+matrix_stream	catch_all	reference_equal_parents	12
+matrix_root	bag	expected_per_round	[4, 4, 4, 4, 4, 4]
+matrix_root	bag	actual_per_round	[4, 4, 4, 4, 4, 4]
+matrix_cte_read	bag	expected_per_round	[4, 4, 4, 4, 4, 4]
+matrix_cte_read	bag	actual_per_round	[4, 4, 4, 4, 4, 4]
+matrix_stream	bag	mapped_per_round	[4, 4, 4, 4, 4, 4]
+matrix_root	bag	reference_equal_parents	12
+matrix_cte_read	bag	reference_equal_parents	12
+matrix_stream	bag	reference_equal_parents	12
+matrix_root	through	expected_per_round	[4, 4, 4, 4, 4, 4]
+matrix_root	through	actual_per_round	[4, 4, 4, 4, 4, 4]
+matrix_cte_read	through	expected_per_round	[4, 4, 4, 4, 4, 4]
+matrix_cte_read	through	actual_per_round	[4, 4, 4, 4, 4, 4]
+matrix_stream	through	mapped_per_round	[4, 4, 4, 4, 4, 4]
+matrix_root	through	reference_equal_parents	12
+matrix_cte_read	through	reference_equal_parents	12
+matrix_stream	through	reference_equal_parents	12

@@ -1,0 +1,73 @@
+form	case	metric	value
+root	keyed	binds	6
+root	keyed	rounds	3
+root	keyed	expected_rows	12
+root	keyed	actual_rows	12
+root	filtered	binds	6
+root	filtered	expected_ids	10001,1
+root	filtered	actual_ids	10001,1
+root	two_keys_budget_5	rounds	2
+root	two_keys_budget_5	binds_per_round	4
+root	one_key_budget_3	code	MQ1307
+root	one_key_budget_3	statements	0
+root	filtered_budget_5	code	MQ1307
+root	filtered_budget_5	statements	0
+root	bag	expected_ids	1,2
+root	bag	actual_ids	1,2
+root	bag	binds	4
+root	through	expected_ids	1,2
+root	through	actual_ids	1,2
+root	through	binds	4
+semi	keyed	binds	7
+semi	keyed	rounds	3
+semi	keyed	expected_rows	12
+semi	keyed	actual_rows	12
+semi	keyed	sql_01	select oie2_0.id,oie2_0.product_code,oie2_0.quantity,oie2_0.order_id from order_items oie2_0
+semi	keyed	sql_02	where oie2_0.order_id in (?,?) and exists(select 1 from (select
+semi	keyed	sql_03	oie1_0.id,oie1_0.order_id,dense_rank() over(partition by oie1_0.order_id order by
+semi	keyed	sql_04	oie1_0.quantity desc,oie1_0.id) from order_items oie1_0) cte01_0(child0,parentKey,childRank)
+semi	keyed	sql_05	where cte01_0.child0=oie2_0.id and cte01_0.parentKey=oie2_0.order_id and cte01_0.childRank<=?
+semi	keyed	sql_06	and exists(select cte01_0.child0,cte01_0.parentKey,cte01_0.childRank intersect select
+semi	keyed	sql_07	oie1_0.id,oie1_0.order_id,dense_rank() over(partition by oie1_0.order_id order by
+semi	keyed	sql_08	oie1_0.quantity desc,oie1_0.id) from order_items oie1_0 where oie1_0.order_id in (?,?) fetch
+semi	keyed	sql_09	first ? rows only)) order by 3 desc,1 fetch first ? rows only
+semi	filtered	binds	7
+semi	filtered	rounds	1
+semi	filtered	expected_rows	2
+semi	filtered	actual_rows	0
+semi	filtered	sql_01	select oie2_0.id,oie2_0.product_code,oie2_0.quantity,oie2_0.order_id from order_items oie2_0
+semi	filtered	sql_02	where oie2_0.quantity<=? and oie2_0.order_id in (?) and exists(select 1 from (select
+semi	filtered	sql_03	oie1_0.id,oie1_0.order_id,dense_rank() over(partition by oie1_0.order_id order by
+semi	filtered	sql_04	oie1_0.quantity desc,oie1_0.id) from order_items oie1_0) cte01_0(child0,parentKey,childRank)
+semi	filtered	sql_05	where cte01_0.child0=oie2_0.id and cte01_0.parentKey=oie2_0.order_id and cte01_0.childRank<=?
+semi	filtered	sql_06	and exists(select cte01_0.child0,cte01_0.parentKey,cte01_0.childRank intersect select
+semi	filtered	sql_07	oie1_0.id,oie1_0.order_id,dense_rank() over(partition by oie1_0.order_id order by
+semi	filtered	sql_08	oie1_0.quantity desc,oie1_0.id) from order_items oie1_0 where oie1_0.quantity<=? and
+semi	filtered	sql_09	oie1_0.order_id in (?) fetch first ? rows only)) order by 3 desc,1 fetch first ? rows only
+matrix_root	keyed	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	keyed	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	keyed	reference_equal_parents	12
+matrix_source	window	keyed_equal_parents	12
+matrix_source	window	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_source	window	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	nulls_first	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	nulls_first	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	nulls_first	reference_equal_parents	12
+matrix_root	correlated	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	correlated	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	correlated	reference_equal_parents	12
+matrix_root	customizer	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	customizer	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	customizer	reference_equal_parents	12
+matrix_root	groups	expected_per_round	[4, 3, 3, 4, 2, 2]
+matrix_root	groups	actual_per_round	[4, 3, 3, 4, 2, 2]
+matrix_root	groups	reference_equal_parents	12
+matrix_root	catch_all	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	catch_all	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	catch_all	reference_equal_parents	12
+matrix_root	bag	expected_per_round	[4, 4, 4, 4, 4, 4]
+matrix_root	bag	actual_per_round	[4, 4, 4, 4, 4, 4]
+matrix_root	bag	reference_equal_parents	12
+matrix_root	through	expected_per_round	[4, 4, 4, 4, 4, 4]
+matrix_root	through	actual_per_round	[4, 4, 4, 4, 4, 4]
+matrix_root	through	reference_equal_parents	12

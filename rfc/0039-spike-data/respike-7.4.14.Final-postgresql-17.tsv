@@ -1,0 +1,208 @@
+form	case	metric	value
+matrix_root	keyed	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	keyed	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_cte_read	keyed	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_cte_read	keyed	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_stream	keyed	mapped_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	keyed	reference_equal_parents	12
+matrix_cte_read	keyed	reference_equal_parents	12
+matrix_stream	keyed	reference_equal_parents	12
+matrix_source	window	keyed_equal_parents	12
+matrix_source	window	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_source	window	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	nulls_first	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	nulls_first	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_cte_read	nulls_first	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_cte_read	nulls_first	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_stream	nulls_first	mapped_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	nulls_first	reference_equal_parents	12
+matrix_cte_read	nulls_first	reference_equal_parents	12
+matrix_stream	nulls_first	reference_equal_parents	12
+matrix_root	correlated	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	correlated	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_cte_read	correlated	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_cte_read	correlated	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_stream	correlated	mapped_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	correlated	reference_equal_parents	12
+matrix_cte_read	correlated	reference_equal_parents	12
+matrix_stream	correlated	reference_equal_parents	12
+matrix_root	customizer	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	customizer	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_cte_read	customizer	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_cte_read	customizer	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_stream	customizer	mapped_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	customizer	reference_equal_parents	12
+matrix_cte_read	customizer	reference_equal_parents	12
+matrix_stream	customizer	reference_equal_parents	12
+matrix_root	groups	expected_per_round	[4, 3, 3, 4, 2, 2]
+matrix_root	groups	actual_per_round	[4, 3, 3, 4, 2, 2]
+matrix_cte_read	groups	expected_per_round	[4, 3, 3, 4, 2, 2]
+matrix_cte_read	groups	actual_per_round	[4, 3, 3, 4, 2, 2]
+matrix_stream	groups	mapped_per_round	[4, 3, 3, 4, 2, 2]
+matrix_root	groups	reference_equal_parents	12
+matrix_cte_read	groups	reference_equal_parents	12
+matrix_stream	groups	reference_equal_parents	12
+matrix_root	catch_all	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	catch_all	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_cte_read	catch_all	expected_per_round	[4, 4, 1, 4, 4, 1]
+matrix_cte_read	catch_all	actual_per_round	[4, 4, 1, 4, 4, 1]
+matrix_stream	catch_all	mapped_per_round	[4, 4, 1, 4, 4, 1]
+matrix_root	catch_all	reference_equal_parents	12
+matrix_cte_read	catch_all	reference_equal_parents	12
+matrix_stream	catch_all	reference_equal_parents	12
+matrix_root	bag	expected_per_round	[4, 4, 4, 4, 4, 4]
+matrix_root	bag	actual_per_round	[4, 4, 4, 4, 4, 4]
+matrix_cte_read	bag	expected_per_round	[4, 4, 4, 4, 4, 4]
+matrix_cte_read	bag	actual_per_round	[4, 4, 4, 4, 4, 4]
+matrix_stream	bag	mapped_per_round	[4, 4, 4, 4, 4, 4]
+matrix_root	bag	reference_equal_parents	12
+matrix_cte_read	bag	reference_equal_parents	12
+matrix_stream	bag	reference_equal_parents	12
+matrix_root	through	expected_per_round	[4, 4, 4, 4, 4, 4]
+matrix_root	through	actual_per_round	[4, 4, 4, 4, 4, 4]
+matrix_cte_read	through	expected_per_round	[4, 4, 4, 4, 4, 4]
+matrix_cte_read	through	actual_per_round	[4, 4, 4, 4, 4, 4]
+matrix_stream	through	mapped_per_round	[4, 4, 4, 4, 4, 4]
+matrix_root	through	reference_equal_parents	12
+matrix_cte_read	through	reference_equal_parents	12
+matrix_stream	through	reference_equal_parents	12
+unbounded	plain	samples_ns	[134421458, 131231792, 134149834, 128498292, 120572750, 119408250, 118534167, 126065083, 121350583]
+unbounded	plain	median_ns	126065083
+unbounded	plain	rows	200000
+root	plain	samples_ns	[99306583, 99991958, 110188584, 98075750, 97184292, 97548917, 99766083, 98026958, 98056417]
+root	plain	median_ns	98075750
+root	plain	rows	500
+cte_read	plain	samples_ns	[71555166, 71920583, 71598791, 70803792, 70742833, 71458084, 71625375, 71029208, 72344500]
+cte_read	plain	median_ns	71555166
+cte_read	plain	rows	500
+stream	plain	samples_ns	[277202667, 278327625, 268147083, 301410916, 253673333, 256089750, 253568792, 254630791, 262997000]
+stream	plain	median_ns	262997000
+stream	plain	rows	200000
+unbounded	plain	binds	100
+unbounded	plain	sql	select si1_0.id,si1_0.parent_id,si1_0.score from spike_items si1_0 where si1_0.parent_id in (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) order by 3,1
+unbounded	plain	plan_01	Sort  (cost=30258.65..30758.62 rows=199987 width=20) (actual time=57.486..67.692 rows=200000 loops=1)
+unbounded	plain	plan_02	  Sort Key: score, id
+unbounded	plain	plan_03	  Sort Method: external merge  Disk: 5888kB
+unbounded	plain	plan_04	  ->  Seq Scan on spike_items si1_0  (cost=0.25..8548.25 rows=199987 width=20) (actual time=0.008..17.333 rows=200000 loops=1)
+unbounded	plain	plan_05	        Filter: (parent_id = ANY ('{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100}'::bigint[]))
+unbounded	plain	plan_06	        Rows Removed by Filter: 200000
+unbounded	plain	plan_07	Planning Time: 0.264 ms
+unbounded	plain	plan_08	Execution Time: 71.571 ms
+root	plain	binds	202
+root	plain	sql	with cte0 (child0,parentKey,childRank) as (select si1_0.id,si1_0.parent_id,dense_rank() over(partition by si1_0.parent_id order by si1_0.score,si1_0.id) from spike_items si1_0 where si1_0.parent_id in (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)) select si2_0.id,si2_0.parent_id,si2_0.score from spike_items si2_0,cte0 cte01_0 where si2_0.parent_id in (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) and cte01_0.child0=si2_0.id and cte01_0.parentKey=si2_0.parent_id and cte01_0.childRank<=? order by 3,1 fetch first ? rows only
+root	plain	plan_01	Limit  (cost=54131.60..54132.85 rows=500 width=20) (actual time=115.536..115.567 rows=500 loops=1)
+root	plain	plan_02	  ->  Sort  (cost=54131.60..54132.85 rows=500 width=20) (actual time=115.535..115.548 rows=500 loops=1)
+root	plain	plan_03	        Sort Key: si2_0.score, si2_0.id
+root	plain	plan_04	        Sort Method: quicksort  Memory: 60kB
+root	plain	plan_05	        ->  Hash Join  (cost=40735.28..54109.19 rows=500 width=20) (actual time=82.248..115.426 rows=500 loops=1)
+root	plain	plan_06	              Hash Cond: ((si2_0.id = cte01_0.child0) AND (si2_0.parent_id = cte01_0.parentkey))
+root	plain	plan_07	              ->  Seq Scan on spike_items si2_0  (cost=0.25..8548.25 rows=199987 width=20) (actual time=0.006..16.817 rows=200000 loops=1)
+root	plain	plan_08	                    Filter: (parent_id = ANY ('{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100}'::bigint[]))
+root	plain	plan_09	                    Rows Removed by Filter: 200000
+root	plain	plan_10	              ->  Hash  (cost=36758.23..36758.23 rows=199987 width=16) (actual time=82.188..82.188 rows=500 loops=1)
+root	plain	plan_11	                    Buckets: 262144  Batches: 2  Memory Usage: 2060kB
+root	plain	plan_12	                    ->  Subquery Scan on cte01_0  (cost=30258.67..36758.23 rows=199987 width=16) (actual time=68.571..82.089 rows=500 loops=1)
+root	plain	plan_13	                          ->  WindowAgg  (cost=30258.67..34758.36 rows=199987 width=28) (actual time=68.570..82.066 rows=500 loops=1)
+root	plain	plan_14	                                Run Condition: (dense_rank() OVER (?) <= '5'::bigint)
+root	plain	plan_15	                                ->  Sort  (cost=30258.65..30758.62 rows=199987 width=20) (actual time=68.565..76.346 rows=200000 loops=1)
+root	plain	plan_16	                                      Sort Key: si1_0.parent_id, si1_0.score, si1_0.id
+root	plain	plan_17	                                      Sort Method: external merge  Disk: 5888kB
+root	plain	plan_18	                                      ->  Seq Scan on spike_items si1_0  (cost=0.25..8548.25 rows=199987 width=20) (actual time=0.003..17.389 rows=200000 loops=1)
+root	plain	plan_19	                                            Filter: (parent_id = ANY ('{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100}'::bigint[]))
+root	plain	plan_20	                                            Rows Removed by Filter: 200000
+root	plain	plan_21	Planning Time: 0.368 ms
+root	plain	plan_22	Execution Time: 115.825 ms
+cte_read	plain	binds	102
+cte_read	plain	sql	with cte0 (c0,c1,c2,childRank) as (select si1_0.id,si1_0.parent_id,si1_0.score,dense_rank() over(partition by si1_0.parent_id order by si1_0.score,si1_0.id) from spike_items si1_0 where si1_0.parent_id in (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)) select cte01_0.c0,cte01_0.c1,cte01_0.c2,cte01_0.childRank from cte0 cte01_0 where cte01_0.childRank<=? order by 4 fetch first ? rows only
+cte_read	plain	plan_01	Limit  (cost=44726.38..44727.63 rows=501 width=28) (actual time=81.756..81.787 rows=500 loops=1)
+cte_read	plain	plan_02	  ->  Sort  (cost=44726.38..45226.35 rows=199987 width=28) (actual time=81.755..81.769 rows=500 loops=1)
+cte_read	plain	plan_03	        Sort Key: (dense_rank() OVER (?))
+cte_read	plain	plan_04	        Sort Method: quicksort  Memory: 60kB
+cte_read	plain	plan_05	        ->  WindowAgg  (cost=30258.67..34758.36 rows=199987 width=28) (actual time=67.996..81.698 rows=500 loops=1)
+cte_read	plain	plan_06	              Run Condition: (dense_rank() OVER (?) <= '5'::bigint)
+cte_read	plain	plan_07	              ->  Sort  (cost=30258.65..30758.62 rows=199987 width=20) (actual time=67.990..76.022 rows=200000 loops=1)
+cte_read	plain	plan_08	                    Sort Key: si1_0.parent_id, si1_0.score, si1_0.id
+cte_read	plain	plan_09	                    Sort Method: external merge  Disk: 5888kB
+cte_read	plain	plan_10	                    ->  Seq Scan on spike_items si1_0  (cost=0.25..8548.25 rows=199987 width=20) (actual time=0.006..17.608 rows=200000 loops=1)
+cte_read	plain	plan_11	                          Filter: (parent_id = ANY ('{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100}'::bigint[]))
+cte_read	plain	plan_12	                          Rows Removed by Filter: 200000
+cte_read	plain	plan_13	Planning Time: 0.262 ms
+cte_read	plain	plan_14	Execution Time: 82.056 ms
+stream	plain	binds	100
+stream	plain	sql	select si1_0.id,si1_0.parent_id,si1_0.score from spike_items si1_0 where si1_0.parent_id in (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) order by 3,1
+stream	plain	plan_01	Sort  (cost=30258.65..30758.62 rows=199987 width=20) (actual time=57.828..67.952 rows=200000 loops=1)
+stream	plain	plan_02	  Sort Key: score, id
+stream	plain	plan_03	  Sort Method: external merge  Disk: 5888kB
+stream	plain	plan_04	  ->  Seq Scan on spike_items si1_0  (cost=0.25..8548.25 rows=199987 width=20) (actual time=0.006..17.506 rows=200000 loops=1)
+stream	plain	plan_05	        Filter: (parent_id = ANY ('{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100}'::bigint[]))
+stream	plain	plan_06	        Rows Removed by Filter: 200000
+stream	plain	plan_07	Planning Time: 0.219 ms
+stream	plain	plan_08	Execution Time: 71.767 ms
+stream	plain	mapped_including_warmups	[500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500]
+unbounded	indexed	samples_ns	[127298541, 129411000, 127064000, 123201291, 129886791, 121834000, 122288084, 120997416, 129129083]
+unbounded	indexed	median_ns	127064000
+unbounded	indexed	rows	200000
+root	indexed	samples_ns	[48183291, 47270542, 46777875, 49295750, 49654083, 47208375, 46909833, 48659792, 47818625]
+root	indexed	median_ns	47818625
+root	indexed	rows	500
+cte_read	indexed	samples_ns	[22028791, 22479208, 21214375, 20908875, 21213084, 21592708, 22367959, 23767666, 23795083]
+cte_read	indexed	median_ns	22028791
+cte_read	indexed	rows	500
+stream	indexed	samples_ns	[260876375, 244056417, 260803500, 256036375, 243063000, 250550959, 255925208, 252274000, 340374916]
+stream	indexed	median_ns	255925208
+stream	indexed	rows	200000
+unbounded	indexed	binds	100
+unbounded	indexed	sql	select si1_0.id,si1_0.parent_id,si1_0.score from spike_items si1_0 where si1_0.parent_id in (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) order by 3,1
+unbounded	indexed	plan_01	Sort  (cost=30232.77..30732.15 rows=199752 width=20) (actual time=58.447..68.553 rows=200000 loops=1)
+unbounded	indexed	plan_02	  Sort Key: score, id
+unbounded	indexed	plan_03	  Sort Method: external merge  Disk: 5888kB
+unbounded	indexed	plan_04	  ->  Seq Scan on spike_items si1_0  (cost=0.25..8548.25 rows=199752 width=20) (actual time=0.008..17.803 rows=200000 loops=1)
+unbounded	indexed	plan_05	        Filter: (parent_id = ANY ('{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100}'::bigint[]))
+unbounded	indexed	plan_06	        Rows Removed by Filter: 200000
+unbounded	indexed	plan_07	Planning Time: 0.271 ms
+unbounded	indexed	plan_08	Execution Time: 72.382 ms
+root	indexed	binds	202
+root	indexed	sql	with cte0 (child0,parentKey,childRank) as (select si1_0.id,si1_0.parent_id,dense_rank() over(partition by si1_0.parent_id order by si1_0.score,si1_0.id) from spike_items si1_0 where si1_0.parent_id in (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)) select si2_0.id,si2_0.parent_id,si2_0.score from spike_items si2_0,cte0 cte01_0 where si2_0.parent_id in (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) and cte01_0.child0=si2_0.id and cte01_0.parentKey=si2_0.parent_id and cte01_0.childRank<=? order by 3,1 fetch first ? rows only
+root	indexed	plan_01	Limit  (cost=34813.17..34814.42 rows=499 width=20) (actual time=58.576..58.606 rows=500 loops=1)
+root	indexed	plan_02	  ->  Sort  (cost=34813.17..34814.42 rows=499 width=20) (actual time=58.575..58.587 rows=500 loops=1)
+root	indexed	plan_03	        Sort Key: si2_0.score, si2_0.id
+root	indexed	plan_04	        Sort Method: quicksort  Memory: 60kB
+root	indexed	plan_05	        ->  Hash Join  (cost=12716.03..34790.81 rows=499 width=20) (actual time=29.967..58.462 rows=500 loops=1)
+root	indexed	plan_06	              Hash Cond: ((cte01_0.child0 = si2_0.id) AND (cte01_0.parentkey = si2_0.parent_id))
+root	indexed	plan_07	              ->  Subquery Scan on cte01_0  (cost=0.50..17903.58 rows=199752 width=16) (actual time=0.013..24.697 rows=500 loops=1)
+root	indexed	plan_08	                    ->  WindowAgg  (cost=0.50..15906.06 rows=199752 width=28) (actual time=0.012..24.670 rows=500 loops=1)
+root	indexed	plan_09	                          Run Condition: (dense_rank() OVER (?) <= '5'::bigint)
+root	indexed	plan_10	                          ->  Index Only Scan using by_parent on spike_items si1_0  (cost=0.42..11911.02 rows=199752 width=20) (actual time=0.009..18.031 rows=200000 loops=1)
+root	indexed	plan_11	                                Index Cond: (parent_id = ANY ('{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100}'::bigint[]))
+root	indexed	plan_12	                                Heap Fetches: 200000
+root	indexed	plan_13	              ->  Hash  (cost=8548.25..8548.25 rows=199752 width=20) (actual time=29.802..29.802 rows=200000 loops=1)
+root	indexed	plan_14	                    Buckets: 131072  Batches: 2  Memory Usage: 6100kB
+root	indexed	plan_15	                    ->  Seq Scan on spike_items si2_0  (cost=0.25..8548.25 rows=199752 width=20) (actual time=0.006..17.372 rows=200000 loops=1)
+root	indexed	plan_16	                          Filter: (parent_id = ANY ('{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100}'::bigint[]))
+root	indexed	plan_17	                          Rows Removed by Filter: 200000
+root	indexed	plan_18	Planning Time: 0.443 ms
+root	indexed	plan_19	Execution Time: 58.800 ms
+cte_read	indexed	binds	102
+cte_read	indexed	sql	with cte0 (c0,c1,c2,childRank) as (select si1_0.id,si1_0.parent_id,si1_0.score,dense_rank() over(partition by si1_0.parent_id order by si1_0.score,si1_0.id) from spike_items si1_0 where si1_0.parent_id in (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)) select cte01_0.c0,cte01_0.c1,cte01_0.c2,cte01_0.childRank from cte0 cte01_0 where cte01_0.childRank<=? order by 4 fetch first ? rows only
+cte_read	indexed	plan_01	Limit  (cost=25862.37..25863.62 rows=501 width=28) (actual time=25.500..25.531 rows=500 loops=1)
+cte_read	indexed	plan_02	  ->  Sort  (cost=25862.37..26361.75 rows=199752 width=28) (actual time=25.499..25.512 rows=500 loops=1)
+cte_read	indexed	plan_03	        Sort Key: (dense_rank() OVER (?))
+cte_read	indexed	plan_04	        Sort Method: quicksort  Memory: 60kB
+cte_read	indexed	plan_05	        ->  WindowAgg  (cost=0.50..15906.06 rows=199752 width=28) (actual time=0.027..25.426 rows=500 loops=1)
+cte_read	indexed	plan_06	              Run Condition: (dense_rank() OVER (?) <= '5'::bigint)
+cte_read	indexed	plan_07	              ->  Index Only Scan using by_parent on spike_items si1_0  (cost=0.42..11911.02 rows=199752 width=20) (actual time=0.020..18.549 rows=200000 loops=1)
+cte_read	indexed	plan_08	                    Index Cond: (parent_id = ANY ('{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100}'::bigint[]))
+cte_read	indexed	plan_09	                    Heap Fetches: 200000
+cte_read	indexed	plan_10	Planning Time: 0.313 ms
+cte_read	indexed	plan_11	Execution Time: 25.588 ms
+stream	indexed	binds	100
+stream	indexed	sql	select si1_0.id,si1_0.parent_id,si1_0.score from spike_items si1_0 where si1_0.parent_id in (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) order by 3,1
+stream	indexed	plan_01	Sort  (cost=30232.77..30732.15 rows=199752 width=20) (actual time=57.210..67.228 rows=200000 loops=1)
+stream	indexed	plan_02	  Sort Key: score, id
+stream	indexed	plan_03	  Sort Method: external merge  Disk: 5888kB
+stream	indexed	plan_04	  ->  Seq Scan on spike_items si1_0  (cost=0.25..8548.25 rows=199752 width=20) (actual time=0.007..17.330 rows=200000 loops=1)
+stream	indexed	plan_05	        Filter: (parent_id = ANY ('{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100}'::bigint[]))
+stream	indexed	plan_06	        Rows Removed by Filter: 200000
+stream	indexed	plan_07	Planning Time: 0.296 ms
+stream	indexed	plan_08	Execution Time: 71.041 ms
+stream	indexed	mapped_including_warmups	[500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500]
