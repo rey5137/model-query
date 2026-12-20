@@ -129,13 +129,13 @@ public final class FetchPlan<M> {
     /**
      * A copy that loads the correlated child {@code field} with {@code plan}: the children whose rows
      * {@code correlation} matches to each parent, filtered, ordered and bounded by what {@code query} makes of an empty
-     * {@link ChildQuery}, which must write {@code maxPerParent(n)} or {@code unbounded()}: a correlated child has no
-     * default bound, so there is no form without {@code query} (D-285). {@code correlation} runs once, here, with an
+     * {@link ChildQuery}, which must write {@code maxPerParent(n)}, {@code firstPerParent(n)} or {@code unbounded()}.
+     * There is no form without {@code query} (D-285). {@code correlation} runs once, here, with an
      * {@link Outer} that lifts the parent model's columns, and the plan records what it adds (R-FCH-25, INV-9). The
      * child query is built and checked here, before the parent's statement (D-138).
      *
      * @throws ModelQueryDefinitionException {@code MQ1703} when the plan already loads {@code field}; {@code MQ1711}
-     *     when {@code query} writes neither {@code maxPerParent(n)} nor {@code unbounded()}, sets key groups, or the
+     *     when {@code query} writes no bound, sets key groups, or the
      *     child's own query or its nested children read a lift, or a lift is off the parent root's plain to-one
      *     associations; {@code MQ1309} when the correlation lifts no parent column; {@code MQ1310} for a lift in a
      *     sub-select or scalar sub-query inside it; and as {@code build()} does for the child query

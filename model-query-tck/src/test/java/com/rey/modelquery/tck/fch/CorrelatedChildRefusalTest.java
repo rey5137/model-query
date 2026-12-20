@@ -132,7 +132,8 @@ class CorrelatedChildRefusalTest {
 
     @Test
     void ac_fch_56_no_bound_written_is_mq1711() {
-        String message = "OrderPeers.later: write maxPerParent(n) or unbounded() in its child query";
+        String message = "OrderPeers.later: write maxPerParent(n), firstPerParent(n) or unbounded()"
+                + " in its child query";
 
         refused(() -> later(QOrderPeers.ID, UnaryOperator.identity()), MqCode.MQ1711, message);
         refused(() -> later(QOrderPeers.ID, q -> q.where(f -> f.gt(QOrderRef.ID, 0L))), MqCode.MQ1711, message);

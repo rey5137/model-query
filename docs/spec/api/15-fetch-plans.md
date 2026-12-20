@@ -105,9 +105,9 @@ so a `@Child` and a back-`@Join` between two models initialise in either order. 
 
 **R-FCH-04** `child(ChildField<M, C>, FetchPlan<C>)` loads a child; one not in the plan stays empty. An optional
 `ChildQuery` adds child filters (`where`), an order (`orderBy`, closed by the child's primary key; the primary key alone
-by default) and `maxPerParent` (R-FCH-11; below 1 it throws `MQ2001`). Child rows are deduplicated on the child's
-primary key per parent key, since a child filter through a to-many join can repeat them where the statement keeps
-that join, as an order term through it does (`engine/20` R-EXE-16), while a many-to-many child
+by default) and a bound (`maxPerParent`, `firstPerParent` or `unbounded`, R-FCH-11). Child rows are deduplicated on the
+child's primary key per parent key, since a child filter through a to-many join can repeat them where the statement
+keeps that join, as an order term through it does (`engine/20` R-EXE-16), while a many-to-many child
 belongs to several parents (D-99); a value child's rows are never deduplicated (R-FCH-19, D-247). A to-one child that
 finds two distinct rows
 for one key throws `MQ2601` naming the child field. A to-one child without a `@PrimaryKey` is not deduplicated, so one
@@ -292,8 +292,8 @@ part of the call that loads them: `FetchPlan#child(CorrelatedChildField<M, C>, F
 Outer<M, C>, Filters<C>>, UnaryOperator<ChildQuery<C>>)`, with no form that leaves the child query out (D-285), so the
 bound is written in the call. The correlation runs once,
 when the plan names the child, and the immutable plan records what it adds (INV-9); `outer.column(...)` lifts a parent
-model column as R-COL-31 and R-FLT-17 do. A correlated child writes its bound: `maxPerParent(n)` or
-`ChildQuery#unbounded()`, which also replaces an earlier `maxPerParent` on a keyed child, whose default stays no bound.
+model column as R-COL-31 and R-FLT-17 do. A correlated child writes one of `maxPerParent(n)`,
+`firstPerParent(n)` or `unbounded()` (R-FCH-11, D-341).
 Refused at the plan build, before the parent's statement (D-138):
 
 - `MQ1309` when the correlation lifts no parent column (its existing meaning, widened from `exists`).
@@ -304,8 +304,8 @@ Refused at the plan build, before the parent's statement (D-138):
   built and checked, still before the parent's statement.
 - `MQ1711` for a lift off the parent root's plain to-one associations (an entity join, a source join or a treated
   node); a lift read in the child's own `where`, order, selection, join filters or nested children (their queries and
-  join plans, at any depth), or another correlated child's lift in this correlation; neither `maxPerParent(n)` nor
-  `unbounded()` written; key groups; a correlation that reads a `QueryParam` anywhere, its sub-selects included, even
+  join plans, at any depth), or another correlated child's lift in this correlation; no bound
+  written; key groups; a correlation that reads a `QueryParam` anywhere, its sub-selects included, even
   one the child query binds, since the correlation reads no `QueryParam` (a parent call's bindings don't reach the
   child's statement, and a parameter in the correlation is not a supported shape); a
   child query that is grouped or has no primary key, whatever the processor checked (`MQ3409`), since the per-parent
@@ -443,8 +443,11 @@ row has no single key. An enricher's columns on a grouped query must be group ke
 
 **R-FCH-11** INV-4's page includes its children. `maxPerParent(n)` bounds them: each round reads at most
 `keys × n + 1` rows (`setMaxResults`), and reaching that, or a parent with more than `n` distinct children, throws
-`MQ2603` naming the key with the most rows read. Without it, a page's children are unbounded, and the user guide says
-so.
+`MQ2603` naming the key with the most rows read.
+`firstPerParent(n)` (`@Incubating`) keeps the first `n` distinct children per parent in child order without failing
+on extra children. The last of `maxPerParent(n)`, `firstPerParent(n)` and `unbounded()` replaces any earlier bound
+(D-341). Both numeric bounds throw `MQ2001` at the call for `n < 1`. A keyed child defaults to unbounded,
+as the user guide explains. A correlated child requires an explicit choice (R-FCH-25).
 
 **R-FCH-12** At `DEBUG`, each child load logs the child field, the number of keys and of rounds; with key groups
 (R-FCH-18) also the number of groups and whether it ran grouped, and a second line the number of keys a
@@ -511,6 +514,10 @@ so.
 **AC-FCH-58.** Project two levels of children, preserving filters, order and bounds while changing columns.
 Check value bounds, selection order, added and omitted loads, joins, enrichers and unchanged inputs (R-FCH-26).
 Run `FetchPlanTest.ac_fch_58_*`.
+
+**AC-FCH-59.** `firstPerParent` keeps the first `n` distinct children per parent in the child order, replaces and is
+replaced by `maxPerParent`/`unbounded`, `MQ2001` below 1. The per-parent load runs from R-FCH-27 (M48.2).
+Run `FetchPlanTest.ac_fch_59_*` and `CorrelatedChildStatementTest.ac_fch_59_*`.
 
 **AC-FCH-02.** A plain or through child with a duplicate checked key fails before child mapping and deduplication.
 A grouped child fails even when `HAVING` eliminates the group (R-SRC-27).

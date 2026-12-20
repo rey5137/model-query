@@ -148,7 +148,7 @@ public final class QueryAssert<M> extends AbstractAssert<QueryAssert<M>, ModelQu
         for (var load : plan.childLoads()) {
             if (load.field().name().equals(field)) {
                 return withStateOf(this, new ChildQueryAssert<>((ModelQuery<?, ?, C>) load.query(), load.toString(),
-                        load.maxPerParent(), load.correlation()));
+                        load.maxPerParent(), load.firstPerParent(), load.correlation()));
             }
         }
         throw failure("Expecting %s to load the child %s, but its fetch plan loads%n  %s",

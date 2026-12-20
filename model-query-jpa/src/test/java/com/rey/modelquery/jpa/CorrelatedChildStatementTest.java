@@ -136,6 +136,7 @@ class CorrelatedChildStatementTest {
                 .addAnnotatedClass(TaggedRowEntity.class)
                 .addAnnotatedClass(CollatedParentEntity.class)
                 .addAnnotatedClass(ChainedRowEntity.class)
+                .addAnnotatedClass(ElementChildTest.Owner.class)
                 .buildSessionFactory(new StandardServiceRegistryBuilder()
                         .applySetting(AvailableSettings.JAKARTA_JDBC_URL,
                                 "jdbc:h2:mem:correlated-child-statements;DB_CLOSE_DELAY=-1")
@@ -510,6 +511,58 @@ class CorrelatedChildStatementTest {
                     .isInstanceOfSatisfying(ModelQueryExecutionException.class,
                             e -> assertThat(e.code()).isEqualTo(MqCode.MQ2604))
                     .hasMessageContaining("A");
+        }
+    }
+
+    @Test
+    void ac_fch_59_a_statement_run_refuses_a_capped_child_before_sql() {
+        var plan = correlatedRows(CorrelatedChildStatementTest::childRows,
+                (f, outer) -> f.compare(ID, Op.EQ, outer.column(PARENT_ID)), q -> q.firstPerParent(1));
+        var load = parents().fetch(plan).build().fetch().orElseThrow().childLoads().get(0);
+        withExecutor(executor -> assertThatThrownBy(() -> ChildStatements.run(executor, load, List.of(1L)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("firstPerParent is not executable yet (R-FCH-27)"));
+        assertThat(SQL).isEmpty();
+    }
+
+    @Test
+    void ac_fch_59_a_cap_below_an_element_child_is_refused_before_the_parent_statement() {
+        var label = ElementChildTest.VALUE;
+        var rows = correlatedField(label, () -> ModelQuery.builder(TAGGED_ROOT,
+                row -> new Row(row.get(TAGGED_ID), null)).primaryKey(PrimaryKey.of(TAGGED_ID)),
+                true, (element, list) -> element);
+        var elements = FetchPlan.of(SelectSet.of(label)).child(rows, FetchPlan.of(SelectSet.of(TAGGED_ID)),
+                (f, outer) -> f.compare(TAG, Op.EQ, outer.column(label)), q -> q.firstPerParent(1));
+        var id = ElementChildTest.ID;
+        var plan = FetchPlan.of(SelectSet.of(id)).child(ElementChildTest.CHILD, elements);
+        var query = ModelQuery.builder(ElementChildTest.ROOT,
+                row -> new ElementChildTest.Parent(row.get(id), List.of()))
+                .primaryKey(PrimaryKey.of(id)).fetch(plan).build();
+        withExecutor(ElementChildTest.Owner.class, executor ->
+                assertThatThrownBy(() -> executor.list(query, Limit.unlimited()))
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessage("firstPerParent is not executable yet (R-FCH-27)"));
+        assertThat(SQL).isEmpty();
+    }
+
+    @Test
+    void ac_fch_59_a_direct_or_nested_cap_is_refused_before_the_parent_statement() {
+        var parentId = ColumnField.of(NestedParent.class, ROOT, "id", Long.class);
+        var child = correlatedField(parentId, CorrelatedChildStatementTest::parents, true,
+                (parent, rows) -> new NestedParent(parent.id(), rows));
+        for (boolean nested : List.of(false, true)) {
+            var grandchildren = correlatedRows(CorrelatedChildStatementTest::childRows,
+                    (f, outer) -> f.compare(ID, Op.EQ, outer.column(PARENT_ID)),
+                    q -> nested ? q.firstPerParent(1) : q.unbounded());
+            var plan = FetchPlan.of(SelectSet.of(parentId)).child(child, grandchildren,
+                    (f, outer) -> f.compare(PARENT_ID, Op.LTE, outer.column(parentId)),
+                    q -> nested ? q.unbounded() : q.firstPerParent(1));
+            var query = ModelQuery.builder(ROOT, row -> new NestedParent(row.get(parentId), List.of()))
+                    .primaryKey(PrimaryKey.of(parentId)).fetch(plan).build();
+            withExecutor(executor -> assertThatThrownBy(() -> executor.list(query, Limit.unlimited()))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("firstPerParent is not executable yet (R-FCH-27)"));
+            assertThat(SQL).isEmpty();
         }
     }
 

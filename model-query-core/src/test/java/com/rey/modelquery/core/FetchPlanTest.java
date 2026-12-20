@@ -418,6 +418,75 @@ class FetchPlanTest {
     }
 
     @Test
+    void ac_fch_59_the_last_bound_wins_without_changing_the_original() {
+        ChildQuery<LineView> empty = ChildQuery.empty();
+        var max = empty.maxPerParent(5);
+        var unlimited = empty.unbounded();
+        var capped = max.firstPerParent(3);
+        var plan = FetchPlan.of(SelectSet.of(ID));
+        for (var query : List.of(capped, unlimited.firstPerParent(3))) {
+            var load = plan.child(LINES, LINE, q -> query).childLoads().get(0);
+            assertThat(load.firstPerParent()).isEqualTo(3);
+            assertThat(load.maxPerParent()).isZero();
+            assertThat(query.explicitlyUnbounded()).isFalse();
+        }
+        var strict = capped.maxPerParent(2);
+        assertThat(strict.bound()).isEqualTo(2);
+        assertThat(strict.firstPerParent()).isZero();
+        var cleared = capped.unbounded();
+        assertThat(cleared.explicitlyUnbounded()).isTrue();
+        assertThat(cleared.firstPerParent()).isZero();
+        assertThat(capped.firstPerParent()).isEqualTo(3);
+        assertThat(max.bound()).isEqualTo(5);
+        assertThat(unlimited.explicitlyUnbounded()).isTrue();
+        assertThat(empty.explicitlyUnbounded()).isFalse();
+    }
+
+    @Test
+    void ac_fch_59_first_per_parent_below_one_throws_mq2001() {
+        ChildQuery<LineView> query = ChildQuery.empty();
+        for (int n : new int[] {0, -1}) {
+            assertThatThrownBy(() -> query.firstPerParent(n))
+                    .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                            e -> assertThat(e.code()).isEqualTo(MqCode.MQ2001))
+                    .hasMessage("MQ2001: firstPerParent(" + n + ") must be positive");
+        }
+    }
+
+    @Test
+    void ac_fch_59_a_cap_meets_the_correlated_child_bound() {
+        CorrelatedChildField<InvoiceView, LineView> later = new CorrelatedChildField<>() {
+            @Override
+            public String name() {
+                return "later";
+            }
+
+            @Override
+            public ColumnField<InvoiceView, ?, ?> key() {
+                return ID;
+            }
+
+            @Override
+            public boolean isToMany() {
+                return true;
+            }
+
+            @Override
+            public ModelQuery.Builder<?, ?, LineView> query() {
+                return LINES.query();
+            }
+
+            @Override
+            public InvoiceView with(InvoiceView parent, List<LineView> children) {
+                return LINES.with(parent, children);
+            }
+        };
+        var plan = FetchPlan.of(SelectSet.of(ID)).child(later, LINE,
+                (f, outer) -> f.compare(LINE_ID, Op.GT, outer.column(ID)), q -> q.firstPerParent(3));
+        assertThat(plan.childLoads().get(0).firstPerParent()).isEqualTo(3);
+    }
+
+    @Test
     void ac_fch_08_max_per_parent_below_one_throws_mq2001() {
         ChildQuery<LineView> query = ChildQuery.empty();
 

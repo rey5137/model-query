@@ -83,6 +83,35 @@ class ChildQueryAssertTest {
     }
 
     @Test
+    void ac_ins_07_a_cap_is_distinct_from_a_maximum_or_no_bound() {
+        var capped = query().withFetch(FetchPlan.of(SelectSet.of(ID))
+                .child(ITEMS, FetchPlan.of(SelectSet.of(ITEM_ID)), c -> c.firstPerParent(3)));
+        var child = assertThatQuery(capped).child(ITEMS);
+        child.hasFirstPerParent(3);
+
+        String subject = "Expecting the child query of OrderView.items to ";
+        String cap = ", but it keeps the first 3 per parent";
+        assertThatThrownBy(() -> child.hasFirstPerParent(4))
+                .isInstanceOf(AssertionError.class)
+                .hasMessage(subject + "keep the first 4 per parent" + cap);
+        for (int expected : new int[] {0, 3}) {
+            assertThatThrownBy(() -> child.hasMaxPerParent(expected))
+                    .isInstanceOf(AssertionError.class)
+                    .hasMessage(subject + "load at most " + expected + " children per parent" + cap);
+        }
+        assertThatThrownBy(child::hasNoMaxPerParent)
+                .isInstanceOf(AssertionError.class)
+                .hasMessage(subject + "have no maxPerParent" + cap);
+        assertThatThrownBy(() -> assertThatQuery(query()).child(ITEMS).hasFirstPerParent(3))
+                .isInstanceOf(AssertionError.class)
+                .hasMessage(subject + "keep the first 3 per parent, but it loads at most 3");
+        assertThatThrownBy(() -> assertThatQuery(query()).child(GIFTS).hasFirstPerParent(0))
+                .isInstanceOf(AssertionError.class)
+                .hasMessage("Expecting the child query of OrderView.gifts to keep the first 0 per parent, "
+                        + "but it has none");
+    }
+
+    @Test
     void ac_ins_07_a_failing_child_assertion_names_the_child() {
         assertThatThrownBy(() -> assertThatQuery(query()).child(ITEMS).hasFilters(gt(QTY, 1)))
                 .isInstanceOf(AssertionError.class)

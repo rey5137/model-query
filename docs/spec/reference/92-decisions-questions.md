@@ -3860,7 +3860,8 @@ Correlated children (`@Child(correlated = true)`, a generated `CorrelatedChildFi
 (50 `S` and 3 `M` seeds on both lines × H2 2.2/2.5, PostgreSQL 14/17, MySQL 8.0.31/8.4). A narrower `MULTISET` RFC
 may follow for routes with several sibling or nested collections, with its own claim set before the run and a
 native-Linux latency leg at 1 ms and 5 ms. Ids R-FCH-22/23/24, R-COL-42, R-VND-35, R-PRF-12, `MQ1709`, `MQ1710` and
-`MQ2610` stay unassigned.
+`MQ2610` stay unassigned. *Amended by D-341:* `firstPerParent(n)` also meets the
+required bound.
 → `rfc/0032-correlated-children-and-child-strategies.md`; `api/15` R-FCH-25 at acceptance.
 
 **D-284 — Correlated children are M42 in 0.19.0; the freeze moves to M43 (RFC 0032, 2026-12-15, user decision).**
@@ -3875,6 +3876,7 @@ R-FCH-25 / RFC 0032 Part B: the correlated overload without a customizer,
 `FetchPlan#child(CorrelatedChildField, FetchPlan, correlation)`, is not shipped because a correlated child needs
 `maxPerParent(n)` or `unbounded()`, and that form could only ever be refused with `MQ1711`. Only
 `child(field, plan, correlation, UnaryOperator<ChildQuery<C>>)` ships, so the bound is written in the call.
+*Amended by D-341:* `firstPerParent(n)` also meets the required bound.
 → `api/15` R-FCH-25.
 
 **D-286 — Correlated-child execution details settled at the build (RFC 0032, M42.2).** Adds to R-FCH-25. (1) The scan

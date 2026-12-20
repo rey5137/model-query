@@ -37,6 +37,7 @@ public final class ChildLoad<M, C> {
     private final TableField<?, ?> through;
     private final ModelQuery<?, ?, C> query;
     private final int maxPerParent;
+    private final int firstPerParent;
     /** How the load groups its keys, or {@code null} for no grouping (R-FCH-18). */
     private final KeyGroups<?, ?> keyGroups;
     /** A correlated child's correlation, an implicit AND, or empty for a keyed or {@code through} child (R-FCH-25). */
@@ -109,6 +110,7 @@ public final class ChildLoad<M, C> {
                     this + ": an element child cannot have a query customizer");
         }
         this.maxPerParent = load.bound();
+        this.firstPerParent = load.firstPerParent();
     }
 
     /**
@@ -133,9 +135,10 @@ public final class ChildLoad<M, C> {
         this.keyGroups = load.groups();
         this.keyReadAtRoot = true;
         this.maxPerParent = load.bound();
-        if (maxPerParent == 0 && !load.explicitlyUnbounded()) {
+        this.firstPerParent = load.firstPerParent();
+        if (maxPerParent == 0 && firstPerParent == 0 && !load.explicitlyUnbounded()) {
             // A range correlation can match every child to every parent: "no bound" is written, not defaulted.
-            refuseCorrelation("write maxPerParent(n) or unbounded() in its child query");
+            refuseCorrelation("write maxPerParent(n), firstPerParent(n) or unbounded() in its child query");
         }
         if (keyGroups != null) {
             refuseCorrelation("a correlated child cannot group its keys");
@@ -180,6 +183,7 @@ public final class ChildLoad<M, C> {
         this.through = from.through;
         this.query = query;
         this.maxPerParent = from.maxPerParent;
+        this.firstPerParent = from.firstPerParent;
         this.keyGroups = from.keyGroups;
         this.keyReadAtRoot = keyReadAtRoot;
     }
@@ -450,7 +454,12 @@ public final class ChildLoad<M, C> {
         return foreignKey == null ? built.parentKey(tuple) : row.raw(foreignKey);
     }
 
-    /** The most children per parent, or 0 for no bound (R-FCH-11). */
+    /** The number to keep per parent, or 0 for no cap (R-FCH-11). */
+    public int firstPerParent() {
+        return firstPerParent;
+    }
+
+    /** The threshold for MQ2603, or 0 for no threshold (R-FCH-11). */
     public int maxPerParent() {
         return maxPerParent;
     }
