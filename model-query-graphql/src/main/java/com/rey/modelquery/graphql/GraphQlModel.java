@@ -13,6 +13,7 @@ import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
 import graphql.schema.DataFetchingEnvironment;
+import graphql.schema.GraphQLArgument;
 import graphql.schema.GraphQLEnumType;
 import graphql.schema.GraphQLList;
 import graphql.schema.GraphQLNonNull;
@@ -47,13 +48,18 @@ public final class GraphQlModel<E, K, M> {
 
     private record Child<M, C>(ChildField<M, C> field, GraphQlModel<?, ?, C> mapping) {
         private FetchPlan<M> attach(FetchPlan<M> plan, List<SelectedField> selection,
-                Optional<? extends FetchPlan<?>> application, String path) {
+                Optional<? extends FetchPlan<?>> application, String path, int first) {
             var existing = application.stream().flatMap(parent -> parent.childLoads().stream())
                     .filter(load -> !load.correlated() && load.field().equals(field)).findFirst();
             var childPath = path + "." + field.name();
             var nested = mapping.plan(selection, existing.flatMap(load -> load.query().fetch()), childPath);
+            int max = existing.map(load -> load.maxPerParent()).orElse(0);
+            if (max > 0 && first > max) {
+                throw new ModelQueryDefinitionException(MqCode.MQ1323,
+                        childPath + ": first exceeds maxPerParent(" + max + ")");
+            }
             if (existing.isEmpty()) {
-                return plan.child(field, nested);
+                return plan.child(field, nested, q -> first == 0 ? q : q.firstPerParent(first));
             }
             boolean grouped = existing.get().query().isGrouped();
             // An aggregate without group keys would fail on the required foreign key at child build (R-AGG-08).
@@ -64,7 +70,7 @@ public final class GraphQlModel<E, K, M> {
             if (grouped != attached.childLoads().get(plan.childLoads().size()).query().isGrouped()) {
                 throw groupingChange(childPath);
             }
-            return attached;
+            return first == 0 ? attached : plan.child(field, nested, q -> q.firstPerParent(first));
         }
     }
 
@@ -170,7 +176,7 @@ public final class GraphQlModel<E, K, M> {
         if (application.isGrouped() != grouped) {
             throw groupingChange(objectType);
         }
-        return application.withFetch(fetch.map(existing -> existing.project(plan)).orElse(plan));
+        return application.withFetch(fetch.map(existing -> existing.projectCapped(plan)).orElse(plan));
     }
 
     private static boolean hasAggregate(FetchPlan<?> plan) {
@@ -198,7 +204,8 @@ public final class GraphQlModel<E, K, M> {
         // resolve gives sets precedence over children. Only scalar names go through it (R-GQL-01).
         var plan = FetchPlan.of(fields.resolve(walk.scalars).select().with(walk.presence));
         for (var entry : walk.nested.entrySet()) {
-            plan = children.get(entry.getKey()).attach(plan, entry.getValue(), application, parentPath);
+            plan = children.get(entry.getKey()).attach(plan, entry.getValue(), application, parentPath,
+                    walk.caps.get(entry.getKey()));
         }
         for (var path : walk.values) {
             plan = plan.values(fields.valueChild(path).orElseThrow());
@@ -211,6 +218,7 @@ public final class GraphQlModel<E, K, M> {
         private final Set<String> scalars = new LinkedHashSet<>();
         private final Set<String> values = new LinkedHashSet<>();
         private final Map<String, List<SelectedField>> nested = new LinkedHashMap<>();
+        private final Map<String, Integer> caps = new LinkedHashMap<>();
         private SelectSet<M> presence = SelectSet.of();
 
         private void collect(List<SelectedField> selection, String prefix) {
@@ -230,11 +238,24 @@ public final class GraphQlModel<E, K, M> {
                 }
                 boolean child = fields.child(path).isPresent();
                 if (child || fields.valueChild(path).isPresent()) {
-                    if (!field.getArguments().isEmpty()) {
+                    var args = field.getArguments();
+                    if (!args.isEmpty() && (!child || !args.keySet().equals(Set.of("first"))
+                            || field.getFieldDefinitions().stream().anyMatch(def -> !isFirst(def.getArgument("first")))
+                            || args.get("first") != null && !(args.get("first") instanceof Integer))) {
                         throw new ModelQueryDefinitionException(MqCode.MQ1323, objectType + "." + path
                                 + ": child arguments are unsupported");
                     }
                     if (child) {
+                        int first = args.get("first") instanceof Integer n ? n : 0;
+                        if (args.get("first") != null && first < 1) {
+                            throw new ModelQueryDefinitionException(MqCode.MQ1323,
+                                    objectType + "." + path + ": first must be positive");
+                        }
+                        var previous = caps.putIfAbsent(path, first);
+                        if (previous != null && previous != first) {
+                            throw new ModelQueryDefinitionException(MqCode.MQ1323,
+                                    objectType + "." + path + ": conflicting first arguments");
+                        }
                         nested.computeIfAbsent(path, ignored -> new ArrayList<>())
                                 .addAll(field.getSelectionSet().getImmediateFields());
                     } else {
@@ -286,12 +307,29 @@ public final class GraphQlModel<E, K, M> {
         return objectType + "." + name + ": registered child does not match FieldIndex";
     }
 
+    private static boolean isFirst(GraphQLArgument argument) {
+        if (argument == null || !argument.getName().equals("first")) {
+            return false;
+        }
+        var type = GraphQLTypeUtil.simplePrint(argument.getType());
+        return type.equals("Int") || type.equals("Int!");
+    }
+
     private void checkFields(GraphQLObjectType object, String prefix, List<String> errors) {
         for (var field : object.getFieldDefinitions()) {
             String path = prefix + field.getName();
             var match = match(path, field.getType());
             if (match.error() != null) {
                 errors.add(objectType + "." + path + ": " + match.error());
+            }
+            if (children.containsKey(path) || fields.child(path).isPresent() || fields.valueChild(path).isPresent()) {
+                for (var argument : field.getArguments()) {
+                    if (!children.containsKey(path) || !isFirst(argument)) {
+                        var type = GraphQLTypeUtil.simplePrint(argument.getType());
+                        errors.add(objectType + "." + path + ": unsupported child argument "
+                                + argument.getName() + ": " + type);
+                    }
+                }
             }
             if (match.presence() != null
                     && GraphQLTypeUtil.unwrapAll(field.getType()) instanceof GraphQLObjectType nested) {

@@ -11,6 +11,9 @@
 The selection determines columns and loads, plus required engine keys. Project any application plan onto it
 (R-FCH-26). Keep matching child filters, order and bounds recursively, and matching value bounds. A selected
 child absent from the application plan uses its mapping and the identity operator. Omit unselected loads.
+*Amended by D-344:* For registered child lists at each depth, map a supplied `first: n` to `firstPerParent(n)`
+and use `projectCapped` (R-FCH-28). A smaller application cap wins quietly. Replace `maxPerParent(m)` only
+when `n <= m`. Apply schema defaults as supplied by graphql-java. Absent or null values keep application bounds.
 Correlated children and maps have no GraphQL selection path and never run. Reject an application join plan or
 enricher anywhere in the plan, even under an unselected child, with `MQ1323` before SQL (D-340).
 Before projection, reject a change to `isGrouped()` at the root or any matching child (R-AGG-07) with
@@ -24,13 +27,17 @@ fetch only its complete `FieldIndex.presenceKey(path)` to distinguish missing an
 A join without an exposed presence key is unmappable (R-GQL-02, R-GQL-03).
 
 **R-GQL-02** Reject an unmappable selection with `MQ1323` before any statement, including a schema change after
-startup or arguments on a child field. Fetch plans cannot page each parent's children separately.
+startup. *Amended by D-344:* Reject child arguments other than R-GQL-01's `first`, values below one, values above
+an application maximum (name the field path and maximum), and conflicting values across merged selections,
+including a supplied cap alongside no cap. Equal caps merge into one load. Child fields remain lists.
 
 **R-GQL-03** `of(objectType, fields)` maps a hand-written SDL object to a model's `FieldIndex`. Register a child
 with `child(ChildField<M, C> field, GraphQlModel<?, ?, C> mapping)`. The shared type parameter checks the
 element model at compile time. At startup, `check(schema)` walks that object and every child mapping.
 Report all mismatches together in one `MQ4020`, identifying each occurrence, including a registered field
 missing from or unequal to the indexed child under that name.
+*Amended by D-344:* Accept only `first: Int` or `first: Int!` on registered child lists. Include each unsupported
+child argument and its field path in the same diagnostic.
 Selecting such a registration gives `MQ1323` before SQL (D-339).
 
 - Report fields absent from the index and scalar type mismatches. Built-ins pair String with String, Int with
@@ -98,7 +105,7 @@ AC-GQL-11 uses the AC-FLT-40 type matrix and the binding rules in R-FLT-31 and R
 | AC-GQL-01 | q1–q8 and q10 on list and keyset match JPQL. SQL selects only requested columns and engine keys. |
 | AC-GQL-02 | The statement inspector sees two statements for 50 parents with children on every target. |
 | AC-GQL-03 | A join selected only for `__typename` is non-null exactly when the joined row exists. |
-| AC-GQL-04 | Child arguments give `MQ1323` before any statement. |
+| AC-GQL-04 | Child arguments other than a supported `first` give `MQ1323` before any statement. |
 | AC-GQL-05 | Check child typing at compile time. Accept matching SDL and collect all R-GQL-03 errors in one `MQ4020`. |
 | AC-GQL-06 | On a stable set of 1,000 rows, both walks visit each once at sizes 1, 20, 100 on all targets and lines. |
 | AC-GQL-07 | Each cursor resumes at its neighbour either way, including composite and hidden keys (R-PAG-28). |
@@ -111,3 +118,5 @@ AC-GQL-11 uses the AC-FLT-40 type matrix and the binding rules in R-FLT-31 and R
 | AC-GQL-14 | Nightly checks the same fetcher returns identical data under Spring for GraphQL 2.1 and graphql-java. |
 | AC-GQL-15 | List and connection keep child filters and order. Keep selected value bounds and omit other loads. |
 | AC-GQL-16 | Application join plans and enrichers, even beneath unselected children, give `MQ1323` before SQL. |
+| AC-GQL-17 | Child `first` obeys R-GQL-01 bounds, defaults and nulls. R-GQL-02 refusals give `MQ1323` before SQL. |
+| AC-GQL-18 | `check` accepts `first: Int` and `Int!` on child lists. Other child arguments join one `MQ4020`. |

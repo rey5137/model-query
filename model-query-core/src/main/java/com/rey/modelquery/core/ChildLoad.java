@@ -101,7 +101,7 @@ public final class ChildLoad<M, C> {
                     MqCode.MQ1512.code().length() + 2) + hint + "; use the child model's "
                     + "ModelQuery.Builder#bind or, for eligible predicates, ChildQuery#keyGroups", e);
         }
-        checkRankKey(load);
+        checkRankKey(load.firstPerParent());
         if (through != null && query.isGrouped()) {
             // The parent's key would need a GROUP BY of its own (MQ3406, MQ3407).
             throw new ModelQueryDefinitionException(MqCode.MQ1704, this + ": a child loaded through an association "
@@ -152,7 +152,7 @@ public final class ChildLoad<M, C> {
             refuseCorrelation("its correlation reads a QueryParam, which a correlation does not support");
         }
         this.query = field.query().forChildren(plan, load.filters(), load.order()).build();
-        checkRankKey(load);
+        checkRankKey(load.firstPerParent());
         if (query.isGrouped() || query.primaryKey().isEmpty()) {
             // The processor checks this for a generated field (MQ3409); the per-parent dedupe keys rows by the
             // primary key, and the two-root statement groups by the child's keys alone (D-288).
@@ -169,8 +169,8 @@ public final class ChildLoad<M, C> {
     }
 
     // R-FCH-27 takes precedence over the grouped through and correlated child checks.
-    private void checkRankKey(ChildQuery<C> load) {
-        if (load.firstPerParent() > 0 && (query.isGrouped() || query.primaryKey().isEmpty())) {
+    private void checkRankKey(int cap) {
+        if (cap > 0 && (query.isGrouped() || query.primaryKey().isEmpty())) {
             throw new ModelQueryDefinitionException(MqCode.MQ1715, this + ": firstPerParent needs an ungrouped "
                     + "child with a primary key, found " + (query.isGrouped() ? "a grouped child" : "no primary key"));
         }
@@ -179,11 +179,11 @@ public final class ChildLoad<M, C> {
     /** {@code from} with the parent statement's key source and the join filters its lifted paths replay. */
     private ChildLoad(ChildLoad<M, C> from, boolean keyReadAtRoot, TableField<?, ?> correlationScope,
             Map<JoinKey, List<Filter>> correlationJoinFilters) {
-        this(from, keyReadAtRoot, correlationScope, correlationJoinFilters, from.query);
+        this(from, keyReadAtRoot, correlationScope, correlationJoinFilters, from.query, 0);
     }
 
     private ChildLoad(ChildLoad<M, C> from, boolean keyReadAtRoot, TableField<?, ?> correlationScope,
-            Map<JoinKey, List<Filter>> correlationJoinFilters, ModelQuery<?, ?, C> query) {
+            Map<JoinKey, List<Filter>> correlationJoinFilters, ModelQuery<?, ?, C> query, int cap) {
         this.field = from.field;
         this.correlation = from.correlation;
         this.correlationLifts = from.correlationLifts;
@@ -193,16 +193,21 @@ public final class ChildLoad<M, C> {
         this.foreignKey = from.foreignKey;
         this.through = from.through;
         this.query = query;
-        this.maxPerParent = from.maxPerParent;
-        this.firstPerParent = from.firstPerParent;
+        this.maxPerParent = cap > 0 ? 0 : from.maxPerParent;
+        this.firstPerParent = cap == 0 || from.firstPerParent > 0 && from.firstPerParent < cap
+                ? from.firstPerParent : cap;
+        checkRankKey(firstPerParent);
         this.keyGroups = from.keyGroups;
         this.keyReadAtRoot = keyReadAtRoot;
     }
 
     /** Both child queries already select the foreign key or place their nested loads under the through join. */
-    ChildLoad<M, C> project(FetchPlan<C> selection) {
-        var plan = query.fetch().orElseThrow().project(selection);
-        return new ChildLoad<>(this, keyReadAtRoot, correlationScope, correlationJoinFilters, query.withFetch(plan));
+    ChildLoad<M, C> project(ChildLoad<M, C> selected, boolean capped) {
+        var selection = selected.query.fetch().orElseThrow();
+        var application = query.fetch().orElseThrow();
+        var plan = capped ? application.projectCapped(selection) : application.project(selection);
+        return new ChildLoad<>(this, keyReadAtRoot, correlationScope, correlationJoinFilters, query.withFetch(plan),
+                capped ? selected.firstPerParent : 0);
     }
 
     /**

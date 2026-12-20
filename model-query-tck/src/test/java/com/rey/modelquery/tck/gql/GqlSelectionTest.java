@@ -150,6 +150,12 @@ class GqlSelectionTest {
         var inner = outer.query().fetch().orElseThrow().childLoads().get(0);
         assertThat(inner.maxPerParent()).isEqualTo(2);
         assertThat(inner.query().conditions().where()).hasSize(1);
+        var capped = selected(model, application, types.replace("same:", "same(first: Int):"),
+                "a: same(first: 2) { same(first: 1) { id } } b: same(first: 2) { same(first: 1) { id } }");
+        assertThat(capped.childLoads()).hasSize(1);
+        var load = capped.childLoads().get(0);
+        assertThat(load.firstPerParent()).isEqualTo(2);
+        assertThat(load.query().fetch().orElseThrow().childLoads().get(0).firstPerParent()).isOne();
     }
 
     @Test
@@ -256,6 +262,31 @@ class GqlSelectionTest {
                         }));
     }
 
+    @Test
+    void ac_gql_17_capped_projection_checks_the_application_rank_key() {
+        var base = FetchPlan.of(QGqlTotalsOrder.ALL);
+        var sku = FetchPlan.of(SelectSet.of(QGqlSkuTotal.SKU));
+        var application = base.child(new TotalsField(true), sku);
+        var selection = base.child(new TotalsField(false), sku, q -> q.firstPerParent(1));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> application.projectCapped(selection))
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ1715));
+    }
+
+    @Test
+    void ac_gql_18_unindexed_registration_reports_each_unsupported_argument() {
+        var model = GraphQlModel.of("Order", FieldIndex.builder(GqlOrder.class).select(QGqlOrder.ID).build())
+                .child(QGqlOrder.LINES, GraphQlModel.of("Line", QGqlLine.fields()));
+        var schema = schema(SDL.replace("first: Int", "after: ID, last: Int"), env -> List.of());
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> model.check(schema))
+                .isInstanceOfSatisfying(ModelQueryConfigurationException.class, e -> {
+                    assertThat(e.code()).isEqualTo(MqCode.MQ4020);
+                    assertThat(e.getMessage()).contains("Order.lines: registered child",
+                            "Order.lines: unsupported child argument after: ID",
+                            "Order.lines: unsupported child argument last: Int");
+                });
+    }
+
     @TckTest
     void ac_gql_15_child_selection_that_changes_grouping_is_mq1323_before_sql(TckDatabase db) {
         var groupedField = new TotalsField(true);
@@ -278,6 +309,10 @@ class GqlSelectionTest {
                     executor.list(model.select(env, grouped), Limit.unlimited()))).build();
             groupingError(list.execute("{ orders { skuTotals { sku } } }"), "Order.skuTotals");
             groupingError(list.execute("{ orders { same { skuTotals { sku } } } }"), "Order.same.skuTotals");
+            var capped = schema(TOTALS.replace("skuTotals:", "skuTotals(first: Int):"),
+                    env -> executor.list(groupedModel.select(env, plain), Limit.unlimited()));
+            groupingError(GraphQL.newGraphQL(capped).build().execute("{ orders { skuTotals(first: 1) { sku } } }"),
+                    "Order.skuTotals");
             var gain = schema(TOTALS, env -> executor.list(model.select(env, plain), Limit.unlimited()));
             groupingError(GraphQL.newGraphQL(gain).build().execute("{ orders { skuTotals { sku items } } }"),
                     "Order.skuTotals");
@@ -390,10 +425,95 @@ class GqlSelectionTest {
     }
 
     @TckTest
+    void ac_gql_17_first_caps_each_parent_and_keeps_application_restrictions(TckDatabase db) {
+        var sql = new ArrayList<String>();
+        try (var factory = JoinTestSupport.sessionFactory(db); var session = inspecting(factory, sql)) {
+            var orders = reference(session, 2);
+            var ids = new ArrayList<Long>();
+            orders.get(0).lines().stream().limit(3).map(GqlLine::id).forEach(ids::add);
+            ids.add(orders.get(1).lines().get(0).id());
+            var executor = ModelQueryExecutor.create(session, OrderEntity.class, ModelQueryConfig.defaults());
+            var base = FetchPlan.of(QGqlOrder.ALL);
+            var lines = FetchPlan.of(QGqlLine.ALL);
+            var loud = base.child(QGqlOrder.LINES, lines, q -> q.where(f -> f.in(QGqlLine.ID, ids)).maxPerParent(2));
+            var quiet = base.child(QGqlOrder.LINES, lines, q -> q.firstPerParent(1));
+            var builder = QGqlOrder.query().where(f -> f.lte(QGqlOrder.ID, 2L)).orderBy(QGqlOrder.ID.asc());
+            var limited = builder.fetch(loud).build();
+            var strict = builder.fetch(quiet).build();
+            var schema = schema(SDL, env -> executor.list(MODEL.select(env, limited), Limit.unlimited()));
+            var expected = orders.stream().map(order -> Map.of("lines", order.lines().stream()
+                    .filter(line -> ids.contains(line.id())).limit(2).map(line -> Map.of("id", line.id().toString()))
+                    .toList())).toList();
+            assertThat(expected.get(0).get("lines")).hasSize(2);
+            assertThat(expected.get(1).get("lines")).hasSize(1);
+            var result = execute(schema, new Probe("cap", "lines(first: 2) { id }", "", ""));
+            assertThat((Object) result.getData()).isEqualTo(Map.of("orders", expected));
+            var one = orders.stream().map(order -> Map.of("lines",
+                    List.of(Map.of("id", order.lines().get(0).id().toString())))).toList();
+            var smaller = schema(SDL, env -> executor.list(MODEL.select(env, strict), Limit.unlimited()));
+            for (var arg : List.of("", "(first: null)", "(first: 3)")) {
+                var rows = execute(smaller, new Probe("strict", "lines" + arg + " { id }", "", ""));
+                assertThat((Object) rows.getData()).isEqualTo(Map.of("orders", one));
+            }
+            var defaults = schema(SDL.replace("first: Int", "first: Int = 1"), fetcher(session, 2, false));
+            var rows = execute(defaults, new Probe("default", "lines { id }", "", ""));
+            assertThat((Object) rows.getData()).isEqualTo(Map.of("orders", one));
+        }
+    }
+
+    @TckTest
+    void ac_gql_17_conflicting_or_unsupported_arguments_fail_before_sql(TckDatabase db) {
+        var sql = new ArrayList<String>();
+        try (var factory = JoinTestSupport.sessionFactory(db); var session = inspecting(factory, sql)) {
+            var plan = FetchPlan.of(QGqlOrder.ALL).child(QGqlOrder.LINES, FetchPlan.of(QGqlLine.ALL),
+                    q -> q.maxPerParent(2));
+            var application = QGqlOrder.query().fetch(plan).build();
+            var executor = ModelQueryExecutor.create(session, OrderEntity.class, ModelQueryConfig.defaults());
+            var schema = schema(SDL.replace("first: Int", "first: Int, after: String"),
+                    env -> executor.list(MODEL.select(env, application), Limit.unlimited()));
+            var graph = GraphQL.newGraphQL(schema).build();
+            for (var fields : List.of("lines(first: 3)", "lines(first: 0)", "lines(after: null)",
+                    "a: lines { id } b: lines(first: 1)", "a: lines(first: 1) { id } b: lines(first: 2)")) {
+                sql.clear();
+                var result = graph.execute("{ orders { " + fields + " { id } } }");
+                assertThat(result.getErrors()).singleElement().isInstanceOfSatisfying(
+                        ExceptionWhileDataFetching.class, error -> assertThat(error.getException())
+                                .isInstanceOfSatisfying(ModelQueryDefinitionException.class, e -> {
+                                    assertThat(e.code()).isEqualTo(MqCode.MQ1323);
+                                    assertThat(e.getMessage()).contains("Order.lines");
+                                    if (fields.equals("lines(first: 3)")) {
+                                        assertThat(e.getMessage()).contains("maxPerParent(2)");
+                                    }
+                                }));
+                assertThat(sql).isEmpty();
+            }
+        }
+    }
+
+    @Test
+    void ac_gql_18_check_accepts_only_integer_first_on_registered_child_lists() {
+        MODEL.check(schema(SDL, env -> List.of()));
+        MODEL.check(schema(SDL.replace("first: Int", "first: Int!"), env -> List.of()));
+        for (var type : List.of("String", "[Int]", "Float!")) {
+            var changed = SDL.replace("first: Int", "first: " + type + ", after: ID, last: Int")
+                    .replace("tags:", "tags(first: Int):").replace("status: String!", "status: Int");
+            var schema = schema(changed, env -> List.of());
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> MODEL.check(schema))
+                    .isInstanceOfSatisfying(ModelQueryConfigurationException.class, e -> {
+                        assertThat(e.code()).isEqualTo(MqCode.MQ4020);
+                        assertThat(e.getMessage()).contains("Order.lines: unsupported child argument first: " + type,
+                                "Order.lines: unsupported child argument after: ID",
+                                "Order.lines: unsupported child argument last: Int", "Order.tags", "Order.status");
+                    });
+        }
+    }
+
+    @TckTest
     void ac_gql_04_child_arguments_and_changed_schema_fail_before_sql(TckDatabase db) {
         var sql = new ArrayList<String>();
         try (var factory = JoinTestSupport.sessionFactory(db); var session = inspecting(factory, sql)) {
-            String changed = SDL.replace("status: String!", "status: Int absent: String")
+            String changed = SDL.replace("first: Int", "first: String, after: String")
+                    .replace("status: String!", "status: Int absent: String")
                     .replace("customer: Customer", "customer: Customer!");
             var schema = schema(changed, fetcher(session, 3, false));
             org.assertj.core.api.Assertions.assertThatThrownBy(() -> MODEL.check(schema))
@@ -402,7 +522,8 @@ class GqlSelectionTest {
                         assertThat(e.getMessage()).contains("Order.status", "Order.absent", "Order.customer");
                     });
             var graph = GraphQL.newGraphQL(schema).build();
-            for (String fields : List.of("lines(first: 2) { sku }", "absent", "status", "customer { name }")) {
+            for (String fields : List.of("lines(first: null) { id }",
+                    "lines(after: \"x\") { sku }", "absent", "status", "customer { name }")) {
                 sql.clear();
                 var result = graph.execute("{ orders { " + fields + " } }");
                 assertThat(result.getErrors()).singleElement().isInstanceOfSatisfying(
