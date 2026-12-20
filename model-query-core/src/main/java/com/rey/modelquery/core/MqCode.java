@@ -376,6 +376,10 @@ public enum MqCode {
     @Incubating
     MQ1715("firstPerParent cannot rank this child"),
 
+    /** A projected child cap exceeds the application maximum (R-FCH-28, D-349). */
+    @Incubating
+    MQ1716("firstPerParent exceeds maxPerParent"),
+
     /**
      * An insert column not mapped, mapped twice or from a column with another converter, set twice or set though
      * the model has it, or not on the root; {@code lockKeys()} on insert-values; or {@code insertReturningKeys} with

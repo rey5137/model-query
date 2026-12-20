@@ -76,7 +76,7 @@ public final class FetchPlan<M> {
 
     /**
      * As {@link #project}, applying selected first-per-parent caps recursively. A smaller application cap wins.
-     * The caller checks that a requested cap does not exceed an application maxPerParent bound.
+     * @throws ModelQueryDefinitionException {@code MQ1716} if a selected cap exceeds an application maxPerParent
      *
      * @implSpec R-FCH-28
      */

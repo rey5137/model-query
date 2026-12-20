@@ -239,8 +239,11 @@ public final class GraphQlModel<E, K, M> {
                 boolean child = fields.child(path).isPresent();
                 if (child || fields.valueChild(path).isPresent()) {
                     var args = field.getArguments();
-                    if (!args.isEmpty() && (!child || !args.keySet().equals(Set.of("first"))
-                            || field.getFieldDefinitions().stream().anyMatch(def -> !isFirst(def.getArgument("first")))
+                    boolean invalidFirst = child && field.getFieldDefinitions().stream().anyMatch(def -> {
+                        var first = def.getArgument("first");
+                        return (first != null || !args.isEmpty()) && !isFirst(first);
+                    });
+                    if (invalidFirst || !args.isEmpty() && (!child || !args.keySet().equals(Set.of("first"))
                             || args.get("first") != null && !(args.get("first") instanceof Integer))) {
                         throw new ModelQueryDefinitionException(MqCode.MQ1323, objectType + "." + path
                                 + ": child arguments are unsupported");

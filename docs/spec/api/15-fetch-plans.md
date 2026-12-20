@@ -89,8 +89,10 @@ GraphQL checks grouping at the root and each matching child before projection (R
 **R-FCH-28** *(D-346)* `@Incubating public FetchPlan<M> projectCapped(FetchPlan<M> selection)` follows R-FCH-26
 with one exception at every depth. For a matching ordinary child with a selected `firstPerParent(n)`, take
 `firstPerParent(min(k, n))` over an application `firstPerParent(k)`, or `firstPerParent(n)` over an unbounded
-child or `maxPerParent(m)`. The caller checks `n <= m`. Without a selected cap keep the application bound.
+child or `maxPerParent(m)`. Without a selected cap keep the application bound.
 Selection-only children retain their queries. Neither input changes.
+*Amended by D-349:* At every depth, reject `n > m` with `MQ1716` before returning a plan. Name the child path,
+requested cap and application maximum. Equal and smaller caps pass. Ordinary `project` ignores selected caps.
 
 **R-FCH-27** *(D-341, D-342, D-343)* A child with `firstPerParent(n)` needs a ranked round. At plan build,
 before the parent statement even on an empty page (D-138), refuse with `MQ1715` for any of the following.
@@ -572,6 +574,7 @@ as the user guide explains. A correlated child requires an explicit choice (R-FC
 **AC-FCH-58.** Project two levels of children, preserving filters, order and bounds while changing columns.
 Check value bounds, selection order, added and omitted loads, joins, enrichers and unchanged inputs (R-FCH-26).
 Check recursive capped projection over each bound and unchanged inputs (R-FCH-28, `FetchPlanTest.ac_fch_58_*`).
+Check `MQ1716` at the root and under a child, equality, smaller caps and an unbounded application child.
 Run `FetchPlanTest.ac_fch_58_*`.
 
 **AC-FCH-59.** `firstPerParent` keeps the first `n` distinct children per parent in the child order, replaces and is

@@ -4365,6 +4365,7 @@ and bind sizing.
 **D-346 — Capped fetch plan projection (RFC 0039, 2026-12-20, user decision; amends R-FCH-26).**
 Keep `project` unchanged. GraphQL checks the application maximum before calling `projectCapped`, which merges
 selected caps recursively while retaining application restrictions and any smaller application cap.
+*Amended by D-349:* Core also checks the maximum at every depth.
 → `api/15` R-FCH-28, AC-FCH-58, D-344.
 
 **D-347 — Numeric partition keys (RFC 0039, 2026-12-20, user decision).**
@@ -4385,6 +4386,16 @@ the outer copy covers that copy once. A ranked child needs a bound from `EntityJ
 even without an `IN` filter. A missing bound fails preflight with `MQ4014` before the parent statement and
 also fails the portability dry run. A one-key round over budget fails with `MQ1307`.
 → `api/12` R-FLT-09, `api/15` R-FCH-27, AC-FCH-60, AC-FCH-61, `vendor/40`, D-342.
+
+**D-349 — Application maximum in capped projection (2026-12-20, user decision).**
+Direct callers can bypass GraphQL validation. Before replacing a matching child's application maximum,
+`projectCapped` rejects a larger selected cap at any depth with `MQ1716`. GraphQL still checks first with `MQ1323`.
+→ `api/15` R-FCH-28, AC-FCH-58, D-346.
+
+**D-350 — Changed child argument declarations (2026-12-20).**
+A schema replacement can change the type of `first` after startup. Check its declaration on each selected
+child even when the argument is omitted. An absent declaration with no argument remains valid.
+→ `integration/51` R-GQL-02, AC-GQL-04, D-344.
 
 ## 2. Open questions
 

@@ -104,6 +104,7 @@ throws when it affects no rows (see [Bulk writes](bulk-writes.md)).
 | `MQ1713` | A value, map or element child's statement joins a collection besides its element collection, which would repeat its values; an element child whose `isElement()` disagrees with its join, or a map child whose `isElementModel()` and `elementQuery()` disagree; at the plan build, before the parent's statement. |
 | `MQ1714` | A map child's non-empty filter needs an `@ElementModel` value; the map has basic values. Refused when the fetch plan is built, before any statement. |
 | `MQ1715` | The child cannot be [ranked per parent](fetch-plans.md#first-n-children-per-parent). |
+| `MQ1716` | The selected child cap exceeds the application maximum in `projectCapped`. |
 | `MQ1601` | Bulk write: no predicate left after skipping rows, or a conflict arbiter's `where(...)` whose filters were all skipped. |
 | `MQ1602` | Bulk write: column is assigned twice. |
 | `MQ1603` | Bulk write: `set(column, null)` called; NULL must be written with `setNull`. |
