@@ -4399,6 +4399,14 @@ child even when the argument is omitted. As at startup, a value child rejects an
 An absent declaration with no argument remains valid.
 → `integration/51` R-GQL-02, AC-GQL-04, D-344.
 
+**D-351 — PR differential budget of ten minutes (2026-12-20).**
+The `FIRST_PER_PARENT` catalogue (AC-FCH-62) took the PR seeds past the seven-minute gate set on 2026-12-07: the
+Hibernate 7.4 job timed out with no mismatch, and the 6.6 job finished with 18 s to spare. The cost is on H2 (about
+21 s per seed against under 1 s on PostgreSQL 17), where every planted fault also runs, so cutting a vendor or seed
+would trade sensitivity for time. The owner raised the gate to ten minutes per PR build job instead; what the PR
+seeds run is unchanged.
+→ `delivery/60` R-QA-16; amends the 2026-12-07 cost limit (`rfc/0029-spike-results.md`).
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

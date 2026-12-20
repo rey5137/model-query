@@ -63,7 +63,7 @@ jobs:
           -Dsurefire.failIfNoSpecifiedTests=false
       - name: Differential pinned seeds
         if: github.event_name == 'pull_request' && matrix.java == 21
-        timeout-minutes: 7
+        timeout-minutes: 10
         run: >
           ./mvnw -B -ntp verify -pl model-query-tck -am
           -Dtest='*Differential*Test'
@@ -92,7 +92,7 @@ jobs:
           -Djakarta-persistence.version="$JAKARTA_PERSISTENCE_VERSION"
       - name: Differential pinned seeds
         if: github.event_name == 'pull_request'
-        timeout-minutes: 7
+        timeout-minutes: 10
         run: >
           ./mvnw -B -ntp verify -pl model-query-tck -am
           -Dtest='*Differential*Test'

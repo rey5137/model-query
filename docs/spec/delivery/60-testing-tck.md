@@ -120,8 +120,8 @@ only classes in the exact `com.rey.modelquery.jpa` package may reference it.
 
 **R-QA-16** PRs run three pinned seeds at scale S on JDK 21 for each Hibernate line, on H2 and PostgreSQL 17.
 Include stated-oracle catalogues in the same seed runs when the PR budget permits (D-308).
-All planted faults run on H2. The seeds add at most seven minutes to each PR build job. Release tags run the pinned
-seeds on all R-QA-08 targets and both the pinned and regression seeds on the R-QA-09 matrix. Nightly adds ten
+All planted faults run on H2. The seeds add at most ten minutes to each PR build job (D-351). Release tags run the
+pinned seeds on all R-QA-08 targets and both the pinned and regression seeds on the R-QA-09 matrix. Nightly adds ten
 rotating seeds at S and one at M and prints them in the run summary. Run the Part A shape assertions for all ten
 rotating scale-S seeds. Pin the seed of a nightly mismatch with its fix.
 
