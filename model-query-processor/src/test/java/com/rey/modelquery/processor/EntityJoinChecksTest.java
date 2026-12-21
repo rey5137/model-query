@@ -466,18 +466,25 @@ class EntityJoinChecksTest {
     }
 
     @Test
-    void ac_proc_49_child_model_with_a_column_anchored_join_is_mq3039() {
+    void ac_proc_71_keyed_child_generates_conditional_and_chained_entity_joins() {
         JavaFileObject parent = source("shop.ParentEntity", """
                 package shop;
                 import jakarta.persistence.*;
-                @Entity public class ParentEntity { @Id Long id; }
+                @Entity public class ParentEntity {
+                    @Id Long id;
+                    @OneToMany java.util.List<Node> children;
+                }
                 """);
         JavaFileObject child = source("shop.ChildRow", """
                 package shop;
                 import com.rey.modelquery.annotations.*;
                 @QueryModel(root = Node.class)
-                @JoinEntity(name = "manager", entity = Profile.class, on = @JoinEntity.On(column = "id"))
-                public record ChildRow(@PrimaryKey Long id) {}
+                @JoinEntity(name = "manager", entity = Profile.class, on = @JoinEntity.On(column = "id"),
+                        when = @JoinEntity.When(column = "id", value = "1"))
+                @JoinEntity(name = "detail", entity = Profile.class, on = @JoinEntity.On(column = "managerId"))
+                public record ChildRow(@PrimaryKey Long id,
+                        @Column(entityJoin = "manager", attribute = "id") Long managerId,
+                        @Join(entityJoin = "detail") java.util.Optional<Detail> detail) {}
                 """);
         Compilation compilation = compile(
                 source("shop.Node", """
@@ -490,6 +497,12 @@ class EntityJoinChecksTest {
                         import jakarta.persistence.*;
                         @Entity public class Profile { @Id Long id; }
                         """),
+                source("shop.Detail", """
+                        package shop;
+                        import com.rey.modelquery.annotations.*;
+                        @QueryModel(root = Profile.class)
+                        public record Detail(@PrimaryKey Long id) {}
+                        """),
                 parent, child,
                 source("shop.Parent", """
                         package shop;
@@ -497,11 +510,27 @@ class EntityJoinChecksTest {
                         import java.util.List;
                         @QueryModel(root = ParentEntity.class)
                         public record Parent(@PrimaryKey Long id,
-                                @Child(foreignKey = "id") List<ChildRow> children) {}
+                                @Child(foreignKey = "id") List<ChildRow> children,
+                                @Child(through = "children") List<ChildRow> linked) {}
                         """));
-        assertThat(compilation).failed();
-        assertThat(compilation).hadErrorContaining("MQ3039:");
-        assertThat(compilation).hadErrorContaining("ChildRow joins 'manager', an entity join");
+        assertThat(compilation).succeededWithoutWarnings();
+        org.assertj.core.api.Assertions.assertThat(generatedFlat(compilation, "shop.QChildRow"))
+                .contains("EntityJoin.on(ID, \"id\"))).when(ID, 1L)")
+                .contains("DETAIL = EntityJoin.of(\"detail\", Profile.class, JoinKind.LEFT, "
+                        + "List.of(EntityJoin.on(MANAGER_ID, \"id\")))")
+                .contains(".joinEntity(MANAGER).joinEntity(DETAIL)")
+                .contains("DETAIL_TABLE = DETAIL.root()")
+                .contains("Row detail = row.scoped(DETAIL_TABLE)")
+                .contains("detail.get(QDetail.ID) == null ? Optional.empty() "
+                        + ": Optional.of(QDetail.MAPPER.map(detail))");
+        String parentSource = generatedFlat(compilation, "shop.QParent");
+        for (String field : java.util.List.of("CHILDREN", "LINKED")) {
+            String declaration = "ChildField<Parent, ChildRow> " + field + " = new ChildField<Parent, ChildRow>";
+            org.assertj.core.api.Assertions.assertThat(parentSource).contains(declaration);
+            int start = parentSource.indexOf(declaration);
+            org.assertj.core.api.Assertions.assertThat(parentSource.substring(start, parentSource.indexOf("};", start)))
+                    .contains("query() { return QChildRow.query();");
+        }
     }
 
     @Test
@@ -782,11 +811,26 @@ class EntityJoinChecksTest {
     }
 
     @Test
-    void ac_proc_52_child_cannot_have_nested_join_with_entity_or_source_join() {
+    void ac_proc_52_keyed_and_through_children_accept_nested_entity_join() {
+        assertThat(nestedEntityChild("through = \"children\"")).succeededWithoutWarnings();
+        assertThat(nestedEntityChild("foreignKey = \"id\"")).succeededWithoutWarnings();
+    }
+
+    @Test
+    void ac_proc_52_correlated_children_refuse_nested_entity_joins() {
+        String message = "MQ3039: Parent.children: NestedWithEntityJoin joins 'manager', an entity join; a ";
+        assertThat(nestedEntityChild("correlated = true")).hadErrorContaining(
+                message + "correlated child cannot load entity joins");
+    }
+
+    private static Compilation nestedEntityChild(String child) {
         JavaFileObject parentEntity = source("shop.ParentEntity", """
                 package shop;
                 import jakarta.persistence.*;
-                @Entity public class ParentEntity { @Id Long id; }
+                @Entity public class ParentEntity {
+                    @Id Long id;
+                    @OneToMany java.util.List<ChildEntity> children;
+                }
                 """);
         JavaFileObject childEntity = source("shop.ChildEntity", """
                 package shop;
@@ -808,7 +852,7 @@ class EntityJoinChecksTest {
                 public record ChildRow(@PrimaryKey Long id,
                         @Join Optional<NestedWithEntityJoin> node) {}
                 """);
-        Compilation compilation = compile(
+        return compile(
                 parentEntity, childEntity, NODE_STUB, PROFILE_STUB,
                 nestedWithEntityJoin, childRow,
                 source("shop.Parent", """
@@ -817,11 +861,8 @@ class EntityJoinChecksTest {
                         import java.util.List;
                         @QueryModel(root = ParentEntity.class)
                         public record Parent(@PrimaryKey Long id,
-                                @Child(foreignKey = "id") List<ChildRow> children) {}
-                        """));
-        assertThat(compilation).failed();
-        assertThat(compilation).hadErrorContaining("MQ3039:");
-        assertThat(compilation).hadErrorContaining("NestedWithEntityJoin joins 'manager', an entity join");
+                                @Child(%s) List<ChildRow> children) {}
+                        """.formatted(child)));
     }
 
     @Test
@@ -829,7 +870,10 @@ class EntityJoinChecksTest {
         JavaFileObject parentEntity = source("shop.ParentEntity", """
                 package shop;
                 import jakarta.persistence.*;
-                @Entity public class ParentEntity { @Id Long id; }
+                @Entity public class ParentEntity {
+                    @Id Long id;
+                    @OneToMany java.util.List<ChildEntity> children;
+                }
                 """);
         JavaFileObject childEntity = source("shop.ChildEntity", """
                 package shop;
@@ -872,12 +916,16 @@ class EntityJoinChecksTest {
                         import java.util.List;
                         @QueryModel(root = ParentEntity.class)
                         public record Parent(@PrimaryKey Long id,
-                                @Child(foreignKey = "id") List<ChildRow> children) {}
+                                @Child(foreignKey = "id") List<ChildRow> children,
+                                @Child(through = "children") List<ChildRow> linked,
+                                @Child(correlated = true) List<ChildRow> correlated) {}
                         """));
         assertThat(compilation).failed();
-        assertThat(compilation).hadErrorContaining("MQ3039:");
-        assertThat(compilation).hadErrorContaining(
-                "NestedWithSourceJoin joins 'edge', a @SourceModel; a fetch plan has no source to pass it");
+        String join = ": NestedWithSourceJoin joins 'edge', a @SourceModel; a ";
+        String reason = " has no source to pass it";
+        assertThat(compilation).hadErrorContaining("MQ3039: Parent.children" + join + "keyed child" + reason);
+        assertThat(compilation).hadErrorContaining("MQ3039: Parent.linked" + join + "through child" + reason);
+        assertThat(compilation).hadErrorContaining("MQ3039: Parent.correlated" + join + "correlated child" + reason);
     }
 
     @Test

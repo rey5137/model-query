@@ -275,7 +275,7 @@ class JoinSourceModelTest {
                 """));
 
         assertThat(errors(compilation)).containsExactly(DiagnosticCode.MQ3039.code() + ": Parent.days: "
-                + "UnreconciledDay joins 'sales', a @SourceModel; a fetch plan has no source to pass it");
+                + "UnreconciledDay joins 'sales', a @SourceModel; a keyed child has no source to pass it");
     }
 
     @Test

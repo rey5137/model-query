@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.rey.modelquery.annotations.JoinKind;
 import com.rey.modelquery.core.SortSpec.Key;
 import java.text.MessageFormat;
 import java.util.ArrayList;
@@ -510,7 +511,31 @@ class FetchPlanTest {
 
     @Test
     void ac_fch_59_a_cap_meets_the_correlated_child_bound() {
-        CorrelatedChildField<InvoiceView, LineView> later = new CorrelatedChildField<>() {
+        var later = laterLines(LINES::query);
+        var plan = FetchPlan.of(SelectSet.of(ID)).child(later, LINE,
+                (f, outer) -> f.compare(LINE_ID, Op.GT, outer.column(ID)), q -> q.firstPerParent(3));
+        assertThat(plan.childLoads().get(0).firstPerParent()).isEqualTo(3);
+    }
+
+    @Test
+    void ac_proc_72_hand_written_children_retain_entity_joins_at_plan_definition() {
+        var detail = EntityJoin.of("detail", InvoiceEntity.class, JoinKind.LEFT,
+                List.of(EntityJoin.on(LINE_INVOICE_ID, "id")));
+        Supplier<ModelQuery.Builder<?, ?, LineView>> lines = () -> LINES.query().joinEntity(detail);
+        var through = TableField.<InvoiceEntity, LineEntity>join(ROOT, "lines", INNER);
+        var plan = FetchPlan.of(SelectSet.of(ID));
+        var keyed = plan.child(childField("lines", ID, LINE_INVOICE_ID, lines), LINE);
+        assertThat(keyed.childLoads().get(0).query().entityJoins()).isEqualTo(List.of(detail));
+        var linked = plan.child(childField("lines", ID, null, through, lines), LINE);
+        assertThat(linked.childLoads().get(0).query().entityJoins()).isEqualTo(List.of(detail));
+        var correlated = plan.child(laterLines(lines), LINE,
+                (f, outer) -> f.compare(LINE_ID, Op.GT, outer.column(ID)), q -> q.unbounded());
+        assertThat(correlated.childLoads().get(0).query().entityJoins()).isEqualTo(List.of(detail));
+    }
+
+    private static CorrelatedChildField<InvoiceView, LineView> laterLines(
+            Supplier<ModelQuery.Builder<?, ?, LineView>> lines) {
+        return new CorrelatedChildField<>() {
             @Override
             public String name() {
                 return "later";
@@ -528,7 +553,7 @@ class FetchPlanTest {
 
             @Override
             public ModelQuery.Builder<?, ?, LineView> query() {
-                return LINES.query();
+                return lines.get();
             }
 
             @Override
@@ -536,9 +561,6 @@ class FetchPlanTest {
                 return LINES.with(parent, children);
             }
         };
-        var plan = FetchPlan.of(SelectSet.of(ID)).child(later, LINE,
-                (f, outer) -> f.compare(LINE_ID, Op.GT, outer.column(ID)), q -> q.firstPerParent(3));
-        assertThat(plan.childLoads().get(0).firstPerParent()).isEqualTo(3);
     }
 
     @Test
