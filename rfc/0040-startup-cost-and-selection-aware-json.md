@@ -239,7 +239,7 @@ exceptions.
 - **D-355** R-JSN-05 and R-JSN-07: a `null` set fails, a rebuilt set has no loads, copies must keep the set, and the
   writer follows the effective selection with no authorization guarantee.
 
-## Milestone sketch (M49; freeze moves to M50)
+## Milestone sketch (M49, 0.21.0; freeze moves to M50)
 
 | Slice | Scope |
 |---|---|
@@ -291,4 +291,4 @@ level a registered model reaches); the docs say so.
 
 ## Unresolved questions
 
-- Release: M49 in 0.21.0 (held, with M46 to M48) or in 0.22.0. The user decides at acceptance.
+- None. M49 ships in 0.21.0 with M46 to M48 (user, 2026-12-21).
