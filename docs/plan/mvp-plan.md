@@ -884,7 +884,7 @@ returning a `core.EntityJoinRenderer` (R-VND-32); the Hibernate provider calls `
 looks up `on` reflectively, once per join. New codes `MQ1911`, `MQ1912`, `MQ3046`; `MQ4014` widened. Every new type,
 member and annotation member is `@Incubating`. Model: `architect-review` at the gate (public API, the `ProviderSupport`
 surface, paging correctness of an `INNER` entity join and of a filtered `ON` in every phase); M33.1 and M33.3 run at
-`opus` / `high`. Ships in 0.11.0 with M31 and M32; the freeze moves to M34 (then to M35, D-197, then to M36, D-204, then to M37, D-213, then to M38, D-222, then to M39, D-231, then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345) and stays last.
+`opus` / `high`. Ships in 0.11.0 with M31 and M32; the freeze moves to M34 (then to M35, D-197, then to M36, D-204, then to M37, D-213, then to M38, D-222, then to M39, D-231, then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345, then to M50, D-357) and stays last.
 
 | Slice | Content | Done when |
 |---|---|---|
@@ -918,7 +918,7 @@ is attached to, read from the statement's join record, and `@Aggregate#entityJoi
 `MQ1911`, `MQ1912`, `MQ3046` widened; the `MQ4015` gate narrows to source-anchored entity joins. Every new type, member
 and annotation member is `@Incubating`. Model: `architect-review` at the gate (INV-7 and INV-9, paging correctness of
 a column-anchored `INNER` join in every phase, the `QueryParam` public API); M34.1, M34.3 and M34.4 run at `opus` /
-`high`. Ships in 0.11.0 with M31 to M33; the freeze moves to M35 (then to M36, D-204, then to M37, D-213, then to M38, D-222, then to M39, D-231, then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345) and stays last.
+`high`. Ships in 0.11.0 with M31 to M33; the freeze moves to M35 (then to M36, D-204, then to M37, D-213, then to M38, D-222, then to M39, D-231, then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345, then to M50, D-357) and stays last.
 
 | Slice | Content | Done when |
 |---|---|---|
@@ -943,7 +943,7 @@ each group (R-FCH-05, R-EXE-13). Every declaration ends in `verifyMissing(all)` 
 `byKeys` and `one(q, key)` (D-207). New codes `MQ1708`, `MQ2215`, `MQ2607`, `MQ2608`; `MQ1512` narrowed to params no
 key group binds. Every new type and member is `@Incubating`. Model: `architect-review` at the gate (public API of
 `KeyGroups` and `GroupingRule`, INV-5 and INV-9, child-load correctness under D-138 and D-206); M35.1 and M35.2 run at
-`opus` / `high`. Ships in 0.12.0; the freeze moves to M36 (then to M37, D-213, then to M38, D-222, then to M39, D-231, then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345) and stays last. No SQL snapshot changes for a query or plan
+`opus` / `high`. Ships in 0.12.0; the freeze moves to M36 (then to M37, D-213, then to M38, D-222, then to M39, D-231, then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345, then to M50, D-357) and stays last. No SQL snapshot changes for a query or plan
 without key groups.
 
 | Slice | Content | Done when |
@@ -966,7 +966,7 @@ with a checked name map; `Row.scoped` stops at joined roots and never falls back
 takes the nested `SourceQuery`s (R-GEN-43); `MQ3044` narrowed, `MQ3039` walks nested joins. Part C: R-SRC-25 relaxed to chained
 column anchors, creation order `MQ1911`, `MQ1912`'s message names the join. Every new type and member is `@Incubating`. Model:
 `architect-review` at the gate (public API, INV-5 name-map failure, R-SRC-25); M36.1, M36.3, M36.5 and M36.6 run at `opus` / `high`.
-Ships in 0.13.0; the freeze moves to M37 (then to M38, D-222, then to M39, D-231, then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345) and stays last.
+Ships in 0.13.0; the freeze moves to M37 (then to M38, D-222, then to M39, D-231, then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345, then to M50, D-357) and stays last.
 
 | Slice | Content | Done when |
 |---|---|---|
@@ -991,7 +991,7 @@ content statement (and an `INLINE_COUNT` fallback's) checked by a second `NO_COU
 config)`. Part C: child statements on placeholder keys, key groups as one round. Part D: the unversioned-target note
 and the logging docs. Every new type and member is `@Incubating`; INV-7 and D-139's allow-list gain two not-API `jpa`
 entries. Model: `architect-review` at the gate (public API, the Spring SPI, INV-7); M37.2, M37.3 and M37.5 run at
-`opus` / `high`. Ships in 0.14.0; the freeze moves to M38 (then to M39, D-231, then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345) and stays last.
+`opus` / `high`. Ships in 0.14.0; the freeze moves to M38 (then to M39, D-231, then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345, then to M50, D-357) and stays last.
 
 | Slice | Content | Done when |
 |---|---|---|
@@ -1015,7 +1015,7 @@ each model class loads (Part B), an unselected read failing the test and a repor
 `api/16` gains R-INS-18 to R-INS-22 and AC-INS-18 to AC-INS-24; `SPEC.md` INV-7 gains the module's own clause
 (D-230); `delivery/61` the module and its BOM entry. Every new type and member is `@Incubating`. Model:
 `architect-review` at the gate (INV-7, the `jpa` observer type); M38.1 and M38.3 run at `opus` / `high`. Ships in
-0.15.0; the freeze moves to M39 (then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345) and stays last. Spec rows land with the slice that implements them.
+0.15.0; the freeze moves to M39 (then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345, then to M50, D-357) and stays last. Spec rows land with the slice that implements them.
 
 | Slice | Content | Done when |
 |---|---|---|
@@ -1040,7 +1040,7 @@ AC-FCH rows from AC-FCH-26; R-FCH-03, -04, -14, -18, R-PROC-13, R-PROC-39, R-GEN
 codes `MQ1713`, `MQ2609`, `MQ3407`, `MQ3408`. Every new type, member and annotation is `@Incubating`. Model:
 `architect-review` at the gate (public API of the value-child types and `@ElementModel`, INV-3 for converted elements
 and keys, INV-5 for bag rows, R-EXE-16 over an element-collection join); M39.1, M39.2 and M39.4 run at `opus` /
-`high`. Ships in 0.16.0; the freeze moves to M40 (then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345) and stays last. Spec rows land with the slice that implements them.
+`high`. Ships in 0.16.0; the freeze moves to M40 (then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345, then to M50, D-357) and stays last. Spec rows land with the slice that implements them.
 
 | Slice | Content | Done when |
 |---|---|---|
@@ -1066,7 +1066,7 @@ only. The JMH fetch-plan harness moves into the TCK's `-Pbenchmarks` profile and
 R-REL-14 and R-REL-16 gain the optimisation lines. No public signature, `INV-*` or rendered-SQL change. The spike's
 `src/main` switches are what ships; they reach `main` only through these slices. Model: `architect-review` at the gate
 (INV-7 for the `core` switch and the TCK hooks, the rows-read bound against R-PAG-02 and INV-4); M40.1 runs at
-`opus` / `high`. Ships in 0.18.0; the freeze moves to M41 (D-272), then to M42 (D-278), then to M43 (D-284), then to M44 (D-291), then to M45 (D-297), then to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345). Spec rows land with the slice that implements them.
+`opus` / `high`. Ships in 0.18.0; the freeze moves to M41 (D-272), then to M42 (D-278), then to M43 (D-284), then to M44 (D-291), then to M45 (D-297), then to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345), then to M50 (D-357). Spec rows land with the slice that implements them.
 
 | Slice | Content | Done when |
 |---|---|---|
@@ -1094,7 +1094,7 @@ and the reflective `Table.uniqueKeys` read is replaced or pinned (D-277). Every 
 member is `@Incubating`. Model: `architect-review` at the gate (public API of `KeyOn`/`ofKey` and the annotation
 members, INV-4 and INV-5 under a violated key on every paging and export path, the `VendorProfile` and
 `ProviderSupport` surface, INV-6 and INV-7 for the proof and the offline seam); every slice runs at `opus` / `high`.
-Ships in 0.18.0; the freeze moves to M42 (D-278), then to M43 (D-284), then to M44 (D-291), then to M45 (D-297), then to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345). Spec rows land with the slice that implements them.
+Ships in 0.18.0; the freeze moves to M42 (D-278), then to M43 (D-284), then to M44 (D-291), then to M45 (D-297), then to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345), then to M50 (D-357). Spec rows land with the slice that implements them.
 
 | Slice | Content | Done when |
 |---|---|---|
@@ -1124,7 +1124,7 @@ Parts C and D (`MULTISET`, batched values) and Part A's `ChildStrategy` surface 
 without the C, D and strategy code. Every new type, member and annotation member is `@Incubating`. Model:
 `architect-review` at the gate (the `CorrelatedChildField`/`FetchPlan#child` shape, the same-statement lift and its
 refusals, the bound under every paging and export path); every slice runs at `opus` / `high` except M42.4. Ships in
-0.19.0 with RFC 0033's milestone; the freeze moves to M43 (D-284), then to M44 (D-291), then to M45 (D-297), then to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345). Spec rows land with the slice that implements them.
+0.19.0 with RFC 0033's milestone; the freeze moves to M43 (D-284), then to M44 (D-291), then to M45 (D-297), then to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345), then to M50 (D-357). Spec rows land with the slice that implements them.
 
 | Slice | Content | Done when |
 |---|---|---|
@@ -1149,7 +1149,7 @@ marks applied by the executor through a marked `RowSelection` and outside equali
 `c43d6281`) is the reference for Part A. Every new public type and member is `@Incubating`. Model: `architect-review`
 at the gate (the `WindowField` withers and `@Window` members, the `ChildProperty`/`SelectSet#loaded` shape, load marks
 under every paging and export path, INV-9); M43.3 runs at `opus` / `high`, the rest at the default tier. Ships in
-0.19.0 with M42, released once M43 is verified; the freeze moves to M44 (D-291), then to M45 (D-297), then to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345). Spec rows land with the slice that
+0.19.0 with M42, released once M43 is verified; the freeze moves to M44 (D-291), then to M45 (D-297), then to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345), then to M50 (D-357). Spec rows land with the slice that
 implements them.
 
 | Slice | Content | Done when |
@@ -1169,7 +1169,7 @@ M43.2 follows M43.1; M43.3 is independent of M43.1 and M43.2; M43.4 follows M43.
 
 Spec: D-296..D-305, `rfc/0034` (accepted, Spike results). D-298 ships separately on `main` before M44.
 Model: `architect-review` at the gate (INV-4/5/6, checked trees, grouped counts and keyset expectations).
-M44.3 runs at `opus` / `high`, the rest at the default tier. The freeze moves to M45 (D-297), then to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345).
+M44.3 runs at `opus` / `high`, the rest at the default tier. The freeze moves to M45 (D-297), then to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345), then to M50 (D-357).
 Spec rows land with the slice that implements them.
 
 | Slice | Content | Done when |
@@ -1187,7 +1187,7 @@ Spec rows land with the slice that implements them.
 
 Spec: D-310..D-313, `rfc/0035` (accepted; no spike: no execution path changes). Model: `architect-review` at the gate
 (the `SelectSet#orEmpty` signatures and the `ValueChildField#isSet()` seam). Both slices at the default tier. Ships in
-0.20.0 with M44; the freeze moves to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345). Spec rows land with the slice that implements them.
+0.20.0 with M44; the freeze moves to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345), then to M50 (D-357). Spec rows land with the slice that implements them.
 
 | Slice | Content | Done when |
 |---|---|---|
@@ -1203,7 +1203,7 @@ on H2, all on both Hibernate lines (D-314). Docs build and AC audit green.
 
 Spec: D-316..D-323, `rfc/0037` (accepted; spike `rfc/0037-spike-results.md`). Model: `architect-review` at the gate
 (the public API, the `@EngineFacing` `JoinContext#wrap` hook, paging correctness). M46.1 at `opus` / `high`, the rest
-at the default tier. Ships in 0.21.0; the freeze moves to M47 (D-323), then to M48 (D-334), then to M49 (D-345). Spec rows land with the slice that implements
+at the default tier. Ships in 0.21.0; the freeze moves to M47 (D-323), then to M48 (D-334), then to M49 (D-345), then to M50 (D-357). Spec rows land with the slice that implements
 them.
 
 | Slice | Content | Done when |
@@ -1222,7 +1222,7 @@ M46.2 follows M46.1; M46.4 follows M46.3.
 Spec: D-327..D-334, `rfc/0038` (accepted; spike `rfc/0038-spike-results.md`). Model: `architect-review` at the gate
 (the new module boundary and INV-7, the `@Incubating` surface, row-cursor positioning under R-PAG-28). M47.1 at
 `opus` / `high`, M47.2 and M47.3 at `sonnet` / `high`, M47.4 at the default tier. Ships in 0.21.0 with M46 (D-334);
-the freeze moves to M48 (D-334), then to M49 (D-345). Spec rows land with the slice that implements them; `integration/51-graphql.md` is created by
+the freeze moves to M48 (D-334), then to M49 (D-345), then to M50 (D-357). Spec rows land with the slice that implements them; `integration/51-graphql.md` is created by
 M47.2.
 
 | Slice | Content | Done when |
@@ -1241,7 +1241,7 @@ M47.2 follows M47.1; M47.3 follows M47.2; M47.4 follows M47.3.
 Spec: D-341..D-345, `rfc/0039` (accepted; spike `rfc/0039-spike-results.md`, first run and re-spike). Model:
 `architect-review` at the gate (the ranked round's paging correctness and bind sizing, the `ChildQuery` public API, the
 GraphQL amendment of D-329). M48.2 and M48.3 at `opus` / `high`, the rest at the default tier. Ships in 0.21.0 with
-M46 and M47 (D-345); the freeze moves to M49. Spec rows land with the slice that implements them; R-FCH-27 and
+M46 and M47 (D-345); the freeze moves to M49, then to M50 (D-357). Spec rows land with the slice that implements them; R-FCH-27 and
 AC-FCH-59..62, AC-GQL-17/18 take their numbers in slice order.
 
 | Slice | Content | Done when |
@@ -1256,16 +1256,34 @@ M48.2 follows M48.1; M48.3 follows M48.2; M48.4 follows M48.3; M48.5 follows M48
 
 **Exit:** the M48 rows' criteria green on Tier 1 and both Hibernate lines.
 
-## 49. M49 — Freeze → 1.0.0
+## 49. M49 — Entity joins on keyed child models → 0.21.0
+
+Spec: D-356, D-357. An adopter's report: a keyed `@Child` over a model with `@JoinEntity` is refused (`MQ3039`) though
+only a `through` load needs the refusal. Tier: M49.1 at `sonnet` / `high`, M49.2 at the default tier; the gate runs a
+code review, no `architect-review`. Ships in 0.21.0 with M46, M47 and M48, released once M49 is verified; the freeze
+moves to M50 (D-357). Spec rows land with the slice that implements them; new AC rows take their numbers in slice
+order. Fixtures use neutral models (an `Order` parent, `OrderLine` children with one-to-one detail tables joined by
+`@JoinEntity` on a unique `line_id` column).
+
+| Slice | Content | Done when |
+|---|---|---|
+| M49.1 | `ChildChecks` narrowed: a keyed `@Child` whose child model declares `@JoinEntity` (root, `@Join(entityJoin)` fields, column-anchored, chained and `when` forms), directly or in a nested `@Join` model, is generated; `through` and correlated children over such a model and any source join stay `MQ3039`, each message naming the child kind; a hand-written `through` or correlated child over a query with an entity join fails at definition time with a named code; spec rows (R-PROC-44, the `@Child` rules, `MQ3039`, AC-PROC-52 amended, new AC rows); TCK: keyed child loads with `LEFT` and `INNER` entity joins, `TRUST` and checked key validation (a duplicate joined row fails, never multiplies children), a nested `@Join` model with its own entity join | processor tests and the new AC rows green on every Tier-1 target and both lines |
+| M49.2 | The rest of the child-load surface over an entity-joined child: `firstPerParent`, child key groups, the portability dry run, GraphQL child fields; docs (plain JPA and Spring tabs, CC-DOC-01); `CHANGELOG.md` 0.21.0 entry; `M49` in the AC audit's started scope | the M49.2 AC rows green on Tier 1 and both lines; docs build; AC audit green |
+
+M49.2 follows M49.1.
+
+**Exit:** the M49 rows' criteria green on Tier 1 and both Hibernate lines.
+
+## 50. M50 — Freeze → 1.0.0
 
 Spec: D-85 (amended by D-106, D-116 and D-118), D-86, D-111, D-116, D-118. Starts only when the user says the D-111 adopter has migrated onto 0.5.0 or later
-and run it in production long enough. Model: `architect-review` at M49.1. Both slices are attended. Tagging `v1.0.0`
+and run it in production long enough. Model: `architect-review` at M50.1. Both slices are attended. Tagging `v1.0.0`
 is the user's step after the gate, never a slice's.
 
 | Slice | Contents | Done when |
 |---|---|---|
-| M49.1 | Freeze review: `architect-review` of every public type against D-85, placing the fetch-plan (`api/15`), inspection (`api/16`), M9, adoption, M10 insert and M11 entity-write and M12 selected-field, M13 field-index, M14 single-model and M15 insert-column and multi-key types frozen or `@Incubating`, with the adopter's production feedback; recorded as `D-n`. Review only, no code | every public type has a recorded placement |
-| M49.2 | Apply the freeze: `@Incubating` removed from the frozen types, `Filters` and `Having` `sealed` (D-85), `CHANGELOG.md` `1.0.0` section, docs site and stability page say 1.0.0, `M49` added to the audit's started scope | build and TCK green; `JapicmpExclusionsTest` green; AC audit green with M48 started |
+| M50.1 | Freeze review: `architect-review` of every public type against D-85, placing the fetch-plan (`api/15`), inspection (`api/16`), M9, adoption, M10 insert and M11 entity-write and M12 selected-field, M13 field-index, M14 single-model and M15 insert-column and multi-key types frozen or `@Incubating`, with the adopter's production feedback; recorded as `D-n`. Review only, no code | every public type has a recorded placement |
+| M50.2 | Apply the freeze: `@Incubating` removed from the frozen types, `Filters` and `Having` `sealed` (D-85), `CHANGELOG.md` `1.0.0` section, docs site and stability page say 1.0.0, `M50` added to the audit's started scope | build and TCK green; `JapicmpExclusionsTest` green; AC audit green with M49 started |
 
-**Exit:** the M49 rows' criteria green on Tier 1 and the freeze applied per D-85 and the M49.1 decision, so the user can
+**Exit:** the M50 rows' criteria green on Tier 1 and the freeze applied per D-85 and the M50.1 decision, so the user can
 push the `v1.0.0` tag.
