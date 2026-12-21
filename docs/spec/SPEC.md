@@ -32,7 +32,8 @@ Each child file states what it is for in its first five lines, so you can route 
 | The `Filters` DSL: operators, `Optional` skipping, `or`/`not`/`exists`, escaping | `api/12` |
 | `Agg`, `AggregateField`, `groupBy`, `having`, grouped-query rules | `api/13` |
 | Bulk `update`/`delete`/`insert`, `ModelUpdate`, `ModelDelete`, `ModelInsert`, `persist`, change sets | `api/14` |
-| `FetchPlan`, `@Child` children, plans through `@Join`, per-page enrichers | `api/15` |
+| `FetchPlan`, plans through `@Join`, per-page enrichers, every `AC-FCH-*` | `api/15` |
+| `@Child` children: to-one, to-many, `through`, value and map, key groups, correlated, ranked | `api/18` |
 | Reading a query's conditions back, `model-query-test` assertions | `api/16` |
 | `@SourceModel`, `SourceQuery`, `TableField.source`, reading a source from an outer model | `api/17` |
 | `list` / `page` / `count` / `stream`: counting, limits, slices, connection lifetime | `engine/20` |
