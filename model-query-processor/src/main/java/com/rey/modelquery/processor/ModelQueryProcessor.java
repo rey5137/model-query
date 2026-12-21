@@ -153,7 +153,7 @@ public final class ModelQueryProcessor extends AbstractProcessor {
                 .distinct().map(element -> reader.read(element, Kind.SOURCE)).filter(Objects::nonNull).toList();
         var round = new Round(reader, nestedModels,
                 new ModelValidator(types, metamodel, nestedModels, builtIns, sources, keys),
-                new QModelWriter(types, metamodel, nestedModels, builtIns, nullness, keys),
+                new QModelWriter(types, elements, metamodel, nestedModels, builtIns, nullness, keys),
                 // A model module without Bean Validation, or without model-query-jpa, compiles and references neither.
                 new ChangesWriter(types, metamodel, elements.getTypeElement(ChangesWriter.VALID_CHANGES) != null
                         && elements.getTypeElement(ChangesWriter.CONSTRAINT) != null, nullness),

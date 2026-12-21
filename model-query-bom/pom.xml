@@ -55,6 +55,11 @@
             </dependency>
             <dependency>
                 <groupId>io.github.rey5137</groupId>
+                <artifactId>model-query-jackson</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.rey5137</groupId>
                 <artifactId>model-query-select-audit</artifactId>
                 <version>${project.version}</version>
             </dependency>

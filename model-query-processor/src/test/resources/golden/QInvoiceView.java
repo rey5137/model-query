@@ -227,6 +227,9 @@ public final class QInvoiceView {
                 .joinSet(BUYER_TABLE, BUYER)
                 .joinSet(BUYER_COUNTRY_TABLE, BUYER_COUNTRY)
                 .child(BILLING_COUNTRY)
+                .nestedIndex("customer", QCustomerView::fields)
+                .nestedIndex("payer", QCustomerView::fields)
+                .nestedIndex("billingCountry", QCountryView::fields)
                 .build();
     }
 }

@@ -103,6 +103,11 @@ class CorrelatedChildTest {
         var index = (FieldIndex<?>) generated.getMethod("fields").invoke(null);
         assertThat(index.child("promotions")).isEmpty();
         assertThat(index.child("best")).isEmpty();
+        assertThat(index.correlatedChild("promotions").orElseThrow()).isSameAs(promotions);
+        assertThat(index.correlatedChild("best").orElseThrow()).isSameAs(generated.getField("BEST").get(null));
+        assertThat(index.nestedIndex("best")).isPresent();
+        assertThat(index.names()).doesNotContain("promotions", "best");
+        assertThat(index.only(List.of("id")).correlatedChild("best")).isEmpty();
     }
 
     @Test

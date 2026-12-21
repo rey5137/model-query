@@ -170,6 +170,8 @@ public final class QCustomerView {
                 .set("DEFAULT", DEFAULT)
                 .joinSet(COUNTRY_TABLE, COUNTRY)
                 .child(INVOICES)
+                .nestedIndex("country", QCountryView::fields)
+                .nestedIndex("invoices", QInvoiceView::fields)
                 .build();
     }
 }

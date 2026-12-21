@@ -114,6 +114,7 @@ public final class QCustomerCard {
                 .set("ALL", ALL)
                 .set("DEFAULT", DEFAULT)
                 .child(ORDERS)
+                .nestedIndex("orders", QOrderRef::fields)
                 .build();
     }
 }

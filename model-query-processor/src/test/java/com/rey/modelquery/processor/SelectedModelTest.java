@@ -9,6 +9,7 @@ import static com.rey.modelquery.processor.ProcessorHarness.source;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.google.testing.compile.Compilation;
+import com.rey.modelquery.core.FieldIndex;
 import com.rey.modelquery.core.Row;
 import com.rey.modelquery.core.RowMapper;
 import com.rey.modelquery.core.RowSelection;
@@ -123,12 +124,14 @@ class SelectedModelTest {
                     String status,
                     @Computed(Doubled.class) BigDecimal doubled,
                     @Join Optional<CustomerView> customer,
-                    @Selected SelectSet<OrderView> selected) {}
+                    @Selected SelectSet<OrderView> selected) {
+                public static SelectSet<OrderView> selected(OrderView view) { return view.selected(); }
+            }
             """);
 
     private static final JavaFileObject CUSTOMER_CARD = source("sel.CustomerCard", HEAD + """
             @QueryModel(root = CustomerEntity.class)
-            public class CustomerCard {
+            public class CustomerCard extends SelectionBase {
                 @PrimaryKey
                 private Long id;
                 private String name = "unnamed";
@@ -137,7 +140,12 @@ class SelectedModelTest {
 
                 public void setId(Long id) { this.id = id; }
                 public void setName(String name) { this.name = name; }
+                SelectSet<CustomerCard> selection() { return selected; }
                 public void setSelected(SelectSet<CustomerCard> selected) { this.selected = selected; }
+            }
+            abstract class SelectionBase {
+                abstract SelectSet<CustomerCard> selection();
+                public SelectSet<CustomerCard> getSelected() throws IllegalStateException { return selection(); }
             }
             """);
 
@@ -197,6 +205,35 @@ class SelectedModelTest {
     }
 
     // ---- AC-PROC-18
+
+    @Test
+    void ac_gen_54_generated_readers_preserve_the_mapped_set() throws Exception {
+        checkReader("OrderView", "selected");
+        checkReader("OrderCard", "picked");
+        var customer = loader.loadClass("sel.QCustomerCard");
+        var customerIndex = (FieldIndex<?>) customer.getMethod("fields").invoke(null);
+        var value = mapper(customer).map(row(customer, "ID", 7L));
+        checkIdentity(customerIndex, value, read(value, "selected"));
+        assertThat(generatedFlat(compilation, "sel.QOrderView")).contains("instance -> instance.selected()");
+        assertThat(generatedFlat(compilation, "sel.QCustomerCard"))
+                .contains("instance -> instance.getSelected()").doesNotContain("privateLookupIn");
+        assertThat(generatedFlat(compilation, "sel.QOrderCard")).contains("::readSelection", "privateLookupIn");
+        Class<?> plain = loader.loadClass("sel.QPlainView");
+        assertThat(((FieldIndex<?>) plain.getMethod("fields").invoke(null)).selectedMember()).isEmpty();
+    }
+
+    private void checkReader(String type, String member) throws Exception {
+        Class<?> generated = loader.loadClass("sel.Q" + type);
+        Object value = mapper(generated).map(row(generated, "ID", 7L));
+        var index = (FieldIndex<?>) generated.getMethod("fields").invoke(null);
+        assertThat(index.selectedMember()).contains(member);
+        assertThat(index.nestedIndex("customer")).isPresent();
+        checkIdentity(index.only(List.of("id")), value, read(value, member));
+    }
+
+    private static <M> void checkIdentity(FieldIndex<M> index, Object value, Object expected) {
+        assertThat(index.selectedIn(index.model().cast(value)).orElseThrow()).isSameAs(expected);
+    }
 
     @Test
     void ac_proc_18_a_selected_component_is_no_column_constant_set_member_or_key() {

@@ -16,6 +16,7 @@
     <description>Testcontainers suite run against every supported database vendor (not published)</description>
 
     <properties>
+        <audit.jar>../model-query-select-audit/target/model-query-select-audit-${project.version}.jar</audit.jar>
         <graphql.exclude>**/gql/spring/**</graphql.exclude>
         <!-- Not published -->
         <maven.source.skip>true</maven.source.skip>
@@ -34,6 +35,24 @@
             <groupId>io.github.rey5137</groupId>
             <artifactId>model-query-graphql</artifactId>
             <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.github.rey5137</groupId>
+            <artifactId>model-query-jackson</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+            <version>${jackson.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.fasterxml.jackson.datatype</groupId>
+            <artifactId>jackson-datatype-jdk8</artifactId>
+            <version>${jackson.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>
@@ -158,6 +177,9 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
+                    <systemPropertyVariables>
+                        <jackson.version>${jackson.version}</jackson.version>
+                    </systemPropertyVariables>
                     <includes>
                         <include>**/Test*.java</include>
                         <include>**/*Test.java</include>
@@ -175,6 +197,31 @@
                         </classpathDependencyExclude>
                     </classpathDependencyExcludes>
                 </configuration>
+            </plugin>
+            <!-- The audit agent is shaded at package. Run its JSON check only after that reactor phase. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>integration-test</goal>
+                            <goal>verify</goal>
+                        </goals>
+                        <configuration>
+                            <includes>
+                                <include>**/SelectionJsonAuditIT.java</include>
+                            </includes>
+                            <failIfNoTests>true</failIfNoTests>
+                            <argLine>-javaagent:${audit.jar}</argLine>
+                            <classpathDependencyExcludes>
+                                <classpathDependencyExclude>
+                                    io.github.rey5137:model-query-select-audit
+                                </classpathDependencyExclude>
+                            </classpathDependencyExcludes>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

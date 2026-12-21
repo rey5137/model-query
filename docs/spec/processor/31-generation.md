@@ -419,6 +419,14 @@ index never builds one. Calling `fields()` from `Q<M>`'s own static initialiser 
 `ExpressionDefinition`'s initialiser) fails with `ExceptionInInitializerError`, not a silent `null`. Update and insert
 models generate no `fields()`.
 
+*Amended by D-353:* The incubating index exposes the model class, actual `@Selected` member and typed reader,
+direct join and model child indexes by lazy references to their resolved generated classes (including bindings
+and cycles), and correlated children separately from keyed resolution. The builder accepts `selected`,
+`nestedIndex` and `correlatedChild`. Narrowing retains the reader and filters nested and correlated names.
+`selectedIn` returns the original set, empty without a reader, and fails on a null set. Use an instance lambda
+for records and an accessible getter for classes. Otherwise cache a `VarHandle` via `privateLookupIn` on first
+read. Access failure throws `IllegalStateException` naming model and member. Building the index performs no lookup.
+
 **R-GEN-33** *(D-121)* The generated code passes constants, never key strings, apart from the reserved set names `ALL`
 and `DEFAULT`. `FieldIndex` derives each key from the constant itself, with tier 1 of the rule `orderedBy` uses
 (R-QRY-14), through one helper both share. Selectable columns expose model join presence keys even
@@ -632,3 +640,5 @@ no mapper or write method (R-GEN-37); the two vocabularies are checked at `build
 | AC-GEN-51 | A nested `@Join(entityJoin)` field named like its entity join generates its `SelectSet` constant suffixed with `_SET` (`<P>_<JOIN>_SET`) without colliding with the entity join constant `<P>_<JOIN>` or raising `MQ3015` (R-GEN-43, D-227). Tested by `EntityJoinBelowJoinModelTest.ac_gen_51_a_nested_field_named_like_its_entity_join_generates_set_constant_without_collision`. |
 | AC-GEN-52 | Goldens without a subtype scope stay byte-identical. Those with one differ only by the forwarded `loadMarks()`. A field writing `offset`, `nth`, `buckets`, `fallback` or `fallbackValue` generates the wither. `QOrder.LINES` is a `ChildProperty<Order>`. All four generated child kinds compile in `loaded`. A child of another model, a lambda and a direct implementation of `ChildProperty` fail to compile (D-290, D-295). |
 | AC-GEN-53 | Flat joins retain presence at two levels after narrowing. Sibling paths resolve and sort (D-338). |
+| AC-GEN-54 | Selection readers preserve identity through narrowing and distinguish absent, empty and null sets. |
+| AC-GEN-55 | Nested indexes resolve lazily. Correlated children stay outside keyed resolution (D-353). |

@@ -23,6 +23,8 @@ import com.squareup.javapoet.TypeName;
 import com.squareup.javapoet.TypeSpec;
 import com.squareup.javapoet.TypeVariableName;
 import com.squareup.javapoet.WildcardTypeName;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -33,8 +35,12 @@ import java.util.stream.Collectors;
 import javax.annotation.processing.Generated;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.ElementFilter;
+import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 
 /**
@@ -93,6 +99,7 @@ final class QModelWriter {
     private static final Modifier[] CONSTANT = {Modifier.PUBLIC, Modifier.STATIC, Modifier.FINAL};
 
     private final Types types;
+    private final Elements elements;
     private final EntityMetamodel metamodel;
     private final NestedModels nestedModels;
     private final BuiltInConverters builtIns;
@@ -102,10 +109,12 @@ final class QModelWriter {
     private final EntityKeyDiscovery keys;
 
     QModelWriter(
-            Types types, EntityMetamodel metamodel, NestedModels nestedModels, BuiltInConverters builtIns,
+            Types types, Elements elements, EntityMetamodel metamodel, NestedModels nestedModels,
+            BuiltInConverters builtIns,
             Nullness nullness, EntityKeyDiscovery keys) {
         this.nullness = nullness;
         this.types = types;
+        this.elements = elements;
         this.metamodel = metamodel;
         this.nestedModels = nestedModels;
         this.builtIns = builtIns;
@@ -406,9 +415,25 @@ final class QModelWriter {
                 .map(ModelField::constant).toList());
         indexCall(init, "mapChild", model.children().stream().filter(child -> child.child().map())
                 .map(ModelField::constant).toList());
-        init.add("\n.build()$<$<");
+        indexCall(init, "correlatedChild", model.children().stream()
+                .filter(field -> field.child().correlated()).map(ModelField::constant).toList());
+        for (ModelField join : model.joins()) {
+            init.add("\n.nestedIndex($S, $T::fields)", join.name(), generatedName(nestedModels.of(join)));
+        }
+        for (ModelField child : model.children()) {
+            var target = nestedModels.child(child);
+            if (target != null) {
+                init.add("\n.nestedIndex($S, $T::fields)", child.name(), generatedName(target));
+            }
+        }
         // The holder is named Index and may share a name with a user's type; JavaPoet qualifies the one it must.
         ClassName holder = generated.nestedClass("Index");
+        var indexHolder = TypeSpec.classBuilder(holder.simpleName())
+                .addModifiers(Modifier.PRIVATE, Modifier.STATIC, Modifier.FINAL);
+        if (model.hasSelected()) {
+            selectionMetadata(model, modelName, holder, indexHolder, init);
+        }
+        init.add("\n.build()$<$<");
         type.addMethod(MethodSpec.methodBuilder("fields")
                 .addJavadoc("This model's fields by name, built on the first call ({@code R-GEN-32}); incubating.\n")
                 .addAnnotation(INCUBATING)
@@ -416,12 +441,59 @@ final class QModelWriter {
                 .returns(index)
                 .addStatement("return $T.INSTANCE", holder)
                 .build());
-        type.addType(TypeSpec.classBuilder(holder.simpleName())
-                .addModifiers(Modifier.PRIVATE, Modifier.STATIC, Modifier.FINAL)
+        type.addType(indexHolder
                 .addField(FieldSpec.builder(index, "INSTANCE", Modifier.STATIC, Modifier.FINAL)
                         .initializer(init.build())
                         .build())
                 .build());
+    }
+
+    private void selectionMetadata(ModelDefinition model, ClassName owner, ClassName holder,
+            TypeSpec.Builder index, CodeBlock.Builder init) {
+        ModelField field = model.selected().get(0);
+        String name = field.name();
+        String getter = model.isRecord() ? name : "get" + Character.toUpperCase(name.charAt(0)) + name.substring(1);
+        var runtime = elements.getTypeElement("java.lang.RuntimeException").asType();
+        var error = elements.getTypeElement("java.lang.Error").asType();
+        if (model.isRecord() || ElementFilter.methodsIn(elements.getAllMembers(model.type())).stream()
+                .filter(method -> method.getSimpleName().contentEquals(getter) && method.getParameters().isEmpty())
+                .filter(method -> !method.getModifiers().contains(Modifier.STATIC))
+                .filter(method -> method.getModifiers().contains(Modifier.PUBLIC)
+                        || !method.getModifiers().contains(Modifier.PRIVATE)
+                        && elements.getPackageOf(method).getQualifiedName().contentEquals(holder.packageName()))
+                .map(method -> (ExecutableType) types.asMemberOf((DeclaredType) model.type().asType(), method))
+                .filter(method -> method.getThrownTypes().stream()
+                        .allMatch(thrown -> types.isSubtype(thrown, runtime) || types.isSubtype(thrown, error)))
+                .anyMatch(method -> types.isSameType(method.getReturnType(), field.type()))) {
+            init.add("\n.selected($S, instance -> instance.$L())", name, getter);
+            return;
+        }
+
+        // Defer module access checks until the first read, even when fields() is used for other purposes.
+        TypeName result = ParameterizedTypeName.get(SELECT_SET, owner);
+        index.addField(VarHandle.class, "selectedHandle", Modifier.STATIC, Modifier.VOLATILE)
+                .addMethod(MethodSpec.methodBuilder("readSelection")
+                        .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
+                        .addAnnotation(AnnotationSpec.builder(SuppressWarnings.class)
+                                .addMember("value", "$S", "unchecked").build())
+                        .returns(result)
+                        .addParameter(owner, "instance")
+                        .addStatement("$T handle = selectedHandle", VarHandle.class)
+                        .beginControlFlow("if (handle == null)")
+                        .beginControlFlow("try")
+                        .addStatement("var access = $T.privateLookupIn($T.class, $T.lookup())",
+                                MethodHandles.class, owner, MethodHandles.class)
+                        .addStatement("handle = access.findVarHandle($T.class, $S, $T.class)", owner, name, SELECT_SET)
+                        .addStatement("selectedHandle = handle")
+                        .nextControlFlow("catch ($T | $T failure)", ReflectiveOperationException.class,
+                                SecurityException.class)
+                        .addStatement("throw new $T($S, failure)", IllegalStateException.class,
+                                owner + "." + name + ": @Selected requires an accessible getter or an open package")
+                        .endControlFlow()
+                        .endControlFlow()
+                        .addStatement("return ($T) handle.get(instance)", result)
+                        .build());
+        init.add("\n.selected($S, $T::readSelection)", name, holder);
     }
 
     /** Adds {@code .name(constants)} to {@code init}, or nothing when there are no constants. */

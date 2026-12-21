@@ -22,6 +22,31 @@ class FieldIndexTest {
 
     static final class OrderView {}
 
+    @Test
+    void ac_gen_54_selection_and_lazy_suppliers_are_fixed_when_built() {
+        var builder = FieldIndex.builder(OrderView.class);
+        var plain = builder.build();
+        var instance = new OrderView();
+        assertThat(plain.selectedMember()).isEmpty();
+        assertThat(plain.selectedIn(instance)).isEmpty();
+        SelectSet<OrderView> empty = SelectSet.of();
+        var reads = new ArrayList<String>();
+        var index = builder.selected("picked", value -> empty).nestedIndex("customer", () -> {
+            reads.add("customer");
+            return plain;
+        }).build();
+        var invalid = builder.selected("other", value -> null).nestedIndex("customer", () -> index).build();
+
+        assertThat(index.selectedMember()).contains("picked");
+        assertThat(index.selectedIn(instance).orElseThrow()).isSameAs(empty);
+        assertThat(index.only(List.of()).nestedIndex("customer")).isEmpty();
+        assertThat(reads).isEmpty();
+        assertThat(index.nestedIndex("customer").orElseThrow()).isSameAs(plain);
+        assertThat(reads).containsExactly("customer");
+        assertThatThrownBy(() -> invalid.selectedIn(instance)).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(OrderView.class.getName()).hasMessageContaining("other");
+    }
+
     /** A child that is only a name, equal by identity as a generated constant is: the index calls nothing else. */
     private static final class Items implements ChildField<OrderView, Item> {
         private final String name;
@@ -475,6 +500,20 @@ class FieldIndexTest {
         assertThatThrownBy(() -> index.presenceKey(null)).isInstanceOf(NullPointerException.class)
                 .hasMessage("joinPath");
         assertThat(index().presenceKey("customer")).isEmpty();
+    }
+
+    @Test
+    void ac_gen_55_filter_only_name_cannot_keep_an_unreachable_join() {
+        var table = CUSTOMER_TABLE.presentBy(PrimaryKey.of(NUMBER));
+        var number = NUMBER.withTable(OrderView.class, table).named("number");
+        var filter = ColumnField.of(OrderView.class, ROOT, "customer", String.class);
+        var fields = FieldIndex.builder(OrderView.class).select(number).filterOnly(filter)
+                .nestedIndex("customer", () -> FieldIndex.builder(Customer.class).build()).build();
+        assertThat(fields.nestedIndex("customer")).isPresent();
+        var filters = fields.only(List.of("customer"));
+        assertThat(filters.filter("customer")).isPresent();
+        assertThat(filters.presenceKey("customer")).isEmpty();
+        assertThat(filters.nestedIndex("customer")).isEmpty();
     }
 
     @Test

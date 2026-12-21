@@ -77,6 +77,8 @@ whole fixture and assert the multiset of visited keys.
 
 **R-QA-08** Gates on every PR: build, unit tests, TCK on H2 + PostgreSQL 17 + MySQL 8.4, on JDK 17 and 21, ArchUnit
 layering (INV-7), and SQL-snapshot diff; JDK 21 also runs it against the latest Hibernate 7.x.
+The Hibernate 6.6 line compiles and tests Jackson 2 at the 2.18 floor. The 7.x line runs the current Jackson 2
+release, including in the nightly matrix (D-361).
 
 **R-QA-09** Nightly: the full matrix — PostgreSQL 14–17, MySQL 8.0.31/8.4, Hibernate 6.6 and latest 7.x, JDK 17/21/25 —
 plus any Tier-2/3 profiles present. The treated-path cells (`vendor/40` R-VND-26) run on the measured minors, 6.6.x and
