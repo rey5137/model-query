@@ -729,4 +729,22 @@ public class GuardJsonTest {
         assertThat(new ObjectMapper().registerModule(aware).registerModule(module(QPerson.fields()))
                 .writeValueAsString(new Crate())).isEqualTo("{}");
     }
+
+    @JsonSerialize(converter = ToPerson.class)
+    record Reference(Person person) {}
+
+    public static class ToPerson extends StdConverter<Reference, Person> {
+        @Override
+        public Person convert(Reference value) {
+            return value.person();
+        }
+    }
+
+    @Test
+    void ac_jsn_08_class_converter_keeps_registered_root_guard() throws Exception {
+        var row = new Person();
+        var json = mapper(QPerson.fields()).writeValueAsString(new Reference(row));
+        assertThat(json).isEqualTo("{\"id\":7}");
+        assertThat(row.reads).isOne();
+    }
 }

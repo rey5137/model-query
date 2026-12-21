@@ -49,6 +49,19 @@
             <version>${jackson.version}</version>
             <scope>test</scope>
         </dependency>
+        <!-- Jackson 3 needs shared JsonFormat.Shape.POJO. Boot 3.4 JsonHttpTest covers the 2.18 floor. -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-annotations</artifactId>
+            <version>2.22</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>tools.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+            <version>3.0.2</version>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>com.fasterxml.jackson.datatype</groupId>
             <artifactId>jackson-datatype-jdk8</artifactId>

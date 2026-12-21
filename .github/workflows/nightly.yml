@@ -55,6 +55,12 @@ jobs:
           -Dhibernate.version=7.4.14.Final -Djakarta-persistence.version=3.2.0
           -Dtest='com.rey.modelquery.tck.spr.*Test,SpringFiltersTest,SpringRequestFiltersTest'
           -Dsurefire.failIfNoSpecifiedTests=false
+      - run: >
+          ./mvnw -B -ntp verify -pl samples/spring-boot -am
+          -P spring-data-4
+          -Dhibernate.version=7.4.14.Final -Djakarta-persistence.version=3.2.0
+          -Djackson.version=2.22.3 -Dtest=JsonHttpTest
+          -Dsurefire.failIfNoSpecifiedTests=false
 
   spring-graphql:
     name: Spring for GraphQL 2.1

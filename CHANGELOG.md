@@ -6,6 +6,17 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ## [Unreleased]
 
+### Added
+
+- The manual `startup` benchmark route measures cold first use and warm requests (RFC 0040, M50).
+
+### Added (incubating)
+
+- Generated `FieldIndex` metadata exposes the selection reader and nested model indexes.
+- The optional `model-query-jackson` adapter follows mapped selections and child loads when writing JSON
+  with Jackson 2 (2.18 or later) or Jackson 3. Register the module before using the mapper. See
+  [JSON output](docs/site/docs/json-output.md) for the supported serializers and access requirements.
+
 ## [0.21.0] - 2026-12-21
 
 0.21.0 adds isolated Criteria and Spring Data filters with request binding (RFC 0037, M46), a GraphQL adapter
