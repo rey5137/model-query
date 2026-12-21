@@ -143,6 +143,23 @@ timings run back-to-back in the same job.
 | `full_b_parentOnlyNoPlan`, `full_c_parentPlanNoChild`, `page_b_parentOnlyNoPlan` | `FLAT_AND_DIRECT_MAPPING` |
 | `full_d_planWithLines`, `page_d_planWithLines` | `FLAT_AND_DIRECT_MAPPING`, `CHILD_KEY_WITHOUT_JOIN`, or both |
 
+**R-QA-18** The manual `startup` route characterises first use for 10, 100 and 500 distinct root definitions
+over the same 20 entities. Repeat a ten-definition mix of plain, joined, nested, keyed, customised, enriched and
+filtered pages. Before timing, execute seeded pages, check child contents and totals, and verify class initialisation
+logs in separate forks. Reject early generated classes, executor or vendor setup, and builds outside the first pass.
+Report generated class counts alongside root counts.
+
+Use JMH single-shot time, one thread, no warm-up and one pair per fresh JVM, at least 20 forks per point on H2
+and PostgreSQL 17. After factory bootstrap and seeding, T includes executor construction (also measured separately),
+definition construction and one execution each. W repeats the same retained definitions with a cleared context and
+the same transaction policy. Report fork pairs, medians, median absolute deviations and P = median((T − W) / N),
+including negative differences. Hibernate compilation, JIT and database and connection caches contribute to P.
+
+For Hibernate 7.4, report T(500)/T(100) and test s2 ≤ 1.5 × s1 using median T, s1 = (T(100) − T(10)) / 90 and
+s2 = (T(500) − T(100)) / 400. If the bootstrap 95% interval for s2/s1 includes 1.5 or is undefined, repeat once
+with 40 forks. A second inconclusive result counts as a miss. Report every miss of the soft P ≤ 2 ms target.
+Hibernate 6.6 is informational. Optimisations remain subject to R-QA-17.
+
 ## 4. Acceptance criteria
 
 | ID | Criterion |
@@ -158,3 +175,4 @@ timings run back-to-back in the same job.
 | AC-QA-09 | With no hook set, each catalogue case takes its declared path (R-QA-14). On H2, a plain offset `NO_COUNT` page at the primary-key-first threshold returns a row with a NULL declared key with either switch setting. Native `INLINE_COUNT` with either setting returns the content window when the same bounds would probe a NULL key in `NO_COUNT`. |
 | AC-QA-10 | ArchUnit rejects a public switch member, an external dependency on it, or a fault name (R-QA-14/15). The public-member check covers the `RenderOptions.childKeyWithoutJoin` field and `RenderOptions.withChildKeyWithoutJoin` copy method. |
 | AC-QA-11 | Seeded chains of depth 1–3, joins and walks satisfy R-QA-12/16, including eligible count windows. |
+| AC-QA-12 | Startup rejects unresolved paths and cold/warm violations before timing and reports paired P and s2/s1. |

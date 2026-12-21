@@ -16,9 +16,14 @@ name: Reference benchmarks
       time_route:
         description: >-
           Release method or key_join_page/count/inlineTotal/groupedCount/export for the time claim, or
-          page_p_salesWithPromotions for the informational correlated-children timing (no claim)
+          page_p_salesWithPromotions for the informational correlated-children timing (no claim), or startup
         default: full_d_planWithLines
         type: string
+      startup_rerun:
+        description: Repeat an inconclusive Hibernate 7.4 startup result once with 40 forks
+        type: choice
+        options: [none, h2, pg, both]
+        default: none
       minimum_speedup:
         description: Claimed reference time divided by optimised time
         default: '1.0'
@@ -59,6 +64,7 @@ jobs:
       - name: Select the benchmark runner
         run: |
           case "$TIME_ROUTE" in
+            startup) runner=StartupRunner ;;
             key_join_page|key_join_count|key_join_inlineTotal|key_join_groupedCount|key_join_export)
               runner='KeyJoinBenchmarkRunner#runKeyJoinTimings' ;;
             page_p_salesWithPromotions)
@@ -67,6 +73,22 @@ jobs:
               runner='FetchPlanBenchmarkRunner#runReleaseTimings' ;;
           esac
           printf 'BENCHMARK_RUNNER=%s\n' "$runner" >> "$GITHUB_ENV"
+      - name: Startup cost
+        if: inputs.time_route == 'startup'
+        run: |
+          case "$HIBERNATE_VERSION" in
+            7.4.14.Final|6.6.58.Final) ;;
+            *) echo "Use 7.4.14.Final or 6.6.58.Final for startup" >&2; exit 1 ;;
+          esac
+          rerun="${{ inputs.startup_rerun }}"
+          for db in h2 pg; do
+            options=()
+            if [[ "$rerun" == both || "$rerun" == "$db" ]]; then
+              options+=(--rerun)
+            fi
+            bash model-query-tck/src/test/java/com/rey/modelquery/tck/benchmarks/startup/run-startup.sh \
+              "${options[@]}" "$OUT/startup/$db" "${HIBERNATE_VERSION%.*.*}" "$db"
+          done
       - name: Informational correlated-children timings
         if: inputs.time_route == 'page_p_salesWithPromotions'
         env:
@@ -86,7 +108,7 @@ jobs:
             "--hibernate=$HIBERNATE_VERSION" "--informational=$OUT/performance-$HIBERNATE_VERSION-informational.json" \
             | tee "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Reference timings
-        if: inputs.time_route != 'page_p_salesWithPromotions'
+        if: inputs.time_route != 'page_p_salesWithPromotions' && inputs.time_route != 'startup'
         env:
           REFERENCE: ${{ inputs.reference }}
         run: |
@@ -101,14 +123,14 @@ jobs:
             "-Dbenchmarks.reference=$REFERENCE" "-Dbenchmarks.time.route=$TIME_ROUTE" \
             -Dbenchmarks.out.suffix=-reference
       - name: Optimised timings
-        if: inputs.time_route != 'page_p_salesWithPromotions'
+        if: inputs.time_route != 'page_p_salesWithPromotions' && inputs.time_route != 'startup'
         run: |
           ./mvnw -B -ntp test -pl model-query-tck -am -Pbenchmarks \
             "-Dtest=$BENCHMARK_RUNNER" -Dsurefire.failIfNoSpecifiedTests=false \
             "-Dhibernate.version=$HIBERNATE_VERSION" "-Djakarta-persistence.version=$JAKARTA_PERSISTENCE_VERSION" \
             -Dbenchmarks.reference= "-Dbenchmarks.time.route=$TIME_ROUTE" -Dbenchmarks.out.suffix=-optimised
       - name: Compare timings and allocation
-        if: inputs.time_route != 'page_p_salesWithPromotions'
+        if: inputs.time_route != 'page_p_salesWithPromotions' && inputs.time_route != 'startup'
         env:
           MINIMUM_SPEEDUP: ${{ inputs.minimum_speedup }}
         run: |
@@ -125,6 +147,7 @@ jobs:
         with:
           name: reference-benchmarks
           path: |
+            model-query-tck/target/benchmarks/startup/
             model-query-tck/target/benchmarks/*.json
             model-query-tck/target/benchmarks/summary.md
             model-query-tck/target/benchmarks/*.log

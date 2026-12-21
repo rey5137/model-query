@@ -158,6 +158,13 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
+                    <includes>
+                        <include>**/Test*.java</include>
+                        <include>**/*Test.java</include>
+                        <include>**/*Tests.java</include>
+                        <include>**/*TestCase.java</include>
+                        <include>**/StartupModelsChecks.java</include>
+                    </includes>
                     <excludes>
                         <exclude>${graphql.exclude}</exclude>
                     </excludes>
@@ -180,7 +187,9 @@
                         <configuration>
                             <testExcludes>
                                 <testExclude>${graphql.exclude}</testExclude>
-                                <testExclude>com/rey/modelquery/tck/benchmarks/**</testExclude>
+                                <testExclude>com/rey/modelquery/tck/benchmarks/*.java</testExclude>
+                                <testExclude>**/startup/StartupBenchmark.java</testExclude>
+                                <testExclude>**/startup/StartupRunner.java</testExclude>
                             </testExcludes>
                             <annotationProcessors>
                                 <annotationProcessor>

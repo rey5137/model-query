@@ -4418,7 +4418,7 @@ definitions in paired fresh-fork runs, under the new R-QA-18, not R-QA-17. Claim
 premium `P(N) <= 2 ms`) misses at N = 10 and 100 (about 17-19 ms and 2.8-2.9 ms; 1.4-1.5 ms at 500): a fixed cost,
 mostly class loading plus about 40 ms of executor construction. The docs state the measured figures, limited to the
 measured range and workload; no optimisation round follows.
-→ `delivery/60` R-QA-18, `rfc/0040-spike-results.md`.
+→ `delivery/60` R-QA-18 → AC-QA-12, `rfc/0040-spike-results.md`.
 
 **D-353 — Selection-aware JSON as opt-in Jackson 2 and 3 modules (RFC 0040, 2026-12-21, user decision).**
 `model-query-jackson` is a `core`-only leaf artifact with an `@Incubating` Jackson 2 module and Jackson 3 module,

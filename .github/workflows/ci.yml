@@ -108,6 +108,8 @@ jobs:
       # python3 is preinstalled on ubuntu-latest; the scripts use only the standard library
       - run: python3 .github/scripts/ac_audit_selftest.py
       - run: python3 -B model-query-tck/src/test/java/com/rey/modelquery/tck/benchmarks/test_summarize.py
+      - run: python3 -B -m unittest discover
+        working-directory: model-query-tck/src/test/java/com/rey/modelquery/tck/benchmarks/startup
       - run: python3 .github/scripts/ac_audit.py
 
   release-check:
