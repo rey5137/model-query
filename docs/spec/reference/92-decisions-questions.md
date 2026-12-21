@@ -3089,6 +3089,7 @@ wrong table's row with no error (INV-5), with it none, and it binds once per sta
 and `On#field` gain `""` defaults.
 → `rfc/0022`, `rfc/0022-spike-results.md`, `api/17` R-SRC-23 to R-SRC-25, `processor/32` R-PROC-46, D-193, D-195,
 D-196.
+*Amended by D-356:* With D-358, keyed and `through` children accept entity joins.
 
 **D-198 — `QueryParam`: request-bound values in expressions (RFC 0022 Part C, resolves Q-24, 2026-10-24, user
 decision).** A `QueryParam<C>` is an immutable, named and typed placeholder that may be `static final`, read through
@@ -3295,6 +3296,8 @@ refusal, no reroute): when the unbound param is one such groups bind, the messag
 **D-213 — `@Join(entityJoin)`, and a joined-entity root has a presence key and a field path (RFC 0024 Part A, 2026-11-11, user decision).** RFC 0024 is accepted after its acceptance spike (`rfc/0024-spike-results.md`), run on Hibernate 6.6 and 7.4 against H2, PostgreSQL and MySQL. M36 (0.13.0) builds it; the freeze moves from M36 to M37 and stays last. `@Join(entityJoin = "name")` follows the RFC's Part A rules 1 to 7; rule 4 is a refusal: an `INNER` join below a `LEFT` one is `MQ3047`. `TableField#presentBy` accepts a joined-entity root and keeps its join name; the two are fixed together. `propertyPath()` of a nested column reached through a `@Join` returns the `@Join` field path (`buyer.name`, `customer.regionName`); internal join names and Part B's prefixes are never visible in `FilterSpec` paths or sort names (closes RFC 0024's unresolved question 2). → `rfc/0024` Part A, R-PROC-48, `MQ3047`, `api/10` R-COL-15, `api/11` R-QRY-14.
 
 **D-214 — Nested models may declare their own joins; `Row.scoped` fails loudly on an unmapped name (RFC 0024 Part B, 2026-11-11, user decision).** A nested model may declare its own `@JoinEntity` / `@JoinSource` under `@Join` over an association; the outer generated code registers them under the `@Join` field prefix with a checked name map. `Row.scoped` stops at joined roots and resolves through the map; an unmapped or mis-kinded name fails loudly and never falls back to the root's column (INV-5; the spike showed today's code reads `'Ann'` for `regionName`). When a column set selects only nested joined columns of a `@Join` field, that field's presence key is added (the spike: 10 of 12 present customers read empty otherwise). The outer `query(...)` takes the nested `SourceQuery`s depth-first. Documented, not changed: a re-rooted anchor renders as the FK column, so a dangling FK still matches its source or entity row for filters, sorts and groups on the prefixed column, while the nested read is empty. `MQ3044` narrows to processor-side name clashes; `@Child` keeps `MQ3039`, now walking nested joins. Amends D-189 and R-PROC-44. → `rfc/0024` Part B, R-GEN-43.
+*Amended by D-356:* With D-358, keyed and `through` children accept nested entity joins.
+Nested source joins remain refused for all generated children.
 
 **D-215 — An entity join may be column-anchored on an earlier entity join (RFC 0024 Part C, 2026-11-11, user decision).** Part C ships: R-SRC-25 is relaxed (the spike: 2- and 3-join chains, all 9 `LEFT` / `INNER` mixes, a `joinFilter` on the first, on H2, PostgreSQL and MySQL, both lines). The anchored join must be created after the one it reads; the reverse order is `MQ1911` at definition time (processor and `EntityJoin`), replacing today's misleading run-time `MQ1003`. An `INNER` join anchored on a `LEFT` one is refused (`MQ1911`). Source-anchored chains stay refused. A joined source anchored on a column-anchored join: D-218. `MQ1912`'s message names the join instead of printing a `JoinKey` record. Amends D-197. → `rfc/0024` Part C, `api/17` R-SRC-23, R-SRC-25.
 
@@ -4424,11 +4427,24 @@ the slice adds that check where none exists. A keyed child load with entity join
 → `processor/30` R-PROC-44 and the `@Child` rules, `processor/32` `MQ3039`, AC-PROC-52, `api/15`;
 `docs/plan/mvp-plan.md` §49.
 
+*Amended by D-358:* Generated `through` children also accept entity joins. Hand-written `through` and correlated
+loads retain their entity joins without a new runtime refusal.
+
 **D-357 — Keyed child entity joins are M49 in 0.21.0; the freeze moves to M50 (2026-12-21, user decision).**
 0.21.0 ships M46, M47, M48 and M49 (D-356) and is released once M49 is verified, before RFC 0040. RFC 0040 is no
 longer placed in 0.21.0: its milestone number and release are set when it is accepted. M49.1 runs at `sonnet` /
 `high`, M49.2 at the default tier; the gate runs a code review, with no `architect-review`.
 → `docs/plan/mvp-plan.md` §49 and §50, `delivery/62`; amends D-345.
+
+**D-358 — Entity joins on through children (2026-12-21, user decision, amends D-356).**
+Since D-218 the renderer attaches entity joins to the statement root and reads a `through` child's anchors on the
+path's last join. Hand-written loads already support this (AC-FCH-02, AC-SRC-54/61/69/73). Generate both keyed and
+`through` children with direct or nested entity joins, including column anchors, chains, `when` and
+`@Join(entityJoin)` fields. Preserve key validation and report duplicate checked matches before mapping.
+Generated correlated children with entity joins remain `MQ3039`, as do all generated children rooted at or joining
+a source. A hand-written correlated load returned the matched and unmatched lines of a left entity join on H2
+(AC-PROC-73). Keep that behavior and add no runtime refusal for either kind.
+→ `api/15`, `api/17` R-SRC-24/25/27, `processor/30` R-PROC-39/44, `processor/32` AC-PROC-52/71–73.
 
 ## 2. Open questions
 

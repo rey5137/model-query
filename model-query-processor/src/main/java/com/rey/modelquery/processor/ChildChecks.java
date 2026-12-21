@@ -66,7 +66,8 @@ final class ChildChecks {
         }
         if (child != null && child.readsSource()) {
             diagnostics.error(field.element(), DiagnosticCode.MQ3039, where + child.name() + ".root is "
-                    + child.source().name() + ", a @SourceModel; a fetch plan has no source to pass it");
+                    + child.source().name() + ", a @SourceModel; a "
+                    + childKind(field.child()) + " has no source to pass it");
             return;
         }
         ChildKey.Through elements = ChildKey.elementsOf(metamodel, model, field);
@@ -229,7 +230,8 @@ final class ChildChecks {
         } else if (correlatedParentKey(model, field, where, diagnostics)) {
             if (child.readsSource()) {
                 diagnostics.error(field.element(), DiagnosticCode.MQ3039, where + child.name() + ".root is "
-                        + child.source().name() + ", a @SourceModel; a fetch plan has no source to pass it");
+                        + child.source().name() + ", a @SourceModel; a "
+                        + childKind(field.child()) + " has no source to pass it");
             } else {
                 checkChildJoins(field, child, where, new HashSet<>(), diagnostics);
             }
@@ -427,6 +429,13 @@ final class ChildChecks {
         return laid.code() == null ? laid : null;
     }
 
+    private static String childKind(ChildDefinition child) {
+        if (child.correlated()) {
+            return "correlated child";
+        }
+        return child.through().isEmpty() ? "keyed child" : "through child";
+    }
+
     private boolean checkChildJoins(
             ModelField field, ModelDefinition current, String where, Set<TypeElement> seen,
             Diagnostics diagnostics) {
@@ -437,14 +446,15 @@ final class ChildChecks {
             diagnostics.error(field.element(), DiagnosticCode.MQ3039, where + current.name() + " joins "
                     + current.joinSources().stream().map(join -> "'" + join.name() + "'")
                             .collect(Collectors.joining(", "))
-                    + ", a @SourceModel; a fetch plan has no source to pass it");
+                    + ", a @SourceModel; a "
+                    + childKind(field.child()) + " has no source to pass it");
             return true;
         }
-        if (!current.entityJoins().isEmpty()) {
+        if (!current.entityJoins().isEmpty() && field.child().correlated()) {
             diagnostics.error(field.element(), DiagnosticCode.MQ3039, where + current.name() + " joins "
                     + current.entityJoins().stream().map(join -> "'" + join.name() + "'")
                             .collect(Collectors.joining(", "))
-                    + ", an entity join; a fetch plan's through load has no entity join for it");
+                    + ", an entity join; a " + childKind(field.child()) + " cannot load entity joins");
             return true;
         }
         for (ModelField join : current.joins()) {

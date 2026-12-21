@@ -145,8 +145,8 @@ public final class SourceQuery<S> {
   its converter is the source field's — `@Column(converter = ...)` on an outer column is `MQ3014`. A `@FilterColumn`
   of an outer model is `MQ3011`, since it aliases a CTE column of its own and the CTE's columns are the source's
   fields. A `@Join` on a model rooted at a source is `MQ3035`: a source root has no associations. A `@Child` whose
-  child model is rooted at a source, or declares an entity join or joins a source, directly or through a nested
-  `@Join`, is `MQ3039`, because the fetch plan has no `SourceQuery` or entity join to pass it; on a parent
+  model is rooted at or joins a source at any depth is `MQ3039` because the plan has no `SourceQuery` to pass it.
+  Entity joins are `MQ3039` only on a correlated `@Child` (D-358). On a parent
   rooted at a source, a `@Child`'s parent-side key names a source field, and a `through` child is `MQ3406`, since
   it joins along entity associations the source does not have.
 
@@ -448,8 +448,8 @@ SourceQuery<CategoryNode> tree = QCategoryNode.source()
   row. Pages already delivered stay delivered, as with the depth check. No check state is kept between statements;
   REPEATABLE READ or a snapshot around the call is the full guarantee (`engine/21` R-PAG-01).
 - **Fetch children.** Child rounds read the child entity, not the source, so they carry no recursive CTE or check.
-  A child model rooted at a source, or one that declares an entity join or joins a source, directly or through a
-  nested `@Join`, is `MQ3039` at compile time. A hand-written
+  A generated child rooted at or joining a source at any depth is `MQ3039`, as is a generated correlated child
+  with a direct or nested entity join (D-358). A hand-written
   `ChildField` whose `query()` joins a walk is the one child round that carries it: its load joins the walk and reads
   its checks as any other statement. The checked parent keys identify the rows children attach to (R-FCH-05); a
   write between parent and child reads is the same race as a table-rooted fetch plan.
@@ -814,9 +814,8 @@ pairs may span several of them.
   client-side (D-192).
 - **Locks.** A locked read of a query with an entity join is `MQ2211` before any statement (R-EXE-14): the provider
   reports the entity join as a join of the statement.
-- **Children.** A hand-written `ChildField` whose child query has a column-anchored entity join loads it in a
-  `through` child statement, with the anchors read on the path's last join; `@Child` over such a model is the
-  processor's.
+- **Children.** Generated and hand-written keyed and `through` children load column-anchored entity joins.
+  A `through` statement reads anchors on the path's last join (D-358).
 - **Writes.** Columns over an entity join are read-only, as columns over a `@Join` path are:
   `ModelUpdate`'s `set` on one is `MQ1604` (a column of another entity type does not compile, R-WRT-06);
   `InsertColumns#add` on one is `MQ1801`; a `ModelUpdate` or `ModelDelete` `where` reading one is `MQ1003` at
@@ -997,14 +996,14 @@ Duplicate trusted keys can duplicate or skip rows.
 | AC-SRC-51 | A hand-written `on(...)` pair whose source key field has a converter, or whose outer column and key differ in boxed attribute type (a converted outer column, `Long` against `Integer`), is `MQ1910` before any statement; `int` against `Integer` is accepted (R-SRC-21, D-191). |
 | AC-SRC-52 | `count` and a counted page of a grouped query that joins a source return the number of groups on every vendor and Hibernate line, counted client-side with no warning (R-SRC-22, `engine/20` R-EXE-03, D-192). |
 | AC-SRC-53 | On Tier 1, a LEFT entity join matches native SQL; unmatched source and entity rows yield null joined columns; two names joining the same entity remain independent; to-one paths below the entity retain their declared join kind (R-SRC-23). The processor-generated form is covered by `GeneratedEntityJoinExecutionTest.ac_src_53_ac_proc_48_generated_left_entity_joins_match_native_sql`. |
-| AC-SRC-54 | Entity joins, including unused ones, occur after their anchor source join in every R-SRC-22 statement, including fetch-parent reads and through-child loads (R-SRC-24). |
+| AC-SRC-54 | Entity joins, including unused ones, occur after their anchor source join in every R-SRC-22 statement, including fetch-parent reads and hand-written through-child loads with source anchors (R-SRC-24). |
 | AC-SRC-55 | INNER entity joins drop missing entity and LEFT-source rows in content and totals; nullable joined keyset ordering with `nullsLast` loses no row under the existing cursor rules; an unmatched LEFT entity count is 0 (R-SRC-23, R-SRC-24). |
 | AC-SRC-56 | Hand-written forms raise `MQ1911` at build or first resolution as R-SRC-23 specifies, and an unregistered joined-entity column is `MQ1003`; an entity class the render options' metamodel rejects as unmapped is `MQ1911` (without a metamodel the renderer or provider decides). **M33.2 covered by `EntityJoinChecksTest.ac_src_56_*` and `JoinEntityModelTest.ac_proc_48_*` (AC-PROC-48):** processor `MQ3046` cases: partial or extra id pair, non-id or association id, converted field, boxed-type mismatch, unknown join or field, `source` not a joined source, to-many path, nested `@Join`, joined-column `@PrimaryKey`, `@SourceModel`, duplicate name shared with source joins, unknown `entityJoin` member, `treat` combined with `entityJoin`, and a `source` that names no `@JoinSource`, once per join. Joined-entity aggregate MQ3046 cases are covered by AC-PROC-50: unknown `entityJoin` and nonempty `entityJoin` combined with an expression (R-PROC-47, D-202). |
 | AC-SRC-57 | Lock `MQ1903` and child-model `MQ3039` remain unchanged; entity joins to `@IdClass` and `@EmbeddedId` targets match every id attribute (R-SRC-23, R-SRC-24). |
 | AC-SRC-58 | Missing `entityJoins()` is `MQ4014` before SQL, after vendor `MQ4015` and SourceRenderer `MQ4014`, reported per PortabilityCheck target. LEFT entity and descendant counts use the first id attribute on both Hibernate lines, including composite ids; eligible INNER entity joins use `count(*)` (R-AGG-19, AC-AGG-31); `on` is called once per entity join, and a renderer breaking that is `MQ4014` (AC-VND-22); `firstBy` returns one value per group (R-SRC-24, R-AGG-19, R-VND-32). |
 | AC-SRC-59 | A `LEFT` entity join anchored on a root column, and one on a to-one path's column, match native SQL on Tier 1 and both Hibernate lines; orphan anchors read NULL and keep the row; two joins of one entity stay apart; a non-id anchor on a to-one path renders that path's join before the entity join, whose `ON` reads it; a vendor without `SourceFeature.CTE` renders it (R-SRC-25, D-197). |
 | AC-SRC-60 | An `INNER` column-anchored join drops unmatched rows, including rows whose `LEFT` anchor path is unmatched, in content and totals; it and an unread `LEFT` join are in every R-SRC-24 statement (list, count, counted page, primary-key-first, keyset pages, `byKeys`, `one`, export, stream); keyset over a nullable joined column with `nullsLast` loses no row; `count` and a counted page of a grouped query with an `INNER` column-anchored join return the group count from the provider's count copy, which keeps the join (R-SRC-25, D-197). |
-| AC-SRC-61 | `MQ1911` at build for mixed anchor kinds, reversed chains, treated, converted, lifted and source anchors and a source-rooted query, and at first resolution for a to-many or id-form anchor and the id rules, before SQL; `MQ1912` for an `INNER` join anchored through a `joinFilter` join; `MQ2211` for a lock; `MQ1604`, `MQ1801` and `MQ1003` for the writes, and `MQ1809` for a `persist` returning a query with `joinEntity(...)`, naming the clause, before any statement; a hand-written `through` child load keeps the join and returns the rows its anchors match (R-SRC-25). |
+| AC-SRC-61 | `MQ1911` at build for mixed anchor kinds, reversed chains, treated, converted, lifted and source anchors and a source-rooted query, and at first resolution for a to-many or id-form anchor and the id rules, before SQL; `MQ1912` for an `INNER` join anchored through a `joinFilter` join; `MQ2211` for a lock; `MQ1604`, `MQ1801` and `MQ1003` for the writes, and `MQ1809` for a `persist` returning a query with `joinEntity(...)`, naming the clause, before any statement; a generated or hand-written `through` child load keeps the join and returns the rows its anchors match (R-SRC-25). |
 | AC-SRC-62 | `when` turns the matches of other owner types into NULL columns, as the native `ON ... and o.status = 'PAID'` does; it binds as `?` with the same SQL on each run; a second term, a converted or off-root column and a null, mistyped or unbindable value are `MQ1911` (R-SRC-25). |
 | AC-SRC-63 | Two- and three-join chains, each join column-anchored on the one before, in every allowed `LEFT` / `INNER` mix (`LL`, `IL`, `II`, `LLL`, `ILL`, `IIL`, `III`), read the native SQL's rows and `count` equals them, on every Tier-1 vendor and both Hibernate lines; the joins render in creation order with each `ON` reading the join before it, in content and count; a `joinFilter` on the first join renders in its `ON` and the joins after it miss with it; keyset pages over a chain lose and repeat no row; an anchor on a to-one path below an earlier entity join reads the native SQL's rows (R-SRC-25, D-215). |
 | AC-SRC-64 | `MQ1911` at build, before any statement and naming both joins: a chain bound in reverse order (not `MQ1003`), an anchor or `when` column reading a later, unbound or its own join, an `INNER` join reading a `LEFT` one directly or through a to-one path below it (`LI`, `LLI`, `LIL`), a join anchored on a source-anchored entity join, and a treated node below an entity join; `MQ1911` at `when` for a source-anchored join's `when` column reading an entity join (R-SRC-25, D-215). |
@@ -1012,7 +1011,7 @@ Duplicate trusted keys can duplicate or skip rows.
 | AC-SRC-66 | A joined source anchored on a column-anchored entity join reads the native SQL's rows on every Tier-1 vendor and both Hibernate lines: `LEFT` on `LEFT`; `INNER` on `INNER` in content, count, page total and export; an anchor on a to-one path below a two-join chain; an entity join anchored on that source after it; a `tree(...)` source walking once with its guards in its `ON`; grouped by a source column with `Agg.count` over it and a client-side group count; a `LEFT` source that misses where a `joinFilter` on the entity join blanks its anchor. Content, count, offset, primary-key-first and keyset pages, `byKeys`, `one` and every export page create the entity join before the source, whatever the binding order, and no existing SQL snapshot changes (R-SRC-21, R-SRC-24, R-SRC-25, D-218). |
 | AC-SRC-67 | `MQ1910` at build, before any statement and never the run-time `MQ1003`: a source anchored on an entity join the query does not bind, on a source-anchored entity join, on another joined source's columns (in either binding order), and an `INNER` source on a `LEFT` entity join, directly or through a to-one path below it (R-SRC-21, D-218); an outer column through a to-many path from the root, on list, count, page, stream, export, keyset and a grouped query, and the same shape below an entity join as `MQ1911` (D-219). Tested by `SourceOnEntityJoinExecutionTest#ac_src_67_a_to_many_outer_column_is_refused_before_any_statement`. |
 | AC-SRC-68 | An `INNER` joined source whose outer column reads through a `joinFilter` join is `MQ1912` before any statement, root-anchored and entity-anchored, on `list` and `count` (R-SRC-21, D-195, D-218). |
-| AC-SRC-69 | A `through` child statement whose child query joins a source anchored on a column-anchored entity join attaches the source to the statement's root and renders it after the path's joins and the entity join, reading the native SQL's rows (R-SRC-24, D-218). |
+| AC-SRC-69 | A hand-written `through` child statement whose child query joins a source anchored on a column-anchored entity join attaches the source to the statement's root and renders it after the path's joins and the entity join, reading the native SQL's rows (R-SRC-24, D-218). |
 | AC-SRC-70 | A source over a `tree(...)` or `recursive(...)`, including a joined grouped source, is `MQ4018` before any statement when H2 reports a version below 2.3; supported versions read the expected rows and retain depth and cycle checks. On H2 before 2.3 a direct joined `tree(...)` raises `MQ4019` before SQL. The version gates allow direct joined `recursive(...)` walks subject to AC-SRC-45. Portability reports both refusals per target (R-SRC-11, D-269, D-303). |
 | AC-SRC-71 | LEFT and INNER key joins match native SQL on every R-SRC-24 statement on Tier 1 and both lines. |
 | AC-SRC-72 | Recognised keys resolve. R-SRC-26 rejects invalid evidence, pairs and validation settings. |
@@ -1090,7 +1089,8 @@ that omits the compiled key raises `MQ1911` for `CHECK`, including when the answ
 declines discovery, compiled evidence is used for the original and the re-rooted definition.
 
 AC-SRC-73 covers bounded lists and streams, offset and keyset pages, `first`, `one(q)`, `one(q, key)`, `byKeys`,
-both primary-key-first page steps, and plain and through fetch-plan child loads on Tier 1 and both lines. Two
+both primary-key-first page steps, and generated and hand-written keyed and `through` child loads on Tier 1
+and both lines. Two
 target matches for an anchor raise `MQ2213` before mapping, naming the join, the anchor values and the model key.
 A source anchor's guard accepts a row when the `ON` terms leave one match. Offset page preflight and step-2 sizing
 refuse an over-limit bind count with `MQ1307` before SQL, including provider IN-list padding. A `DISTINCT` query

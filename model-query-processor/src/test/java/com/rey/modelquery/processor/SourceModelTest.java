@@ -586,7 +586,7 @@ class SourceModelTest {
 
         assertThat(compilation).failed();
         assertThat(errors(compilation)).containsExactly(message(DiagnosticCode.MQ3039, "ParentRow.totals:"
-                + " OrderRow.root is OrderTotals, a @SourceModel; a fetch plan has no source to pass it"));
+                + " OrderRow.root is OrderTotals, a @SourceModel; a keyed child has no source to pass it"));
     }
 
     @Test

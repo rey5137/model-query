@@ -121,8 +121,9 @@ annotation that makes the field no column (`@Aggregate`, `@Computed`, `@Window`,
 `@Selected`), and so is an `@On` key field with a converter (the join would compare the database value, not the model
 value, INV-3). A `@SourceColumn` field is no column of the root: `generateInserts` and `generateChanges` leave it out.
 A `@SourceColumn` of another type than its source field is `MQ3002`, and one
-beside `@Column` is `MQ3014`. A child model that declares an entity join or joins a source, directly or through a
-nested `@Join`, is `MQ3039`. Whether the source is unique (a set
+beside `@Column` is `MQ3014`. A keyed or `through` child may declare entity joins directly or in nested `@Join` models
+at any depth, including column anchors, chains, `when` and `@Join(entityJoin)` fields (D-356, D-358). Such joins on a
+correlated child, and source joins on any child at any depth, are `MQ3039`. Whether the source is unique (a set
 operation, a plain `recursive(...)` against `tree(...)`) is not checked here: the generated `query(...)` takes the
 caller's `SourceQuery`, so `MQ1910` at build time covers it (D-190).
 
@@ -268,7 +269,8 @@ an association `@Join` (R-GEN-43): re-rooted onto the entity join, a `@JoinEntit
 registered after it, and a `@JoinSource` is a source anchored on it (`api/17` R-SRC-21, D-218), which every statement
 creates after the column-anchored entity joins (R-SRC-24). Either is `MQ3044` when the named join is anchored on a
 joined source, and, as rule 4, when it is `INNER` below a `LEFT` join (D-217 (1) lifted by D-215 and D-218). A
-`@Child` over a model with such a field stays `MQ3039`. To-one `@Join`s below it are allowed.
+keyed or `through` `@Child` accepts the nested entity join. A nested source join remains `MQ3039` for every child
+kind, as does a nested entity join for a correlated child (D-358). To-one `@Join`s below it are allowed.
 6. Two `@Join(entityJoin = ...)` fields may name the same join; each maps through the same joined table.
 7. Flat `@Column(entityJoin = ...)` fields and `@Join(entityJoin = ...)` fields may coexist on one model.
 8. When a `@Join(entityJoin = ...)` field's prefix equals its entity-join constant (for example,
@@ -640,9 +642,10 @@ embeddable element-collection value child or of a map child's value (`MQ3407` ot
 On a model rooted at a source the processor checks every field against the source model's fields by name and
 then by type (INV-3), a `@Column` path being a single segment and taking the converter of the source's field, so an
 outer `@Column(converter = ...)` is `MQ3014` and an outer `@FilterColumn` is `MQ3011`; a `@Join` is `MQ3035`, a
-`@Child` whose child model is rooted at a source, or declares an entity join or joins a source, directly or through a
-nested `@Join`, is `MQ3039` (on a parent rooted at a source its parent-side key
-names a source field), and an outer `@PrimaryKey` that is not exactly the source's key is `MQ3036`.
+`@Child` over a source-rooted model or one joining a source at any depth is `MQ3039`. Entity joins at any depth are
+allowed on keyed and `through` children and are `MQ3039` on correlated children (D-358). On a parent rooted at a
+source the parent-side key names a source field. An outer `@PrimaryKey` that is not exactly the source's key is
+`MQ3036`.
 `@BindQueryModel.root` may name a source model, as a model's own `root` does (`api/17` R-SRC-10).
 
 These root-kind and field-name checks also apply when the model reading the source is itself a `@SourceModel`

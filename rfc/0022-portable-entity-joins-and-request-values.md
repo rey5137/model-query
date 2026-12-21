@@ -361,6 +361,8 @@ needs `nullsFirst` or `nullsLast` (R-PAG-05); cursor identity paths are `entity(
 - **Child models.** A `@Child` whose child model has an entity join is refused with the codes a child model that
   joins a source gets today (`MQ3039`, R-PROC-44, and its runtime form). A fetch plan's `through` load uses a
   `rootedAt` context whose root is a join (`RowCounts.java:71-72`), and the renderer attaches to a `Root` only.
+  *Amended by D-356:* Keyed loads retain entity joins. D-358 extends this to `through` loads, which attach entity
+  joins to the statement root (D-218). Only generated correlated children still refuse entity joins (`MQ3039`).
 - **Writes.** Columns over an entity join are read-only, as columns over a `@Join` path are. `ModelUpdate`,
   `ModelDelete` and `InsertColumns` refuse a model with an entity join with the codes a model with a `@Join` column
   gets. The slice lists each write entry point and its code.

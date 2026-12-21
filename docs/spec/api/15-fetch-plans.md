@@ -346,6 +346,9 @@ defaults (D-255).
 - **Seams.** `ChildStatements.run`, portability dry runs, treat checks and model-property walks include the load.
   Its models pass through the select-audit hand-off as other child models do, counting getter reads.
 
+Keyed and `through` children may carry direct and nested entity joins. A generated correlated child with entity
+joins is `MQ3039`. Hand-written correlated loads retain their entity joins (D-356, D-358).
+
 **R-FCH-25** *(D-283, D-284; RFC 0032 Part B)* **Correlated children.** `@Child(correlated = true)` on a `List<C>` or
 `Optional<C>` field names no `key`, `foreignKey` or `through` (`MQ3409`, processor/32); the processor generates a
 `CorrelatedChildField<M, C>`, a sibling of `ChildField` kept out of the keyed child index. The children's match is
@@ -625,9 +628,11 @@ Omit the child key on ties, drop the parent partition, take one extra rank, use 
 pair or reuse the first round's keys in the CTE.
 Run `FirstPerParentDifferentialTest`.
 
-**AC-FCH-02.** A plain or through child with a duplicate checked key fails before child mapping and deduplication.
+**AC-FCH-02.** Generated and hand-written keyed and `through` children fail before child mapping and
+deduplication on a duplicate checked key (D-358).
 A grouped child fails even when `HAVING` eliminates the group (R-SRC-27).
-Run `KeyJoinExecutionTest.ac_fch_02_*` and `ac_src_73_grouped_child_checks_an_erased_group`.
+Run `KeyJoinExecutionTest.ac_fch_02_*`, `ac_src_73_grouped_child_checks_an_erased_group` and
+`GeneratedChildEntityJoinTest.ac_proc_73_*`.
 
 **AC-FCH-03.** A grouped child whose key check cannot render is refused with `MQ4014` or `MQ4015` before the
 parent statement, including when the renderer refuses its collection-valued key parameter. `PortabilityCheck`
