@@ -4410,6 +4410,40 @@ would trade sensitivity for time. The owner raised the gate to ten minutes per P
 seeds run is unchanged.
 → `delivery/60` R-QA-16; amends the 2026-12-07 cost limit (`rfc/0029-spike-results.md`).
 
+**D-352 — Startup cost is characterised, not optimised (RFC 0040, 2026-12-21, user decision).**
+A manual `startup` benchmark route measures cold first use (executor construction, class initialisation of the
+generated `Q<M>` classes, definition construction, first-execution checks, one execution each) at 10, 100 and 500
+definitions in paired fresh-fork runs, under the new R-QA-18, not R-QA-17. Claims were set before the run. Claim 1
+(hard, `s2 <= 1.5 x s1`) passes on Hibernate 7.4 (0.60 on H2, 0.88 on PostgreSQL 17). Claim 2 (soft, first-pass
+premium `P(N) <= 2 ms`) misses at N = 10 and 100 (about 17-19 ms and 2.8-2.9 ms; 1.4-1.5 ms at 500): a fixed cost,
+mostly class loading plus about 40 ms of executor construction. The docs state the measured figures, limited to the
+measured range and workload; no optimisation round follows.
+→ `delivery/60` R-QA-18, `rfc/0040-spike-results.md`.
+
+**D-353 — Selection-aware JSON as opt-in Jackson 2 and 3 modules (RFC 0040, 2026-12-21, user decision).**
+`model-query-jackson` is a `core`-only leaf artifact with an `@Incubating` Jackson 2 module and Jackson 3 module,
+configured by immutable registrations of generated `FieldIndex`es. `FieldIndex` gains (`@Incubating`) `model()`,
+`selectedMember()`, `selectedIn(M)`, `nestedIndex(String)` and `correlatedChild(String)`, and its builder
+`selected(member, reader)`, `nestedIndex(name, supplier)` and `correlatedChild(...)`; the spike superseded a
+reader-only builder method. A setter-only `@Selected` class bound from another JPMS module needs a getter or a
+qualified `opens`. The supported Jackson boundary is R-JSN-03's list. Claim 3 (soft, 1.3x) misses against identical
+JSON (1.57x at two columns, 1.52x at ten) and against the same models at ten columns (1.44x); the docs state these
+figures, with no second optimisation round. No automatic discovery, no query-level writer, no JAX-RS artifact.
+→ `integration/52` R-JSN-01..03, `processor/31` R-GEN-32, `api/10`, `SPEC.md` §5 and INV-7, `delivery/61`.
+
+**D-354 — Which properties the writer writes (RFC 0040, 2026-12-21, user decision).**
+Jackson properties resolve to model properties by exact property path before JSON naming; a `@Join` is written only
+when its full presence key is selected, at every intermediate join; a child is written when its declaring model's
+selection reports it loaded; each child element with `@Selected` opens a new scope; the `@Selected` property itself is
+never written.
+→ `integration/52` R-JSN-03, R-JSN-04.
+
+**D-355 — Missing selections fail closed; no authorization guarantee (RFC 0040, 2026-12-21, user decision).**
+A registered `@Selected` model with a `null` set fails serialisation; a set rebuilt with `of`, `with` or `without`
+reports no loads; an application copy must pass the original set through. The writer follows the effective selection,
+engine-added keys included, and is neither a projection nor an authorization boundary.
+→ `integration/52` R-JSN-05..07.
+
 **D-356 — A keyed child model may declare entity joins (2026-12-21, user decision; narrows D-197 and D-214).**
 An adopter's report found a `@Child(foreignKey = ...)` refused with `MQ3039` because its child model declares
 `@JoinEntity`s, with a message about a `through` load the field does not use. RFC 0022 (B.5) refused entity joins on
@@ -4445,6 +4479,13 @@ Generated correlated children with entity joins remain `MQ3039`, as do all gener
 a source. A hand-written correlated load returned the matched and unmatched lines of a left entity join on H2
 (AC-PROC-73). Keep that behavior and add no runtime refusal for either kind.
 → `api/15`, `api/17` R-SRC-24/25/27, `processor/30` R-PROC-39/44, `processor/32` AC-PROC-52/71–73.
+
+**D-359 — RFC 0040 is M50 in 0.22.0; the freeze moves to M51 (2026-12-21, user decision).**
+RFC 0040 (D-352..D-355) is accepted and placed as M50 in 0.22.0, three slices at the default tier; its gate runs a
+code review and an `architect-review` of the new `@Incubating` surface (the `FieldIndex` additions and the module
+API). The queued milestone for generated correlated children over entity-joined models follows it in 0.22.0 and takes
+its number at its kickoff. The freeze moves to M51.
+→ `docs/plan/mvp-plan.md` §50 and §51, `delivery/62`; amends D-357.
 
 ## 2. Open questions
 
