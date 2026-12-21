@@ -19,6 +19,36 @@ On Hibernate 7.4, enabling `hibernate.criteria.plan_cache_enabled` produced zero
 model-query's queries, including a test that reused the same criteria tree. Enabling it bought no saving in these
 measurements.
 
+## Startup cost
+
+On Hibernate 7.4, the first pass cost about 17–19 ms extra per definition at 10 definitions. That fell to
+2.8–2.9 ms at 100 and 1.4–1.5 ms at 500. The 2 ms target was met only at 500. Class loading accounted for
+much of the fixed cost. Constructing executors took about 40 ms per fork.
+
+These measurements cover a mix of paged reads with joins, keyed children, enrichment and filters over 20 entities.
+Each point used 20 fresh JVMs on one JDK 21 machine. After seeding, the first pass constructed executors and
+definitions and ran each definition once. The second reused them with a cleared persistence context. The premium
+is the median paired difference divided by the definition count. It includes Hibernate query compilation, JIT
+and connection and database cache effects.
+
+The incremental first-pass time per definition from 100 to 500 divided by that from 10 to 100 was **0.60 on H2**
+and **0.88 on PostgreSQL 17**. Both met the 1.5 limit for this workload and range.
+
+Select `startup` in the manual Reference benchmarks workflow, or run from the repository root with a fresh
+output directory. Use `pg` for PostgreSQL 17 with Docker. The last two arguments default to all three sizes
+and 20 forks. A single size gives a premium only. Full runs write the slope ratio and paired results to
+`paired.json` and class counts to `classes.json`.
+
+If the Hibernate 7.4 slope ratio is inconclusive, repeat once with 40 forks in a fresh directory.
+Set `startup_rerun` to `h2`, `pg` or `both` for the inconclusive databases only. Leave it at `none` for a first run.
+Locally, pass `--rerun` before the output directory and omit the size and
+fork arguments. A second inconclusive result counts as a miss.
+
+```bash
+bench=model-query-tck/src/test/java/com/rey/modelquery/tck/benchmarks/startup
+bash "$bench/run-startup.sh" target/startup-h2 7.4 h2 10,100,500 20
+```
+
 ## Large flat reads
 
 Since 0.11.0, `list` maps each tuple straight to its model. Since 0.17.0 this includes `list` with a fetch plan and
