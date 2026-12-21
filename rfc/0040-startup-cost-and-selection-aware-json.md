@@ -1,17 +1,20 @@
 # RFC 0040 — Startup cost measured, and JSON that skips unselected fields
 
-- **Status:** draft (2026-12-21), revised after one architect review. Claims for both parts are set below, before
-  any run.
+- **Status:** draft (2026-12-21), revised after one architect review and again after the acceptance spike
+  (`rfc/0040-spike-results.md`). Claims were set before any run: claim 1 (hard) passes; claims 2 and 3 (soft) miss
+  and are stated in the docs as measured, with no second optimisation round (user, 2026-12-21).
 - **Affects:**
   - **`delivery/60`:** new R-QA-18 (cold first-use characterisation, its protocol and thresholds), independent of
     R-QA-17 (which still governs any later optimisation); the benchmark joins the manual `benchmarks.yml` routes,
     not a CI gate. New AC-QA (the route validates its fixture paths and cold/warm boundaries before timing).
   - **`integration/52` (new file):** the selection-aware JSON writer, new R-JSN-01 to R-JSN-07, AC-JSN-01 to
     AC-JSN-08.
-  - **`processor/31`:** R-GEN-32: the generated `fields()` also carries the model's typed `@Selected` reader (when
-    it declares one) and its correlated children. R-GEN-16: Jackson 3 needs no `jdk8` module for `Optional`.
-  - **`api/10` or `core`:** `FieldIndex` gains `selectedIn(M)` and `correlatedChild(String)` (`@Incubating`);
-    the builder gains their setters for generated code.
+  - **`processor/31`:** R-GEN-32: the generated `fields()` also carries the model class, its `@Selected` member
+    name and typed reader (when it declares one), lazy suppliers of its joined and child models' indexes, and its
+    correlated children. R-GEN-16: Jackson 3 needs no `jdk8` module for `Optional`.
+  - **`api/10` or `core`:** `FieldIndex` gains `model()`, `selectedMember()`, `selectedIn(M)`,
+    `nestedIndex(String)` and `correlatedChild(String)` (`@Incubating`); the builder gains `selected(member, reader)`,
+    `nestedIndex(name, supplier)` and `correlatedChild(...)` for generated code.
   - **`SPEC.md`:** §5 gains the `model-query-jackson` component; INV-7 gains `jackson` as a leaf on `core` plus
     optional Jackson 2 and 3 (R-REL-01).
   - **`delivery/61`:** the new artifact and its packages `.jackson` and `.jackson3` (R-REL-09, R-REL-10), BOM
@@ -143,10 +146,27 @@ their Jackson auto-configuration manages; an application building its own mapper
 module on it (Jackson 3 through the builder, before the mapper is built).
 
 **R-JSN-02 Registration.** `builder().model(FieldIndex<M>)` registers one model. The generated `fields()` (R-GEN-32)
-now carries what the writer needs: the model class, its typed `@Selected` reader (`FieldIndex#selectedIn(M)`) when the
-model declares one, and its correlated children (`FieldIndex#correlatedChild(String)`), which the keyed child index
-deliberately excludes (R-FCH-25). Only types registered, or reached as a join of a registered model (R-JSN-04),
-change; every other type keeps Jackson's own serializer. Registrations are validated when a serializer is built: a
+now carries what the writer needs, all `@Incubating`:
+
+```java
+Class<M> model()
+Optional<String> selectedMember()                        // the @Selected member, not any SelectSet field
+Optional<SelectSet<M>> selectedIn(M instance)
+Optional<FieldIndex<?>> nestedIndex(String name)         // a join's or child's index, resolved lazily
+Optional<CorrelatedChildField<M, ?>> correlatedChild(String name)   // the keyed child index excludes these (R-FCH-25)
+
+Builder<M> selected(String member, Function<M, SelectSet<M>> reader)
+Builder<M> nestedIndex(String name, Supplier<FieldIndex<?>> supplier)
+final Builder<M> correlatedChild(CorrelatedChildField<M, ?>... children)
+```
+
+The processor names the actual selection member and emits method references to the resolved nested indexes, so
+custom `Q<M>` prefixes, suffixes and binding packages (R-PROC-04, R-GEN-35), cycles and parameterized child
+declarations need no guessed class name; a registered model's nested models need no registration of their own.
+Building `fields()` performs no reflective lookup. A record's reader is an instance lambda; a class uses an accessible
+getter, and a class whose `@Selected` field is private with only a setter gets a reader that resolves a `VarHandle`
+on its first read (see *Access across modules*). Only types registered, or reached as a join of a registered model
+(R-JSN-04), change; every other type keeps Jackson's own serializer. Registrations are validated when a serializer is built: a
 property whose model property is ambiguous (for example `boolean isActive` against `boolean active`, R-GEN-10/11) or
 unresolved fails serializer construction naming the model and property. A mapped property never silently falls back
 to an unguarded write. The writer caches immutable property mappings only, never a per-instance selection or path
@@ -167,9 +187,21 @@ reads the value. With `s` the selection in scope:
 - a keyed, correlated, value or map child is written when the selection of the child's declaring model reports it
   loaded (`loaded`, R-GEN-29); an empty loaded child is written, loading is never inferred from the value;
 - the `@Selected` property itself is never written;
-- a property the model does not declare (a derived getter, a virtual property) is written as Jackson would; the
-  supported boundary for `@JsonValue`, `@JsonUnwrapped`, array-shaped beans and custom bean serializers is fixed
-  by the spike and stated in the rule.
+- a property the model does not declare (a derived getter, a virtual property) is written as Jackson would.
+
+**Supported boundary** (fixed by the spike):
+
+- object-shaped beans go through Jackson's own property writers; logical names (acronym getters included) resolve
+  before wire naming;
+- `@JsonUnwrapped` and array-shaped beans are refused at serializer construction: flattening loses the path boundary
+  and omitting an array entry moves the others;
+- a mapped `@JsonAnyGetter`, property-based `@JsonIdentityInfo` and a mapped `@JsonTypeId` are refused at serializer
+  construction, naming the model and property: each reads outside the ordinary property writers;
+- on a join, a runtime subclass inherits the declared selection; one that adds Jackson properties (through an
+  intermediate superclass too) fails at serialisation, before any read. An unmarked child element keeps plain Jackson
+  behaviour even when its class also occurs on a join;
+- `@JsonValue` and custom whole-bean serializers pass through: they own their output and can write unselected values
+  (R-JSN-07).
 
 **R-JSN-04 Scopes.**
 
@@ -204,6 +236,13 @@ including the keys the engine adds and the columns a fetch plan requires (R-GEN-
 Jackson visibility rules or a response model. The module adds no deserializer and promises nothing about the
 selection of a deserialised instance.
 
+**Access across modules.** A generated reader in the model's own module needs no opening. When `@BindQueryModel`
+sits in another JPMS module, column lookup and a public getter work with the package only exported, but a setter-only
+class's private `@Selected` field is read through `MethodHandles.privateLookupIn`: the model's package must be
+`opens`ed to the binding module, or the model must give the member a getter. Otherwise the first read throws
+`IllegalStateException` naming the model and member (cause `IllegalAccessException`, or `SecurityException` under a
+policy that denies private lookup). Jackson's own reflection needs are separate.
+
 **JAX-RS.** Not a separate piece: an application whose JAX-RS stack serialises through a Jackson provider that uses
 the configured mapper (a `ContextResolver<ObjectMapper>`) registers the module there. The docs page shows it.
 
@@ -230,22 +269,30 @@ exceptions.
 
 - **D-352** Part A characterises cold first use with paired fresh-fork measurements against the two claims above,
   set before the run; the published claim is limited to the measured range and workload; it falls under R-QA-18,
-  not R-QA-17.
+  not R-QA-17. Claim 1 passes (Hibernate 7.4 `s2 / s1` 0.60 on H2, 0.88 on PostgreSQL 17). Claim 2 misses at
+  N = 10 and 100 (`P` about 17-19 ms and 2.8-2.9 ms, 1.4-1.5 ms at N = 500): a fixed first-use cost, mostly class
+  loading plus about 40 ms of executor construction, spread over few definitions. The docs state the measured
+  figures and their causes; no optimisation round follows.
 - **D-353** Selection-aware JSON is opt-in Jackson 2 and 3 modules in a `core`-only leaf artifact, configured by
-  immutable registrations of generated `FieldIndex`es, which gain the typed `@Selected` reader and the correlated
-  children. No automatic discovery, no query-level writer, no JAX-RS artifact.
+  immutable registrations of generated `FieldIndex`es, which gain (`@Incubating`) the model class, the `@Selected`
+  member name with its typed reader, lazy nested-index suppliers and the correlated children; the spike superseded a
+  reader-only builder method. A setter-only `@Selected` class bound from another JPMS module needs a getter or a
+  qualified `opens`. The supported Jackson boundary is R-JSN-03's list. Claim 3 misses against identical JSON
+  (full run: 1.57× at two columns, 1.52× at ten; 1.44× against the same models at ten, while the two-column page is
+  3.6× faster than writing the same models in full); the docs state these figures. No automatic discovery, no
+  query-level writer, no JAX-RS artifact.
 - **D-354** R-JSN-03 and R-JSN-04: exact property paths, joins gated by their full presence key, child loads read in
   their declaring scope, a new scope at each child element.
 - **D-355** R-JSN-05 and R-JSN-07: a `null` set fails, a rebuilt set has no loads, copies must keep the set, and the
   writer follows the effective selection with no authorization guarantee.
 
-## Milestone sketch (M49, 0.21.0; freeze moves to M50)
+## Milestone sketch (number and release set at acceptance; no longer M49 / 0.21.0, D-357)
 
 | Slice | Scope |
 |---|---|
-| M49.1 | The startup benchmark route, its model generator, the AC-QA path checks and the docs section. |
-| M49.2 | `FieldIndex#selectedIn` and `#correlatedChild`, generated by the processor; `model-query-jackson`'s Jackson 2 module, R-JSN-01 to R-JSN-07, its TCK tests; INV-7 and ArchUnit. |
-| M49.3 | The Jackson 3 module and its tests; the dependency-isolation smoke tests; the Spring Boot sample on Boot 3.4 and 4; the JSON docs page. |
+| Mn.1 | The startup benchmark route, its model generator, the AC-QA path checks and the docs section with the measured figures. |
+| Mn.2 | The five `FieldIndex` additions and their builder methods, generated by the processor (nested-index suppliers, the selection member, the `VarHandle` reader); `model-query-jackson`'s Jackson 2 module, R-JSN-01 to R-JSN-07 with the supported boundary, its TCK tests; INV-7 and ArchUnit. |
+| Mn.3 | The Jackson 3 module and its tests (`UnrolledBeanSerializer` recognised); the dependency-isolation smoke tests; the JPMS access test; the Spring Boot sample on Boot 3.4 and 4; the JSON docs page with claim 3's figures. |
 
 ## Acceptance spike
 
@@ -262,10 +309,19 @@ frozen. One more claim, set before its run:
 
 A miss on claim 1 sends Part A back; a miss on claim 2 or 3 is reported and stated in the docs, not hidden.
 
+**Outcome** (`rfc/0040-spike-results.md`, data in `rfc/0040-spike-data/`): claim 1 passes on both databases; claim 2
+misses at N = 10 and 100 (fixed cost, see D-352); claim 3 misses three of its four limits in every run, after one
+revision that precomputes field positions and visits only selected bits (D-353). The functional spike works on
+Jackson 2.22.3 and 3.1.8, and isolated classpaths with only one Jackson line each emit `{"id":1}`. The informational
+second-factory and recreated-definition modes were only smoke-tested, and the Spring Boot context with `N`
+repositories was not built; neither carries a claim. A strictly parameterized child setter or record constructor
+still fails to compile in the generated wither (a processor limit that predates this RFC); a raw-list setter works.
+
 ## Compatibility
 
-Additive for the library: a new artifact, two `@Incubating` `FieldIndex` methods and a benchmark; no existing
-signature, rule, SQL or mapping changes. For an application, adding a `@Selected` component changes its record's
+Additive for the library: a new artifact, five `@Incubating` `FieldIndex` methods with three builder methods, and a
+benchmark; no existing signature, rule, SQL or mapping changes. One access requirement is new: a setter-only
+`@Selected` class read from another JPMS module needs a getter or a qualified `opens` (*Access across modules*). For an application, adding a `@Selected` component changes its record's
 canonical constructor, and registering the module changes its JSON contract (fewer properties, at every nested
 level a registered model reaches); the docs say so.
 
@@ -291,4 +347,4 @@ level a registered model reaches); the docs say so.
 
 ## Unresolved questions
 
-- None. M49 ships in 0.21.0 with M46 to M48 (user, 2026-12-21).
+- None. The milestone number and release are set at acceptance (D-357 took it out of 0.21.0).
