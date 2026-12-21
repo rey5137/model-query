@@ -1258,8 +1258,9 @@ M48.2 follows M48.1; M48.3 follows M48.2; M48.4 follows M48.3; M48.5 follows M48
 
 ## 49. M49 — Entity joins on keyed child models → 0.21.0
 
-Spec: D-356, D-357. An adopter's report: a keyed `@Child` over a model with `@JoinEntity` is refused (`MQ3039`) though
-only a `through` load needs the refusal. Tier: M49.1 at `sonnet` / `high`, M49.2 at the default tier; the gate runs a
+Spec: D-356 as amended by D-358, D-357. The processor accepts keyed and `through` children over models with
+`@JoinEntity`. It still reports `MQ3039` for generated correlated children over those models.
+Tier: M49.1 at `sonnet` / `high`, M49.2 at the default tier; the gate runs a
 code review, no `architect-review`. Ships in 0.21.0 with M46, M47 and M48, released once M49 is verified; the freeze
 moves to M50 (D-357). Spec rows land with the slice that implements them; new AC rows take their numbers in slice
 order. Fixtures use neutral models (an `Order` parent, `OrderLine` children with one-to-one detail tables joined by

@@ -298,10 +298,21 @@ public class GeneratedChildEntityJoinTest {
                     return sql;
                 }, Order.class, OrderLine.class, Detail.class, CheckedDetail.class)) {
             seedOrders(factory);
+            factory.inTransaction(session -> {
+                var closed = new OrderLine();
+                closed.id = 9L;
+                closed.orderId = 1L;
+                closed.status = "CLOSED";
+                session.persist(closed);
+                var detail = new Detail();
+                detail.id = 109L;
+                detail.lineId = closed.id;
+                session.persist(detail);
+            });
             var checks = new SoftAssertions();
             for (var field : List.of(QOpenOrder.LINES, QOpenOrder.LINKED)) {
                 var plan = FetchPlan.of(SelectSet.of(QOpenOrder.ID)).child(field, FetchPlan.of(QOpenLine.ALL),
-                        q -> q.firstPerParent(1));
+                        q -> q.firstPerParent(2));
                 var query = QOpenOrder.query().fetch(plan).orderBy(QOpenOrder.ID.asc()).build();
                 // Each round binds one key twice, two OPEN conditions, rank and limit.
                 var exact = ModelQueryConfig.defaults().vendorProfiles(
@@ -316,7 +327,8 @@ public class GeneratedChildEntityJoinTest {
                     checks.assertThat(binds.toList()).as("%s child binds", field.name()).containsExactly(6L, 6L);
                     checks.assertThat(orders).as("%s joined rows", field.name())
                             .extracting(order -> field == QOpenOrder.LINES ? order.lines() : order.linked())
-                            .containsExactly(List.of(new OpenLine(10L, 110L)), List.of(new OpenLine(20L, 120L)));
+                            .containsExactly(List.of(new OpenLine(9L, null), new OpenLine(10L, 110L)),
+                                    List.of(new OpenLine(20L, 120L), new OpenLine(21L, 121L)));
                     var refused = ModelQueryExecutor.create(session, Order.class, shortByOne);
                     statements.clear();
                     assertThatThrownBy(() -> refused.list(query, Limit.unlimited()))

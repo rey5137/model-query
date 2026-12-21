@@ -823,7 +823,18 @@ class EntityJoinChecksTest {
                 message + "correlated child cannot load entity joins");
     }
 
+    @Test
+    void ac_proc_52_correlated_children_refuse_direct_entity_joins() {
+        String message = "MQ3039: Parent.children: NestedWithEntityJoin joins 'manager', an entity join; a ";
+        assertThat(entityChild("correlated = true", "NestedWithEntityJoin")).hadErrorContaining(
+                message + "correlated child cannot load entity joins");
+    }
+
     private static Compilation nestedEntityChild(String child) {
+        return entityChild(child, "ChildRow");
+    }
+
+    private static Compilation entityChild(String child, String childType) {
         JavaFileObject parentEntity = source("shop.ParentEntity", """
                 package shop;
                 import jakarta.persistence.*;
@@ -861,8 +872,8 @@ class EntityJoinChecksTest {
                         import java.util.List;
                         @QueryModel(root = ParentEntity.class)
                         public record Parent(@PrimaryKey Long id,
-                                @Child(%s) List<ChildRow> children) {}
-                        """.formatted(child)));
+                                @Child(%s) List<%s> children) {}
+                        """.formatted(child, childType)));
     }
 
     @Test
