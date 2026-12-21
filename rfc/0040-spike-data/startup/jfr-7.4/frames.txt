@@ -1,0 +1,2152 @@
+{
+  "mode": "jfr",
+  "dispersion": "median absolute deviation",
+  "premium": "Includes Hibernate compilation, JIT, connection and database caches, and model-query.",
+  "results": {
+    "7.4/h2": {
+      "points": {
+        "10": {
+          "forks": [
+            {
+              "t_ns": 189510833,
+              "w_ns": 13565417,
+              "executor_ns": 48243625
+            },
+            {
+              "t_ns": 170942167,
+              "w_ns": 13708375,
+              "executor_ns": 39954958
+            },
+            {
+              "t_ns": 182630917,
+              "w_ns": 13865125,
+              "executor_ns": 40029958
+            },
+            {
+              "t_ns": 182581209,
+              "w_ns": 14040875,
+              "executor_ns": 42080542
+            },
+            {
+              "t_ns": 180356083,
+              "w_ns": 14573292,
+              "executor_ns": 41037792
+            }
+          ],
+          "t_ms": 182.581209,
+          "t_mad_ms": 2.225125999999989,
+          "w_ms": 13.865125,
+          "w_mad_ms": 0.17574999999999896,
+          "executor_ms": 41.037792,
+          "executor_mad_ms": 1.042749999999998,
+          "p_ms": 16.8540334,
+          "windows": {
+            "T": {
+              "samples": 180,
+              "leaves": [
+                {
+                  "name": "java.io.FileInputStream.open0",
+                  "count": 91,
+                  "share": 0.5055555555555555
+                },
+                {
+                  "name": "java.util.zip.Inflater.inflateBytesBytes",
+                  "count": 24,
+                  "share": 0.13333333333333333
+                },
+                {
+                  "name": "java.io.FileInputStream.readBytes",
+                  "count": 16,
+                  "share": 0.08888888888888889
+                },
+                {
+                  "name": "java.io.UnixFileSystem.getBooleanAttributes0",
+                  "count": 12,
+                  "share": 0.06666666666666667
+                },
+                {
+                  "name": "java.io.RandomAccessFile.readBytes0",
+                  "count": 8,
+                  "share": 0.044444444444444446
+                },
+                {
+                  "name": "java.io.FileDescriptor.close0",
+                  "count": 6,
+                  "share": 0.03333333333333333
+                },
+                {
+                  "name": "com.rey.modelquery.core.ColumnField.boxed",
+                  "count": 1,
+                  "share": 0.005555555555555556
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.DefaultModelQueryExecutor.mappingSelection",
+                  "count": 1,
+                  "share": 0.005555555555555556
+                },
+                {
+                  "name": "java.io.RandomAccessFile.seek0",
+                  "count": 1,
+                  "share": 0.005555555555555556
+                },
+                {
+                  "name": "java.io.UnixFileSystem.getLength0",
+                  "count": 1,
+                  "share": 0.005555555555555556
+                },
+                {
+                  "name": "java.lang.Class.isArray",
+                  "count": 1,
+                  "share": 0.005555555555555556
+                },
+                {
+                  "name": "java.lang.ClassLoader.defineClass1",
+                  "count": 1,
+                  "share": 0.005555555555555556
+                },
+                {
+                  "name": "java.lang.ClassLoader.findLoadedClass0",
+                  "count": 1,
+                  "share": 0.005555555555555556
+                },
+                {
+                  "name": "java.lang.Object.hashCode",
+                  "count": 1,
+                  "share": 0.005555555555555556
+                },
+                {
+                  "name": "java.lang.String.hashCode",
+                  "count": 1,
+                  "share": 0.005555555555555556
+                },
+                {
+                  "name": "java.lang.invoke.InvokerBytecodeGenerator.addMethod",
+                  "count": 1,
+                  "share": 0.005555555555555556
+                },
+                {
+                  "name": "jdk.internal.org.objectweb.asm.ByteVector.putUTF8",
+                  "count": 1,
+                  "share": 0.005555555555555556
+                },
+                {
+                  "name": "org.h2.command.ParserBase.initialize",
+                  "count": 1,
+                  "share": 0.005555555555555556
+                },
+                {
+                  "name": "org.h2.command.Tokenizer.tokenize",
+                  "count": 1,
+                  "share": 0.005555555555555556
+                },
+                {
+                  "name": "org.h2.index.IndexType.getSQL",
+                  "count": 1,
+                  "share": 0.005555555555555556
+                },
+                {
+                  "name": "org.h2.jdbc.JdbcResultSet.getInternal",
+                  "count": 1,
+                  "share": 0.005555555555555556
+                },
+                {
+                  "name": "org.h2.mvstore.Cursor.traverseDown",
+                  "count": 1,
+                  "share": 0.005555555555555556
+                },
+                {
+                  "name": "org.hibernate.engine.spi.ActionQueue.clear",
+                  "count": 1,
+                  "share": 0.005555555555555556
+                },
+                {
+                  "name": "org.hibernate.internal.AbstractSharedSessionContract.isOpenOrWaitingForAutoClose",
+                  "count": 1,
+                  "share": 0.005555555555555556
+                },
+                {
+                  "name": "org.hibernate.metamodel.mapping.EntityDiscriminatorMapping.matchesRoleName",
+                  "count": 1,
+                  "share": 0.005555555555555556
+                }
+              ],
+              "buckets": [
+                {
+                  "name": "model-query jpa",
+                  "count": 47,
+                  "share": 0.2611111111111111
+                },
+                {
+                  "name": "other",
+                  "count": 41,
+                  "share": 0.22777777777777777
+                },
+                {
+                  "name": "model-query core",
+                  "count": 29,
+                  "share": 0.16111111111111112
+                },
+                {
+                  "name": "Hibernate query/sqm",
+                  "count": 24,
+                  "share": 0.13333333333333333
+                },
+                {
+                  "name": "model-query generated Q",
+                  "count": 17,
+                  "share": 0.09444444444444444
+                },
+                {
+                  "name": "Hibernate other",
+                  "count": 16,
+                  "share": 0.08888888888888889
+                },
+                {
+                  "name": "JDBC driver",
+                  "count": 6,
+                  "share": 0.03333333333333333
+                }
+              ]
+            },
+            "W": {
+              "samples": 17,
+              "leaves": [
+                {
+                  "name": "com.rey.modelquery.core.JoinContext$Resolved.from",
+                  "count": 1,
+                  "share": 0.058823529411764705
+                },
+                {
+                  "name": "com.rey.modelquery.core.ModelQuery.assemble",
+                  "count": 1,
+                  "share": 0.058823529411764705
+                },
+                {
+                  "name": "com.rey.modelquery.core.ModelQuery.hasToManyJoin",
+                  "count": 1,
+                  "share": 0.058823529411764705
+                },
+                {
+                  "name": "java.util.stream.ReferencePipeline$2$1.begin",
+                  "count": 1,
+                  "share": 0.058823529411764705
+                },
+                {
+                  "name": "org.h2.expression.ExpressionVisitor.<init>",
+                  "count": 1,
+                  "share": 0.058823529411764705
+                },
+                {
+                  "name": "org.h2.table.TableFilter.<init>",
+                  "count": 1,
+                  "share": 0.058823529411764705
+                },
+                {
+                  "name": "org.hibernate.metamodel.model.domain.internal.EntityPersisterConcurrentMap.get",
+                  "count": 1,
+                  "share": 0.058823529411764705
+                },
+                {
+                  "name": "org.hibernate.metamodel.model.domain.internal.EntityTypeImpl.getPathType",
+                  "count": 1,
+                  "share": 0.058823529411764705
+                },
+                {
+                  "name": "org.hibernate.query.sqm.tree.predicate.AbstractNegatableSqmPredicate.<init>",
+                  "count": 1,
+                  "share": 0.058823529411764705
+                },
+                {
+                  "name": "org.hibernate.query.sqm.tree.select.AbstractSqmSelectQuery.cacheHashCode",
+                  "count": 1,
+                  "share": 0.058823529411764705
+                },
+                {
+                  "name": "org.hibernate.resource.jdbc.internal.ResourceRegistryStandardImpl.register",
+                  "count": 1,
+                  "share": 0.058823529411764705
+                },
+                {
+                  "name": "org.hibernate.spi.NavigablePath.<init>",
+                  "count": 1,
+                  "share": 0.058823529411764705
+                },
+                {
+                  "name": "org.hibernate.sql.ast.spi.AbstractSqlAstTranslator.renderOrderBy",
+                  "count": 1,
+                  "share": 0.058823529411764705
+                },
+                {
+                  "name": "org.hibernate.sql.ast.tree.select.SortSpecification.<init>",
+                  "count": 1,
+                  "share": 0.058823529411764705
+                },
+                {
+                  "name": "org.hibernate.sql.exec.internal.JdbcSelectExecutorStandardImpl.doExecuteQuery",
+                  "count": 1,
+                  "share": 0.058823529411764705
+                },
+                {
+                  "name": "org.hibernate.sql.results.jdbc.internal.JdbcValuesResultSetImpl.processNext",
+                  "count": 1,
+                  "share": 0.058823529411764705
+                },
+                {
+                  "name": "org.jboss.logging.DelegatingBasicLogger.tracef",
+                  "count": 1,
+                  "share": 0.058823529411764705
+                }
+              ],
+              "buckets": [
+                {
+                  "name": "Hibernate other",
+                  "count": 6,
+                  "share": 0.35294117647058826
+                },
+                {
+                  "name": "Hibernate query/sqm",
+                  "count": 3,
+                  "share": 0.17647058823529413
+                },
+                {
+                  "name": "model-query core",
+                  "count": 3,
+                  "share": 0.17647058823529413
+                },
+                {
+                  "name": "Hibernate sql/ast",
+                  "count": 2,
+                  "share": 0.11764705882352941
+                },
+                {
+                  "name": "JDBC driver",
+                  "count": 2,
+                  "share": 0.11764705882352941
+                },
+                {
+                  "name": "other",
+                  "count": 1,
+                  "share": 0.058823529411764705
+                }
+              ]
+            }
+          }
+        },
+        "100": {
+          "forks": [
+            {
+              "t_ns": 308283792,
+              "w_ns": 72380167,
+              "executor_ns": 39748250
+            },
+            {
+              "t_ns": 303055708,
+              "w_ns": 72648083,
+              "executor_ns": 36802708
+            },
+            {
+              "t_ns": 337850709,
+              "w_ns": 73916708,
+              "executor_ns": 41785959
+            },
+            {
+              "t_ns": 400392667,
+              "w_ns": 74328291,
+              "executor_ns": 51187292
+            },
+            {
+              "t_ns": 327760708,
+              "w_ns": 73358542,
+              "executor_ns": 49437917
+            }
+          ],
+          "t_ms": 327.760708,
+          "t_mad_ms": 19.476916000000017,
+          "w_ms": 73.358542,
+          "w_mad_ms": 0.7104590000000002,
+          "executor_ms": 41.785959,
+          "executor_mad_ms": 4.983250999999996,
+          "p_ms": 2.54402166,
+          "windows": {
+            "T": {
+              "samples": 406,
+              "leaves": [
+                {
+                  "name": "java.io.FileInputStream.open0",
+                  "count": 161,
+                  "share": 0.39655172413793105
+                },
+                {
+                  "name": "java.io.FileInputStream.readBytes",
+                  "count": 43,
+                  "share": 0.10591133004926108
+                },
+                {
+                  "name": "java.util.zip.Inflater.inflateBytesBytes",
+                  "count": 28,
+                  "share": 0.06896551724137931
+                },
+                {
+                  "name": "java.io.UnixFileSystem.getBooleanAttributes0",
+                  "count": 14,
+                  "share": 0.034482758620689655
+                },
+                {
+                  "name": "java.io.FileDescriptor.close0",
+                  "count": 10,
+                  "share": 0.024630541871921183
+                },
+                {
+                  "name": "unknown",
+                  "count": 7,
+                  "share": 0.017241379310344827
+                },
+                {
+                  "name": "java.io.RandomAccessFile.readBytes0",
+                  "count": 5,
+                  "share": 0.012315270935960592
+                },
+                {
+                  "name": "java.io.UnixFileSystem.getLength0",
+                  "count": 5,
+                  "share": 0.012315270935960592
+                },
+                {
+                  "name": "java.lang.ClassLoader.defineClass1",
+                  "count": 4,
+                  "share": 0.009852216748768473
+                },
+                {
+                  "name": "java.util.HashMap$KeySpliterator.tryAdvance",
+                  "count": 4,
+                  "share": 0.009852216748768473
+                },
+                {
+                  "name": "com.rey.modelquery.core.BuiltQuery.map",
+                  "count": 2,
+                  "share": 0.0049261083743842365
+                },
+                {
+                  "name": "java.lang.Class.isArray",
+                  "count": 2,
+                  "share": 0.0049261083743842365
+                },
+                {
+                  "name": "java.lang.Object.hashCode",
+                  "count": 2,
+                  "share": 0.0049261083743842365
+                },
+                {
+                  "name": "org.h2.index.IndexCursor.setIndex",
+                  "count": 2,
+                  "share": 0.0049261083743842365
+                },
+                {
+                  "name": "org.hibernate.resource.jdbc.internal.ResultsetsTrackingContainer.ensureWriteable",
+                  "count": 2,
+                  "share": 0.0049261083743842365
+                },
+                {
+                  "name": "com.rey.modelquery.core.JoinContext.<init>",
+                  "count": 1,
+                  "share": 0.0024630541871921183
+                },
+                {
+                  "name": "com.rey.modelquery.core.JoinContext.adoptJoinedSources",
+                  "count": 1,
+                  "share": 0.0024630541871921183
+                },
+                {
+                  "name": "com.rey.modelquery.core.JoinContext.joinFilters",
+                  "count": 1,
+                  "share": 0.0024630541871921183
+                },
+                {
+                  "name": "com.rey.modelquery.core.JoinContext.keyByAssociation",
+                  "count": 1,
+                  "share": 0.0024630541871921183
+                },
+                {
+                  "name": "com.rey.modelquery.core.ModelQuery.assemble",
+                  "count": 1,
+                  "share": 0.0024630541871921183
+                },
+                {
+                  "name": "com.rey.modelquery.core.ModelQuery.checkTreats",
+                  "count": 1,
+                  "share": 0.0024630541871921183
+                },
+                {
+                  "name": "com.rey.modelquery.core.ModelQuery.splitWhere",
+                  "count": 1,
+                  "share": 0.0024630541871921183
+                },
+                {
+                  "name": "com.rey.modelquery.core.TreatChecks.register",
+                  "count": 1,
+                  "share": 0.0024630541871921183
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.DefaultModelQueryExecutor$ChildRounds.size",
+                  "count": 1,
+                  "share": 0.0024630541871921183
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.DefaultModelQueryExecutor.checkBuilds",
+                  "count": 1,
+                  "share": 0.0024630541871921183
+                }
+              ],
+              "buckets": [
+                {
+                  "name": "other",
+                  "count": 107,
+                  "share": 0.26354679802955666
+                },
+                {
+                  "name": "model-query generated Q",
+                  "count": 68,
+                  "share": 0.16748768472906403
+                },
+                {
+                  "name": "Hibernate other",
+                  "count": 54,
+                  "share": 0.1330049261083744
+                },
+                {
+                  "name": "Hibernate query/sqm",
+                  "count": 51,
+                  "share": 0.12561576354679804
+                },
+                {
+                  "name": "model-query core",
+                  "count": 46,
+                  "share": 0.11330049261083744
+                },
+                {
+                  "name": "model-query jpa",
+                  "count": 43,
+                  "share": 0.10591133004926108
+                },
+                {
+                  "name": "JDBC driver",
+                  "count": 31,
+                  "share": 0.07635467980295567
+                },
+                {
+                  "name": "Hibernate sql/ast",
+                  "count": 6,
+                  "share": 0.014778325123152709
+                }
+              ]
+            },
+            "W": {
+              "samples": 86,
+              "leaves": [
+                {
+                  "name": "org.hibernate.internal.util.collections.BoundedConcurrentHashMap$Segment.remove",
+                  "count": 3,
+                  "share": 0.03488372093023256
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.DefaultModelQueryExecutor.models",
+                  "count": 2,
+                  "share": 0.023255813953488372
+                },
+                {
+                  "name": "jdk.internal.misc.Unsafe.allocateInstance",
+                  "count": 2,
+                  "share": 0.023255813953488372
+                },
+                {
+                  "name": "org.h2.command.query.Select.queryWithoutCache",
+                  "count": 2,
+                  "share": 0.023255813953488372
+                },
+                {
+                  "name": "org.hibernate.resource.jdbc.internal.ResultsetsTrackingContainer.storeAssociatedResultset",
+                  "count": 2,
+                  "share": 0.023255813953488372
+                },
+                {
+                  "name": "org.hibernate.sql.ast.spi.AbstractSqlAstTranslator.<init>",
+                  "count": 2,
+                  "share": 0.023255813953488372
+                },
+                {
+                  "name": "org.hibernate.sql.exec.internal.JdbcSelectExecutorStandardImpl.doExecuteQuery",
+                  "count": 2,
+                  "share": 0.023255813953488372
+                },
+                {
+                  "name": "com.rey.modelquery.core.ModelQuery.buildQuery",
+                  "count": 1,
+                  "share": 0.011627906976744186
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.DefaultModelQueryExecutor.childExecutor",
+                  "count": 1,
+                  "share": 0.011627906976744186
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.DefaultModelQueryExecutor.childrenOf",
+                  "count": 1,
+                  "share": 0.011627906976744186
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.DefaultModelQueryExecutor.mappingSelection",
+                  "count": 1,
+                  "share": 0.011627906976744186
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.DefaultModelQueryExecutor.pageInCall",
+                  "count": 1,
+                  "share": 0.011627906976744186
+                },
+                {
+                  "name": "com.rey.modelquery.tck.benchmarks.startup.QSaleView64$1.with",
+                  "count": 1,
+                  "share": 0.011627906976744186
+                },
+                {
+                  "name": "java.lang.Object.hashCode",
+                  "count": 1,
+                  "share": 0.011627906976744186
+                },
+                {
+                  "name": "java.util.ArrayList.remove",
+                  "count": 1,
+                  "share": 0.011627906976744186
+                },
+                {
+                  "name": "java.util.HashSet.iterator",
+                  "count": 1,
+                  "share": 0.011627906976744186
+                },
+                {
+                  "name": "java.util.IdentityHashMap.entrySet",
+                  "count": 1,
+                  "share": 0.011627906976744186
+                },
+                {
+                  "name": "java.util.Optional.orElseThrow",
+                  "count": 1,
+                  "share": 0.011627906976744186
+                },
+                {
+                  "name": "java.util.concurrent.CopyOnWriteArrayList$COWIterator.next",
+                  "count": 1,
+                  "share": 0.011627906976744186
+                },
+                {
+                  "name": "java.util.stream.Nodes.flatten",
+                  "count": 1,
+                  "share": 0.011627906976744186
+                },
+                {
+                  "name": "org.h2.command.Parser.parseEndOfQuery",
+                  "count": 1,
+                  "share": 0.011627906976744186
+                },
+                {
+                  "name": "org.h2.command.Parser.parseSelect",
+                  "count": 1,
+                  "share": 0.011627906976744186
+                },
+                {
+                  "name": "org.h2.command.Parser.parseSelectExpressions",
+                  "count": 1,
+                  "share": 0.011627906976744186
+                },
+                {
+                  "name": "org.h2.command.query.Optimizer.optimize",
+                  "count": 1,
+                  "share": 0.011627906976744186
+                },
+                {
+                  "name": "org.h2.command.query.Select.init",
+                  "count": 1,
+                  "share": 0.011627906976744186
+                }
+              ],
+              "buckets": [
+                {
+                  "name": "Hibernate other",
+                  "count": 27,
+                  "share": 0.313953488372093
+                },
+                {
+                  "name": "JDBC driver",
+                  "count": 22,
+                  "share": 0.2558139534883721
+                },
+                {
+                  "name": "Hibernate query/sqm",
+                  "count": 21,
+                  "share": 0.2441860465116279
+                },
+                {
+                  "name": "model-query jpa",
+                  "count": 7,
+                  "share": 0.08139534883720931
+                },
+                {
+                  "name": "Hibernate sql/ast",
+                  "count": 6,
+                  "share": 0.06976744186046512
+                },
+                {
+                  "name": "model-query core",
+                  "count": 2,
+                  "share": 0.023255813953488372
+                },
+                {
+                  "name": "model-query generated Q",
+                  "count": 1,
+                  "share": 0.011627906976744186
+                }
+              ]
+            }
+          }
+        },
+        "500": {
+          "forks": [
+            {
+              "t_ns": 725438666,
+              "w_ns": 168811667,
+              "executor_ns": 37643750
+            },
+            {
+              "t_ns": 949702667,
+              "w_ns": 164975666,
+              "executor_ns": 40130750
+            },
+            {
+              "t_ns": 868817125,
+              "w_ns": 167486042,
+              "executor_ns": 39854208
+            },
+            {
+              "t_ns": 777280750,
+              "w_ns": 160354125,
+              "executor_ns": 43571750
+            },
+            {
+              "t_ns": 814588834,
+              "w_ns": 188974833,
+              "executor_ns": 36939167
+            }
+          ],
+          "t_ms": 814.588834,
+          "t_mad_ms": 54.22829100000001,
+          "w_ms": 167.486042,
+          "w_mad_ms": 2.510376000000008,
+          "executor_ms": 39.854208,
+          "executor_mad_ms": 2.2104580000000027,
+          "p_ms": 1.251228002,
+          "windows": {
+            "T": {
+              "samples": 972,
+              "leaves": [
+                {
+                  "name": "java.io.FileInputStream.open0",
+                  "count": 424,
+                  "share": 0.43621399176954734
+                },
+                {
+                  "name": "java.io.FileInputStream.readBytes",
+                  "count": 68,
+                  "share": 0.06995884773662552
+                },
+                {
+                  "name": "java.io.FileDescriptor.close0",
+                  "count": 29,
+                  "share": 0.029835390946502057
+                },
+                {
+                  "name": "java.io.UnixFileSystem.getBooleanAttributes0",
+                  "count": 29,
+                  "share": 0.029835390946502057
+                },
+                {
+                  "name": "java.util.zip.Inflater.inflateBytesBytes",
+                  "count": 24,
+                  "share": 0.024691358024691357
+                },
+                {
+                  "name": "java.io.UnixFileSystem.getLength0",
+                  "count": 16,
+                  "share": 0.01646090534979424
+                },
+                {
+                  "name": "unknown",
+                  "count": 8,
+                  "share": 0.00823045267489712
+                },
+                {
+                  "name": "org.hibernate.query.sqm.sql.BaseSqmToSqlAstConverter.<init>",
+                  "count": 7,
+                  "share": 0.00720164609053498
+                },
+                {
+                  "name": "org.hibernate.sql.exec.internal.JdbcSelectExecutorStandardImpl.doExecuteQuery",
+                  "count": 6,
+                  "share": 0.006172839506172839
+                },
+                {
+                  "name": "java.lang.ClassLoader.defineClass1",
+                  "count": 5,
+                  "share": 0.0051440329218107
+                },
+                {
+                  "name": "org.hibernate.query.sqm.internal.ConcreteSqmSelectQueryPlan.lambda$new$1",
+                  "count": 5,
+                  "share": 0.0051440329218107
+                },
+                {
+                  "name": "java.lang.Object.clone",
+                  "count": 4,
+                  "share": 0.00411522633744856
+                },
+                {
+                  "name": "java.lang.invoke.Invokers$Holder.linkToTargetMethod",
+                  "count": 4,
+                  "share": 0.00411522633744856
+                },
+                {
+                  "name": "jdk.internal.misc.Unsafe.allocateInstance",
+                  "count": 4,
+                  "share": 0.00411522633744856
+                },
+                {
+                  "name": "org.h2.command.Tokenizer.tokenize",
+                  "count": 4,
+                  "share": 0.00411522633744856
+                },
+                {
+                  "name": "org.hibernate.sql.ast.spi.AbstractSqlAstTranslator.visitQuerySpec",
+                  "count": 4,
+                  "share": 0.00411522633744856
+                },
+                {
+                  "name": "java.lang.invoke.DirectMethodHandle$Holder.invokeStatic",
+                  "count": 3,
+                  "share": 0.0030864197530864196
+                },
+                {
+                  "name": "org.hibernate.internal.util.collections.BoundedConcurrentHashMap$LIRSHashEntry.miss",
+                  "count": 3,
+                  "share": 0.0030864197530864196
+                },
+                {
+                  "name": "org.hibernate.internal.util.collections.BoundedConcurrentHashMap$Segment.put",
+                  "count": 3,
+                  "share": 0.0030864197530864196
+                },
+                {
+                  "name": "org.hibernate.query.sqm.tree.SqmCacheable.areCompatible",
+                  "count": 3,
+                  "share": 0.0030864197530864196
+                },
+                {
+                  "name": "org.hibernate.sql.results.jdbc.internal.DeferredResultSetAccess.<init>",
+                  "count": 3,
+                  "share": 0.0030864197530864196
+                },
+                {
+                  "name": "com.rey.modelquery.core.ColumnField.equals",
+                  "count": 2,
+                  "share": 0.00205761316872428
+                },
+                {
+                  "name": "com.rey.modelquery.core.ModelQuery.scratchRenderers",
+                  "count": 2,
+                  "share": 0.00205761316872428
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.DefaultModelQueryExecutor.childrenOf",
+                  "count": 2,
+                  "share": 0.00205761316872428
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.DefaultModelQueryExecutor.pageInCall",
+                  "count": 2,
+                  "share": 0.00205761316872428
+                }
+              ],
+              "buckets": [
+                {
+                  "name": "model-query generated Q",
+                  "count": 282,
+                  "share": 0.29012345679012347
+                },
+                {
+                  "name": "other",
+                  "count": 255,
+                  "share": 0.2623456790123457
+                },
+                {
+                  "name": "Hibernate query/sqm",
+                  "count": 109,
+                  "share": 0.11213991769547325
+                },
+                {
+                  "name": "Hibernate other",
+                  "count": 106,
+                  "share": 0.10905349794238683
+                },
+                {
+                  "name": "JDBC driver",
+                  "count": 79,
+                  "share": 0.08127572016460906
+                },
+                {
+                  "name": "model-query jpa",
+                  "count": 57,
+                  "share": 0.05864197530864197
+                },
+                {
+                  "name": "model-query core",
+                  "count": 46,
+                  "share": 0.047325102880658436
+                },
+                {
+                  "name": "Hibernate sql/ast",
+                  "count": 38,
+                  "share": 0.03909465020576132
+                }
+              ]
+            },
+            "W": {
+              "samples": 87,
+              "leaves": [
+                {
+                  "name": "jdk.internal.misc.Unsafe.allocateInstance",
+                  "count": 7,
+                  "share": 0.08045977011494253
+                },
+                {
+                  "name": "unknown",
+                  "count": 4,
+                  "share": 0.04597701149425287
+                },
+                {
+                  "name": "org.hibernate.spi.NavigablePath.equals",
+                  "count": 3,
+                  "share": 0.034482758620689655
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.DefaultModelQueryExecutor.rows",
+                  "count": 2,
+                  "share": 0.022988505747126436
+                },
+                {
+                  "name": "org.h2.command.Tokenizer.tokenize",
+                  "count": 2,
+                  "share": 0.022988505747126436
+                },
+                {
+                  "name": "org.hibernate.sql.exec.internal.JdbcSelectExecutorStandardImpl.doExecuteQuery",
+                  "count": 2,
+                  "share": 0.022988505747126436
+                },
+                {
+                  "name": "org.hibernate.sql.results.internal.InitializersList$Builder.<init>",
+                  "count": 2,
+                  "share": 0.022988505747126436
+                },
+                {
+                  "name": "org.hibernate.sql.results.jdbc.internal.DeferredResultSetAccess.<init>",
+                  "count": 2,
+                  "share": 0.022988505747126436
+                },
+                {
+                  "name": "org.hibernate.sql.results.jdbc.internal.StandardJdbcValuesMapping.resolveAssemblers",
+                  "count": 2,
+                  "share": 0.022988505747126436
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.DefaultModelQueryExecutor$ChildRounds.read",
+                  "count": 1,
+                  "share": 0.011494252873563218
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.DefaultModelQueryExecutor.checkFetchBuilds",
+                  "count": 1,
+                  "share": 0.011494252873563218
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.DefaultModelQueryExecutor.childRound",
+                  "count": 1,
+                  "share": 0.011494252873563218
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.DefaultModelQueryExecutor.loadChild",
+                  "count": 1,
+                  "share": 0.011494252873563218
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.DefaultModelQueryExecutor.loaded",
+                  "count": 1,
+                  "share": 0.011494252873563218
+                },
+                {
+                  "name": "com.rey.modelquery.tck.benchmarks.startup.QArea.map",
+                  "count": 1,
+                  "share": 0.011494252873563218
+                },
+                {
+                  "name": "com.rey.modelquery.tck.benchmarks.startup.SaleView484.<init>",
+                  "count": 1,
+                  "share": 0.011494252873563218
+                },
+                {
+                  "name": "java.lang.Class.isAssignableFrom",
+                  "count": 1,
+                  "share": 0.011494252873563218
+                },
+                {
+                  "name": "java.lang.Object.clone",
+                  "count": 1,
+                  "share": 0.011494252873563218
+                },
+                {
+                  "name": "java.lang.System.identityHashCode",
+                  "count": 1,
+                  "share": 0.011494252873563218
+                },
+                {
+                  "name": "java.util.ArrayList.grow",
+                  "count": 1,
+                  "share": 0.011494252873563218
+                },
+                {
+                  "name": "java.util.Arrays.copyOf",
+                  "count": 1,
+                  "share": 0.011494252873563218
+                },
+                {
+                  "name": "java.util.Collections$SetFromMap.size",
+                  "count": 1,
+                  "share": 0.011494252873563218
+                },
+                {
+                  "name": "java.util.HashMap$KeySpliterator.<init>",
+                  "count": 1,
+                  "share": 0.011494252873563218
+                },
+                {
+                  "name": "java.util.HashMap.hash",
+                  "count": 1,
+                  "share": 0.011494252873563218
+                },
+                {
+                  "name": "java.util.Objects.equals",
+                  "count": 1,
+                  "share": 0.011494252873563218
+                }
+              ],
+              "buckets": [
+                {
+                  "name": "Hibernate other",
+                  "count": 32,
+                  "share": 0.367816091954023
+                },
+                {
+                  "name": "Hibernate query/sqm",
+                  "count": 17,
+                  "share": 0.19540229885057472
+                },
+                {
+                  "name": "JDBC driver",
+                  "count": 16,
+                  "share": 0.1839080459770115
+                },
+                {
+                  "name": "model-query core",
+                  "count": 8,
+                  "share": 0.09195402298850575
+                },
+                {
+                  "name": "model-query jpa",
+                  "count": 8,
+                  "share": 0.09195402298850575
+                },
+                {
+                  "name": "other",
+                  "count": 5,
+                  "share": 0.05747126436781609
+                },
+                {
+                  "name": "model-query generated Q",
+                  "count": 1,
+                  "share": 0.011494252873563218
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "7.4/pg": {
+      "points": {
+        "10": {
+          "forks": [
+            {
+              "t_ns": 202866708,
+              "w_ns": 36762375,
+              "executor_ns": 38720875
+            },
+            {
+              "t_ns": 190947375,
+              "w_ns": 26948667,
+              "executor_ns": 47398584
+            },
+            {
+              "t_ns": 257680541,
+              "w_ns": 40388292,
+              "executor_ns": 57261041
+            },
+            {
+              "t_ns": 187648750,
+              "w_ns": 26513000,
+              "executor_ns": 37250709
+            },
+            {
+              "t_ns": 172397375,
+              "w_ns": 28801250,
+              "executor_ns": 36109375
+            }
+          ],
+          "t_ms": 190.947375,
+          "t_mad_ms": 11.919332999999995,
+          "w_ms": 28.80125,
+          "w_mad_ms": 2.288249999999998,
+          "executor_ms": 38.720875,
+          "executor_mad_ms": 2.6114999999999995,
+          "p_ms": 16.3998708,
+          "windows": {
+            "T": {
+              "samples": 248,
+              "leaves": [
+                {
+                  "name": "sun.nio.ch.Net.poll",
+                  "count": 71,
+                  "share": 0.2862903225806452
+                },
+                {
+                  "name": "java.io.FileInputStream.open0",
+                  "count": 68,
+                  "share": 0.27419354838709675
+                },
+                {
+                  "name": "java.util.zip.Inflater.inflateBytesBytes",
+                  "count": 28,
+                  "share": 0.11290322580645161
+                },
+                {
+                  "name": "java.io.FileInputStream.readBytes",
+                  "count": 24,
+                  "share": 0.0967741935483871
+                },
+                {
+                  "name": "java.io.UnixFileSystem.getBooleanAttributes0",
+                  "count": 18,
+                  "share": 0.07258064516129033
+                },
+                {
+                  "name": "java.io.FileDescriptor.close0",
+                  "count": 7,
+                  "share": 0.028225806451612902
+                },
+                {
+                  "name": "java.io.UnixFileSystem.getLength0",
+                  "count": 5,
+                  "share": 0.020161290322580645
+                },
+                {
+                  "name": "java.lang.ClassLoader.defineClass1",
+                  "count": 2,
+                  "share": 0.008064516129032258
+                },
+                {
+                  "name": "ch.qos.logback.classic.Logger.createChildByName",
+                  "count": 1,
+                  "share": 0.004032258064516129
+                },
+                {
+                  "name": "com.rey.modelquery.core.ModelQuery.checkTreats",
+                  "count": 1,
+                  "share": 0.004032258064516129
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.DefaultModelQueryExecutor.rows",
+                  "count": 1,
+                  "share": 0.004032258064516129
+                },
+                {
+                  "name": "java.io.RandomAccessFile.readBytes0",
+                  "count": 1,
+                  "share": 0.004032258064516129
+                },
+                {
+                  "name": "java.io.RandomAccessFile.seek0",
+                  "count": 1,
+                  "share": 0.004032258064516129
+                },
+                {
+                  "name": "java.lang.Class.isArray",
+                  "count": 1,
+                  "share": 0.004032258064516129
+                },
+                {
+                  "name": "java.lang.Class.isInterface",
+                  "count": 1,
+                  "share": 0.004032258064516129
+                },
+                {
+                  "name": "java.lang.ClassLoader.defineClass0",
+                  "count": 1,
+                  "share": 0.004032258064516129
+                },
+                {
+                  "name": "java.lang.invoke.DirectMethodHandle.checkCast",
+                  "count": 1,
+                  "share": 0.004032258064516129
+                },
+                {
+                  "name": "java.lang.ref.Reference.clear0",
+                  "count": 1,
+                  "share": 0.004032258064516129
+                },
+                {
+                  "name": "java.util.Collections.newSetFromMap",
+                  "count": 1,
+                  "share": 0.004032258064516129
+                },
+                {
+                  "name": "org.apache.logging.slf4j.SLF4JLogger.isEnabledFor",
+                  "count": 1,
+                  "share": 0.004032258064516129
+                },
+                {
+                  "name": "org.hibernate.engine.jdbc.internal.StatementPreparerImpl.prepareQueryStatement",
+                  "count": 1,
+                  "share": 0.004032258064516129
+                },
+                {
+                  "name": "org.hibernate.internal.NonContextualJdbcConnectionAccess.obtainConnection",
+                  "count": 1,
+                  "share": 0.004032258064516129
+                },
+                {
+                  "name": "org.hibernate.metamodel.model.domain.internal.EntityTypeImpl.getSqmType",
+                  "count": 1,
+                  "share": 0.004032258064516129
+                },
+                {
+                  "name": "org.hibernate.query.Query.getResultList",
+                  "count": 1,
+                  "share": 0.004032258064516129
+                },
+                {
+                  "name": "org.hibernate.query.internal.QueryParameterBindingsImpl.hasAnyMultiValuedBindings",
+                  "count": 1,
+                  "share": 0.004032258064516129
+                }
+              ],
+              "buckets": [
+                {
+                  "name": "JDBC driver",
+                  "count": 74,
+                  "share": 0.29838709677419356
+                },
+                {
+                  "name": "model-query jpa",
+                  "count": 44,
+                  "share": 0.1774193548387097
+                },
+                {
+                  "name": "other",
+                  "count": 40,
+                  "share": 0.16129032258064516
+                },
+                {
+                  "name": "model-query core",
+                  "count": 30,
+                  "share": 0.12096774193548387
+                },
+                {
+                  "name": "Hibernate other",
+                  "count": 26,
+                  "share": 0.10483870967741936
+                },
+                {
+                  "name": "Hibernate query/sqm",
+                  "count": 22,
+                  "share": 0.08870967741935484
+                },
+                {
+                  "name": "model-query generated Q",
+                  "count": 12,
+                  "share": 0.04838709677419355
+                }
+              ]
+            },
+            "W": {
+              "samples": 89,
+              "leaves": [
+                {
+                  "name": "sun.nio.ch.Net.poll",
+                  "count": 78,
+                  "share": 0.8764044943820225
+                },
+                {
+                  "name": "org.hibernate.internal.SessionFactoryImpl.getJpaMetamodel",
+                  "count": 1,
+                  "share": 0.011235955056179775
+                },
+                {
+                  "name": "org.hibernate.metamodel.mapping.AttributeMapping.findContainingEntityMapping",
+                  "count": 1,
+                  "share": 0.011235955056179775
+                },
+                {
+                  "name": "org.hibernate.query.sqm.internal.ConcreteSqmSelectQueryPlan.lambda$new$1",
+                  "count": 1,
+                  "share": 0.011235955056179775
+                },
+                {
+                  "name": "org.hibernate.query.sqm.spi.BaseSemanticQueryWalker.consumeExplicitJoins",
+                  "count": 1,
+                  "share": 0.011235955056179775
+                },
+                {
+                  "name": "org.hibernate.query.sqm.sql.internal.BasicValuedPathInterpretation.from",
+                  "count": 1,
+                  "share": 0.011235955056179775
+                },
+                {
+                  "name": "org.hibernate.query.sqm.tree.domain.AbstractSqmPath.get",
+                  "count": 1,
+                  "share": 0.011235955056179775
+                },
+                {
+                  "name": "org.hibernate.query.sqm.tree.from.SqmRoot.<init>",
+                  "count": 1,
+                  "share": 0.011235955056179775
+                },
+                {
+                  "name": "org.hibernate.query.sqm.tree.select.SqmQuerySpec.validateFetchOwners",
+                  "count": 1,
+                  "share": 0.011235955056179775
+                },
+                {
+                  "name": "org.hibernate.sql.ast.tree.AbstractStatement.getCteObjects",
+                  "count": 1,
+                  "share": 0.011235955056179775
+                },
+                {
+                  "name": "org.hibernate.sql.exec.internal.JdbcOperationQuerySelect.usesLimitParameters",
+                  "count": 1,
+                  "share": 0.011235955056179775
+                },
+                {
+                  "name": "org.hibernate.sql.exec.spi.JdbcSelectExecutor.list",
+                  "count": 1,
+                  "share": 0.011235955056179775
+                }
+              ],
+              "buckets": [
+                {
+                  "name": "JDBC driver",
+                  "count": 78,
+                  "share": 0.8764044943820225
+                },
+                {
+                  "name": "Hibernate query/sqm",
+                  "count": 6,
+                  "share": 0.06741573033707865
+                },
+                {
+                  "name": "Hibernate other",
+                  "count": 4,
+                  "share": 0.0449438202247191
+                },
+                {
+                  "name": "Hibernate sql/ast",
+                  "count": 1,
+                  "share": 0.011235955056179775
+                }
+              ]
+            }
+          }
+        },
+        "100": {
+          "forks": [
+            {
+              "t_ns": 609413792,
+              "w_ns": 505253542,
+              "executor_ns": 37311084
+            },
+            {
+              "t_ns": 547114833,
+              "w_ns": 261970000,
+              "executor_ns": 37030125
+            },
+            {
+              "t_ns": 656107791,
+              "w_ns": 281058834,
+              "executor_ns": 64214541
+            },
+            {
+              "t_ns": 517508708,
+              "w_ns": 237423459,
+              "executor_ns": 36972833
+            },
+            {
+              "t_ns": 554449375,
+              "w_ns": 265874042,
+              "executor_ns": 41362875
+            }
+          ],
+          "t_ms": 554.449375,
+          "t_mad_ms": 36.940667000000076,
+          "w_ms": 265.874042,
+          "w_mad_ms": 15.184792000000016,
+          "executor_ms": 37.311084,
+          "executor_mad_ms": 0.33825099999999964,
+          "p_ms": 2.85144833,
+          "windows": {
+            "T": {
+              "samples": 1240,
+              "leaves": [
+                {
+                  "name": "sun.nio.ch.Net.poll",
+                  "count": 874,
+                  "share": 0.7048387096774194
+                },
+                {
+                  "name": "java.io.FileInputStream.open0",
+                  "count": 138,
+                  "share": 0.11129032258064517
+                },
+                {
+                  "name": "java.util.zip.Inflater.inflateBytesBytes",
+                  "count": 27,
+                  "share": 0.021774193548387097
+                },
+                {
+                  "name": "java.io.FileInputStream.readBytes",
+                  "count": 25,
+                  "share": 0.020161290322580645
+                },
+                {
+                  "name": "java.io.UnixFileSystem.getBooleanAttributes0",
+                  "count": 17,
+                  "share": 0.013709677419354839
+                },
+                {
+                  "name": "java.io.FileDescriptor.close0",
+                  "count": 15,
+                  "share": 0.012096774193548387
+                },
+                {
+                  "name": "sun.nio.ch.SocketDispatcher.read0",
+                  "count": 12,
+                  "share": 0.00967741935483871
+                },
+                {
+                  "name": "sun.nio.ch.SocketDispatcher.write0",
+                  "count": 9,
+                  "share": 0.007258064516129033
+                },
+                {
+                  "name": "unknown",
+                  "count": 6,
+                  "share": 0.004838709677419355
+                },
+                {
+                  "name": "java.lang.ClassLoader.defineClass0",
+                  "count": 4,
+                  "share": 0.0032258064516129032
+                },
+                {
+                  "name": "java.lang.Class.isArray",
+                  "count": 3,
+                  "share": 0.0024193548387096775
+                },
+                {
+                  "name": "java.io.RandomAccessFile.readBytes0",
+                  "count": 2,
+                  "share": 0.0016129032258064516
+                },
+                {
+                  "name": "org.hibernate.internal.util.cache.LegacyInternalCacheImplementation.get",
+                  "count": 2,
+                  "share": 0.0016129032258064516
+                },
+                {
+                  "name": "org.hibernate.query.sqm.sql.BaseSqmToSqlAstConverter.registerPathAttributeEntityNameUsage",
+                  "count": 2,
+                  "share": 0.0016129032258064516
+                },
+                {
+                  "name": "org.hibernate.sql.results.jdbc.internal.DeferredResultSetAccess.executeQuery",
+                  "count": 2,
+                  "share": 0.0016129032258064516
+                },
+                {
+                  "name": "org.postgresql.jdbc.PgResultSet.closeInternally",
+                  "count": 2,
+                  "share": 0.0016129032258064516
+                },
+                {
+                  "name": "com.rey.modelquery.core.FetchPlan.enrichers",
+                  "count": 1,
+                  "share": 0.0008064516129032258
+                },
+                {
+                  "name": "com.rey.modelquery.core.JoinContext.join",
+                  "count": 1,
+                  "share": 0.0008064516129032258
+                },
+                {
+                  "name": "com.rey.modelquery.core.ModelQuery.assemble",
+                  "count": 1,
+                  "share": 0.0008064516129032258
+                },
+                {
+                  "name": "com.rey.modelquery.core.ModelQuery.buildQuery",
+                  "count": 1,
+                  "share": 0.0008064516129032258
+                },
+                {
+                  "name": "com.rey.modelquery.core.TreatChecks.<init>",
+                  "count": 1,
+                  "share": 0.0008064516129032258
+                },
+                {
+                  "name": "com.rey.modelquery.core.TreatChecks.lambda$table$20",
+                  "count": 1,
+                  "share": 0.0008064516129032258
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.DefaultModelQueryExecutor.hasFetchWork",
+                  "count": 1,
+                  "share": 0.0008064516129032258
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.DefaultModelQueryExecutor.models",
+                  "count": 1,
+                  "share": 0.0008064516129032258
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.DefaultModelQueryExecutor.pageInCall",
+                  "count": 1,
+                  "share": 0.0008064516129032258
+                }
+              ],
+              "buckets": [
+                {
+                  "name": "JDBC driver",
+                  "count": 909,
+                  "share": 0.7330645161290322
+                },
+                {
+                  "name": "other",
+                  "count": 100,
+                  "share": 0.08064516129032258
+                },
+                {
+                  "name": "model-query generated Q",
+                  "count": 63,
+                  "share": 0.050806451612903224
+                },
+                {
+                  "name": "Hibernate query/sqm",
+                  "count": 46,
+                  "share": 0.037096774193548385
+                },
+                {
+                  "name": "Hibernate other",
+                  "count": 43,
+                  "share": 0.03467741935483871
+                },
+                {
+                  "name": "model-query jpa",
+                  "count": 41,
+                  "share": 0.03306451612903226
+                },
+                {
+                  "name": "model-query core",
+                  "count": 30,
+                  "share": 0.024193548387096774
+                },
+                {
+                  "name": "Hibernate sql/ast",
+                  "count": 8,
+                  "share": 0.0064516129032258064
+                }
+              ]
+            },
+            "W": {
+              "samples": 835,
+              "leaves": [
+                {
+                  "name": "sun.nio.ch.Net.poll",
+                  "count": 732,
+                  "share": 0.8766467065868263
+                },
+                {
+                  "name": "sun.nio.ch.SocketDispatcher.read0",
+                  "count": 7,
+                  "share": 0.008383233532934131
+                },
+                {
+                  "name": "org.hibernate.spi.NavigablePath.equals",
+                  "count": 4,
+                  "share": 0.004790419161676647
+                },
+                {
+                  "name": "sun.nio.ch.SocketDispatcher.write0",
+                  "count": 4,
+                  "share": 0.004790419161676647
+                },
+                {
+                  "name": "org.hibernate.query.sqm.internal.ConcreteSqmSelectQueryPlan.buildInterpretation",
+                  "count": 3,
+                  "share": 0.003592814371257485
+                },
+                {
+                  "name": "unknown",
+                  "count": 3,
+                  "share": 0.003592814371257485
+                },
+                {
+                  "name": "org.hibernate.query.sqm.internal.SqmInterpretationsKey.createInterpretationsKey",
+                  "count": 2,
+                  "share": 0.0023952095808383233
+                },
+                {
+                  "name": "org.hibernate.query.sqm.tree.from.SqmFromClause.isCompatible",
+                  "count": 2,
+                  "share": 0.0023952095808383233
+                },
+                {
+                  "name": "org.hibernate.resource.jdbc.internal.AbstractLogicalConnectionImplementor.errorIfClosed",
+                  "count": 2,
+                  "share": 0.0023952095808383233
+                },
+                {
+                  "name": "org.hibernate.sql.exec.internal.JdbcSelectExecutorStandardImpl.resolveCacheMode",
+                  "count": 2,
+                  "share": 0.0023952095808383233
+                },
+                {
+                  "name": "org.postgresql.core.v3.QueryExecutorImpl.processResults",
+                  "count": 2,
+                  "share": 0.0023952095808383233
+                },
+                {
+                  "name": "com.rey.modelquery.core.JoinContext.isAssociationKey",
+                  "count": 1,
+                  "share": 0.0011976047904191617
+                },
+                {
+                  "name": "com.rey.modelquery.core.JoinContext.of",
+                  "count": 1,
+                  "share": 0.0011976047904191617
+                },
+                {
+                  "name": "com.rey.modelquery.core.ModelQuery.buildQuery",
+                  "count": 1,
+                  "share": 0.0011976047904191617
+                },
+                {
+                  "name": "com.rey.modelquery.core.RowCounts.entityOf",
+                  "count": 1,
+                  "share": 0.0011976047904191617
+                },
+                {
+                  "name": "com.rey.modelquery.core.RowSelection$ValueRow.raw",
+                  "count": 1,
+                  "share": 0.0011976047904191617
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.DefaultModelQueryExecutor.runJoin",
+                  "count": 1,
+                  "share": 0.0011976047904191617
+                },
+                {
+                  "name": "java.lang.AbstractStringBuilder.append",
+                  "count": 1,
+                  "share": 0.0011976047904191617
+                },
+                {
+                  "name": "java.lang.Class.isArray",
+                  "count": 1,
+                  "share": 0.0011976047904191617
+                },
+                {
+                  "name": "java.lang.Class.isAssignableFrom",
+                  "count": 1,
+                  "share": 0.0011976047904191617
+                },
+                {
+                  "name": "java.lang.Integer.getChars",
+                  "count": 1,
+                  "share": 0.0011976047904191617
+                },
+                {
+                  "name": "java.lang.String.startsWith",
+                  "count": 1,
+                  "share": 0.0011976047904191617
+                },
+                {
+                  "name": "java.lang.ref.Reference.refersTo0",
+                  "count": 1,
+                  "share": 0.0011976047904191617
+                },
+                {
+                  "name": "java.util.ArrayList.set",
+                  "count": 1,
+                  "share": 0.0011976047904191617
+                },
+                {
+                  "name": "java.util.Collections$UnmodifiableCollection.size",
+                  "count": 1,
+                  "share": 0.0011976047904191617
+                }
+              ],
+              "buckets": [
+                {
+                  "name": "JDBC driver",
+                  "count": 755,
+                  "share": 0.9041916167664671
+                },
+                {
+                  "name": "Hibernate query/sqm",
+                  "count": 31,
+                  "share": 0.037125748502994015
+                },
+                {
+                  "name": "Hibernate other",
+                  "count": 27,
+                  "share": 0.032335329341317366
+                },
+                {
+                  "name": "Hibernate sql/ast",
+                  "count": 8,
+                  "share": 0.009580838323353293
+                },
+                {
+                  "name": "model-query core",
+                  "count": 6,
+                  "share": 0.00718562874251497
+                },
+                {
+                  "name": "other",
+                  "count": 6,
+                  "share": 0.00718562874251497
+                },
+                {
+                  "name": "model-query jpa",
+                  "count": 2,
+                  "share": 0.0023952095808383233
+                }
+              ]
+            }
+          }
+        },
+        "500": {
+          "forks": [
+            {
+              "t_ns": 1800332667,
+              "w_ns": 792910375,
+              "executor_ns": 45009875
+            },
+            {
+              "t_ns": 1429387084,
+              "w_ns": 558316958,
+              "executor_ns": 37874500
+            },
+            {
+              "t_ns": 1688037833,
+              "w_ns": 485343000,
+              "executor_ns": 40063917
+            },
+            {
+              "t_ns": 1464010083,
+              "w_ns": 528415250,
+              "executor_ns": 38060125
+            },
+            {
+              "t_ns": 1869614666,
+              "w_ns": 617892459,
+              "executor_ns": 50634833
+            }
+          ],
+          "t_ms": 1688.037833,
+          "t_mad_ms": 181.57683299999985,
+          "w_ms": 558.316958,
+          "w_mad_ms": 59.57550100000003,
+          "executor_ms": 40.063917,
+          "executor_mad_ms": 2.189416999999999,
+          "p_ms": 2.014844584,
+          "windows": {
+            "T": {
+              "samples": 4015,
+              "leaves": [
+                {
+                  "name": "sun.nio.ch.Net.poll",
+                  "count": 3075,
+                  "share": 0.7658779576587795
+                },
+                {
+                  "name": "java.io.FileInputStream.open0",
+                  "count": 379,
+                  "share": 0.09439601494396015
+                },
+                {
+                  "name": "java.io.FileInputStream.readBytes",
+                  "count": 63,
+                  "share": 0.01569115815691158
+                },
+                {
+                  "name": "java.io.UnixFileSystem.getBooleanAttributes0",
+                  "count": 44,
+                  "share": 0.010958904109589041
+                },
+                {
+                  "name": "sun.nio.ch.SocketDispatcher.read0",
+                  "count": 38,
+                  "share": 0.009464508094645082
+                },
+                {
+                  "name": "java.io.FileDescriptor.close0",
+                  "count": 36,
+                  "share": 0.00896637608966376
+                },
+                {
+                  "name": "java.util.zip.Inflater.inflateBytesBytes",
+                  "count": 28,
+                  "share": 0.006973848069738481
+                },
+                {
+                  "name": "java.io.UnixFileSystem.getLength0",
+                  "count": 25,
+                  "share": 0.0062266500622665
+                },
+                {
+                  "name": "sun.nio.ch.SocketDispatcher.write0",
+                  "count": 22,
+                  "share": 0.005479452054794521
+                },
+                {
+                  "name": "unknown",
+                  "count": 13,
+                  "share": 0.0032378580323785804
+                },
+                {
+                  "name": "jdk.internal.misc.Unsafe.allocateInstance",
+                  "count": 12,
+                  "share": 0.0029887920298879204
+                },
+                {
+                  "name": "org.hibernate.query.sqm.internal.ConcreteSqmSelectQueryPlan.buildInterpretation",
+                  "count": 6,
+                  "share": 0.0014943960149439602
+                },
+                {
+                  "name": "org.hibernate.query.sqm.sql.BaseSqmToSqlAstConverter.<init>",
+                  "count": 5,
+                  "share": 0.0012453300124533001
+                },
+                {
+                  "name": "org.hibernate.query.sqm.tree.from.SqmFromClause.isCompatible",
+                  "count": 5,
+                  "share": 0.0012453300124533001
+                },
+                {
+                  "name": "org.hibernate.query.sqm.internal.SqmInterpretationsKey.isCacheable",
+                  "count": 4,
+                  "share": 0.00099626400996264
+                },
+                {
+                  "name": "org.hibernate.sql.results.jdbc.internal.DeferredResultSetAccess.executeQuery",
+                  "count": 4,
+                  "share": 0.00099626400996264
+                },
+                {
+                  "name": "java.util.concurrent.ConcurrentHashMap.transfer",
+                  "count": 3,
+                  "share": 0.0007471980074719801
+                },
+                {
+                  "name": "org.hibernate.sql.ast.spi.AbstractSqlAstTranslator.visitSqlSelections",
+                  "count": 3,
+                  "share": 0.0007471980074719801
+                },
+                {
+                  "name": "org.hibernate.sql.exec.internal.JdbcSelectExecutorStandardImpl.doExecuteQuery",
+                  "count": 3,
+                  "share": 0.0007471980074719801
+                },
+                {
+                  "name": "org.hibernate.sql.exec.spi.JdbcSelectExecutor.list",
+                  "count": 3,
+                  "share": 0.0007471980074719801
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.DefaultModelQueryExecutor.pageInCall",
+                  "count": 2,
+                  "share": 0.00049813200498132
+                },
+                {
+                  "name": "java.io.RandomAccessFile.readBytes0",
+                  "count": 2,
+                  "share": 0.00049813200498132
+                },
+                {
+                  "name": "java.lang.Character.isJavaIdentifierPart",
+                  "count": 2,
+                  "share": 0.00049813200498132
+                },
+                {
+                  "name": "java.lang.ClassLoader.findBootstrapClass",
+                  "count": 2,
+                  "share": 0.00049813200498132
+                },
+                {
+                  "name": "java.lang.ClassLoader.findLoadedClass0",
+                  "count": 2,
+                  "share": 0.00049813200498132
+                }
+              ],
+              "buckets": [
+                {
+                  "name": "JDBC driver",
+                  "count": 3159,
+                  "share": 0.786799501867995
+                },
+                {
+                  "name": "model-query generated Q",
+                  "count": 264,
+                  "share": 0.06575342465753424
+                },
+                {
+                  "name": "other",
+                  "count": 264,
+                  "share": 0.06575342465753424
+                },
+                {
+                  "name": "Hibernate query/sqm",
+                  "count": 120,
+                  "share": 0.029887920298879204
+                },
+                {
+                  "name": "Hibernate other",
+                  "count": 94,
+                  "share": 0.023412204234122044
+                },
+                {
+                  "name": "model-query jpa",
+                  "count": 46,
+                  "share": 0.01145703611457036
+                },
+                {
+                  "name": "model-query core",
+                  "count": 45,
+                  "share": 0.0112079701120797
+                },
+                {
+                  "name": "Hibernate sql/ast",
+                  "count": 23,
+                  "share": 0.00572851805728518
+                }
+              ]
+            },
+            "W": {
+              "samples": 1683,
+              "leaves": [
+                {
+                  "name": "sun.nio.ch.Net.poll",
+                  "count": 1469,
+                  "share": 0.8728461081402258
+                },
+                {
+                  "name": "sun.nio.ch.SocketDispatcher.read0",
+                  "count": 119,
+                  "share": 0.0707070707070707
+                },
+                {
+                  "name": "sun.nio.ch.SocketDispatcher.write0",
+                  "count": 14,
+                  "share": 0.008318478906714201
+                },
+                {
+                  "name": "jdk.internal.misc.Unsafe.allocateInstance",
+                  "count": 7,
+                  "share": 0.0041592394533571005
+                },
+                {
+                  "name": "org.hibernate.sql.exec.internal.JdbcSelectExecutorStandardImpl.doExecuteQuery",
+                  "count": 3,
+                  "share": 0.0017825311942959
+                },
+                {
+                  "name": "org.hibernate.sql.results.jdbc.internal.DeferredResultSetAccess.executeQuery",
+                  "count": 3,
+                  "share": 0.0017825311942959
+                },
+                {
+                  "name": "com.rey.modelquery.core.JoinKey.root",
+                  "count": 2,
+                  "share": 0.0011883541295306002
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.DefaultModelQueryExecutor$ChildRounds.read",
+                  "count": 2,
+                  "share": 0.0011883541295306002
+                },
+                {
+                  "name": "java.lang.Class.isArray",
+                  "count": 2,
+                  "share": 0.0011883541295306002
+                },
+                {
+                  "name": "java.lang.System.identityHashCode",
+                  "count": 2,
+                  "share": 0.0011883541295306002
+                },
+                {
+                  "name": "java.util.Arrays.copyOf",
+                  "count": 2,
+                  "share": 0.0011883541295306002
+                },
+                {
+                  "name": "org.hibernate.resource.jdbc.internal.ResourceRegistryStandardImpl.close",
+                  "count": 2,
+                  "share": 0.0011883541295306002
+                },
+                {
+                  "name": "org.hibernate.sql.results.spi.ListResultsConsumer.consume",
+                  "count": 2,
+                  "share": 0.0011883541295306002
+                },
+                {
+                  "name": "com.rey.modelquery.core.ChildLoad.key",
+                  "count": 1,
+                  "share": 0.0005941770647653001
+                },
+                {
+                  "name": "com.rey.modelquery.core.ConditionGroup.renderClauses",
+                  "count": 1,
+                  "share": 0.0005941770647653001
+                },
+                {
+                  "name": "com.rey.modelquery.core.FetchPlan.isSelectionOnly",
+                  "count": 1,
+                  "share": 0.0005941770647653001
+                },
+                {
+                  "name": "com.rey.modelquery.core.JoinContext.<init>",
+                  "count": 1,
+                  "share": 0.0005941770647653001
+                },
+                {
+                  "name": "com.rey.modelquery.jpa.Keys.keyValue",
+                  "count": 1,
+                  "share": 0.0005941770647653001
+                },
+                {
+                  "name": "com.rey.modelquery.tck.benchmarks.startup.QSaleView219.map",
+                  "count": 1,
+                  "share": 0.0005941770647653001
+                },
+                {
+                  "name": "com.rey.modelquery.tck.benchmarks.startup.SaleView312.<init>",
+                  "count": 1,
+                  "share": 0.0005941770647653001
+                },
+                {
+                  "name": "com.rey.modelquery.tck.benchmarks.startup.SaleView369.<init>",
+                  "count": 1,
+                  "share": 0.0005941770647653001
+                },
+                {
+                  "name": "com.rey.modelquery.tck.benchmarks.startup.SaleView490.<init>",
+                  "count": 1,
+                  "share": 0.0005941770647653001
+                },
+                {
+                  "name": "com.rey.modelquery.tck.benchmarks.startup.StartupBenchmark.execute",
+                  "count": 1,
+                  "share": 0.0005941770647653001
+                },
+                {
+                  "name": "java.io.UnixFileSystem.getBooleanAttributes0",
+                  "count": 1,
+                  "share": 0.0005941770647653001
+                },
+                {
+                  "name": "java.lang.Class.cast",
+                  "count": 1,
+                  "share": 0.0005941770647653001
+                }
+              ],
+              "buckets": [
+                {
+                  "name": "JDBC driver",
+                  "count": 1611,
+                  "share": 0.9572192513368984
+                },
+                {
+                  "name": "Hibernate other",
+                  "count": 28,
+                  "share": 0.016636957813428402
+                },
+                {
+                  "name": "Hibernate query/sqm",
+                  "count": 16,
+                  "share": 0.009506833036244802
+                },
+                {
+                  "name": "model-query core",
+                  "count": 13,
+                  "share": 0.007724301841948901
+                },
+                {
+                  "name": "other",
+                  "count": 7,
+                  "share": 0.0041592394533571005
+                },
+                {
+                  "name": "model-query jpa",
+                  "count": 4,
+                  "share": 0.0023767082590612004
+                },
+                {
+                  "name": "Hibernate sql/ast",
+                  "count": 2,
+                  "share": 0.0011883541295306002
+                },
+                {
+                  "name": "model-query generated Q",
+                  "count": 1,
+                  "share": 0.0005941770647653001
+                },
+                {
+                  "name": "other JDK",
+                  "count": 1,
+                  "share": 0.0005941770647653001
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}
