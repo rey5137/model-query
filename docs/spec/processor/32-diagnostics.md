@@ -189,6 +189,8 @@ the generated class.
 | AC-PROC-71 | Keyed and `through` children generate ordered column-anchored, conditional and chained entity joins with a `@Join(entityJoin)` field (D-356, D-358). Run `EntityJoinChecksTest.ac_proc_71_*`. |
 | AC-PROC-72 | Hand-written keyed, `through` and correlated loads retain entity joins at plan definition (D-358). Run `FetchPlanTest.ac_proc_72_*`. |
 | AC-PROC-73 | Generated keyed and `through` loads preserve `LEFT` with `TRUST`, `INNER` with `CHECK` and a nested model's own entity join. A duplicate checked match raises `MQ2213` before mapping, naming the join and anchor values. A hand-written correlated child retains its left join (D-358). Run `GeneratedChildEntityJoinTest.ac_proc_73_*`. |
+| AC-PROC-74 | Ranked keyed and `through` loads keep joins, order, caps, bind charges and `MQ2213` (D-356, D-358). |
+| AC-PROC-75 | Keyed and `through` children keep entity joins in each key group round (D-356, D-358). |
 | AC-DIAG-13 | `MQ3506` (no `generateInserts`, an `@UpdateModel`, an `@InsertModel`, and a field R-PROC-26 already leaves out), `MQ3501`'s message for an excluded assigned id, `MQ3505` alone when every column is excluded or on a grouped model, and `MQ3021` on a `@Selected` field carrying `@ExcludeFromInserts` each have a compile-testing case (R-PROC-27, D-125). |
 
 **Window cases (R-PROC-36)** cover unresolved and ungrouped terms, missing and forbidden arguments, wrong result types,

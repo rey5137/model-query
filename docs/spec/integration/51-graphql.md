@@ -123,3 +123,4 @@ AC-GQL-11 uses the AC-FLT-40 type matrix and the binding rules in R-FLT-31 and R
 | AC-GQL-16 | Application join plans and enrichers, even beneath unselected children, give `MQ1323` before SQL. |
 | AC-GQL-17 | Child `first` obeys R-GQL-01 bounds, defaults and nulls. R-GQL-02 refusals give `MQ1323` before SQL. |
 | AC-GQL-18 | `check` accepts `first: Int` and `Int!` on child lists. Other child arguments join one `MQ4020`. |
+| AC-GQL-19 | Keyed and `through` child fields resolve entity joins with and without `first` (R-GQL-03, D-358). |
