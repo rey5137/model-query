@@ -15,16 +15,22 @@ import com.rey.modelquery.annotations.QueryModel;
 import com.rey.modelquery.annotations.Uniqueness;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.CorrelatedChildField;
+import com.rey.modelquery.core.Expr;
 import com.rey.modelquery.core.FetchPlan;
-import com.rey.modelquery.core.ModelQuery;
-import com.rey.modelquery.core.Op;
+import com.rey.modelquery.core.KeyGroups;
 import com.rey.modelquery.core.Limit;
+import com.rey.modelquery.core.ModelQuery;
+import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.ModelQueryExecutionException;
 import com.rey.modelquery.core.MqCode;
+import com.rey.modelquery.core.Op;
+import com.rey.modelquery.core.QueryParam;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
+import com.rey.modelquery.tck.fch.FetchTestSupport;
 import com.rey.modelquery.tck.harness.DifferentialDatabases;
+import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckTarget;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
@@ -33,12 +39,14 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
-class GeneratedChildEntityJoinTest {
+public class GeneratedChildEntityJoinTest {
     @Entity(name = "ChildOrder")
     @Table(name = "mq_orders")
     public static class Order {
@@ -54,6 +62,7 @@ class GeneratedChildEntityJoinTest {
         @Id Long id;
         @jakarta.persistence.Column(name = "order_id")
         Long orderId;
+        String status = "OPEN";
         @ManyToOne OrderLine previous;
     }
 
@@ -79,6 +88,14 @@ class GeneratedChildEntityJoinTest {
     @JoinEntity(name = "detail", entity = Detail.class, keyValidation = KeyJoinValidation.TRUST,
             on = @JoinEntity.On(column = "id", attribute = "lineId"))
     public record TrustedLine(@PrimaryKey Long id,
+            @Column(entityJoin = "detail", attribute = "id") Long detailId) {}
+
+    @QueryModel(root = OrderLine.class)
+    @FilterColumn(name = "STATUS", path = "status")
+    @JoinEntity(name = "detail", entity = Detail.class, keyValidation = KeyJoinValidation.TRUST,
+            when = @JoinEntity.When(column = "STATUS", value = "OPEN"),
+            on = @JoinEntity.On(column = "id", attribute = "lineId"))
+    public record OpenLine(@PrimaryKey Long id,
             @Column(entityJoin = "detail", attribute = "id") Long detailId) {}
 
     @QueryModel(root = OrderLine.class)
@@ -112,8 +129,7 @@ class GeneratedChildEntityJoinTest {
         assertThat(QCheckedLine.CHECKED.keyValidation()).contains(KeyJoinValidation.CHECK);
         assertThat(QCheckedLine.PREVIOUS_DETAIL.keyValidation()).contains(KeyJoinValidation.TRUST);
         try (var scratch = DifferentialDatabases.open(target);
-                var factory = KeyJoinFixture.factory(scratch.database(), Order.class, OrderLine.class,
-                        Detail.class, CheckedDetail.class)) {
+                var factory = orderFactory(scratch.database())) {
             factory.inTransaction(session -> {
                 var order = new Order();
                 order.id = 1L;
@@ -182,6 +198,167 @@ class GeneratedChildEntityJoinTest {
                     }
                 });
             }
+        }
+    }
+
+    @QueryModel(root = Order.class)
+    public record OpenOrder(@PrimaryKey Long id,
+            @Child(foreignKey = "orderId") List<OpenLine> lines,
+            @Child(through = "lines") List<OpenLine> linked) {}
+
+    public static org.hibernate.SessionFactory orderFactory(TckDatabase database) {
+        return KeyJoinFixture.factory(database, Order.class, OrderLine.class, Detail.class, CheckedDetail.class);
+    }
+
+    public static void seedOrders(org.hibernate.SessionFactory factory) {
+        factory.inTransaction(session -> {
+            for (long id : List.of(1L, 2L)) {
+                var order = new Order();
+                order.id = id;
+                session.persist(order);
+                for (long offset = 0; offset < 3; offset++) {
+                    var line = new OrderLine();
+                    line.id = id * 10 + offset;
+                    line.orderId = id;
+                    session.persist(line);
+                    if (offset < 2) {
+                        var detail = new Detail();
+                        detail.id = 100 + line.id;
+                        detail.lineId = line.id;
+                        session.persist(detail);
+                        var checked = checkedDetail(200 + line.id);
+                        checked.lineId = line.id;
+                        session.persist(checked);
+                    }
+                }
+            }
+        });
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("com.rey.modelquery.tck.src.KeyJoinFixture#targets")
+    void ac_proc_74_rank_after_the_join_and_check_duplicates(TckTarget target) throws SQLException {
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = orderFactory(scratch.database())) {
+            seedOrders(factory);
+            var plan = FetchPlan.of(SelectSet.of(QJoinedOrder.ID));
+            for (var field : List.of(QJoinedOrder.LINES, QJoinedOrder.LINKED)) {
+                plan = plan.child(field, FetchPlan.of(QTrustedLine.ALL),
+                        q -> q.orderBy(QTrustedLine.ID.desc()).firstPerParent(2));
+            }
+            for (var field : List.of(QJoinedOrder.CHECKED_LINES, QJoinedOrder.CHECKED_LINKED)) {
+                plan = plan.child(field, FetchPlan.of(QCheckedLine.ALL),
+                        q -> q.orderBy(QCheckedLine.ID.desc()).firstPerParent(1));
+            }
+            var query = QJoinedOrder.query().fetch(plan).orderBy(QJoinedOrder.ID.asc()).build();
+            factory.inTransaction(session -> {
+                var executor = ModelQueryExecutor.create(session, Order.class, ModelQueryConfig.defaults());
+                var orders = executor.list(query, Limit.unlimited());
+                assertThat(orders).extracting(JoinedOrder::id).containsExactly(1L, 2L);
+                for (var order : orders) {
+                    long base = order.id() * 10;
+                    assertThat(order.lines()).containsExactly(new TrustedLine(base + 2, null),
+                            new TrustedLine(base + 1, base + 101));
+                    assertThat(order.linked()).isEqualTo(order.lines());
+                    assertThat(order.checkedLines()).extracting(CheckedLine::detailId).containsExactly(base + 201);
+                    assertThat(order.checkedLinked()).isEqualTo(order.checkedLines());
+                }
+            });
+            factory.inTransaction(session -> session.persist(checkedDetail(31L)));
+            var checks = new SoftAssertions();
+            for (var field : List.of(QJoinedOrder.CHECKED_LINES, QJoinedOrder.CHECKED_LINKED)) {
+                var ranked = FetchPlan.of(SelectSet.of(QJoinedOrder.ID)).child(field, FetchPlan.of(QCheckedLine.ALL),
+                        q -> q.orderBy(QCheckedLine.ID.desc()).firstPerParent(1));
+                var duplicate = QJoinedOrder.query().where(f -> f.eq(QJoinedOrder.ID, 1L)).fetch(ranked).build();
+                factory.inSession(session -> {
+                    var executor = ModelQueryExecutor.create(session, Order.class, ModelQueryConfig.defaults());
+                    CheckedLine.constructions.set(0);
+                    try {
+                        assertThatThrownBy(() -> executor.list(duplicate, Limit.unlimited()))
+                                .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                        failure -> assertThat(failure.code()).isEqualTo(MqCode.MQ2213));
+                        checks.assertThat(CheckedLine.constructions.get())
+                                .as("%s constructions", field.name()).isZero();
+                    } finally {
+                        CheckedLine.constructions.remove();
+                    }
+                });
+            }
+            checks.assertAll();
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("com.rey.modelquery.tck.src.KeyJoinFixture#targets")
+    void ac_proc_74_charge_both_ranked_join_conditions(TckTarget target) throws SQLException {
+        var statements = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = KeyJoinFixture.factory(scratch.database(), sql -> {
+                    statements.add(sql);
+                    return sql;
+                }, Order.class, OrderLine.class, Detail.class, CheckedDetail.class)) {
+            seedOrders(factory);
+            var checks = new SoftAssertions();
+            for (var field : List.of(QOpenOrder.LINES, QOpenOrder.LINKED)) {
+                var plan = FetchPlan.of(SelectSet.of(QOpenOrder.ID)).child(field, FetchPlan.of(QOpenLine.ALL),
+                        q -> q.firstPerParent(1));
+                var query = QOpenOrder.query().fetch(plan).orderBy(QOpenOrder.ID.asc()).build();
+                // Each round binds one key twice, two OPEN conditions, rank and limit.
+                var exact = ModelQueryConfig.defaults().vendorProfiles(
+                        List.of(FetchTestSupport.limited(scratch.database(), 1024, 6)));
+                var shortByOne = ModelQueryConfig.defaults().vendorProfiles(
+                        List.of(FetchTestSupport.limited(scratch.database(), 1024, 5)));
+                factory.inSession(session -> {
+                    var executor = ModelQueryExecutor.create(session, Order.class, exact);
+                    statements.clear();
+                    var orders = executor.list(query, Limit.unlimited());
+                    var binds = statements.stream().skip(1).map(sql -> sql.chars().filter(c -> c == '?').count());
+                    checks.assertThat(binds.toList()).as("%s child binds", field.name()).containsExactly(6L, 6L);
+                    checks.assertThat(orders).as("%s joined rows", field.name())
+                            .extracting(order -> field == QOpenOrder.LINES ? order.lines() : order.linked())
+                            .containsExactly(List.of(new OpenLine(10L, 110L)), List.of(new OpenLine(20L, 120L)));
+                    var refused = ModelQueryExecutor.create(session, Order.class, shortByOne);
+                    statements.clear();
+                    assertThatThrownBy(() -> refused.list(query, Limit.unlimited()))
+                            .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                                    failure -> assertThat(failure.code()).isEqualTo(MqCode.MQ1307));
+                    assertThat(statements).isEmpty();
+                });
+            }
+            checks.assertAll();
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("com.rey.modelquery.tck.src.KeyJoinFixture#targets")
+    void ac_proc_75_one_round_per_group_and_field(TckTarget target) throws SQLException {
+        var statements = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = KeyJoinFixture.factory(scratch.database(), sql -> {
+                    statements.add(sql);
+                    return sql;
+                }, Order.class, OrderLine.class, Detail.class, CheckedDetail.class)) {
+            seedOrders(factory);
+            var lineId = QueryParam.of("lineId", Long.class);
+            var groups = KeyGroups.by(Long.class, (Long id) -> id).bind(lineId, id -> id * 10).assumeInRange();
+            var plan = FetchPlan.of(SelectSet.of(QJoinedOrder.ID));
+            for (var field : List.of(QJoinedOrder.LINES, QJoinedOrder.LINKED)) {
+                plan = plan.child(field, FetchPlan.of(QTrustedLine.ALL),
+                        q -> q.where(f -> f.compare(QTrustedLine.ID, Op.EQ, Expr.param(lineId))).keyGroups(groups));
+            }
+            var query = QJoinedOrder.query().fetch(plan).orderBy(QJoinedOrder.ID.asc()).build();
+            factory.inTransaction(session -> {
+                var executor = ModelQueryExecutor.create(session, Order.class, ModelQueryConfig.defaults());
+                statements.clear();
+                var orders = executor.list(query, Limit.unlimited());
+                assertThat(statements).hasSize(5);
+                assertThat(orders).extracting(JoinedOrder::id).containsExactly(1L, 2L);
+                for (var order : orders) {
+                    long id = order.id() * 10;
+                    assertThat(order.lines()).containsExactly(new TrustedLine(id, 100 + id));
+                    assertThat(order.linked()).isEqualTo(order.lines());
+                }
+            });
         }
     }
 

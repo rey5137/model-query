@@ -31,10 +31,13 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Added
 
+- Generated keyed and `through` children support `@JoinEntity` on the child model and its nested models.
 - The nightly TCK now also runs against Spring Data JPA 4.0 with Hibernate 7.4.
 
 ### Changed
 
+- `MQ3039` now rejects entity joins only on generated correlated children. It still rejects child models
+  rooted at or joining a source.
 - **Breaking change** — Regenerated code indexes nested entity-join objects by their full dotted property path.
   Update field lookups, join sets and property sorts from `label` and `label.name` to `customer.label` and
   `customer.label.name`, for example. A sibling uses its own path, such as `referred.label`. Top-level names,

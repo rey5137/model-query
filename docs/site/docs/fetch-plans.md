@@ -276,6 +276,36 @@ The child's order is closed by its primary key, which is also the default order.
 so a filter through a to-many join does not repeat it. A to-one child without a `@PrimaryKey` is not
 deduplicated: reached through a to-many path it fails with `MQ2601` on repeated rows, so give it a `@PrimaryKey`.
 
+### Load a child with an entity join
+
+Suppose `JoinedOrder.lines` uses `@Child(foreignKey = "orderId")`. Its element model, `TrustedLine`, declares
+a left `@JoinEntity` from `OrderLine.id` to `Detail.lineId` and selects the detail's ID as `detailId`.
+The following plan keeps the two highest line IDs per order. A line without a detail still takes a place
+and has a null `detailId`. An inner join would exclude that line before ranking.
+
+=== "Plain JPA"
+
+    ```java
+    var plan = FetchPlan.of(SelectSet.of(QJoinedOrder.ID))
+            .child(QJoinedOrder.LINES, FetchPlan.of(QTrustedLine.ALL),
+                    q -> q.orderBy(QTrustedLine.ID.desc()).firstPerParent(2));
+    var query = QJoinedOrder.query().fetch(plan).orderBy(QJoinedOrder.ID.asc()).build();
+    var orders = executor.list(query, Limit.of(100));
+    ```
+
+=== "Spring repository"
+
+    ```java
+    var plan = FetchPlan.of(SelectSet.of(QJoinedOrder.ID))
+            .child(QJoinedOrder.LINES, FetchPlan.of(QTrustedLine.ALL),
+                    q -> q.orderBy(QTrustedLine.ID.desc()).firstPerParent(2));
+    var query = QJoinedOrder.query().fetch(plan).orderBy(QJoinedOrder.ID.asc()).build();
+    var orders = orderRepository.findAll(query, Limit.of(100));
+    ```
+
+A `@Child(through = "lines")` can use the same element model. A generated correlated child with an
+entity join still fails with [`MQ3039`](diagnostics.md).
+
 ### First n children per parent
 
 Use `firstPerParent(2)` to show up to two lines per order. This example filters out quantities above seven,

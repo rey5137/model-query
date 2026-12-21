@@ -396,7 +396,8 @@ uniqueness, cost and the runtime rules.
   `BigDecimal` is the exact average (`Agg.avgExact`).
 
 The processor refuses a misdeclared `@JoinSource` or `@SourceColumn` with `MQ3044` (a mismatched type is `MQ3002`, a `@Column` beside it `MQ3014`; including a `@SourceColumn` beside
-`@PrimaryKey`, and a nested model's own joins that cannot be re-registered), a `@Child` model that joins a source with `MQ3039`, and a
+`@PrimaryKey`, and a nested model's own joins that cannot be re-registered), a `@Child` model rooted at
+or joining a source with `MQ3039`, and a
 misdeclared `orderBy`, `filter` or `scale` with `MQ3045`; see [Diagnostics](diagnostics.md).
 
 ### Nested models with their own joins
@@ -452,7 +453,9 @@ every statement creates after it whatever order `query(...)` binds them in. Both
 anchored on a joined source. An `INNER` nested join below a `LEFT` `@Join` or entity join is `MQ3044` too (make it
 `LEFT`, or the `@Join` `INNER`).
 A nested entity join must be anchored on a column of the model, not a `@FilterColumn`, and an `@Column(entityJoin)`
-may not reach through an association or a `treat`. A `@Child` over such a model is `MQ3039`.
+may not reach through an association or a `treat`. Keyed and `through` children can use models with
+entity joins, including joins in a nested model. The processor rejects a `@Child(correlated = true)` over
+such a model with `MQ3039`.
 
 !!! note "A dangling foreign key"
     A re-rooted anchor renders as the foreign key column. If a foreign key points at no row, filters, sorts and groups

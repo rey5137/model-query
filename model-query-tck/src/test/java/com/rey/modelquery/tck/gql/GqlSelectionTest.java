@@ -41,6 +41,12 @@ import graphql.schema.idl.RuntimeWiring;
 import graphql.schema.idl.SchemaGenerator;
 import graphql.schema.idl.SchemaParser;
 import jakarta.persistence.EntityManager;
+import com.rey.modelquery.tck.harness.DifferentialDatabases;
+import com.rey.modelquery.tck.src.GeneratedChildEntityJoinTest;
+import com.rey.modelquery.tck.src.GeneratedChildEntityJoinTest.Order;
+import com.rey.modelquery.tck.src.QJoinedOrder;
+import com.rey.modelquery.tck.src.QTrustedLine;
+import com.rey.modelquery.tck.src.GeneratedChildEntityJoinTest.JoinedOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -52,6 +58,7 @@ import java.util.function.UnaryOperator;
 import org.hibernate.Session;
 import org.hibernate.SessionFactory;
 import org.hibernate.resource.jdbc.spi.StatementInspector;
+import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.Test;
 
 class GqlSelectionTest {
@@ -103,6 +110,54 @@ class GqlSelectionTest {
             for (var probe : CASES) {
                 compare(session, sql, probe, reference);
             }
+        }
+    }
+
+    @TckTest
+    void ac_gql_19_entity_joined_children_resolve_with_and_without_first(TckDatabase db)
+            throws java.sql.SQLException {
+        try (var scratch = DifferentialDatabases.open(db.target());
+                var factory = GeneratedChildEntityJoinTest.orderFactory(scratch.database())) {
+            GeneratedChildEntityJoinTest.seedOrders(factory);
+            factory.inTransaction(session -> {
+                var line = GraphQlModel.of("Line", QTrustedLine.fields());
+                var model = GraphQlModel.<Order, Long, JoinedOrder>of("Order", QJoinedOrder.fields())
+                        .child(QJoinedOrder.LINES, line).child(QJoinedOrder.LINKED, line);
+                var executor = ModelQueryExecutor.create(session, Order.class, ModelQueryConfig.defaults());
+                var application = QJoinedOrder.query().select(QJoinedOrder.ALL).orderBy(QJoinedOrder.ID.asc()).build();
+                var schema = schema("""
+                        type Query { orders: [Order!]! }
+                        type Order { lines(first: Int): [Line!]! linked(first: Int): [Line!]! }
+                        type Line { id: ID! detailId: ID }
+                        """, env -> executor.list(model.select(env, application), Limit.unlimited()));
+                model.check(schema);
+                var graph = GraphQL.newGraphQL(schema).build();
+                var checks = new SoftAssertions();
+                for (String args : List.of("", "(first: 1)")) {
+                    var result = graph.execute("{ orders { lines" + args + " { id detailId } linked" + args
+                            + " { id detailId } } }");
+                    assertThat(result.getErrors()).isEmpty();
+                    Map<String, List<Map<String, List<Map<String, String>>>>> data = result.getData();
+                    assertThat(data.get("orders")).hasSize(2);
+                    int base = 10;
+                    for (var order : data.get("orders")) {
+                        var unmatched = new java.util.HashMap<String, String>();
+                        unmatched.put("id", Integer.toString(base + 2));
+                        unmatched.put("detailId", null);
+                        var expected = List.of(
+                                Map.of("id", Integer.toString(base), "detailId", Integer.toString(base + 100)),
+                                Map.of("id", Integer.toString(base + 1),
+                                        "detailId", Integer.toString(base + 101)),
+                                unmatched);
+                        for (String field : List.of("lines", "linked")) {
+                            checks.assertThat(order.get(field)).as("%s%s from %s", field, args, base)
+                                    .containsExactlyElementsOf(expected.subList(0, args.isEmpty() ? 3 : 1));
+                        }
+                        base += 10;
+                    }
+                }
+                checks.assertAll();
+            });
         }
     }
 

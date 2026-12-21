@@ -46,6 +46,12 @@ import com.rey.modelquery.tck.portability.child.QTreeOrderSource;
 import com.rey.modelquery.tck.portability.child.TreeCustomer;
 import com.rey.modelquery.tck.portability.child.TreeOrder;
 import com.rey.modelquery.tck.portability.child.TreeOrderSource;
+import com.rey.modelquery.tck.src.GeneratedChildEntityJoinTest.CheckedDetail;
+import com.rey.modelquery.tck.src.GeneratedChildEntityJoinTest.Detail;
+import com.rey.modelquery.tck.src.GeneratedChildEntityJoinTest.Order;
+import com.rey.modelquery.tck.src.GeneratedChildEntityJoinTest.OrderLine;
+import com.rey.modelquery.tck.src.QJoinedOrder;
+import com.rey.modelquery.tck.src.QTrustedLine;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -84,6 +90,22 @@ class ChildStatementPortabilityTest {
 
     private static final List<String> TREE_PATHS = List.of("orders", "orders.lines", "orders.customer",
             "orders.buyer");
+
+    @Test
+    void ac_ins_31_entity_joined_children_reach_both_placeholder_rounds() {
+        var unit = OfflineUnit.ofClasses(List.of(Order.class, OrderLine.class, Detail.class, CheckedDetail.class),
+                List.of(), Map.of());
+        var lines = FetchPlan.of(QTrustedLine.ALL);
+        var plan = FetchPlan.of(QJoinedOrder.ALL).child(QJoinedOrder.LINES, lines).child(QJoinedOrder.LINKED, lines);
+        var results = run(unit, list("JOINED", Order.class, QJoinedOrder.query().fetch(plan).build()));
+        for (Target target : TARGETS) {
+            var rows = on(results, target);
+            assertThat(rows).extracting(CallResult::child).containsExactly("", "lines", "linked");
+            assertThat(rows).allSatisfy(row -> assertThat(row.outcome()).isEqualTo(Outcome.REACHED));
+            assertThat(rows.subList(1, 3)).allSatisfy(row ->
+                    assertThat(row.detail()).contains("in (?,?)", "join mq_details"));
+        }
+    }
 
     @Test
     void ac_ins_17_a_three_level_plan_renders_each_child_depth_first_on_two_placeholder_keys() {
