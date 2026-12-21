@@ -4407,6 +4407,29 @@ would trade sensitivity for time. The owner raised the gate to ten minutes per P
 seeds run is unchanged.
 → `delivery/60` R-QA-16; amends the 2026-12-07 cost limit (`rfc/0029-spike-results.md`).
 
+**D-356 — A keyed child model may declare entity joins (2026-12-21, user decision; narrows D-197 and D-214).**
+An adopter's report found a `@Child(foreignKey = ...)` refused with `MQ3039` because its child model declares
+`@JoinEntity`s, with a message about a `through` load the field does not use. RFC 0022 (B.5) refused entity joins on
+child models for the `through` load alone: its statement is rooted at a join, and the entity-join renderer attaches to
+a `Root` only. A keyed child's statement is the child model's own `query()` rooted at its entity, and
+`ModelQuery.Builder#forChildren` keeps its entity joins, so nothing stops it but the processor check. `MQ3039` is
+narrowed: a keyed `@Child` whose child model declares `@JoinEntity` (with `@Join(entityJoin)` fields, column-anchored,
+chained and `when` forms), directly or in a nested `@Join` model, is accepted and generated. Still `MQ3039`: a `through`
+child and a correlated child over such a model (each with its own message naming the child kind, never the `through`
+wording for a keyed child), any child model that joins a source or is rooted at one. A hand-written `through` or
+correlated child over a query with an entity join fails at definition time with a named code, never at render time;
+the slice adds that check where none exists. A keyed child load with entity joins keeps every root-query rule:
+`TRUST` and checked key validation (a duplicate joined row fails as on a root query, never multiplies children),
+`firstPerParent`, child key groups, the portability dry run and GraphQL child fields.
+→ `processor/30` R-PROC-44 and the `@Child` rules, `processor/32` `MQ3039`, AC-PROC-52, `api/15`;
+`docs/plan/mvp-plan.md` §49.
+
+**D-357 — Keyed child entity joins are M49 in 0.21.0; the freeze moves to M50 (2026-12-21, user decision).**
+0.21.0 ships M46, M47, M48 and M49 (D-356) and is released once M49 is verified, before RFC 0040. RFC 0040 is no
+longer placed in 0.21.0: its milestone number and release are set when it is accepted. M49.1 runs at `sonnet` /
+`high`, M49.2 at the default tier; the gate runs a code review, with no `architect-review`.
+→ `docs/plan/mvp-plan.md` §49 and §50, `delivery/62`; amends D-345.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.
