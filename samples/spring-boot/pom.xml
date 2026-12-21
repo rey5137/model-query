@@ -66,6 +66,11 @@
             <groupId>io.github.rey5137</groupId>
             <artifactId>model-query-spring-boot-starter</artifactId>
         </dependency>
+        <dependency>
+            <groupId>io.github.rey5137</groupId>
+            <artifactId>model-query-jackson</artifactId>
+            <scope>test</scope>
+        </dependency>
         <!-- Listed so the reactor builds the processor first; it runs from annotationProcessorPaths -->
         <dependency>
             <groupId>io.github.rey5137</groupId>
@@ -163,6 +168,42 @@
             <scope>test</scope>
         </dependency>
     </dependencies>
+
+    <profiles>
+        <profile>
+            <id>spring-data-4</id>
+            <properties>
+                <spring-framework.version>7.0.1</spring-framework.version>
+            </properties>
+            <!-- The Jackson 2 verification override must not select a version for tools.jackson. -->
+            <dependencyManagement>
+                <dependencies>
+                    <dependency>
+                        <groupId>tools.jackson.core</groupId>
+                        <artifactId>jackson-core</artifactId>
+                        <version>3.0.2</version>
+                    </dependency>
+                    <dependency>
+                        <groupId>tools.jackson.core</groupId>
+                        <artifactId>jackson-databind</artifactId>
+                        <version>3.0.2</version>
+                    </dependency>
+                </dependencies>
+            </dependencyManagement>
+            <dependencies>
+                <dependency>
+                    <groupId>org.springframework.boot</groupId>
+                    <artifactId>spring-boot-jackson</artifactId>
+                    <scope>test</scope>
+                </dependency>
+                <dependency>
+                    <groupId>com.fasterxml.jackson.core</groupId>
+                    <artifactId>jackson-annotations</artifactId>
+                    <version>2.22</version>
+                </dependency>
+            </dependencies>
+        </profile>
+    </profiles>
 
     <build>
         <plugins>

@@ -77,6 +77,7 @@ nav:
   - Operating:
       - Spring Data and the starter: spring.md
       - GraphQL: graphql.md
+      - JSON output: json-output.md
       - Spring Data filters: spring-data-filters.md
       - Vendor notes: vendors.md
       - Portability: portability.md

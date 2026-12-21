@@ -425,10 +425,15 @@ final class LayeringRules {
         var adapter = classes().that().resideInAPackage(pkg("jackson"))
                 .should().onlyDependOnClassesThat(resideInAnyPackage(
                         pkg("jackson"), pkg("core"), pkg("annotations"), "java..", "com.fasterxml.jackson.."));
-        var shared = noClasses().that().resideInAPackage(pkg("jackson.internal"))
-                .should().dependOnClassesThat().resideInAPackage("com.fasterxml.jackson..")
+        var adapter3 = classes().that().resideInAPackage(pkg("jackson3"))
+                .should().onlyDependOnClassesThat(resideInAnyPackage(
+                        pkg("jackson3"), pkg("jackson.internal"), pkg("core"), pkg("annotations"),
+                        "java..", "tools.jackson..", "com.fasterxml.jackson.annotation.."))
                 .allowEmptyShould(allowEmptyShould);
-        return CompositeArchRule.of(adapter).and(shared).allowEmptyShould(allowEmptyShould);
+        var shared = noClasses().that().resideInAPackage(pkg("jackson.internal"))
+                .should().dependOnClassesThat().resideInAnyPackage("com.fasterxml.jackson..", "tools.jackson..")
+                .allowEmptyShould(allowEmptyShould);
+        return CompositeArchRule.of(adapter).and(adapter3).and(shared).allowEmptyShould(allowEmptyShould);
     }
 
     /** The adapter runs with plain graphql-java (R-GQL-09). */
@@ -451,7 +456,7 @@ final class LayeringRules {
                 .should()
                 .dependOnClassesThat(resideInAnyPackage("org.hibernate..", "org.springframework..", "org.assertj..",
                         pkg("hibernate"), pkg("spring"), pkg("test"), pkg("processor"), pkg("portability"),
-                        pkg("graphql"), pkg("jackson"))
+                        pkg("graphql"), pkg("jackson"), pkg("jackson3"))
                         .or(describe("are non-public jpa types outside HandOffObserver",
                                 c -> c.getPackageName().startsWith(root + ".jpa")
                                         && !(c.getName().equals(root + ".jpa.vendor.HandOffObserver")
@@ -495,21 +500,23 @@ final class LayeringRules {
     ArchRule dependenciesFlowOneWay() {
         return CompositeArchRule
                 .of(forbid("annotations", "core", "jpa", "hibernate", "spring", "processor", "test", "portability",
-                        "audit", "graphql", "jackson"))
+                        "audit", "graphql", "jackson", "jackson3"))
                 .and(forbid("core", "jpa", "hibernate", "spring", "processor", "test", "portability",
-                        "audit", "graphql", "jackson"))
+                        "audit", "graphql", "jackson", "jackson3"))
                 .and(forbid("jpa", "hibernate", "spring", "processor", "test", "portability",
-                        "audit", "graphql", "jackson"))
+                        "audit", "graphql", "jackson", "jackson3"))
                 .and(forbid("hibernate", "spring", "processor", "test", "portability",
-                        "audit", "graphql", "jackson"))
+                        "audit", "graphql", "jackson", "jackson3"))
                 .and(forbid("spring", "hibernate", "processor", "test", "portability",
-                        "audit", "graphql", "jackson"))
+                        "audit", "graphql", "jackson", "jackson3"))
                 .and(forbid("processor", "core", "jpa", "hibernate", "spring", "test", "portability",
-                        "audit", "graphql", "jackson"))
+                        "audit", "graphql", "jackson", "jackson3"))
                 .and(forbid("test", "jpa", "hibernate", "spring", "processor", "portability",
-                        "audit", "graphql", "jackson"))
-                .and(forbid("portability", "hibernate", "spring", "processor", "test", "audit", "graphql", "jackson"))
-                .and(forbid("graphql", "hibernate", "spring", "processor", "test", "portability", "audit", "jackson"))
+                        "audit", "graphql", "jackson", "jackson3"))
+                .and(forbid("portability", "hibernate", "spring", "processor", "test", "audit", "graphql",
+                        "jackson", "jackson3"))
+                .and(forbid("graphql", "hibernate", "spring", "processor", "test", "portability", "audit",
+                        "jackson", "jackson3"))
                 .as("dependencies flow one way (INV-7)")
                 .allowEmptyShould(allowEmptyShould);
     }
