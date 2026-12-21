@@ -6,6 +6,12 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-21
+
+0.21.0 adds isolated Criteria and Spring Data filters with request binding (RFC 0037, M46), a GraphQL adapter
+(RFC 0038, M47), the first `n` children per parent (RFC 0039, M48) and entity joins on generated keyed and `through`
+child models (M49). It breaks nested entity-join lookups in regenerated code: read the breaking entry under Changed.
+
 ### Added (incubating)
 
 - `ChildQuery#firstPerParent(n)` keeps up to `n` distinct children per parent in child order (RFC 0039).
