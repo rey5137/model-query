@@ -22,8 +22,8 @@ jobs:
       fail-fast: false
       matrix:
         hibernate:
-          - { name: '6.6', version: 6.6.58.Final, jpa: 3.1.0 }
-          - { name: '7.x', version: 7.4.14.Final, jpa: 3.2.0 }
+          - { name: '6.6', version: 6.6.58.Final, jpa: 3.1.0, jackson: 2.18.5 }
+          - { name: '7.x', version: 7.4.14.Final, jpa: 3.2.0, jackson: 2.22.3 }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -37,6 +37,7 @@ jobs:
           -Dtck.h2-only=true -Dh2.version=2.2.224
           -Dhibernate.version=${{ matrix.hibernate.version }}
           -Djakarta-persistence.version=${{ matrix.hibernate.jpa }}
+          -Djackson.version=${{ matrix.hibernate.jackson }}
 
   spring-data-4:
     name: Spring Data JPA 4.0 / Hibernate 7.4
@@ -105,8 +106,8 @@ jobs:
       matrix:
         java: [17, 21, 25]
         hibernate:
-          - { name: '6.6', version: 6.6.58.Final, jpa: 3.1.0 }
-          - { name: '7.x', version: 7.4.14.Final, jpa: 3.2.0 }
+          - { name: '6.6', version: 6.6.58.Final, jpa: 3.1.0, jackson: 2.18.5 }
+          - { name: '7.x', version: 7.4.14.Final, jpa: 3.2.0, jackson: 2.22.3 }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -120,6 +121,7 @@ jobs:
           ./mvnw -B -ntp verify
           -Dhibernate.version=${{ matrix.hibernate.version }}
           -Djakarta-persistence.version=${{ matrix.hibernate.jpa }}
+          -Djackson.version=${{ matrix.hibernate.jackson }}
           -Dtck.full-matrix=true
           -Dtck.differential=true
 
@@ -138,6 +140,7 @@ jobs:
             -Dsurefire.failIfNoSpecifiedTests=false \
             -Dhibernate.version=${{ matrix.hibernate.version }} \
             -Djakarta-persistence.version=${{ matrix.hibernate.jpa }} \
+            -Djackson.version=${{ matrix.hibernate.jackson }} \
             -Dtck.full-matrix=true -Dtck.differential=true \
             -Dtck.differential.seeds="$seeds" -Dtck.differential.medium=true
 

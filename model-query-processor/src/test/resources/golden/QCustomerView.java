@@ -114,6 +114,7 @@ public final class QCustomerView {
                 .set("ALL", ALL)
                 .set("DEFAULT", DEFAULT)
                 .joinSet(COUNTRY_TABLE, COUNTRY)
+                .nestedIndex("country", QCountryView::fields)
                 .build();
     }
 }

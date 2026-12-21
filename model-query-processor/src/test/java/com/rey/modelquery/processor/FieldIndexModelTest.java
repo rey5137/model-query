@@ -14,6 +14,7 @@ import com.rey.modelquery.core.FieldIndex;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import javax.tools.JavaFileObject;
+import java.util.List;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -214,6 +215,15 @@ class FieldIndexModelTest {
     }
 
     @Test
+    void ac_gen_55_nested_references_resolve_to_the_generated_indexes() throws Exception {
+        var index = fields("idx.QOrderView");
+        assertThat(index.nestedIndex("customer").orElseThrow()).isSameAs(fields("idx.QCustomerView"));
+        assertThat(index.nestedIndex("lines").orElseThrow()).isSameAs(fields("idx.QLineView"));
+        assertThat(index.only(List.of("lines")).nestedIndex("customer")).isEmpty();
+        assertThat(index.only(List.of("lines")).nestedIndex("lines")).isPresent();
+    }
+
+    @Test
     void ac_gen_21_the_generated_source_passes_constants_by_kind_in_declaration_order() {
         assertThat(generatedFlat(COMPILATION, "idx.QOrderView"))
                 .contains("FieldIndex.builder(OrderView.class) .select(ID, STATUS, CUSTOMER_ID, CUSTOMER_NAME, "
@@ -221,7 +231,8 @@ class FieldIndexModelTest {
                         + ".filterOnly(AMOUNT_FILTER, CUSTOMER_EMAIL) "
                         + ".set(\"ALL\", ALL) .set(\"DEFAULT\", DEFAULT) "
                         + ".joinSet(CUSTOMER_TABLE, CUSTOMER) .joinSet(CUSTOMER_COUNTRY_TABLE, CUSTOMER_COUNTRY) "
-                        + ".child(LINES) .build();");
+                        + ".child(LINES) .nestedIndex(\"customer\", QCustomerView::fields) "
+                        + ".nestedIndex(\"lines\", QLineView::fields) .build();");
     }
 
     @Test

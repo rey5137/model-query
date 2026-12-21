@@ -4431,12 +4431,18 @@ JSON (1.57x at two columns, 1.52x at ten) and against the same models at ten col
 figures, with no second optimisation round. No automatic discovery, no query-level writer, no JAX-RS artifact.
 → `integration/52` R-JSN-01..03, `processor/31` R-GEN-32, `api/10`, `SPEC.md` §5 and INV-7, `delivery/61`.
 
+*Amended by D-360:* R-JSN-03 bounds support by serializer identity.
+*Amended by D-363:* R-JSN-01 requires registration before first use, and R-JSN-07 places application-installed
+serializers, modifiers, writers and introspectors outside the guarantee.
+
 **D-354 — Which properties the writer writes (RFC 0040, 2026-12-21, user decision).**
 Jackson properties resolve to model properties by exact property path before JSON naming; a `@Join` is written only
 when its full presence key is selected, at every intermediate join; a child is written when its declaring model's
 selection reports it loaded; each child element with `@Selected` opens a new scope; the `@Selected` property itself is
 never written.
 → `integration/52` R-JSN-03, R-JSN-04.
+
+*Amended by D-360:* R-JSN-03 defines the property associations and R-JSN-04 requires exact classes on edges.
 
 **D-355 — Missing selections fail closed; no authorization guarantee (RFC 0040, 2026-12-21, user decision).**
 A registered `@Selected` model with a `null` set fails serialisation; a set rebuilt with `of`, `with` or `without`
@@ -4486,6 +4492,46 @@ code review and an `architect-review` of the new `@Incubating` surface (the `Fie
 API). The queued milestone for generated correlated children over entity-joined models follows it in 0.22.0 and takes
 its number at its kickoff. The freeze moves to M51.
 → `docs/plan/mvp-plan.md` §50 and §51, `delivery/62`; amends D-357.
+
+**D-360 — The JSON guard is bounded by serializer identity, not by Jackson features (amends D-353's boundary and
+D-354, 2026-12-21, user decision).** In a selection scope (an exactly registered root, a `@Join` of a guarded
+model, an element of a child whose model declares `@Selected`) a value is written by the module's guard for its
+declared model or refused. The module gates every bean serializer Jackson builds for a class related to a
+registered model (the model, its subtypes, its supertypes); a controlled value is guarded only when its runtime
+class, the class its serializer was built for and the declared model are the same class and that serializer is
+Jackson's standard object-shaped bean serializer. A runtime subtype on a join or selected child is refused; the
+library never creates one. A value whose serializer is not a bean serializer (`@JsonValue`, a custom or converting
+serializer, on the class or the property) passes through and owns its output (R-JSN-07). A Jackson property maps to
+a model property by Jackson's logical name before renaming, by its field or record accessor, or by the processor's
+getter convention; two different matches are ambiguous and refused, no match is a derived property; a wire name
+never participates. A nested path is validated from the nested guard's resolved properties. Configuration refusals
+happen when a registered root's serializer is resolved, for its whole reachable graph, and are repeated on every
+later call; instance refusals happen at the value, before any read. Every refusal is a `JsonMappingException`.
+→ `integration/52` R-JSN-02, R-JSN-03 (boundary list rewritten, not extended), R-JSN-04, R-JSN-06; AC-JSN-08.
+
+*Amended by D-363:* a mapper that has already cached a serializer refuses the module, and a registered model whose
+serializer no longer passes the guard fails closed; the known residual cases are listed in R-JSN-07.
+
+**D-361 — Jackson 2 support starts at 2.18 and both ends run in verify (2026-12-21, user decision).** The floor is
+the line Spring Boot 3.4 manages; the module compiles against it; the second verify line runs the current Jackson 2
+release. No Boot line manages 2.22, so the build's own pin cannot be the floor.
+→ `integration/52` R-JSN-01, AC-JSN-07; `delivery/60`, `delivery/61`.
+
+**D-362 — One module per mapper, one index per model, a root declares `@Selected` (2026-12-21, user decision).** A
+second module instance on a mapper fails mapper configuration; a second index for a model class fails `model(...)`;
+a root without `@Selected` fails `build()`. `com.rey.modelquery.jackson.internal` is not API.
+→ `integration/52` R-JSN-01, R-JSN-02; `delivery/61`.
+
+**D-363 — Register before first use; a dropped guard fails closed; application serializers own their output
+(amends D-353 and D-360, 2026-12-21, user decision).** Jackson 2 setup refuses, with `IllegalStateException`, a
+mapper whose serializer cache is not empty: the module must be registered before the mapper serialises or creates an
+`ObjectWriter`, and an `ObjectWriter` created earlier but not used yet cannot be detected. The module's annotation
+introspector claims every bean serializer built for a registered model or its subtype, and only the module's
+modifier releases the claim; when that modifier is no longer active (for example `setSerializerFactory(...)` after
+registration) writing the model fails with a `JsonMappingException` before any read instead of writing unguarded.
+Serializers, serializer modifiers, writers and annotation introspectors the application installs itself own their
+output, like `@JsonValue` and custom serializers; R-JSN-07 lists the known cases.
+→ `integration/52` R-JSN-01, R-JSN-03 (supported boundary), R-JSN-07; AC-JSN-08.
 
 ## 2. Open questions
 

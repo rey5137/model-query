@@ -62,6 +62,7 @@ class LayeringTest {
                 .anyMatch(p -> p.startsWith(REAL_ROOT + ".jpa"))
                 .anyMatch(p -> p.startsWith(REAL_ROOT + ".hibernate"))
                 .anyMatch(p -> p.startsWith(REAL_ROOT + ".graphql"))
+                .anyMatch(p -> p.equals(REAL_ROOT + ".jackson"))
                 .anyMatch(p -> p.startsWith(REAL_ROOT + ".portability"))
                 .anyMatch(p -> p.startsWith(REAL_ROOT + ".processor"))
                 .anyMatch(p -> p.startsWith(REAL_ROOT + ".spring.data"))
@@ -159,10 +160,17 @@ class LayeringTest {
                 F + "jpa.GoodJpa",
                 F + "jpa.BadJpaPortability",
                 F + "portability.GoodPortability",
+                F + "jpa.BadJpaJackson",
                 F + "jpa.BadJpaGraphQl",
                 F + "graphql.BadGraphQl",
                 F + "jpa.BadJpaAudit",
                 F + "audit.GoodAudit");
+    }
+
+    @Test
+    void ac_rel_02_jacksonDependsOnCoreAndJacksonOnly() {
+        proves(LayeringRules::jacksonDependencies, F + "jackson.BadJackson",
+                "com.rey.modelquery.jpa.ModelQueryExecutor");
     }
 
     @Test

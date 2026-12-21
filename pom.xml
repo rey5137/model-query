@@ -51,6 +51,7 @@
         <module>model-query-hibernate</module>
         <module>model-query-portability</module>
         <module>model-query-graphql</module>
+        <module>model-query-jackson</module>
         <module>model-query-select-audit</module>
         <module>model-query-processor</module>
         <module>model-query-spring-data</module>
@@ -88,8 +89,8 @@
         <assertj.version>3.27.7</assertj.version>
         <archunit.version>1.5.1</archunit.version>
         <compile-testing.version>0.23.0</compile-testing.version>
-        <!-- Test scope of model-query-processor only: a generated change set binds from a PATCH body (AC-WRT-02). -->
-        <jackson.version>2.22.3</jackson.version>
+        <!-- Jackson 2 compile floor (D-361). Override on the second verification line. -->
+        <jackson.version>2.18.5</jackson.version>
         <!-- Test scope of model-query-processor only: generated code is compiled with modelquery.jspecify (D-135). -->
         <jspecify.version>1.0.0</jspecify.version>
         <!-- Test scope of model-query-processor only: the NullAway compatibility test (AC-GEN-32). -->

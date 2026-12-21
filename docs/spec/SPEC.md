@@ -45,6 +45,7 @@ Each child file states what it is for in its first five lines, so you can route 
 | H2 / PostgreSQL / MySQL behaviour, limits, support tiers | `vendor/41` |
 | `ModelQueryRepository`, `Pageable`/`Sort` adapters, starter properties | `integration/50` |
 | GraphQL schema checks, selections, Relay connections and errors | `integration/51` |
+| Selection-aware JSON, registration, nested scopes and serializer boundaries | `integration/52` |
 | Test layers, the TCK, SQL snapshots, CI gates | `delivery/60` |
 | Module layout, dependency rules, releases, publishing, license, RFCs | `delivery/61` |
 | Milestones, 0.1 scope, exclusions, success criteria | `delivery/62` |
@@ -88,10 +89,24 @@ These hold for the life of the library. A change that breaks one is an architect
 | **INV-4** | **An export visits every row, or every group, exactly once,** with memory bounded by one page, on every supported database (`engine/21`). |
 | **INV-5** | **Loud over silently wrong.** When a configuration cannot be executed correctly — a keyset over a NULL key, a grouped keyset, a missing primary key, a selected column outside the group-by — the library throws with a message naming the model and column. It never returns a partial or approximate result instead. |
 | **INV-6** | **Vendor differences live only behind `VendorProfile`.** No `if (vendor == MYSQL)` outside a profile, and no vendor name in `core` (`vendor/40`). |
-| **INV-7** | **Dependencies flow one way:** `annotations` ← `core` ← `jpa` ← (`hibernate`, `spring-data`) ← `spring-boot-starter`, with `graphql` a leaf on `jpa` plus graphql-java (D-327), `processor` depending only on `annotations`, `test` only on `core` (D-98), `portability` on `jpa` only (public types, plus the not-API `jpa.vendor` members of D-139, including `InlineCountFallback.observe` and `ChildStatements.run`, so at `jpa`'s exact version), no module depending on it (D-133; test scope is the consumer's POM choice), and `select-audit` on `jpa` only (public types, `core`'s `@EngineFacing` members and the not-API `jpa.vendor.HandOffObserver`, and the engine seams `ModelQuery.toModel(Row)`, `DefaultModelQueryExecutor.run(FetchPlan, String, List)` and `get`, `raw` and `alias` on `RowSelection.ValueRow`, D-241) plus Byte Buddy shaded into its agent jar, at `jpa`'s exact version, no production module depending on it (the TCK has a test-only ordering dependency excluded from its test runtime, D-230). `core` imports only `jakarta.persistence` and the JDK; `jpa` never imports `org.hibernate` (`delivery/61`). |
+| **INV-7** | **Dependencies flow one way.** `jackson` is a leaf on `core` (D-353). See module boundaries below. |
 | **INV-8** | **Framework-optional.** Every feature is reachable with a plain `EntityManager`. Spring is a convenience layer, never a requirement. |
 | **INV-9** | **Definitions are immutable and thread-safe.** `TableField`, `ColumnField`, `AggregateField`, `WindowField`, `SelectSet`, `OrderField`, `ModelQuery`, from M6 `ModelUpdate` and `ModelDelete`, and from M10 `ModelInsert`, `ValuesInsert`, `ModelPersist` and `InsertColumns`, from M25 `SourceQuery`, and from M34 `QueryParam`, `EntityJoin` and the `ModelQuery` and `SourceQuery` builders (`bind` returns a new builder, so a `static final` builder is bound per request; D-198, D-201), can be `static final`; an insert's copy of its rows is shallow, so a mutable value inside a row is the caller's. Per-query state lives only in `JoinContext`, created per build. |
 | **INV-10** | **Diagnostic codes are stable:** once released, an `MQnnnn` code is never reused for a different meaning. |
+
+**Module boundaries (INV-7)**
+
+`annotations` ← `core` ← `jpa` ← (`hibernate`, `spring-data`) ← `spring-boot-starter`.
+The `jackson` leaf uses `core` plus optional Jackson (D-353). The `graphql` leaf uses `jpa` plus graphql-java (D-327).
+`processor` depends only on `annotations`, `test` only on `core` (D-98), `portability` on `jpa` only (public types,
+plus the not-API `jpa.vendor` members of D-139, including `InlineCountFallback.observe` and `ChildStatements.run`, so
+at `jpa`'s exact version), no module depending on it (D-133; test scope is the consumer's POM choice), and
+`select-audit` on `jpa` only (public types, `core`'s `@EngineFacing` members and the not-API
+`jpa.vendor.HandOffObserver`, and the engine seams `ModelQuery.toModel(Row)`,
+`DefaultModelQueryExecutor.run(FetchPlan, String, List)` and `get`, `raw` and `alias` on `RowSelection.ValueRow`,
+D-241) plus Byte Buddy shaded into its agent jar, at `jpa`'s exact version, no production module depending on it (the
+TCK has a test-only ordering dependency excluded from its test runtime, D-230). `core` imports only
+`jakarta.persistence` and the JDK; `jpa` never imports `org.hibernate` (`delivery/61`).
 
 ## 3. Design principles
 
@@ -137,6 +152,7 @@ Full milestone list and exclusions: `delivery/62`.
 | Hibernate extras (dialect detection, grouped count, null precedence) | `model-query-hibernate` | `vendor/40`, `engine/20` | 0.1 |
 | Annotation processor | `model-query-processor` | `processor/31..32` | 0.1 |
 | GraphQL adapter | `model-query-graphql` | `integration/51` | Incubating (M47) |
+| Selection-aware JSON | `model-query-jackson` | `integration/52` | Incubating (M50) |
 | Spring Data repository and adapters | `model-query-spring-data` | `integration/50` | 0.1 |
 | Auto-configuration and properties | `model-query-spring-boot-starter` | `integration/50` | 0.1 |
 | Vendor conformance suite | `model-query-tck` | `delivery/60` | 0.1 |

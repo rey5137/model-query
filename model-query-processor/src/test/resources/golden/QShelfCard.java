@@ -156,6 +156,8 @@ public final class QShelfCard {
                 .set("ALL", ALL)
                 .set("DEFAULT", DEFAULT)
                 .child(ITEMS, PAYER)
+                .nestedIndex("items", QItemRef::fields)
+                .nestedIndex("payer", QCustomerName::fields)
                 .build();
     }
 }

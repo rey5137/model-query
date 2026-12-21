@@ -49,6 +49,12 @@ def main() -> int:
     if not first:
         print("FAIL: the first build installed no artifacts")
         return 1
+    for suffix in PUBLISHED_SUFFIXES:
+        if not any(name.startswith("model-query-jackson/")
+                   and Path(name).name == f"model-query-jackson-{Path(name).parent.name}{suffix}"
+                   for name in first):
+            print(f"FAIL: missing model-query-jackson{suffix}")
+            return 1
     bad = [name for name in sorted(set(first) | set(second)) if first.get(name) != second.get(name)]
     for name in bad:
         print(f"MISMATCH {name}\n  build 1: {first.get(name, 'missing')}\n  build 2: {second.get(name, 'missing')}")

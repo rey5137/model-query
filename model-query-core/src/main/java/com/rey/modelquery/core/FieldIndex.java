@@ -11,6 +11,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * A model's fields by name: its select fields, filter-only columns, column sets and children under exact,
@@ -30,6 +32,11 @@ import java.util.Set;
 public final class FieldIndex<M> {
 
     private final Class<M> model;
+    private final Selection<M> selection;
+    private final Map<String, Supplier<FieldIndex<?>>> nested;
+    private final Map<String, CorrelatedChildField<M, ?>> correlated;
+
+    private record Selection<M>(String member, Function<M, SelectSet<M>> reader) {}
     private final Map<String, SelectField<M, ?>> selects;
     /** Only the filter-only columns whose key no select field holds. */
     private final Map<String, ColumnField<M, ?, ?>> filterOnly;
@@ -45,12 +52,16 @@ public final class FieldIndex<M> {
     // Retain the exposing name so only(...) can remove evidence without exposing hidden key columns.
     private record Exposure(String name, TableField<?, ?> table) {}
 
-    private FieldIndex(Class<M> model, Map<String, SelectField<M, ?>> selects,
+    private FieldIndex(Class<M> model, Selection<M> selection, Map<String, Supplier<FieldIndex<?>>> nested,
+            Map<String, CorrelatedChildField<M, ?>> correlated, Map<String, SelectField<M, ?>> selects,
             Map<String, ColumnField<M, ?, ?>> filterOnly, Map<String, SelectSet<M>> sets,
             Map<String, ChildField<M, ?>> children, Map<String, ValueChildField<M, ?>> values,
             Map<String, MapChildField<M, ?, ?>> maps, List<Exposure> exposures) {
         this.exposures = List.copyOf(exposures);
         this.model = model;
+        this.selection = selection;
+        this.nested = nested;
+        this.correlated = correlated;
         this.selects = selects;
         this.filterOnly = filterOnly;
         this.sets = sets;
@@ -76,6 +87,45 @@ public final class FieldIndex<M> {
     /** A builder of an index for {@code model}. */
     public static <M> Builder<M> builder(Class<M> model) {
         return new Builder<>(Objects.requireNonNull(model, "model"));
+    }
+
+    /** The indexed model type (R-GEN-32). */
+    @Incubating
+    public Class<M> model() {
+        return model;
+    }
+
+    /** The Java name of the declared {@code @Selected} member (R-GEN-32). */
+    @Incubating
+    public Optional<String> selectedMember() {
+        return Optional.ofNullable(selection).map(Selection::member);
+    }
+
+    /** Reads the original set, including its load marks, if the model declares a reader (R-GEN-32). */
+    @Incubating
+    public Optional<SelectSet<M>> selectedIn(M instance) {
+        Objects.requireNonNull(instance, "instance");
+        if (selection == null) {
+            return Optional.empty();
+        }
+        SelectSet<M> result = selection.reader().apply(instance);
+        if (result == null) {
+            throw new IllegalStateException(model.getName() + "." + selection.member() + ": null @Selected set");
+        }
+        return Optional.of(result);
+    }
+
+    /** Resolves a direct join or child model on demand (R-GEN-32). */
+    @Incubating
+    public Optional<FieldIndex<?>> nestedIndex(String name) {
+        Supplier<FieldIndex<?>> supplier = nested.get(Objects.requireNonNull(name, "name"));
+        return supplier == null ? Optional.empty() : Optional.of(supplier.get());
+    }
+
+    /** A correlated child for checking loads outside the keyed child index (R-FCH-25). */
+    @Incubating
+    public Optional<CorrelatedChildField<M, ?>> correlatedChild(String name) {
+        return Optional.ofNullable(correlated.get(Objects.requireNonNull(name, "name")));
     }
 
     /** The select field (a column, expression or aggregate) named {@code name}; a filter-only column is not one. */
@@ -189,9 +239,22 @@ public final class FieldIndex<M> {
                     + (emptied.isEmpty() ? "" : "leaves the set empty: " + emptied)
                     + "; names() are " + this.names + ", filterNames() are " + filters.keySet());
         }
-        return new FieldIndex<>(model, keptSelects, kept(filterOnly, keep), keptSets, kept(children, keep),
+        var retained = exposures.stream().filter(e -> keep.contains(e.name())).toList();
+        var keptChildren = kept(children, keep);
+        var keptCorrelated = kept(correlated, keep);
+        var reachable = new LinkedHashSet<>(keptChildren.keySet());
+        reachable.addAll(keptCorrelated.keySet());
+        for (var exposure : retained) {
+            for (var table = exposure.table(); table != null; table = table.above()) {
+                if (table.property() != null) {
+                    reachable.add(table.propertyPath());
+                }
+            }
+        }
+        return new FieldIndex<>(model, selection, kept(nested, reachable), keptCorrelated,
+                keptSelects, kept(filterOnly, keep), keptSets, keptChildren,
                 kept(values, keep), kept(maps, keep),
-                exposures.stream().filter(e -> keep.contains(e.name())).toList());
+                retained);
     }
 
     /**
@@ -329,6 +392,9 @@ public final class FieldIndex<M> {
     public static final class Builder<M> {
 
         private final Class<M> model;
+        private Selection<M> selection;
+        private final Map<String, Supplier<FieldIndex<?>>> nested = new LinkedHashMap<>();
+        private final Map<String, CorrelatedChildField<M, ?>> correlated = new LinkedHashMap<>();
         private final Map<String, SelectField<M, ?>> selects = new LinkedHashMap<>();
         private final Map<String, ColumnField<M, ?, ?>> filterOnly = new LinkedHashMap<>();
         private final Map<String, SelectSet<M>> sets = new LinkedHashMap<>();
@@ -341,6 +407,31 @@ public final class FieldIndex<M> {
 
         private Builder(Class<M> model) {
             this.model = model;
+        }
+
+        /** Registers the declared selection and its typed reader (R-GEN-32). */
+        @Incubating
+        public Builder<M> selected(String member, Function<M, SelectSet<M>> reader) {
+            selection = new Selection<>(Objects.requireNonNull(member, "member"),
+                    Objects.requireNonNull(reader, "reader"));
+            return this;
+        }
+
+        /** Defers nested index construction across model cycles (R-GEN-32). */
+        @Incubating
+        public Builder<M> nestedIndex(String name, Supplier<FieldIndex<?>> supplier) {
+            nested.put(Objects.requireNonNull(name, "name"), Objects.requireNonNull(supplier, "supplier"));
+            return this;
+        }
+
+        /** Registers load metadata for correlated children (R-FCH-25). */
+        @Incubating
+        @SafeVarargs
+        public final Builder<M> correlatedChild(CorrelatedChildField<M, ?>... children) {
+            for (var child : checked(children, "children")) {
+                add(correlated, child.name(), child, "correlated child");
+            }
+            return this;
         }
 
         /** Adds select fields, each under its key (see {@link FieldIndex}). */
@@ -435,7 +526,8 @@ public final class FieldIndex<M> {
                     onlyFilters.remove(key);
                 }
             });
-            return new FieldIndex<>(model, Collections.unmodifiableMap(new LinkedHashMap<>(selects)),
+            return new FieldIndex<>(model, selection, Map.copyOf(nested), Map.copyOf(correlated),
+                    Collections.unmodifiableMap(new LinkedHashMap<>(selects)),
                     Collections.unmodifiableMap(onlyFilters), Collections.unmodifiableMap(new LinkedHashMap<>(sets)),
                     Collections.unmodifiableMap(new LinkedHashMap<>(children)),
                     Collections.unmodifiableMap(new LinkedHashMap<>(values)),
