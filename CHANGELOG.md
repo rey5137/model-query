@@ -21,6 +21,18 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
   with Jackson 2 (2.18 or later) or Jackson 3. Register the module before using the mapper. See
   [JSON output](docs/site/docs/json-output.md) for the supported serializers and access requirements.
 
+### Changed
+
+- **Breaking change** — An ungrouped export now fails with `MQ2213` when a source repeats a primary key
+  within one page, even if other rows separate the duplicates. Repeats from filter-only to-many joins still
+  export once.
+
+### Fixed
+
+- First-run checks run once per query definition and `EntityManagerFactory`. A failed check runs again on retry.
+- Grouped export compares array keys by content, so a group shifted across a page boundary is delivered once.
+- Grouped export keeps distinct groups on one page even when a converter decodes their keys to the same value.
+
 ## [0.21.0] - 2026-12-21
 
 0.21.0 adds isolated Criteria and Spring Data filters with request binding (RFC 0037, M46), a GraphQL adapter

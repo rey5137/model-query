@@ -30,6 +30,7 @@ import com.rey.modelquery.tck.sql.SqlSnapshots;
 import java.util.List;
 import java.util.Map;
 import java.util.function.UnaryOperator;
+import java.util.regex.Pattern;
 import org.hibernate.cfg.AvailableSettings;
 
 class FirstPerParentBindTest {
@@ -200,6 +201,35 @@ class FirstPerParentBindTest {
         assertThat(round).contains("dense_rank()");
         assertThat(round.split("coalesce\\(", -1)).hasSize(renderings + 1);
         assertBudget(db, query, settings, 4 + renderings);
+    }
+
+    @TckTest
+    void ac_fch_60_padding_fits_both_ranked_key_lists_or_splits_the_round(TckDatabase db) {
+        var query = orders(3, c -> c.orderBy(QLine.QUANTITY.desc()).firstPerParent(2));
+        // One rank bound and one statement limit, plus the keys in both copies of the child query.
+        int fixed = 2;
+        for (int limit : List.of(fixed + 2 * 4, fixed + 2 * 4 - 1)) {
+            var config = ModelQueryConfig.defaults().vendorProfiles(List.of(limited(db, 100, limit)));
+            var sql = SqlSnapshots.capture(db, ds -> {
+                try (var factory = JoinTestSupport.sessionFactory(ds,
+                        Map.of(AvailableSettings.IN_CLAUSE_PARAMETER_PADDING, true))) {
+                    factory.inSession(em -> {
+                        var rows = ModelQueryExecutor.create(em, OrderEntity.class, config)
+                                .list(query, Limit.unlimited());
+                        assertThat(rows).extracting(OrderLines::id).containsExactly(1L, 2L, 3L);
+                        assertThat(rows).allSatisfy(row -> assertThat(row.items()).hasSize(2));
+                    });
+                }
+            });
+            var rounds = sql.subList(1, sql.size());
+            if (limit == fixed + 2 * 4) {
+                assertThat(rounds).extracting(FetchTestSupport::binds).containsExactly(10L);
+                var padded = Pattern.compile("\\bin\\s*\\(\\s*\\?(?:\\s*,\\s*\\?){3}\\s*\\)");
+                assertThat(padded.matcher(rounds.get(0)).results().count()).isEqualTo(2);
+            } else {
+                assertThat(rounds).extracting(FetchTestSupport::binds).containsExactly(6L, 4L);
+            }
+        }
     }
 
     @TckTest

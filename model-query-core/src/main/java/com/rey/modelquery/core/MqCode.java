@@ -541,7 +541,8 @@ public enum MqCode {
      * A keyset page holds the cursor's own primary key, or a keyset export page holds a key of the page before
      * (R-PAG-14, R-PAG-24, D-31).
      */
-    MQ2205("A keyset page holds the cursor's own primary key, or an export page repeated a row of the page before"),
+    MQ2205("A keyset page repeated the cursor's key or an export repeated a key from the previous page. "
+            + "A cursor value changed on binding, a row moved past the cursor or the source has a duplicate key"),
 
     /** The customizer narrows the phases differently on a query with {@code primaryKeyFirst(...)} (R-PAG-15). */
     MQ2206("The phases of a query with primaryKeyFirst(...) disagree on its rows"),

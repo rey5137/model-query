@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.CountMode;
+import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
@@ -22,7 +23,12 @@ import com.rey.modelquery.jpa.MysqlStreamingMode;
 import com.rey.modelquery.jpa.spi.DatabaseVendor;
 import com.rey.modelquery.jpa.vendor.VendorResolver;
 import com.rey.modelquery.tck.col.JoinTestSupport;
+import com.rey.modelquery.tck.col.OrderEntity;
 import com.rey.modelquery.tck.col.OrderItemEntity;
+import com.rey.modelquery.tck.fch.FetchTestSupport;
+import com.rey.modelquery.tck.fch.OrderLines;
+import com.rey.modelquery.tck.fch.QLine;
+import com.rey.modelquery.tck.fch.QOrderLines;
 import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckFixture;
 import com.rey.modelquery.tck.harness.TckTest;
@@ -31,12 +37,14 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import java.util.stream.LongStream;
 import javax.sql.DataSource;
 import org.hibernate.SessionFactory;
+import org.hibernate.cfg.AvailableSettings;
 
 /**
  * The IN-list and bind-parameter limits of the resolved profile, through the executor: user lists are chunked
@@ -147,6 +155,44 @@ class VendorLimitsTest {
             assertThat(slice.hasNext()).isEqualTo(expected.hasNext()).isTrue();
         });
         assertThat(slice.content()).isSortedAccordingTo(PRODUCT_DESC_THEN_ID);
+    }
+
+    @TckTest
+    void ac_prf_03_padding_fits_a_plain_child_round_or_splits_it(TckDatabase db) {
+        var plan = FetchPlan.of(QOrderLines.ALL).child(QOrderLines.ITEMS, FetchPlan.of(QLine.ALL));
+        var query = QOrderLines.query().where(f -> f.lte(QOrderLines.ID, 3L))
+                .orderBy(QOrderLines.ID.asc()).fetch(plan).build();
+        assertPaddedRounds(db, OrderEntity.class, 1, executor -> {
+            var rows = executor.list(query, Limit.unlimited());
+            assertThat(rows).extracting(OrderLines::id).containsExactly(1L, 2L, 3L);
+            assertThat(rows).allSatisfy(row -> assertThat(row.items()).hasSize(4));
+        });
+    }
+
+    @TckTest
+    void ac_prf_03_padding_fits_a_primary_key_first_batch_or_splits_it(TckDatabase db) {
+        var query = BY_ID.primaryKeyFirst(PrimaryKeyFirst.whenOffsetAbove(0)).build();
+        // The count and step 1 precede the three keys of step 2.
+        assertPaddedRounds(db, OrderItemEntity.class, 2, executor -> {
+            var page = executor.page(query, PageSpec.ofOffset(3, 3), CountMode.COUNT);
+            assertThat(page.content()).extracting(ItemRow::id).containsExactly(4L, 5L, 6L);
+        });
+    }
+
+    private static <E> void assertPaddedRounds(TckDatabase db, Class<E> entity, int beforeRounds,
+            Consumer<ModelQueryExecutor<E>> read) {
+        for (int limit : List.of(4, 3)) {
+            var config = ModelQueryConfig.defaults().vendorProfiles(List.of(FetchTestSupport.limited(db, 100, limit)));
+            var sql = SqlSnapshots.capture(db, ds -> {
+                try (var factory = JoinTestSupport.sessionFactory(ds,
+                        Map.of(AvailableSettings.IN_CLAUSE_PARAMETER_PADDING, true))) {
+                    factory.inSession(em -> read.accept(ModelQueryExecutor.create(em, entity, config)));
+                }
+            });
+            var expected = limit == 4 ? List.of(4L) : List.of(2L, 1L);
+            assertThat(sql.subList(beforeRounds, sql.size())).extracting(VendorLimitsTest::placeholders)
+                    .containsExactlyElementsOf(expected);
+        }
     }
 
     @TckTest

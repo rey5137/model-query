@@ -96,7 +96,8 @@ public interface ModelQueryExecutor<E> {
      *     {@code primaryKeyFirst(...)} query whose customizer narrows the phases differently, {@code MQ2210} for a
      *     key column no codec carries, {@code MQ2209} for a cursor of another order and {@code MQ2208} for a decoded
      *     value of the wrong type or a NULL in a refusing or primary-key column, all before any query runs; after
-     *     reading, {@code MQ2202} for a NULL in a refusing keyset column and {@code MQ2205} for the cursor's own key
+     *     reading, {@code MQ2202} for a NULL in a refusing keyset column, {@code MQ2205} for the cursor's own key
+     *     and {@code MQ2213} for adjacent duplicate primary keys without a filter-only to-many join (R-PAG-26)
      * @implSpec R-PAG-16, R-PAG-17, R-PAG-18, R-PAG-19, R-PAG-20, R-PAG-21, R-PAG-22, R-PAG-23, R-PAG-24
      */
     @Incubating
@@ -123,20 +124,21 @@ public interface ModelQueryExecutor<E> {
     <M, R> R stream(ModelQuery<E, ?, M> q, Limit limit, Function<Stream<M>, R> body);
 
     /**
-     * Visits every row of {@code q} exactly once, one page of {@code options.pageSize()} rows at a time, {@code
+     * Visits the rows of {@code q} one page of {@code options.pageSize()} rows at a time, {@code
      * ModelQueryConfig.exportPageSize()} when the options leave the size open (R-QRY-15), with memory bounded by one
      * page (INV-4). Offset pages are read in a stable order, the primary key appended to the query's order (R-PAG-01).
-     * A row whose key the previous page or the same page already held is dropped: with a stable order a row can repeat
-     * only across a page boundary, or within a page through a to-many join no selected column reads that a customizer
-     * made or a shape R-EXE-16 excludes keeps; a filter's own renders as a semi-join (R-PAG-02). A {@code keyset()}
+     * Offset export drops keys seen on the previous page (R-PAG-02). Both export modes refuse a duplicate primary
+     * key within one page before calling the transformer or sink, except that repeats through a filter-only
+     * to-many join are dropped (R-PAG-26). A {@code keyset()}
      * query reads each page after the last row of the one before, its order closed by the primary key in the
-     * direction of its last order column (R-PAG-04); it drops a key repeated within a page, and throws on a key of the
-     * page before, which only a cursor value that does not compare equal once bound, or a row whose keyset value moved
-     * after the cursor, can bring back (R-PAG-14); a {@code Float} or {@code Double} keyset column is refused at build
+     * direction of its last order column (R-PAG-04). A key from the previous page can return if a cursor value
+     * changes on binding, a row moves past the cursor or the source has a duplicate key (R-PAG-14).
+     * A {@code Float} or {@code Double} keyset column is refused at build
      * (R-QRY-13). A NULL in a keyset column needs an explicit {@code nullsFirst()} or {@code nullsLast()} (R-PAG-05).
      * An offset page past the {@code primaryKeyFirst(...)} threshold reads its primary keys first, then only the rows
-     * of keys not already exported (R-PAG-07). A grouped query visits every group exactly once, offset-paged in an
-     * order closed by its group keys, and dedupes on the group-key tuple; it needs no primary key and ignores one
+     * of keys not on the previous page (R-PAG-07). A grouped query uses offset paging with its group keys appended
+     * to the order. Distinct groups with equal decoded keys are both delivered on one page, but a key seen on the
+     * previous page is dropped. A grouped query needs no primary key and ignores one
      * (R-PAG-11, R-PAG-12, R-AGG-09). Each page's remaining models go whole to {@code pageTransformer}, and its items
      * one at a time to {@code sink} until {@code options.limit()} is reached; neither is called for an empty page
      * (R-PAG-09). {@code Limit.of(0)} exports nothing without querying.
@@ -149,9 +151,10 @@ public interface ModelQueryExecutor<E> {
      *     primary key, and {@code MQ2204} for an ungrouped one selecting a column through a to-many join (R-PAG-13),
      *     both before any query runs;
      *     {@code MQ2201} when a row's primary key is {@code null} (R-PAG-03); {@code MQ2202} when a keyset column
-     *     without explicit null precedence is NULL (R-PAG-05); {@code MQ2205} when a keyset page repeats a row of
-     *     the page before (R-PAG-14); {@code MQ2206}, before any query runs, when the customizer of a query with
-     *     {@code primaryKeyFirst(...)} narrows the phases differently (R-PAG-15)
+     *     without explicit null precedence is NULL (R-PAG-05); {@code MQ2205} when a keyset page repeats a key of
+     *     the page before (R-PAG-14); {@code MQ2213} for a duplicate primary key within one ungrouped page without
+     *     a filter-only to-many join (R-PAG-26); {@code MQ2206}, before any query runs, when the customizer of a
+     *     query with {@code primaryKeyFirst(...)} narrows the phases differently (R-PAG-15)
      */
     <M, S> long export(ModelQuery<E, ?, M> q, ExportOptions options,
             Function<List<M>, List<S>> pageTransformer, Consumer<S> sink);

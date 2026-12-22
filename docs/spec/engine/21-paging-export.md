@@ -42,10 +42,10 @@ appends the primary-key columns as a tie-breaker to whatever order the caller ga
 
 **R-PAG-02** *(was R2)* **Export memory is bounded.** There is no global "seen ids" set. With a stable order,
 duplicates can only appear at a page boundary, so the engine dedupes only against the previous page's keys (INV-4).
-It also drops a key repeated within one page: a to-many join no selected column reads, made by a customizer or kept
-by a shape `engine/20` R-EXE-16 excludes, repeats its root's rows, and exporting each root once matches `count`
-(`engine/20` R-EXE-04) whatever the page size. A filter's own to-many join renders as a semi-join (R-EXE-16), so its
-pages come back full; the drop stays as the guard for the rest.
+It drops a key repeated within one page only for a filter-only to-many join (R-PAG-26). Such a join, made by a
+customizer or kept by a shape excluded from `engine/20` R-EXE-16, repeats its root's rows. Exporting each root once
+matches `count` (`engine/20` R-EXE-04) whatever the page size. A filter's own to-many join renders as a semi-join
+(R-EXE-16), so its pages come back full.
 
 **R-PAG-03** *(was R3)* **Export fails loudly when the primary key isn't selected.** If `primaryKey` is set and a row's
 key is `null`, the engine throws `MQ2201` naming the model unless R-PAG-05 refuses the NULL first with `MQ2202`.
@@ -57,7 +57,7 @@ automatically, and keys are read from the `Row`, so this holds for classes and r
 the R-PAG-01 tie-breaker is no longer unique, R-PAG-02's boundary dedupe drops real rows, and a keyset cursor skips the
 rest of the key's rows. Offset export of an ungrouped query, keyset paging and the primary-key-first phase therefore
 throw `MQ2204` naming the model and the join, before the first query runs. A grouped export is exempt: its tie-breaker
-and dedupe are the group-key tuple, which is unique per result row even through a to-many join (R-PAG-11). Ordering
+is the SQL group-key tuple, unique even through a to-many join. Boundary checks use decoded keys (R-PAG-11). Ordering
 keys count as selected (D-29), so ordering through a to-many join is refused too: its repeated rows need not be adjacent. A to-many join used only by predicates is unaffected; select from the
 child side, or filter with `Filters.exists` (`api/12` R-FLT-12). `list`, `page` and `stream` still accept the shape, and
 `count` counts its rows (`engine/20` R-EXE-04). A selected or ordered expression reads every column it is built from, so
@@ -102,14 +102,14 @@ are specified in `vendor/41` §5. Row-value comparison `(a,b) > (?,?)` is a poss
 (P-4).
 
 **R-PAG-14** **Keyset export refuses a repeated page.** Each keyset page starts strictly after the last row of the page
-before, so no key of that page can come back, unless the cursor did not survive being bound (a value that does not
-compare equal to the stored one; `Float` and `Double` keysets are refused at build for this, `api/11` R-QRY-13) or a
-row's keyset value changed between pages so that it now sorts after the cursor. The engine keeps the previous page's
-keys, bounded by one page (INV-4), and throws `MQ2205` naming the model when a row of the new page has one of them,
-before that page reaches `pageTransformer`. It throws rather than dedupes: the same causes can skip rows as well as
-repeat them, and a repeated tie group that fills a page would loop forever. A key repeated within one page is still
-dropped as in R-PAG-02 (D-31). A row that moves further than the next page is not caught; keyset export guarantees
-exactly-once only over rows whose keyset values do not change while it runs.
+before. A key can return if a bound cursor value compares unequal to the stored value (`Float` and `Double` keysets
+are refused at build for this, `api/11` R-QRY-13), a row moves past the cursor between pages, or another row has
+the same key and sorts after the cursor. The engine keeps only the previous page's keys between pages (INV-4).
+If a key returns, the engine throws `MQ2205` naming the model before that page reaches `pageTransformer`.
+The same causes can skip rows as well as repeat them, and a repeated tie group that fills a page would loop
+forever. Within a page, R-PAG-26 applies.
+A row that moves further than the next page is not caught. Keyset export guarantees exactly-once only for unique
+keys whose keyset values do not change while it runs.
 
 **R-PAG-16 — The keyset page's signatures.** `ModelQueryExecutor` gains
 `<M> KeysetSlice<M> page(ModelQuery<E, ?, M> q, KeysetSpec keyset)`, `@Incubating`, whose arity keeps it apart from
@@ -199,11 +199,10 @@ renders as a semi-join (`engine/20` R-EXE-16), and a customizer's repeated roots
 (R-PAG-02). A keyset page always runs in one step, so R-PAG-15's `MQ2206`
 applies and `MQ1307` covers its binds as it does for any keyset statement (R-PAG-07).
 
-**R-PAG-24 — `MQ2205` covers the stateless page, and R-PAG-14's guarantee is restated.** A keyset page reached
-through a cursor whose rows hold that cursor's own primary key throws `MQ2205` (INV-5): the cursor did not round-trip
-or the boundary row moved. A stateless page cannot detect other rows moving between requests, so R-PAG-14's
-exactly-once guarantee is restated for pages: a page repeats or skips no row only while its cursor round-trips and no
-row's keyset value changes while it is used.
+**R-PAG-24 — `MQ2205` covers the stateless page, and R-PAG-14's guarantee is restated.** If a row on a keyset page
+has the primary key of the cursor used to request it, the engine throws `MQ2205` (INV-5). The cursor did not
+round-trip, the boundary row moved, or another row has the same key. A stateless page cannot detect other rows
+moving between requests. Exactly-once paging requires unique keys, a cursor that round-trips and stable keyset values.
 
 **R-PAG-25** *(D-115)* **Ordering by an expression.**
 - Offset pages, offset export (R-PAG-01, R-PAG-02), `primaryKeyFirst` (R-PAG-07, R-PAG-08) and grouped export over
@@ -216,18 +215,20 @@ row's keyset value changes while it is used.
 - Keyset paging refuses a locked query with `MQ2211` (`engine/20` R-EXE-14): a locking clause can return ordered rows
   out of order under READ COMMITTED, and `SKIP_LOCKED` moves the cursor past locked rows for good.
 
-**R-PAG-26** *(D-154, D-160, D-279)* On every root, a keyset page, each export page, `byKeys`, `one(q, key)` and a fetch
-plan's parent rows check for a duplicate primary key before returning the page or key-to-row map. A page compares
-adjacent row keys; a key-to-row map refuses a key seen twice. An identity duplicate is `MQ2213`, naming the model
+**R-PAG-26** *(D-154, D-160, D-279, D-369)* On every root, keyset `page()` compares adjacent row keys. Each ungrouped
+offset or keyset export page checks every key against that page's set before the page transformer or sink runs.
+Primary-key-first export checks the keys in step 1. A key-to-row map for `byKeys`, `one(q, key)` or a fetch plan's
+parent rows also refuses a key seen twice. An identity duplicate is `MQ2213`, naming the model
 and key, including a non-id model key matching two rows. When the built statement has a filter-only to-many join
 (`filterOnlyToManyJoin(built).isPresent()`), repeats retain their existing deduplication (R-PAG-02, D-99) and are
 exempt from the identity check. In that case `byKeys` and `one(q, key)` raise `MQ2003` with the join and
 `Filters.exists` hint. Such a join is a customizer's or one a shape `engine/20` R-EXE-16 excludes keeps: a filter's
 own renders as a semi-join, and the statement takes the strict path.
 Child rows remain deduplicated per parent (R-FCH-04). The identity check applies only to parent rows.
-`list()` and offset pages without fetch-plan work skip the identity check. This partial guard misses duplicates
-split across page boundaries and non-adjacent duplicates under an order with a leading non-key column. A view or
-an assigned id can duplicate a key as a `TABLE_PER_CLASS` hierarchy can. The guard applies to every root.
+`list()` and offset pages without fetch-plan work skip the identity check. Keyset `page()` can miss non-adjacent
+duplicates. Offset export cannot distinguish a key seen on the previous page from a shifted row and does not
+deliver it again. Keyset export raises `MQ2205` if a key from the previous page returns (R-PAG-14). Neither mode
+tracks earlier pages. A view or an assigned id can duplicate a key as a `TABLE_PER_CLASS` hierarchy can.
 
 The bounded-read row guard for a checked key join (R-SRC-27, D-275) also raises `MQ2213` when more than one
 target row matches an anchor. The diagnostic names the join, the anchor values and the model key where declared.
@@ -296,9 +297,12 @@ One loop serves both modes:
 cursor = start (offset 0, or empty keyset)
 loop:
     rows = fetch(query + stable order + cursor predicate/offset, pageSize)
-    fresh = rows minus keys repeated within the page   # both modes (R-PAG-02)
+    fresh = rows
+    if ungrouped:
+        refuse duplicate primary keys (MQ2213) unless a filter-only to-many join repeats roots
+        fresh = rows minus join repeats                # both modes (R-PAG-02)
     offset: fresh -= keys of the previous page         # rows shifted across the boundary
-    keyset: a key of the previous page -> MQ2205       # the cursor did not round-trip (R-PAG-14)
+    keyset: a key of the previous page -> MQ2205       # R-PAG-14
     fresh = fetch plan run on fresh                    # children, join plans, enrichers (api/15 R-FCH-09)
     for item in pageTransformer(fresh): sink(item) until limit reached
     if rows.size < pageSize or limit reached: stop
@@ -317,7 +321,10 @@ transactions and pages offset over skipped rows.
 
 **R-PAG-11** *(was R18)* A grouped query has no per-row key, so R-PAG-01's primary-key tie-breaker is replaced by every
 group-by column not already in the order — unique per group — and R-PAG-02's page-boundary dedupe compares group-key
-tuples. R-PAG-03's primary-key check is skipped (`api/13` R-AGG-09).
+tuples. Array values compare by content, including nested and primitive arrays, so a group shifted across a
+page boundary is delivered once. Distinct SQL groups can decode to equal keys, for example through an attribute
+converter. Export delivers both groups on one page. If a page boundary splits them, the second is indistinguishable
+from a shifted group and is not delivered (D-390). R-PAG-03's primary-key check is skipped (`api/13` R-AGG-09).
 
 **R-PAG-12** Grouped export is offset-mode only, because keyset paging is refused for grouped queries
 (`api/13` R-AGG-10). An export whose order is not a prefix of "group keys plus appended remainder" is the only shape
@@ -336,10 +343,10 @@ that could overlap pages, and R-PAG-11 makes it unreachable.
 | AC-PAG-07 | A NULL keyset column throws `MQ2202` by default; with explicit precedence, every ASC/DESC × FIRST/LAST × null/non-null combination is correct on every Tier-1 vendor (R-PAG-05). |
 | AC-PAG-08 | Primary-key-first paging returns the same rows as plain offset paging, for single and composite keys (R-PAG-07). |
 | AC-PAG-09 | A step-2 batch larger than the vendor's IN limit is split and stays correctly ordered; a step 2 over the bind limit is refused with `MQ1307` before any statement, by `page` with or without the count and by `export` with a limit past the offset threshold (R-PAG-07, R-PAG-08, D-138). |
-| AC-PAG-10 | Grouped offset export over 20 000 rows visits every group exactly once, with duplicated order keys (R-PAG-11). |
+| AC-PAG-10 | Grouped offset export visits every group as detailed below (R-PAG-11). |
 | AC-PAG-11 | `export` returns the count passed to `sink`, not the count read, when `pageTransformer` filters (R-PAG-10). |
 | AC-PAG-12 | Offset export of an ungrouped query, keyset paging and primary-key-first paging over a selection read through a to-many join throw `MQ2204` naming the join, without querying; the same export with the to-many join used only in a predicate succeeds, and so does a grouped export over it (R-PAG-13). |
-| AC-PAG-13 | A keyset export whose next page repeats a key of the page before, because a row's keyset value moved after the cursor between pages, throws `MQ2205` naming the model before that page reaches `pageTransformer`, on every Tier-1 vendor; a key repeated within one page is still dropped (R-PAG-14). |
+| AC-PAG-13 | Keyset export refuses a key repeated from the previous page, as detailed below (R-PAG-14). |
 | AC-PAG-14 | On a query with `primaryKeyFirst(...)` whose customizer narrows only some phases, `page` and `export` throw `MQ2206` before any query runs; the same customizer without `primaryKeyFirst(...)` only warns (R-PAG-15). |
 | AC-PAG-15 | A first/after walk over ties spanning page boundaries, for a single and a composite primary key, visits every row once, in the offset page's order; an exact-size remainder gives `hasNext()` false (R-PAG-04, R-PAG-16, R-PAG-21). |
 | AC-PAG-16 | `before` returns exactly the page before, in query order; the furthest look-ahead row is dropped; walking back reverses the forward walk; the first page has `hasPrevious()` false (R-PAG-20, R-PAG-21). |
@@ -365,6 +372,14 @@ that could overlap pages, and R-PAG-11 makes it unreachable.
 | AC-PAG-36 | `last(n)` matches the forward tail for single, composite and hidden keys. Cursors resume both ways. |
 | AC-PAG-37 | Mutating returned bytes or dates leaves both specs at the same boundary, with timestamp nanos intact. |
 
+**AC-PAG-10.** Grouped offset export over 20 000 rows with duplicated order keys visits every group exactly once.
+A shifted group, including one with a binary key, is delivered once. Two groups whose stored codes decode to one
+value are both delivered as in `list` on one page. Across consecutive pages only the first is delivered.
+
+**AC-PAG-13.** On every Tier-1 vendor, if a row moves past the cursor between pages or a duplicate key returns
+on the next page, keyset export throws `MQ2205` naming the model before that page reaches `pageTransformer`.
+Within a page, repeats from a filter-only to-many join are still dropped.
+
 **AC-PAG-29.** Per strategy, keyset pages both ways ordered by a treated key under explicit precedence, NULLs at page
 edges and a page resuming after a NULL cursor value, visit every id once and the count equals the rows; a cursor of
 `CARD_TREAT.reference asc` on `BANK_TREAT.reference asc` is `MQ2209`; an untreated key's cursor is unchanged.
@@ -375,7 +390,8 @@ matching id once.
 **AC-PAG-31.** Two `TABLE_PER_CLASS` rows with one id, written by SQL, on one id-ordered export page or keyset
 page, in `byKeys`, `one(q, key)` or as fetch-plan parents are `MQ2213` before the page or map returns. `list()` and
 an offset page over the same rows return both rows. A non-inheritance entity over a view with a duplicated `@Id`
-behaves the same.
+behaves the same. With the twins separated by a leading non-key order column on one export page, offset,
+primary-key-first and keyset exports raise `MQ2213` before the transformer or sink receives that page.
 
 **AC-PAG-32.** Commit a matching row between the count and the content statement of a treated offset page. A
 non-empty page with `rows > total - offset` returns its rows and logs `WARNING` `MQ2214` with model, offset, rows

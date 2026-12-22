@@ -175,7 +175,7 @@ a complete matching key and processor evidence exists, the message names both vi
 | `MQ2202` | A keyset column is NULL and the column has no explicit null precedence | `engine/21` R-PAG-05 |
 | `MQ2203` | An operation needing a primary key (offset export of an ungrouped query, the `PRIMARY_KEY` phase, `one(q, key)`, `byKeys(q, keys)`, `first(q)` without an `orderBy`) on a query without one; a grouped query never has one (`api/13` R-AGG-09), though `first` orders it by its group keys | `api/11` R-QRY-03, `engine/20` R-EXE-12, R-EXE-13 |
 | `MQ2204` | Offset export of an ungrouped query, keyset paging or the primary-key-first phase over a selection, including an expression, read through a to-many join | `engine/21` R-PAG-13 |
-| `MQ2205` | A keyset page holds the cursor's own primary key, or a keyset export page holds a key of the page before: a cursor value did not survive being bound, or a row's keyset value moved after the cursor; or a bulk write's key select returns a key the round before wrote | `engine/21` R-PAG-14, R-PAG-24, `api/14` R-WRT-17 |
+| `MQ2205` | Repeated key (details below). | `engine/21` R-PAG-14, R-PAG-24, `api/14` R-WRT-17 |
 | `MQ2206` | A customizer narrows the phases of a query with `primaryKeyFirst(...)` differently | `engine/21` R-PAG-15 |
 | `MQ2207` | A keyset page on a query without `keyset()`: `<Model>: page(query, KeysetSpec) needs a keyset() query; add keyset() or page by PageSpec` | `api/11` R-QRY-03, `engine/21` R-PAG-16 |
 | `MQ2208` | A malformed or edited cursor (null or blank, not base64, unknown version, bad checksum, truncated, a value that fails to decode, a NULL in a refusing or primary-key column, over 8192 characters): `<Model>: the keyset cursor is not one this library issued: <reason>; start again with KeysetSpec.first`; the whole cursor is never echoed | `engine/21` R-PAG-18 |
@@ -207,6 +207,10 @@ a complete matching key and processor evidence exists, the message names both vi
 names the model, offset, rows and total, never a bound value (D-95), and warns once per definition, which the queries one builder builds through `bind` alone share (D-201). A
 concurrent commit between count and content can cause it; REPEATABLE READ or a snapshot around `page()` rules
 that out. The page is returned unchanged.
+
+`MQ2205` means a keyset page holds the cursor's own primary key or a keyset export page holds a key from the
+previous page. A cursor value may have changed on binding, a row may have moved past the cursor, or the source may
+contain a duplicate key. A bulk write also raises `MQ2205` if its key select returns a key the previous round wrote.
 
 `MQ2213` for a duplicate model key reads `<Model>: more than one row has primary key <key>`, including for a non-id
 model key. A filter-only to-many join keeps deduplication, or raises `MQ2003` with the `Filters.exists` hint for

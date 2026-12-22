@@ -7,6 +7,7 @@ import com.rey.modelquery.core.Agg;
 import com.rey.modelquery.core.AggregateField;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.ExportOptions;
+import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.Row;
@@ -175,6 +176,24 @@ class GroupedExportTest {
     private static final ColumnField<OrderGroup, OrderItemEntity, Integer> O_ITEM_QUANTITY =
             ColumnField.of(OrderGroup.class, ORDER_ITEMS, "quantity", Integer.class);
     private static final AggregateField<OrderGroup, Long> O_QUANTITY = Agg.sumAsLong(O_ITEM_QUANTITY);
+
+    @TckTest
+    void ac_pag_12_grouped_export_keeps_every_group_with_a_filter_only_to_many_join(TckDatabase db) {
+        var perOrder = ModelQuery.builder(ORDERS, row -> new OrderGroup(row.get(O_ID), null, null))
+                .select(SelectSet.of(O_ID))
+                .groupBy(O_ID)
+                .orderBy(O_ID.asc())
+                .customize(JoinTestSupport.itemJoin("P001"))
+                .build();
+        withExecutor(db, OrderEntity.class, executor -> {
+            var listed = executor.list(perOrder, Limit.unlimited());
+            assertThat(listed).hasSizeGreaterThan(7).doesNotHaveDuplicates();
+            List<OrderGroup> exported = new ArrayList<>();
+            assertThat(executor.export(perOrder, ExportOptions.of(7), page -> page, exported::add))
+                    .isEqualTo(listed.size());
+            assertThat(exported).isEqualTo(listed);
+        });
+    }
 
     @TckTest
     void ac_pag_12_a_grouped_export_through_a_to_many_join_visits_every_group_exactly_once(TckDatabase db) {

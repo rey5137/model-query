@@ -227,7 +227,7 @@ See [Running queries](queries.md), [Filters](filters.md), [Grouped queries](grou
 | `MQ2202` | A keyset column is NULL and has no explicit `nullsFirst()`/`nullsLast()`. |
 | `MQ2203` | An operation that needs a primary key was used on a query without one. |
 | `MQ2204` | Key-based paging or offset export over a selection read through a to-many join. |
-| `MQ2205` | A keyset export page repeated a key of the page before; or a chunked write's key select returned a key it already wrote. |
+| `MQ2205` | A keyset page, keyset export or chunked write repeated a key (see below). |
 | `MQ2206` | A `QueryCustomizer` narrows the phases of a primary-key-first query differently. |
 | `MQ2211` | A lock on a read that refuses one: `page`, `count`, `stream` and `export` refuse any lock, `one(q)` refuses `SKIP_LOCKED`, and a locked query whose statement has a join, such as a to-one id read, is refused. Filter the related rows with `Filters.exists(...)` instead of joining. |
 | `MQ2212` | A read that identifies a row by its key on a query over a non-unique source: `export`, `byKeys`, `one(q, key)`, a fetch plan with a child, a join plan or an enricher, or an offset `page` whose selected column cannot be ordered. |
@@ -248,6 +248,11 @@ See [Running queries](queries.md), [Filters](filters.md), [Grouped queries](grou
 | `MQ2701` | A recursive source's tree is deeper than its `maxDepth`. The message names the model, the limit and the key of the first row past it. |
 | `MQ2702` | A recursive source's graph closed a cycle. The message names the model and the first key the cycle clause marked. |
 | `MQ2703` | A [tree](source-models.md#trees) reached a key twice; narrow the seeds or use `recursive(...)`. The message names the model and the first column of the smallest duplicated key. |
+
+For `MQ2205` during [keyset paging or export](paging-export.md), a page repeated the cursor's primary key or
+an export repeated a key from the immediately preceding page. A cursor value may have changed on binding,
+a row may have moved past the cursor, or the source may have a duplicate key. A chunked write raises the same
+error if its key select returns a key written in the preceding round.
 
 For `MQ2213` on a [key join](source-models.md#joining-on-a-unique-non-id-key), a bounded row guard names the join,
 anchor values and model key if declared. A statement check names the join and key attributes. A first-use audit

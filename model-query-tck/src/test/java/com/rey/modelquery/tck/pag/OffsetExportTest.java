@@ -3,6 +3,7 @@ package com.rey.modelquery.tck.pag;
 import static jakarta.persistence.criteria.JoinType.INNER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertAll;
 
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.CountMode;
@@ -195,11 +196,23 @@ class OffsetExportTest {
 
     @TckTest
     void ac_pag_01_a_row_shifted_across_a_page_boundary_is_exported_once(TckDatabase db) {
+        assertShiftedExport(db, ITEM_ROWS.orderBy(ITEM_PRODUCT.asc()).build());
+    }
+
+    @TckTest
+    void ac_pag_01_primary_key_first_keeps_shifted_rows_out_at_and_after_the_switch(TckDatabase db) {
+        var byProduct = ITEM_ROWS.orderBy(ITEM_PRODUCT.asc());
+        // The page at offset 500 is still one-step at the first threshold and already two-step at the second.
+        assertAll(
+                () -> assertShiftedExport(db, byProduct.primaryKeyFirst(PrimaryKeyFirst.whenOffsetAbove(500)).build()),
+                () -> assertShiftedExport(db, byProduct.primaryKeyFirst(PrimaryKeyFirst.whenOffsetAbove(0)).build()));
+    }
+
+    private static void assertShiftedExport(TckDatabase db, ModelQuery<OrderItemEntity, Long, ItemRow> byProduct) {
         // After each page, a row is inserted that sorts before every other one. Every later row moves one place on,
-        // so the next page starts with the last row of the page just read: without the boundary dedupe, 39 rows
-        // would be exported twice (R-PAG-02). The export runs in a transaction that sees its own inserts on every
+        // so the next page starts with the last row of the page just read. Every boundary needs the dedupe
+        // (R-PAG-02). The export runs in a transaction that sees its own inserts on every
         // vendor, and rolls back to leave the fixture as seeded.
-        var byProduct = ITEM_ROWS.orderBy(ITEM_PRODUCT.asc()).build();
         List<Long> ids = new ArrayList<>();
         AtomicInteger inserted = new AtomicInteger();
         long[] passed = new long[1];
@@ -488,14 +501,25 @@ class OffsetExportTest {
         };
         var first = ORDER_ROWS.customize(onlyModel).build();
         var second = ORDER_ROWS.customize(onlyModel).build();
-        List<String> warnings = modelQueryWarnings(() -> withExecutor(db, OrderEntity.class, executor -> {
-            executor.list(first, Limit.of(1));
-            executor.count(first);
-            executor.export(first, ExportOptions.of(10).withLimit(Limit.of(10)), page -> page, row -> {});
-            withExecutor(db, OrderEntity.class, other -> other.list(first, Limit.of(1)));
-            executor.list(second, Limit.of(1));
-        }));
-        assertThat(warnings).as("once per ModelQuery, whichever executor runs it").hasSize(2)
+        List<String> warnings = modelQueryWarnings(() -> {
+            try (var factory = JoinTestSupport.sessionFactory(db)) {
+                var config = ModelQueryConfig.defaults();
+                factory.inSession(em -> {
+                    var executor = ModelQueryExecutor.create(em, OrderEntity.class, config);
+                    executor.list(first, Limit.of(1));
+                    executor.count(first);
+                    executor.export(first, ExportOptions.of(10).withLimit(Limit.of(10)), page -> page, row -> {});
+                    executor.list(second, Limit.of(1));
+                });
+                factory.inSession(em -> ModelQueryExecutor.create(em, OrderEntity.class, config)
+                        .list(first, Limit.of(1)));
+            }
+        });
+        assertThat(warnings).as("once per definition across executors on one factory").hasSize(2)
+                .allMatch(w -> w.contains("[MODEL]") && w.contains("PRIMARY_KEY"));
+        var other = modelQueryWarnings(() -> withExecutor(db, OrderEntity.class,
+                executor -> executor.list(first, Limit.of(1))));
+        assertThat(other).as("the same definition on a second factory").hasSize(1)
                 .allMatch(w -> w.contains("[MODEL]") && w.contains("PRIMARY_KEY"));
     }
 

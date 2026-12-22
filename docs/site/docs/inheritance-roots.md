@@ -277,12 +277,11 @@ Paging and export over polymorphic roots enforce strict key and cursor validatio
 - **Keyset fingerprint**: Keyset pagination incorporates the full treat chain of each key column into the cursor's
   canonical fingerprint. A cursor generated for `QPaymentView.LAST4.asc().nullsFirst()` cannot be applied to
   `QPaymentView.IBAN.asc().nullsFirst()`; a mismatch is rejected with `MQ2209`.
-- **Duplicate key detection (`MQ2213`)**: Keyset pages, export pages, `byKeys`, `one(q, key)`, and fetch-plan parent
-  rows check for duplicate primary keys on every root (for example, in `TABLE_PER_CLASS` hierarchies, views, or
-  assigned IDs where distinct rows can share a key). When duplicate keys are encountered, execution fails with
-  `MQ2213`. A filter-only to-many join renders as a semi-join (`R-EXE-16`), so each root is returned once; only a
-  customizer's join or a shape the semi-join excludes can duplicate rows, raising `MQ2003` with a `Filters.exists` hint
-  for `byKeys` and `one(q, key)`.
+- **Duplicate key detection (`MQ2213`)** applies to every root, including `TABLE_PER_CLASS` hierarchies, views
+  and assigned IDs. Keyset pages check adjacent primary keys. Ungrouped exports check the entire page before
+  delivery. `byKeys`, `one(q, key)` and fetch-plan parent rows also check for duplicates. A filter-only to-many
+  join normally renders as a semi-join (`R-EXE-16`). When a customizer or an excluded shape keeps the join,
+  exports drop repeated roots and `byKeys` and `one(q, key)` raise `MQ2003` with a `Filters.exists` hint.
 - **Offset page contradiction warning (`MQ2214`)**: If an offset page with a total (`CountMode.TOTAL`) returns at
   least one row and more rows than `total - offset`, the executor logs one `WARNING` `MQ2214` per `ModelQuery`. It
   never throws: under `READ COMMITTED`, concurrent transactions committing rows between the count and content queries

@@ -144,7 +144,7 @@ through `bind` alone are one definition (D-201). Rejected: passing a
 `CriteriaBuilder` to `build()` (ties a definition to a persistence unit) and checking on every execution (log noise).
 → `api/11` R-QRY-09, AC-QRY-06.
 
-*Amended by D-389:* first-run checks run once per factory, not once per JVM.
+*Amended by D-389:* first-run checks run once per definition and factory. A failed check runs again on the next call.
 
 **D-22 — Ignore-case filters lower-case the value in Java and bind it.**
 JPA 3.1 has no bound value expression: `lower(cb.literal(v))` inlines the value into the SQL, against R-FLT-08, and a
@@ -4816,6 +4816,13 @@ last, is to leave the behavior as it is, and the last keeps it.
 - Models not registered with the Jackson module stay unguarded, as chosen; a strict option can be added after 1.0.
   Breaks: nothing.
 → the spec rows land with their slices; `docs/plan/mvp-plan.md` §52.
+
+**D-390 — Grouped export compares decoded keys only across pages (M52.1, 2026-12-22).**
+SQL already separates groups within a statement. A converter can map two stored codes to the same value, so
+grouped export delivers both on one page. Across consecutive pages the second looks like a shifted group and is
+dropped. Rejecting it within the page with `MQ2213` would require a primary key where a grouped query has none
+and would fail a query that `list` reads successfully. Dropping it within the page would silently lose a group.
+→ `engine/21` R-PAG-11, AC-PAG-10.
 
 ## 2. Open questions
 

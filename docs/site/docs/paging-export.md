@@ -163,8 +163,9 @@ var q = QOrderView.query()
   Dropping a row silently because of a NULL is the failure it prevents.
 - `Float` and `Double` order or key columns are refused (`MQ1207`), because a floating-point cursor may not compare
   equal after being bound.
-- A keyset page that holds a key from the page before, because a cursor value did not survive being bound or a row's
-  sort value changed while the export ran, fails with `MQ2205` instead of looping or skipping.
+- A keyset page that repeats the cursor's primary key fails with `MQ2205`. Keyset export checks every key from
+  the previous page. A cursor value may have changed on binding, a row may have moved past the cursor, or the
+  source may contain a duplicate key.
 
 Keyset paging, primary-key-first paging and offset export of an ungrouped query refuse a selection read through a
 to-many join (`MQ2204`), because one primary key then spans several rows. Select from the child side, or filter with
@@ -210,7 +211,12 @@ which the engine refuses with `MQ2206`.
 - A query without `keyset()` exports with offset paging; a keyset query uses keyset paging. **Keyset export is the
   recommended default for large exports**: it runs short queries per page instead of holding one result set open.
 - Keyset export guarantees exactly-once only over rows whose sort values do not change while it runs.
-- A grouped query exports with offset paging only.
+- An ungrouped export fails with `MQ2213` if a primary key occurs twice on one page, even with other rows in
+  between. The failure comes before the transformer or sink sees that page. Primary-key-first export checks
+  step 1. Repeats from a filter-only to-many join still export once.
+- Offset export skips keys seen on the previous page because a row may have shifted across the boundary.
+  A grouped query uses offset paging and compares group keys by content, including arrays. If two SQL groups
+  decode to the same key, both are delivered on one page. Across consecutive pages only the first is delivered.
 
 ## `stream`
 

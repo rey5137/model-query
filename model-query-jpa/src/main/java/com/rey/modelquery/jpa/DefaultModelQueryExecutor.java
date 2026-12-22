@@ -190,19 +190,18 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
 
     /**
      * The definitions whose phases and fetch-plan columns were checked, by {@code ModelQuery#definitionKey()}, which
-     * the queries that differ in their bindings alone share. Static, because the checks are once per definition
-     * whichever executor runs it first (D-21, D-201); weak, so a definition built per request does not stay reachable.
+     * the queries that differ in their bindings alone share. Each factory has its own metamodel, so check once
+     * per definition and factory (D-21, D-201, D-389). Weak on both levels as in {@link #WRITES_CHECKED}.
      */
-    private static final Set<Object> FIRST_RUN_CHECKED =
-            Collections.newSetFromMap(Collections.synchronizedMap(new WeakHashMap<>()));
+    private static final Map<EntityManagerFactory, Set<Object>> FIRST_RUN_CHECKED =
+            Collections.synchronizedMap(new WeakHashMap<>());
 
     /**
      * The child loads and query definition keys that logged {@code MQ2608}, so each warns once (R-FCH-18, R-EXE-18).
      * Static, weak and synchronized: a load belongs to a fetch plan, and a query to its caller, shared across
      * executors and threads, and neither holds state of its own (INV-9).
      */
-    private static final Set<Object> OUTSIDE_GROUP_WARNED =
-            Collections.newSetFromMap(Collections.synchronizedMap(new WeakHashMap<>()));
+    private static final Set<Object> OUTSIDE_GROUP_WARNED = synchronizedWeakSet();
 
     /**
      * The write definitions whose metamodel checks passed, per factory (D-61): a definition is checked once for each
@@ -225,8 +224,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             Collections.synchronizedMap(new WeakHashMap<>());
 
     /** The factories {@code stream} warned of setting no fetch size on, so each is warned of once (R-VND-12). */
-    private static final Set<EntityManagerFactory> FETCH_SIZE_UNSET =
-            Collections.newSetFromMap(Collections.synchronizedMap(new WeakHashMap<>()));
+    private static final Set<EntityManagerFactory> FETCH_SIZE_UNSET = synchronizedWeakSet();
 
     /**
      * The calls, per definition key, that warned of an ignored {@code orderBy}, so each is warned of once (R-EXE-13,
@@ -236,8 +234,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             Collections.synchronizedMap(new WeakHashMap<>());
 
     /** The definition keys warned of a total contradicted by a treated offset page, once each (R-PAG-27, D-201). */
-    private static final Set<Object> TOTAL_CONTRADICTED =
-            Collections.newSetFromMap(Collections.synchronizedMap(new WeakHashMap<>()));
+    private static final Set<Object> TOTAL_CONTRADICTED = synchronizedWeakSet();
 
     /** The mapped entity classes of each factory, read from its metamodel once; weak, so a closed factory is freed. */
     private static final Map<EntityManagerFactory, Set<Class<?>>> MAPPED_ENTITIES =
@@ -300,8 +297,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      * per executor, whatever its bindings: the reason can depend on the factory, and a {@code static final} query is
      * shared between executors (R-EXE-15, INV-9, D-201). Weak, so a query built per request does not stay reachable.
      */
-    private final Set<Object> inlineCountFallbacksLogged =
-            Collections.newSetFromMap(Collections.synchronizedMap(new WeakHashMap<>()));
+    private final Set<Object> inlineCountFallbacksLogged = synchronizedWeakSet();
     /**
      * The executors, by parent entity, that run this executor's correlated children whose parents aren't its root
      * entity: built on first use and kept, so their render options and first-run checks are not redone every page
@@ -383,7 +379,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         // An override can change the statements (and bind counts) even on the same factory and vendor profile.
         boolean audit = config.trustedKeyAudit() == TrustedKeyAudit.FIRST_USE;
         this.overriddenFetchBuildsChecked = renderOptions == defaults && !audit ? null : new FetchBuildChecks();
-        this.trustedFetchAudits = audit ? new WeakHashMap<>() : null;
+        this.trustedFetchAudits = audit ? Collections.synchronizedMap(new WeakHashMap<>()) : null;
         this.keyLimits = new Keys(profile.maxInListSize(), profile.maxBindParameters());
         this.primaryKeyFirstBatchSize = config.primaryKeyFirstBatchSize();
         this.queryTimeout = config.queryTimeout();
@@ -2120,9 +2116,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         for (Row row : kept) {
             Object rowKey = Keys.keyOf(q, key, row);
             if (cursorKey != null && cursorKey.equals(rowKey)) {
-                // The cursor did not survive being bound, or the boundary row moved (R-PAG-24, D-110).
                 throw new ModelQueryExecutionException(MqCode.MQ2205, q + ": a keyset page holds the cursor's own "
-                        + "primary key: a cursor value did not survive being bound, or the boundary row moved");
+                        + "primary key: a cursor value did not survive being bound, the boundary row moved, "
+                        + "or the source has a duplicate key");
             }
             // A customizer's to-many join, or one R-EXE-16 leaves in the statement, repeats its root within the page,
             // and that repeat is dropped (R-PAG-02).
@@ -3535,7 +3531,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         // An orderedBy copy is covered by the check of its definition, and a query by that of another binding of it,
         // so neither a per-request sort nor a per-request binding repeats it (D-201).
         Object definition = q.definition().definitionKey();
-        if (!FIRST_RUN_CHECKED.contains(definition)) {
+        Set<Object> checked = FIRST_RUN_CHECKED.computeIfAbsent(em.getEntityManagerFactory(),
+                factory -> synchronizedWeakSet());
+        if (!checked.contains(definition)) {
             CriteriaBuilder cb = em.getCriteriaBuilder();
             q.checkPhases(cb, renderOptions);
             try {
@@ -3548,7 +3546,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                         + "every call that returns models throws: {0}", e.getMessage());
                 return clientSide;
             }
-            FIRST_RUN_CHECKED.add(definition); // only once they passed, so a check that threw runs again next time
+            checked.add(definition); // only once they passed, so a check that threw runs again next time
         }
         if (fetchesModels) {
             // A plan that fills children, join plans or an enricher addresses rows by their keys, which a
@@ -3727,7 +3725,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             var audits = new ArrayList<TrustedKey>();
             checkBuilds(plan, audits);
             if (trustedFetchAudits != null) {
-                trustedFetchAudits.put(definition, List.copyOf(audits));
+                // Concurrent first uses may both build. Publish one complete list before marking the plan checked.
+                trustedFetchAudits.putIfAbsent(definition, List.copyOf(audits));
             }
             checked.add(definition); // only once it passed, so a check that threw runs again next time
         }
@@ -3748,14 +3747,14 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         }
     }
 
-    private static Set<Object> weakCheckedDefinitions() {
-        return Collections.newSetFromMap(Collections.synchronizedMap(new WeakHashMap<>()));
+    private static <T> Set<T> synchronizedWeakSet() {
+        return Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
     }
 
     // Outside a transaction child preflight must also succeed with the checks present.
     private record FetchBuildChecks(Set<Object> withProof, Set<Object> withoutProof) {
         private FetchBuildChecks() {
-            this(weakCheckedDefinitions(), weakCheckedDefinitions());
+            this(synchronizedWeakSet(), synchronizedWeakSet());
         }
     }
 
@@ -4508,13 +4507,13 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
 
     // ---- export
 
-    /**
-     * Whether {@code rowKey} is new to the export: a key seen before is a row the stable order already delivered,
-     * across the boundary when rows shifted between pages, or within the page when a customizer's to-many join, or
-     * one R-EXE-16 leaves in the statement, repeats the root. Records it in {@code pageKeys}.
-     */
-    private static boolean isFresh(Set<Object> pageKeys, Set<Object> previousKeys, Object rowKey) {
-        return pageKeys.add(rowKey) && !previousKeys.contains(rowKey);
+    /** Only a filter-only to-many join can legitimately repeat a root within an export page (R-PAG-26). */
+    private static boolean addExportKey(Object label, Set<Object> pageKeys, Object rowKey, boolean strict) {
+        boolean added = pageKeys.add(rowKey);
+        if (!added && strict) {
+            throw duplicateKey(label, rowKey);
+        }
+        return added;
     }
 
     /**
@@ -4556,12 +4555,10 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 // the limit cannot reach the threshold, where a duplicate-thinned page may still cross it.
                 var validation = keyCheck(q, keyQuery, true, OptionalInt.of(offset), pageSize);
                 List<Object> pageKeys = readKeys(q, key, keyQuery, offset, pageSize, validation);
-                if (filterOnlyToManyJoin(keyQuery).isEmpty()) {
-                    checkAdjacentKeys(q, pageKeys);
-                }
+                boolean strict = filterOnlyToManyJoin(keyQuery).isEmpty();
                 List<Object> freshKeys = new ArrayList<>(pageKeys.size());
                 for (Object rowKey : pageKeys) {
-                    if (isFresh(keys, previousKeys, rowKey)) {
+                    if (addExportKey(q, keys, rowKey, strict) && !previousKeys.contains(rowKey)) {
                         freshKeys.add(rowKey);
                     }
                 }
@@ -4573,14 +4570,18 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                         pageSize);
                 var query = window(q, built, validation, offset, pageSize);
                 List<Tuple> rows = rows(q, built, query, validation);
-                if (key != null && filterOnlyToManyJoin(built).isEmpty()) {
-                    checkAdjacentKeys(q, rows.stream()
-                            .map(tuple -> keyOfRow.apply(selection.row(tuple))).toList());
-                }
+                boolean strict = key != null && filterOnlyToManyJoin(built).isEmpty();
                 fresh = new ArrayList<>(rows.size());
                 for (Tuple tuple : rows) {
                     Row row = selection.row(tuple);
-                    if (isFresh(keys, previousKeys, keyOfRow.apply(row))) {
+                    Object rowKey = keyOfRow.apply(row);
+                    if (key == null) {
+                        // Distinct SQL groups can decode to the same key. Keep it only for the next page (R-PAG-11).
+                        keys.add(rowKey);
+                    } else if (!addExportKey(q, keys, rowKey, strict)) {
+                        continue;
+                    }
+                    if (!previousKeys.contains(rowKey)) {
                         fresh.add(new Loaded<>(built.map(row), row));
                     }
                 }
@@ -4694,30 +4695,23 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             }
             List<Tuple> rows = rows(q, built, query, validation);
             RowSelection selection = mappingSelection(q, built);
-            // D-298: validate every cursor before even the adjacent-key check extracts identities.
+            // D-298: validate every cursor before extracting identities.
             List<Row> decoded = rows.stream().map(selection::row).toList();
             for (Row row : decoded) {
                 cursor = keyset.cursor(row);
             }
-            if (filterOnlyToManyJoin(built).isEmpty()) {
-                checkAdjacentKeys(q, decoded.stream().map(row -> Keys.keyOf(q, key, row)).toList());
-            }
+            boolean strict = filterOnlyToManyJoin(built).isEmpty();
             Set<Object> keys = new HashSet<>();
             List<Loaded<M>> fresh = new ArrayList<>(rows.size());
             for (Row row : decoded) {
                 Object rowKey = Keys.keyOf(q, key, row);
                 if (previousKeys.contains(rowKey)) {
-                    // A cursor value did not compare equal to the stored one once bound, or the row's keyset value
-                    // moved after the cursor between pages. Either can skip rows too, and a repeated tie group that
-                    // fills a page would loop, so this throws rather than dedupes (R-PAG-14, D-31).
-                    throw new ModelQueryExecutionException(MqCode.MQ2205, q + ": a keyset export page repeated a row "
-                            + "of the page before: a cursor value did not survive being bound, or a row's keyset "
-                            + "value changed during the export");
+                    // A repeated tie group filling a page would loop forever (R-PAG-14, D-31).
+                    throw new ModelQueryExecutionException(MqCode.MQ2205, q + ": a keyset export page repeated a key "
+                            + "of the page before: a cursor value did not survive being bound, a row's keyset "
+                            + "value changed during the export, or the source has a duplicate key");
                 }
-                // Equal keys sort together and the cursor is past them all, so a key repeats only within a page,
-                // when a customizer's to-many join, or one R-EXE-16 leaves in the statement, repeats the root, and
-                // that repeat is dropped (R-PAG-02).
-                if (keys.add(rowKey)) {
+                if (addExportKey(q, keys, rowKey, strict)) {
                     fresh.add(new Loaded<>(built.map(row), row));
                 }
             }
@@ -4752,13 +4746,31 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      * The row's group: its group-by values in {@code groupBy} order, unique per row of a grouped query (R-PAG-11). SQL
      * groups NULLs together, so a NULL is a value of the tuple like any other; a whole-table aggregate's is empty.
      */
-    private static <M> Object groupKeyOf(ModelQuery<?, ?, M> q, Row row) {
+    private static <M> GroupKey groupKeyOf(ModelQuery<?, ?, M> q, Row row) {
         List<ScalarField<M, ?>> groupBy = q.groupBy();
         Object[] values = new Object[groupBy.size()];
         for (int i = 0; i < values.length; i++) {
             values[i] = row.raw(groupBy.get(i));
         }
-        return Arrays.asList(values);
+        return new GroupKey(values);
+    }
+
+    // Separate statements return separate array instances for the same stored value.
+    record GroupKey(Object[] values) {
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof GroupKey key && Arrays.deepEquals(values, key.values);
+        }
+
+        @Override
+        public int hashCode() {
+            return Arrays.deepHashCode(values);
+        }
+
+        @Override
+        public String toString() {
+            return Arrays.deepToString(values);
+        }
     }
 
     /**

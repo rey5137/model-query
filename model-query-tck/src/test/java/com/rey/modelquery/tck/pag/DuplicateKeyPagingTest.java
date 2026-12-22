@@ -2,6 +2,7 @@ package com.rey.modelquery.tck.pag;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertAll;
 
 import com.rey.modelquery.core.ChildField;
 import com.rey.modelquery.core.ColumnField;
@@ -36,6 +37,7 @@ import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.hibernate.SessionFactory;
 import org.hibernate.cfg.AvailableSettings;
 import org.hibernate.cfg.Configuration;
+import org.hibernate.resource.jdbc.spi.StatementInspector;
 
 /** Duplicate assigned ids on inheritance and ordinary roots (R-PAG-26). */
 class DuplicateKeyPagingTest {
@@ -68,14 +70,70 @@ class DuplicateKeyPagingTest {
         Configuration cfg = configuration(db).addAnnotatedClass(DuplicateView.class);
         try (SessionFactory factory = cfg.buildSessionFactory()) {
             factory.inTransaction(em -> em.createNativeQuery("create view paging_duplicate_view as "
-                    + "select 1 as id, 'first' as reference union all select 2, 'second' "
-                    + "union all select 3, 'card' union all select 3, 'bank'").executeUpdate());
+                    + "select 1 as id, 'a' as reference union all select 2, 'b' union all select 4, 'c' "
+                    + "union all select 3, 'd' union all select 5, 'e' union all select 3, 'f'").executeUpdate());
             try {
                 factory.inSession(em -> check(em, DuplicateView.class));
+                AtomicInteger statements = new AtomicInteger();
+                StatementInspector inspector = sql -> {
+                    statements.incrementAndGet();
+                    return sql;
+                };
+                try (var session = factory.withOptions().statementInspector(inspector).openSession()) {
+                    checkSeparatedTwins(session, statements);
+                }
             } finally {
                 factory.inTransaction(em -> em.createNativeQuery("drop view paging_duplicate_view").executeUpdate());
             }
         }
+    }
+
+    private static void checkSeparatedTwins(EntityManager em, AtomicInteger statements) {
+        var root = TableField.root(DuplicateView.class);
+        var id = ColumnField.of(DuplicateRow.class, root, "id", Long.class);
+        var reference = ColumnField.of(DuplicateRow.class, root, "reference", String.class);
+        var base = ModelQuery.builder(root, row -> new DuplicateRow(row.get(id), row.get(reference), List.of()))
+                .select(SelectSet.of(id, reference)).primaryKey(PrimaryKey.of(id));
+        var first = base.orderBy(reference.desc());
+        var keyed = first.keyset().build();
+        // Offset zero always reads in one step. In ascending order the twins are on the second page.
+        var deep = base.orderBy(reference.asc()).primaryKeyFirst(PrimaryKeyFirst.whenOffsetAbove(0)).build();
+        var executor = ModelQueryExecutor.create(em, DuplicateView.class, ModelQueryConfig.defaults());
+        assertAll(
+                () -> refusesPage(executor, first.build(), List.of()),
+                () -> refusesPage(executor, keyed, List.of()),
+                () -> {
+                    statements.set(0);
+                    refusesPage(executor, deep, List.of(1L, 2L, 4L));
+                    assertThat(statements).as("first page and step 1 only").hasValue(2);
+                },
+                () -> {
+                    List<DuplicateRow> sink = new ArrayList<>();
+                    assertThatThrownBy(() -> executor.export(keyed, ExportOptions.of(2), page -> page, sink::add))
+                            .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                    failure -> assertThat(failure.code()).isEqualTo(MqCode.MQ2205))
+                            .hasMessageContaining("duplicate key");
+                    assertThat(sink).extracting(DuplicateRow::id).containsExactly(3L, 5L);
+                },
+                () -> {
+                    var cursor = executor.page(keyed, KeysetSpec.first(1)).nextCursor().orElseThrow();
+                    assertThatThrownBy(() -> executor.page(keyed, KeysetSpec.after(cursor, 2)))
+                            .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                    failure -> assertThat(failure.code()).isEqualTo(MqCode.MQ2205))
+                            .hasMessageContaining("duplicate key");
+                });
+    }
+
+    private static void refusesPage(ModelQueryExecutor<DuplicateView> executor,
+            ModelQuery<DuplicateView, Long, DuplicateRow> query, List<Long> delivered) {
+        List<DuplicateRow> transformed = new ArrayList<>();
+        List<DuplicateRow> sink = new ArrayList<>();
+        duplicate(() -> executor.export(query, ExportOptions.of(3), page -> {
+            transformed.addAll(page);
+            return page;
+        }, sink::add));
+        assertThat(transformed).extracting(DuplicateRow::id).containsExactlyElementsOf(delivered);
+        assertThat(sink).extracting(DuplicateRow::id).containsExactlyElementsOf(delivered);
     }
 
     private static <E> void check(EntityManager em, Class<E> entity) {

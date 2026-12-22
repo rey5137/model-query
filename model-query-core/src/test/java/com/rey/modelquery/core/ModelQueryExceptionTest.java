@@ -10,6 +10,11 @@ import org.junit.jupiter.api.Test;
 class ModelQueryExceptionTest {
 
     @Test
+    void ac_pag_13_repeated_key_message_includes_a_duplicate_key_as_a_possible_cause() {
+        assertThat(MqCode.MQ2205.defaultMessage()).contains("duplicate key");
+    }
+
+    @Test
     void r_err_05_each_kind_is_caught_as_a_model_query_exception_and_reads_its_code() {
         IllegalStateException cause = new IllegalStateException("provider");
         List<Supplier<RuntimeException>> failures = List.of(
