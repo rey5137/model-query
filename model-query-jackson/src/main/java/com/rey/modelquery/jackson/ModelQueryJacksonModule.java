@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.BeanProperty;
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.JsonSerializer;
+import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.Module;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationConfig;
@@ -57,6 +58,7 @@ import java.util.Set;
 /** Jackson 2 serialization following the effective selection of registered models (R-JSN-01, R-JSN-07). */
 @Incubating
 public final class ModelQueryJacksonModule extends Module {
+    private static final String DUPLICATE_MODULE = "Merge Model Query registrations into one builder";
     private final Selections registrations;
 
     private ModelQueryJacksonModule(Selections registrations) {
@@ -107,6 +109,14 @@ public final class ModelQueryJacksonModule extends Module {
     @Override
     public void setupModule(SetupContext context) {
         ObjectMapper mapper = context.getOwner();
+        // Replacing the factory loses the modifier, but not the registration (D-362). Inspect the chain
+        // even when annotations are disabled, without changing the mapper's configuration.
+        var config = mapper.getSerializationConfig().with(MapperFeature.USE_ANNOTATIONS);
+        for (var introspector : config.getAnnotationIntrospector().allIntrospectors()) {
+            if (introspector instanceof Annotations prior && prior.registry != registrations) {
+                throw new IllegalArgumentException(DUPLICATE_MODULE);
+            }
+        }
         if (!(mapper.getSerializerFactory() instanceof BasicSerializerFactory factory)) {
             throw new IllegalArgumentException("Model Query requires a Jackson factory with ordered bean modifiers");
         }
@@ -116,7 +126,7 @@ public final class ModelQueryJacksonModule extends Module {
                 if (guard.registry == registrations) {
                     return;
                 }
-                throw new IllegalArgumentException("Merge Model Query registrations into one builder");
+                throw new IllegalArgumentException(DUPLICATE_MODULE);
             }
             existing.push(modifier);
         }

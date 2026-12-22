@@ -4533,6 +4533,22 @@ Serializers, serializer modifiers, writers and annotation introspectors the appl
 output, like `@JsonValue` and custom serializers; R-JSN-07 lists the known cases.
 → `integration/52` R-JSN-01, R-JSN-03 (supported boundary), R-JSN-07; AC-JSN-08.
 
+*Amended by D-364:* the refusal before any read depends on the synthetic property remaining first and active.
+
+**D-364 — The dropped-guard check is not proof against an application that also removes it
+(amends D-363, 2026-12-22, user decision).** If the application replaces the factory and loses the module's
+modifier, the synthetic property still refuses the write before any read. A property filter or
+`@JsonIncludeProperties` can exclude that property, and another modifier can move or drop it. With both
+changes in place the application owns the output, including any unselected fields written before a refusal.
+→ `integration/52` R-JSN-03, R-JSN-07; AC-JSN-08.
+
+**D-365 — A failed setup invalidates the mapper (Jackson 2, 2026-12-22, user decision).** Keep the module instance
+as its type id because Spring relies on it to deduplicate modules. Jackson 2 records that id before setup.
+With duplicate suppression enabled, registering the same instance again after setup throws returns normally
+without installing the guard. Discard the mapper and configure a fresh one before first use. The same module
+instance can be reused on the fresh mapper.
+→ `integration/52` R-JSN-01; AC-JSN-08.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

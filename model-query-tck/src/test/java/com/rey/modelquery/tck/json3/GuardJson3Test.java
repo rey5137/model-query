@@ -9,6 +9,7 @@ import com.fasterxml.jackson.annotation.JsonIdentityInfo;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonIncludeProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.fasterxml.jackson.annotation.JsonValue;
@@ -35,6 +36,7 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import tools.jackson.core.JsonGenerator;
+import tools.jackson.databind.AnnotationIntrospector;
 import tools.jackson.databind.BeanDescription;
 import tools.jackson.databind.ser.Serializers;
 import tools.jackson.databind.DatabindException;
@@ -46,6 +48,7 @@ import tools.jackson.databind.SerializationContext;
 import tools.jackson.databind.ValueSerializer;
 import tools.jackson.databind.annotation.JsonSerialize;
 import tools.jackson.databind.cfg.MapperBuilder;
+import tools.jackson.databind.cfg.SerializerFactoryConfig;
 import tools.jackson.databind.introspect.DefaultAccessorNamingStrategy;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.jsontype.TypeSerializer;
@@ -359,18 +362,63 @@ public class GuardJson3Test {
         assertThat(json.readTree(json.writeValueAsString(empty())).get("id").asLong()).isEqualTo(2);
     }
 
-    private static SimpleModule replacement() {
-        return new SimpleModule() {
-            @Override
-            public void setupModule(SetupContext context) {
-                ((MapperBuilder<?, ?>) context.getOwner()).serializerFactory(BeanSerializerFactory.instance);
-            }
-        };
+    private static final class Replacement extends SimpleModule {
+        private AnnotationIntrospector chain;
+
+        @Override
+        public void setupModule(SetupContext context) {
+            var builder = (MapperBuilder<?, ?>) context.getOwner();
+            builder.serializerFactory(BeanSerializerFactory.instance);
+            chain = builder.annotationIntrospector();
+        }
+    }
+
+    @Test
+    void ac_jsn_08_replaced_factory_preserves_registration() {
+        var replacement = new Replacement();
+        var builder = JsonMapper.builder().addModule(module(QPerson.fields())).addModule(replacement)
+                .addModule(module(QAuthor.fields()));
+        assertThatThrownBy(builder::build)
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("one builder");
+        assertThat(builder.serializerFactory()).isSameAs(BeanSerializerFactory.instance)
+                .extracting("_factoryConfig").isInstanceOfSatisfying(SerializerFactoryConfig.class,
+                        config -> assertThat(config.serializerModifiers()).isEmpty());
+        assertThat(builder.annotationIntrospector()).isSameAs(replacement.chain);
+
+        // Jackson saves builder state before setup and skips the modules on the second build.
+        var json = builder.build();
+        var person = new Person();
+        assertThatThrownBy(() -> json.writeValueAsString(person)).isInstanceOf(DatabindException.class)
+                .hasMessageContaining("guard is not active").hasMessageContaining(Person.class.getName());
+        assertThat(person.reads).isZero();
+    }
+
+    @Test
+    void ac_jsn_08_disabled_annotations_do_not_hide_a_registration() {
+        var builder = JsonMapper.builder().disable(MapperFeature.USE_ANNOTATIONS)
+                .addModule(module(QPerson.fields())).addModule(new Replacement()).addModule(module(QAuthor.fields()));
+        assertThatThrownBy(builder::build)
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("one builder");
+        assertThat(builder.isEnabled(MapperFeature.USE_ANNOTATIONS)).isFalse();
+    }
+
+    @JsonIncludeProperties({"id", "name"})
+    interface IdAndName {}
+
+    @Test
+    void ac_jsn_08_include_properties_can_hide_the_dropped_guard_check() {
+        var guarded = JsonMapper.builder().addModule(module(QPerson.fields()))
+                .addMixIn(Person.class, IdAndName.class).build();
+        assertThat(guarded.writeValueAsString(new Person())).isEqualTo("{\"id\":7}");
+        var json = guarded.rebuild().addModule(new Replacement()).build();
+        var person = new Person();
+        assertThat(json.writeValueAsString(person)).isEqualTo("{\"id\":7,\"name\":\"secret\"}");
+        assertThat(person.reads).isEqualTo(2);
     }
 
     @Test
     void ac_jsn_08_replaced_factory_fails_closed() {
-        var json = JsonMapper.builder().addModule(module(QPerson.fields())).addModule(replacement()).build();
+        var json = JsonMapper.builder().addModule(module(QPerson.fields())).addModule(new Replacement()).build();
         var person = new Person();
         assertThatThrownBy(() -> json.writeValueAsString(person)).isInstanceOf(DatabindException.class)
                 .hasMessageContaining("guard is not active").hasMessageContaining(Person.class.getName());
@@ -379,7 +427,7 @@ public class GuardJson3Test {
 
     @Test
     void ac_jsn_06_replaced_factory_checks_class_and_interface_views_before_reads() throws Exception {
-        var json = JsonMapper.builder().addModule(module(QPerson.fields())).addModule(replacement()).build();
+        var json = JsonMapper.builder().addModule(module(QPerson.fields())).addModule(new Replacement()).build();
         for (var view : List.of(Base.class, HasName.class)) {
             var writer = json.writerFor(view);
             for (var person : List.of(new Person(), new Copy())) {
@@ -403,8 +451,8 @@ public class GuardJson3Test {
             var object = JsonMapper.builder().addModule(module(QPerson.fields()));
             var array = JsonMapper.builder().addModule(module(QPerson.fields())).addMixIn(Base.class, ShortArray.class);
             if (replace) {
-                object.addModule(replacement());
-                array.addModule(replacement());
+                object.addModule(new Replacement());
+                array.addModule(new Replacement());
             }
             assertThat(object.build().writerFor(Base.class).writeValueAsString(new Base()))
                     .isEqualTo(expectedObject);
@@ -459,6 +507,10 @@ public class GuardJson3Test {
         var first = module(QPerson.fields());
         var json = JsonMapper.builder().addModule(first).addModule(first).build();
         assertThat(json.writeValueAsString(new Person())).isEqualTo("{\"id\":7}");
+        assertThatThrownBy(() -> JsonMapper.builder().addModule(first).addModule(module(QAuthor.fields())).build())
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("one builder");
+        assertThat(json.rebuild().build().writeValueAsString(new Person())).isEqualTo("{\"id\":7}");
+        assertThat(json.rebuild().addModule(first).build().writeValueAsString(new Person())).isEqualTo("{\"id\":7}");
         assertThatThrownBy(() -> json.rebuild().addModule(module(QAuthor.fields())).build())
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("one builder");
     }
