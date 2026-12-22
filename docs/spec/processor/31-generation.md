@@ -427,8 +427,10 @@ and cycles), and correlated children separately from keyed resolution. The build
 for records and an accessible getter for classes. Otherwise cache a `VarHandle` via `privateLookupIn` on first
 read. Access failure throws `IllegalStateException` naming model and member. Building the index performs no lookup.
 
-**R-GEN-33** *(D-121)* The generated code passes constants, never key strings, apart from the reserved set names `ALL`
-and `DEFAULT`. `FieldIndex` derives each key from the constant itself, with tier 1 of the rule `orderedBy` uses
+**R-GEN-33** *(D-121)* For selectable, filterable and keyed-child resolution, generated code passes constants,
+never key strings. It may pass the reserved set names `ALL` and `DEFAULT` and processor-resolved member names
+for selection readers and nested or correlated metadata (`selected`, `nestedIndex`, `correlatedChild`).
+`FieldIndex` derives each key from the constant itself, with tier 1 of the rule `orderedBy` uses
 (R-QRY-14), through one helper both share. Selectable columns expose model join presence keys even
 when select sets are disabled (R-COL-24, D-335). Nested entity-join objects and their columns use the same complete
 dotted paths as association joins (D-338). The index holds the following, in declaration order:

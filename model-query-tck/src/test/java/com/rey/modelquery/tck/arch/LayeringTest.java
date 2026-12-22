@@ -174,6 +174,10 @@ class LayeringTest {
                 "com.rey.modelquery.jpa.ModelQueryExecutor");
         proves(LayeringRules::jacksonDependencies, F + "jackson.internal.BadShared",
                 "tools.jackson.core.JsonGenerator");
+        proves(LayeringRules::jacksonDependencies, F + "jackson.internal.BadSharedAdapter2",
+                "com.rey.modelquery.jackson.ModelQueryJacksonModule");
+        proves(LayeringRules::jacksonDependencies, F + "jackson.internal.BadSharedAdapter3",
+                "com.rey.modelquery.jackson3.ModelQueryJacksonModule");
         proves(LayeringRules::jacksonDependencies, F + "jackson3.BadJackson3",
                 "com.rey.modelquery.jpa.ModelQueryExecutor");
     }

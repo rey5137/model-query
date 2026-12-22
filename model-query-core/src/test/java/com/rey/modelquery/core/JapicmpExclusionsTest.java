@@ -62,9 +62,9 @@ class JapicmpExclusionsTest {
 
         // The fixture removes a method from every kind of non-API too; none of those shows up above.
         assertThat(removedMethods(before, after)).doesNotContain("IncubatingType.gone", "Mixed.incubating",
-                "Mixed.engine", "EngineType.gone");
+                "Mixed.engine", "EngineType.gone", "Shared.gone");
         assertThat(removedMethods(before, after, List.of())).contains("Frozen.gone", "IncubatingType.gone",
-                "Mixed.incubating", "Mixed.engine", "EngineType.gone", "Vendor.gone");
+                "Mixed.incubating", "Mixed.engine", "EngineType.gone", "Vendor.gone", "Shared.gone");
     }
 
     private List<String> removedMethods(Path before, Path after) throws Exception {
@@ -127,10 +127,10 @@ class JapicmpExclusionsTest {
         Path classes = Files.createDirectories(dir.resolve(name + "-classes"));
         List<JavaFileObject> units = new ArrayList<>();
         types.forEach((type, body) -> units.add(source(PKG, type, body)));
-        // the vendor package: same removal, excluded by package
-        String vendor = "public class Vendor { public void kept() {} "
-                + (name.equals("before") ? "public void gone() {}" : "") + " }";
-        units.add(source("com.rey.modelquery.jpa.vendor", "Vendor", vendor));
+        // Same removal in packages excluded by name.
+        String body = " { public void kept() {} " + (name.equals("before") ? "public void gone() {}" : "") + " }";
+        units.add(source("com.rey.modelquery.jpa.vendor", "Vendor", "public class Vendor" + body));
+        units.add(source("com.rey.modelquery.jackson.internal", "Shared", "public class Shared" + body));
         String classpath = codeSource(Incubating.class) + java.io.File.pathSeparator + codeSource(EngineFacing.class);
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         boolean ok = compiler.getTask(null, null, null, List.of("-d", classes.toString(), "-classpath", classpath),
