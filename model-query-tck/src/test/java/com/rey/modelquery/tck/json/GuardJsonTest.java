@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.annotation.JsonAnyGetter;
+import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIdentityInfo;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -58,6 +59,10 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 public class GuardJsonTest {
+    interface HasName {
+        String getName();
+    }
+
     public static class Base {
         int reads;
         public Long getId() { reads++; return 7L; }
@@ -66,7 +71,7 @@ public class GuardJsonTest {
 
     @QueryModel(root = TaggedCardEntity.class)
     @JsonIgnoreProperties("secret")
-    public static class Person extends Base {
+    public static class Person extends Base implements HasName {
         @PrimaryKey private Long id;
         private String name;
         @Selected private SelectSet<Person> picked = SelectSet.of(QPerson.ID);
@@ -309,20 +314,35 @@ public class GuardJsonTest {
         Substitute(BeanSerializer bean) { super(bean); }
     }
 
-    @Test
-    void ac_jsn_08_substituted_bean() {
-        var substitute = new SimpleModule().setSerializerModifier(new BeanSerializerModifier() {
+    private static SimpleModule substitute() {
+        return new SimpleModule().setSerializerModifier(new BeanSerializerModifier() {
             @Override
             public JsonSerializer<?> modifySerializer(SerializationConfig config, BeanDescription bean,
                     JsonSerializer<?> serializer) {
                 return bean.getBeanClass() == Person.class ? new Substitute((BeanSerializer) serializer) : serializer;
             }
         });
+    }
+
+    @Test
+    void ac_jsn_08_substituted_bean() {
+        var substitute = substitute();
         var person = new Person();
         person.setPicked(SelectSet.of());
         refused(mapper(QPerson.fields()).registerModule(substitute), person, person, "Person", Substitute.class);
         refused(new ObjectMapper().registerModule(substitute).registerModule(module(QPerson.fields())),
                 person, person, "Person", Substitute.class);
+    }
+
+    @Test
+    void ac_jsn_08_class_converter_rejects_substituted_delegate_in_either_order() {
+        var person = new Person();
+        var reference = new Reference(person);
+        for (var json : List.of(
+                JsonMapper.builder().addModule(substitute()).addModule(module(QPerson.fields())).build(),
+                JsonMapper.builder().addModule(module(QPerson.fields())).addModule(substitute()).build())) {
+            refused(json, reference, person, "Person", Substitute.class);
+        }
     }
 
     @Test
@@ -412,6 +432,86 @@ public class GuardJsonTest {
         }
         assertThatThrownBy(() -> json.writeValueAsString(person)).hasMessageContaining(Person.class.getName());
         assertThat(person.reads).isZero();
+    }
+
+    @Test
+    void ac_jsn_06_replaced_factory_checks_class_and_interface_views_before_reads() throws Exception {
+        var json = mapper(QPerson.fields()).setSerializerFactory(BeanSerializerFactory.instance);
+        for (var view : List.of(Base.class, HasName.class)) {
+            var writer = json.writerFor(view);
+            for (var person : List.of(new Person(), new Copy())) {
+                assertThatThrownBy(() -> writer.writeValueAsString(person)).isInstanceOf(JsonMappingException.class)
+                        .hasMessageContaining("guard is not active").hasMessageContaining(person.getClass().getName());
+                assertThat(person.reads).isZero();
+            }
+        }
+    }
+
+    @JsonFormat(shape = JsonFormat.Shape.ARRAY)
+    interface ShortArray {}
+
+    @Test
+    void ac_jsn_07_unrelated_supertype_keeps_object_and_array_shape() throws Exception {
+        var plain = JsonMapper.builder().build();
+        var expectedObject = plain.writerFor(Base.class).writeValueAsString(new Base());
+        var expectedArray = JsonMapper.builder().addMixIn(Base.class, ShortArray.class).build()
+                .writerFor(Base.class).writeValueAsString(new Base());
+        assertThat(plain.readTree(expectedObject).isObject()).isTrue();
+        assertThat(plain.readTree(expectedArray).isArray()).isTrue();
+        assertThat(plain.readTree(expectedArray).size()).isEqualTo(2);
+        for (boolean replace : List.of(false, true)) {
+            var object = mapper(QPerson.fields());
+            var array = mapper(QPerson.fields()).addMixIn(Base.class, ShortArray.class);
+            if (replace) {
+                object.setSerializerFactory(BeanSerializerFactory.instance);
+                array.setSerializerFactory(BeanSerializerFactory.instance);
+            }
+            assertThat(object.writerFor(Base.class).writeValueAsString(new Base()))
+                    .isEqualTo(expectedObject);
+            assertThat(array.writerFor(Base.class).writeValueAsString(new Base()))
+                    .isEqualTo(expectedArray);
+        }
+    }
+
+    record Token(@JsonProperty("@modelQueryGuard") String token, int id) {}
+
+    interface GuardName {
+        @JsonProperty("@modelQueryGuard") Long getId();
+    }
+
+    static class WriterCopy extends BeanPropertyWriter {
+        WriterCopy(BeanPropertyWriter writer) { super(writer); }
+    }
+
+    private static SimpleModule copyWriters() {
+        return new SimpleModule().setSerializerModifier(new BeanSerializerModifier() {
+            @Override
+            public List<BeanPropertyWriter> changeProperties(SerializationConfig config, BeanDescription bean,
+                    List<BeanPropertyWriter> writers) {
+                writers.replaceAll(WriterCopy::new);
+                return writers;
+            }
+        });
+    }
+
+    @Test
+    void ac_jsn_01_tripwire_name_keeps_real_writers_even_after_copy() throws Exception {
+        for (boolean copy : List.of(false, true)) {
+            var builder = JsonMapper.builder().addModule(module(QPerson.fields()))
+                    .addMixIn(Person.class, GuardName.class);
+            if (copy) {
+                builder.addModule(copyWriters());
+            }
+            var json = builder.build();
+            var person = new Person();
+            assertThat(json.writeValueAsString(person)).isEqualTo("{\"@modelQueryGuard\":7}");
+            assertThat(person.reads).isOne();
+            person.setPicked(SelectSet.of());
+            assertThat(json.writeValueAsString(person)).isEqualTo("{}");
+            assertThat(person.reads).isOne();
+            assertThat(json.writeValueAsString(new Token("retained", 7)))
+                    .isEqualTo("{\"@modelQueryGuard\":\"retained\",\"id\":7}");
+        }
     }
 
     @Test
