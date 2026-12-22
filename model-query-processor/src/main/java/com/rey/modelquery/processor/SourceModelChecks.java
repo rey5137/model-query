@@ -1,9 +1,13 @@
 package com.rey.modelquery.processor;
 
+import com.rey.modelquery.annotations.JoinKind;
 import com.rey.modelquery.processor.ModelDefinition.ModelField;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
+import javax.lang.model.element.TypeElement;
+import javax.lang.model.type.DeclaredType;
 
 /** The source-over-source restrictions and inherited key metadata (R-SRC-16, R-PROC-40). */
 final class SourceModelChecks {
@@ -86,6 +90,80 @@ final class SourceModelChecks {
         }
         EntityAttribute attribute = metamodel.resolve(model.root(), field.attribute()).attribute();
         return attribute != null && attribute.nullable();
+    }
+
+    /**
+     * Why a primitive field can't hold what {@code field} reads, as far as the mapping shows: a {@code treat}, a
+     * {@code LEFT} entity or source join, or a nullable attribute, followed through the sources read and their
+     * branches (R-PROC-50, D-378). {@code null} when nothing shows; a NULL then fails at read time (MQ2216).
+     */
+    String nullCause(ModelDefinition model, ModelField field) {
+        String cause = ownNullCause(model, field);
+        if (cause != null) {
+            return cause;
+        }
+        return branches(model).stream().flatMap(branch -> branch.readable().stream()
+                .filter(each -> each.name().equals(field.name()))
+                .map(each -> ownNullCause(branch, each)))
+                .filter(Objects::nonNull).findFirst().orElse(null);
+    }
+
+    private String ownNullCause(ModelDefinition model, ModelField field) {
+        // Aggregate, computed and window fields are no columns; the CTE assigns the others a value.
+        if (!field.column() || field.depth() || field.discriminated() || field.subtype()) {
+            return null;
+        }
+        if (field.treat() != null) {
+            return "is a treat column, NULL in a row of another subtype";
+        }
+        if (field.sourceColumn() != null) {
+            var join = model.joinSources().stream()
+                    .filter(each -> each.name().equals(field.sourceColumn().join())).findFirst().orElse(null);
+            if (join == null || join.sourceModel() == null) {
+                return null;
+            }
+            if (join.kind().equals(JoinKind.LEFT.name())) {
+                return "comes through the LEFT source join '" + join.name() + "', which may match no row";
+            }
+            return join.sourceModel().readable().stream()
+                    .filter(each -> each.name().equals(field.sourceColumn().field())).findFirst()
+                    .map(inner -> nullCause(join.sourceModel(), inner)).orElse(null);
+        }
+        boolean leftEntityJoin = model.entityJoins().stream().anyMatch(join -> join.name().equals(field.entityJoin())
+                && join.kind().equals(JoinKind.LEFT.name()));
+        if (leftEntityJoin) {
+            return "comes through the LEFT entity join '" + field.entityJoin() + "', which may match no row";
+        }
+        if (model.readsSource()) {
+            ModelField inner = model.sourceField(field.attribute());
+            return inner == null ? null : nullCause(model.source(), inner);
+        }
+        TypeElement root = model.entityRoot(field.entityJoin());
+        EntityAttribute attribute = metamodel.resolve(root, field.attribute(), !field.entityJoin().isEmpty())
+                .attribute();
+        // A @MapsId foreign key is part of the primary key, and so are an @EmbeddedId's parts; neither is annotated so.
+        if (attribute == null || !attribute.nullable() || attribute.mapsId()
+                || inEmbeddedId(root, field.attribute())) {
+            return null;
+        }
+        return "reads the nullable attribute '" + field.attribute() + "' of " + root.getSimpleName()
+                + " (declare nullable = false or optional = false there if it is never NULL)";
+    }
+
+    /** Whether a step of {@code path} before its last is an {@code @EmbeddedId} of the type it is looked up on. */
+    private boolean inEmbeddedId(TypeElement root, String path) {
+        List<EntityMetamodel.Step> steps = metamodel.walk(root, path).steps();
+        TypeElement owner = root;
+        for (EntityMetamodel.Step step : steps.subList(0, steps.size() - 1)) {
+            EntityAttribute attribute = step.attribute();
+            EntityMetamodel.Id id = metamodel.id(owner);
+            if (!id.components().isEmpty() && id.attributes().contains(attribute.name())) {
+                return true;
+            }
+            DeclaredType next = attribute.joinable() ? attribute.target() : (DeclaredType) attribute.type();
+            owner = (TypeElement) next.asElement();
+        }
+        return false;
     }
 
     private List<ModelDefinition> branches(ModelDefinition shape) {

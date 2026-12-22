@@ -584,6 +584,10 @@ public enum MqCode {
     @Incubating
     MQ2215("A query with key groups is read by anything but byKeys or one(query, key)"),
 
+    /** A generated mapper read NULL for a primitive field (R-GEN-09, D-391). */
+    @Incubating
+    MQ2216("A column read into a primitive field is NULL"),
+
     /** A sort property names no selected column or aggregate, or more than one (R-QRY-14, D-52). */
     MQ2301("A sort property resolves to no selected column or to more than one"),
 

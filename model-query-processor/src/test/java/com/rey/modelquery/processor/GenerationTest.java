@@ -469,8 +469,8 @@ class GenerationTest {
         assertThat(compilation).succeededWithoutWarnings();
         assertThat(generatedFlat(compilation, "flags.QFlagView"))
                 .contains("m.setIsActive(row.get(IS_ACTIVE))")
-                .contains("m.setDeleted(row.get(IS_DELETED))")
-                .contains("m.setPaid(row.get(PAID))");
+                .contains("m.setDeleted(row.required(IS_DELETED, \"FlagView.isDeleted\"))")
+                .contains("m.setPaid(row.required(PAID, \"FlagView.paid\"))");
     }
 
     @Test
@@ -510,7 +510,7 @@ class GenerationTest {
         assertThat(compilation).succeededWithoutWarnings();
         assertThat(generatedFlat(compilation, "flags.QFlagView"))
                 .contains("m.setIsActive(row.get(IS_ACTIVE))")
-                .contains("m.setDeleted(row.get(IS_DELETED))");
+                .contains("m.setDeleted(row.required(IS_DELETED, \"FlagView.isDeleted\"))");
     }
 
     @Test

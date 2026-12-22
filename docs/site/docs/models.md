@@ -41,7 +41,8 @@ public record OrderLineView(
 ```
 
 Its generated `KEY` is `PrimaryKey.composite(ORDER_ID, LINE_NO)`, typed `PrimaryKey<OrderLineView, List<Object>>`, and
-it counts as present when any key column is non-null. With `generateInserts`, see the composite-key notes under
+it counts as present when any key column is non-null. `QOrderLineView.key(orderId, lineNo)` builds its key with the
+types checked, to pass to `one`, `findByKey` or `whereKey`. With `generateInserts`, see the composite-key notes under
 [One model for reading and creating](#one-model-for-reading-and-creating).
 
 A field of type `Instant` or `Date` over a `java.sql.Timestamp` attribute needs no `converter`: the processor gives it
@@ -62,7 +63,11 @@ with `getTime()`.
 
 A class model needs a no-argument constructor visible from its package and setters. Record components that are
 primitive are only allowed on the primary key of a plain model; use the boxed type elsewhere, because a column can be
-NULL.
+NULL. A class model's field, and a record's key, may be primitive only if its column can't be: it is `MQ3009` over a
+nullable attribute (declare `nullable = false` or `optional = false` on the entity member), a `treat` column, or a
+`LEFT` entity or source join, converted or not. A `nullable = false` given only in `@AttributeOverride` or `orm.xml`
+isn't seen, so box that field. A `NULL` the mapping can't show, such as through an optional to-one path or a source's
+aggregate or window column, throws `MQ2216` when the row is read.
 
 ## What the processor generates
 
@@ -463,7 +468,10 @@ directly or in a nested model. A child model with a source root or source join f
 ## Shared accessors across models
 
 A type carries one of `@QueryModel`, `@UpdateModel` and `@InsertModel` (`MQ3503` otherwise), and the processor reads
-only the fields a model declares itself, never a superclass's: a field inherited from a base class is not a column.
+only the fields a model declares itself, never a superclass's. So that none is lost silently, an inherited field is a
+compile error (`MQ3048`) when it carries a model-query annotation other than `@Transient`, or is named as an attribute
+of the root (a field of the source, for a model that reads one). Declare the field on the model, or annotate it
+`@Transient` on the base class; an inherited field with any other name stays silent.
 When a read model and a write model over one entity share fields, declare them in each record and share the accessors
 through an interface instead:
 

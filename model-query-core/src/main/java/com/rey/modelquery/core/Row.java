@@ -26,6 +26,23 @@ public interface Row {
     <C> C get(SelectField<?, C> column);
 
     /**
+     * {@link #get} for a generated mapper's primitive field, named {@code field} as {@code Model.field}: a NULL value
+     * is an error rather than an unboxing {@link NullPointerException} (R-GEN-09, D-391).
+     *
+     * @throws ModelQueryExecutionException {@code MQ2216} when the value is {@code null}
+     */
+    @EngineFacing
+    @Incubating
+    default <C> C required(SelectField<?, C> column, String field) {
+        C value = get(column);
+        if (value == null) {
+            throw new ModelQueryExecutionException(MqCode.MQ2216, field + ": column " + column.name()
+                    + " is NULL, and a primitive field can't hold it; use " + column.type().getSimpleName());
+        }
+        return value;
+    }
+
+    /**
      * The value of {@code column} as read, before any {@link ColumnConverter}: the entity attribute's value, or
      * {@code null} when the column is NULL or was not selected. Primary keys, keyset cursors and export dedupe read
      * it, so a converter that maps two attribute values to one model value cannot merge two keys (R-COL-11).

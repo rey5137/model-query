@@ -3,6 +3,7 @@ package com.rey.modelquery.tck.fch;
 import static com.rey.modelquery.tck.fch.FetchTestSupport.withExecutor;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.rey.modelquery.annotations.Child;
 import com.rey.modelquery.annotations.PrimaryKey;
@@ -27,6 +28,7 @@ import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckTest;
 import com.rey.modelquery.tck.sql.SqlSnapshots;
 import java.sql.SQLException;
+import java.util.Arrays;
 import java.util.List;
 
 public class FirstPerParentLoadTest {
@@ -112,6 +114,21 @@ public class FirstPerParentLoadTest {
                     assertThat(executor.list(query, Limit.unlimited())).singleElement()
                             .satisfies(owner -> assertThat(owner.shared()).containsExactly(new SharedKey(1L, 1L)))));
         }
+    }
+
+    @TckTest
+    void ac_gen_57_the_typed_composite_key_reads_one_row_and_refuses_null(TckDatabase db) throws SQLException {
+        try (var scratch = DifferentialDatabases.open(db.target())) {
+            seedKeys(scratch.database());
+            var query = QRankedNode.query().select(QRankedNode.ALL).build();
+            withExecutor(JoinTestSupport.dataSource(scratch.database()), CompositeNodeEntity.class, executor ->
+                    assertThat(executor.one(query, QRankedNode.key(1, 2L)))
+                            .contains(new RankedNode(1, 2L, "second")));
+        }
+        var refused = catchThrowable(() -> QRankedNode.KEY.attributeKey(Arrays.asList(1, null)));
+        assertThatThrownBy(() -> QRankedNode.key(1, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage(refused.getMessage());
     }
 
     @TckTest

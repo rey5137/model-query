@@ -186,6 +186,7 @@ a complete matching key and processor evidence exists, the message names both vi
 | `MQ2213` | Duplicate identity key or joined target key (details below). | `engine/21` R-PAG-26, `api/17` |
 | `MQ2214` | A treated offset page contradicts its total; logged `WARNING`, never thrown | `engine/21` R-PAG-27 |
 | `MQ2215` | A query with key groups read by anything but `byKeys` or `one(q, key)`: `list`, `page`, keyset `page`, `count`, `one(q)`, `first(q)`, `export`, `stream`, or as the `returning` query of `updateReturning`, `deleteReturning`, `insertReturning` or `persist`; at the executor call, before any statement and any lock refusal, naming the call and the params the groups bind | `engine/20` R-EXE-18, D-207 |
+| `MQ2216` | A generated mapper read `NULL` into a primitive field: `<Model>.<field>: column <col> is NULL, and a primitive field can't hold it; use <Boxed>` | `processor/31` R-GEN-09, D-391 |
 | `MQ2301` | A sort property resolves to no selected column or to more than one (on any tier), or asks for `ignoreCase`; a sort on an ungrouped query without a primary key; a sorted copy that fails `build()`, as the cause | `api/11` R-QRY-14, `integration/50` R-SPR-06 |
 | `MQ2501` | A bulk write, other than `commitEachChunk()`, or `persist` ran without an active transaction | `api/14` R-WRT-18, R-WRT-39 |
 | `MQ2502` | A per-chunk write failed; `ChunkedWriteException` carries the committed rows, the last committed key and the keys of a chunk in doubt | `api/14` R-WRT-20 |
@@ -232,7 +233,7 @@ precedence, entity or deployment changed); start again with KeysetSpec.first`.
 
 ## 4. `MQ3xxx` — annotation processing
 
-Catalogued with messages in `processor/32` §1: `MQ3001`–`MQ3047` for structural checks, options, bound models and
+Catalogued with messages in `processor/32` §1: `MQ3001`–`MQ3048` for structural checks, options, bound models and
 query sources and inheritance declarations (D-134, D-143, D-145, D-154, D-188, D-189, D-193, D-213). For joined-entity
 aggregates, `MQ3046` includes an unknown join and a nonempty `entityJoin` combined with an explicit or bound
 expression, for any function (R-PROC-47, D-202). For key joins, `MQ3046` covers mixed, malformed, repeated or

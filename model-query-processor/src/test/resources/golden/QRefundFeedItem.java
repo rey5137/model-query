@@ -9,6 +9,7 @@ import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.SourceQuery;
 import com.rey.modelquery.core.TableField;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import javax.annotation.processing.Generated;
 
@@ -36,6 +37,18 @@ public final class QRefundFeedItem {
             ID);
 
     private QRefundFeedItem() {
+    }
+
+    /**
+     * A composite key from its values, as {@code KEY} takes it; incubating.
+     */
+    @Incubating
+    public static List<Object> key(String kind, Long id) {
+        if (kind == null || id == null) {
+            throw new IllegalArgumentException("a key component is null: "
+                    + Arrays.<Object>asList(kind, id));
+        }
+        return List.of(kind, id);
     }
 
     public static SourceQuery.Builder<RefundEntity, RefundFeedItem, FeedItem> source() {

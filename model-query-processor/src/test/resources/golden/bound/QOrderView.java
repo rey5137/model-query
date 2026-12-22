@@ -72,7 +72,7 @@ public final class QOrderView {
             m.setNotes(row.get(NOTES));
         }
         if (row.isSelected(PAID)) {
-            m.setPaid(row.get(PAID));
+            m.setPaid(row.required(PAID, "OrderView.paid"));
         }
         return m;
     }

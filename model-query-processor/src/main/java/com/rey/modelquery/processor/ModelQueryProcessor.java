@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -23,6 +24,7 @@ import javax.annotation.processing.SupportedOptions;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.tools.Diagnostic;
 
@@ -81,6 +83,8 @@ public final class ModelQueryProcessor extends AbstractProcessor {
     private final Set<Origin> origins = new LinkedHashSet<>();
     @Incubating
     private final Set<String> entityNames = new LinkedHashSet<>();
+    /** The types this compilation has source for, over every round: only their fields have a position (R-PROC-49). */
+    private final Set<String> compiled = new HashSet<>();
 
     /** The bindings whose model's {@code root}, or a nested model's, named no class in the round before (D-107). */
     private final List<DeferredBinding> deferredBindings = new ArrayList<>();
@@ -139,6 +143,8 @@ public final class ModelQueryProcessor extends AbstractProcessor {
             roundEnv.getElementsAnnotatedWith(entityAnnotation).stream().filter(TypeElement.class::isInstance)
                     .map(TypeElement.class::cast).forEach(type -> entityNames.add(type.getQualifiedName().toString()));
         }
+        ElementFilter.typesIn(roundEnv.getRootElements()).forEach(type -> compiled.add(
+                type.getQualifiedName().toString()));
         var keys = new EntityKeyDiscovery(metamodel, entityNames.stream().map(elements::getTypeElement)
                 .filter(Objects::nonNull).collect(Collectors.toSet()));
         var builtIns = new BuiltInConverters(elements);
@@ -152,7 +158,7 @@ public final class ModelQueryProcessor extends AbstractProcessor {
                         .map(model -> elements.getTypeElement(model.name())).filter(Objects::nonNull))
                 .distinct().map(element -> reader.read(element, Kind.SOURCE)).filter(Objects::nonNull).toList();
         var round = new Round(reader, nestedModels,
-                new ModelValidator(types, metamodel, nestedModels, builtIns, sources, keys),
+                new ModelValidator(types, metamodel, nestedModels, builtIns, sources, keys, compiled),
                 new QModelWriter(types, elements, metamodel, nestedModels, builtIns, nullness, keys),
                 // A model module without Bean Validation, or without model-query-jpa, compiles and references neither.
                 new ChangesWriter(types, metamodel, elements.getTypeElement(ChangesWriter.VALID_CHANGES) != null
@@ -300,7 +306,8 @@ public final class ModelQueryProcessor extends AbstractProcessor {
 
     /**
      * Generates one bound model in its binding's package, or defers it to the next round while its {@code root}, or a
-     * nested model's, names no class yet; the last round reports it on the binding instead (D-107).
+     * nested model's, names no class yet; the last round reports it on the binding instead (D-107). A base class that
+     * names none defers it too.
      */
     private void generate(BoundModel bound, Round round) {
         Binding binding = bound.binding();
@@ -317,6 +324,14 @@ public final class ModelQueryProcessor extends AbstractProcessor {
             diagnostics.error(binding.origin(), DiagnosticCode.MQ3017, type.getSimpleName() + ": "
                     + (unresolved == type ? ROOT_UNRESOLVED : "nests " + unresolved.getSimpleName() + ", whose "
                             + ROOT_UNRESOLVED));
+            return;
+        }
+        if (InheritedFieldChecks.unresolvedBase(type)) {
+            // javac reports a class that no round generates.
+            if (!round.last()) {
+                deferredBindings.add(new DeferredBinding(Origin.of(binding.origin()), binding.kind(),
+                        binding.model().toString()));
+            }
             return;
         }
         String generator = "@" + ModelBindings.annotation(binding.kind()).getSimpleName() + " of "
@@ -356,7 +371,8 @@ public final class ModelQueryProcessor extends AbstractProcessor {
 
     /**
      * Generates one model, or defers it to the next round while its {@code root}, or a nested model's, names no class
-     * yet: another processor may generate that class in this round. The last round reports it instead (D-107).
+     * yet: another processor may generate that class in this round. The last round reports it instead (D-107). A base
+     * class that names none defers it too.
      */
     private void generate(TypeElement type, Kind kind, Round round) {
         ModelDefinition model = round.reader().read(type, kind);
@@ -372,6 +388,13 @@ public final class ModelQueryProcessor extends AbstractProcessor {
             new Diagnostics(processingEnv.getMessager()).error(type, DiagnosticCode.MQ3017, type.getSimpleName()
                     + ": " + (unresolved == type ? ROOT_UNRESOLVED
                             : "nests " + unresolved.getSimpleName() + ", whose " + ROOT_UNRESOLVED));
+            return;
+        }
+        if (InheritedFieldChecks.unresolvedBase(type)) {
+            // javac reports a class that no round generates.
+            if (!round.last()) {
+                deferred.add(new Deferred(type.getQualifiedName().toString(), kind));
+            }
             return;
         }
         validateAndWrite(model, new Diagnostics(processingEnv.getMessager()), round);

@@ -143,7 +143,11 @@ or record is `MQ3024` too. In practice javac refuses a binding in another packag
 from a subclass's body for a `protected` member type.
 
 **R-GEN-24** Every QModel with a `@PrimaryKey` declares `KEY`, a `PrimaryKey` over its key columns
-(`PrimaryKey.composite` for several), which `query()` and an outer model's `presentBy` both use.
+(`PrimaryKey.composite` for several), which `query()` and an outer model's `presentBy` both use. A generated class
+whose `KEY` is composite, a source model's nested `Rows` included, also declares the incubating
+`public static List<Object> key(A a, B b, ...)`: the boxed component types of `KEY`, parameters named after the fields,
+in `@PrimaryKey` order. A `null` component throws the `IllegalArgumentException` that `KEY` throws for a `null` in the
+list.
 
 ## 2. Records
 
@@ -168,6 +172,11 @@ Row customer = row.scoped(CUSTOMER_TABLE);
 m.setCustomer(customer.get(QCustomerView.ID) == null ? Optional.empty() : Optional.of(QCustomerView.MAPPER.map(customer)));
 return m;
 ```
+
+A primitive field, in a class mapper, a record's key component or a `Rows` mapper, is read with
+`row.required(COLUMN, "OrderView.paid")` in place of `row.get(COLUMN)` (D-391). It throws
+`ModelQueryExecutionException` `MQ2216` when the value is `NULL`; an unselected class field still keeps its
+initialiser.
 
 **R-GEN-10** Generated code calls setters by name, and the getter of a `@Join` field (R-GEN-25). Those calls are
 resolved when javac attributes the code, after every annotation processor — Lombok included — has run, so
@@ -645,3 +654,5 @@ no mapper or write method (R-GEN-37); the two vocabularies are checked at `build
 | AC-GEN-53 | Flat joins retain presence at two levels after narrowing. Sibling paths resolve and sort (D-338). |
 | AC-GEN-54 | Selection readers preserve identity through narrowing and distinguish absent, empty and null sets. |
 | AC-GEN-55 | Nested indexes resolve lazily. Correlated children stay outside keyed resolution (D-353). |
+| AC-GEN-56 | `NULL` read into a primitive field of a class model is `MQ2216`, as itself, from `list`, `page`, `one` and `export` (R-GEN-09, D-378, D-391). Tested by `PrimitiveReadTest.ac_gen_56_*` on H2. |
+| AC-GEN-57 | A composite key has `key(...)` in `KEY`'s order and a single key has none; it reads the row with `one`, and a `null` component is refused as `KEY` refuses it (R-GEN-24). Tested by `CompositeKeyMethodTest.ac_gen_57_*` and `FirstPerParentLoadTest.ac_gen_57_*`. |

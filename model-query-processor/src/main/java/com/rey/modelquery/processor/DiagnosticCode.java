@@ -30,8 +30,8 @@ enum DiagnosticCode {
     /** A class model has no no-arg constructor visible from its package. */
     MQ3008("Class model has no visible no-arg constructor"),
 
-    /** A record component is primitive and not a {@code @PrimaryKey}. */
-    MQ3009("Record component is primitive and not a @PrimaryKey"),
+    /** A record component is primitive and not a {@code @PrimaryKey}, or a primitive field's column can be NULL. */
+    MQ3009("Primitive field can't hold the NULL its column can have"),
 
     /** A record model cannot be built through a canonical constructor of known types. */
     MQ3010("Record model is generic or has no usable canonical constructor"),
@@ -165,6 +165,9 @@ enum DiagnosticCode {
 
     /** An invalid {@code @Join(entityJoin)}, including an {@code INNER} join below a {@code LEFT} one (R-PROC-48). */
     MQ3047("Invalid @Join(entityJoin) declaration"),
+
+    /** A model inherits a field it would silently lose. */
+    MQ3048("Inherited field carries a model-query annotation or names a root attribute"),
 
     /** An {@code @Aggregate} field is primitive, though an aggregate can be {@code NULL}. */
     MQ3201("@Aggregate field is primitive"),

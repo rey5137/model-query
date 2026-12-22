@@ -45,7 +45,8 @@ public final class QOrderSummary {
     }
 
     private static OrderSummary map(Row row) {
-        return new OrderSummary(row.get(ID), row.get(STATUS), row.get(CITY), row.get(NOTES), null);
+        return new OrderSummary(row.required(ID, "OrderSummary.id"), row.get(STATUS), row.get(CITY),
+                row.get(NOTES), null);
     }
 
     /**

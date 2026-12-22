@@ -343,4 +343,109 @@ class RoundDeferralTest {
                 .singleElement()
                 .satisfies(message -> assertThat(message.element()).hasToString("persistence.Models"));
     }
+
+    /** A model whose base class another processor may generate (R-PROC-49). */
+    private static final JavaFileObject BASED_VIEW = source("models.BasedView", """
+            package models;
+
+            import com.rey.modelquery.annotations.PrimaryKey;
+            import com.rey.modelquery.annotations.QueryModel;
+
+            @QueryModel(root = ParcelEntity.class)
+            public class BasedView extends gen.BaseView {
+                @PrimaryKey Long id;
+
+                public void setId(Long id) {}
+            }
+            """);
+
+    private static final JavaFileObject PLAIN_PARCEL = source("models.ParcelEntity", """
+            package models;
+
+            @jakarta.persistence.Entity
+            public class ParcelEntity {
+                @jakarta.persistence.Id
+                private Long id;
+                private String carrier;
+            }
+            """);
+
+    @Test
+    void ac_proc_79_a_base_another_processor_generates_is_checked_in_a_later_round() {
+        Compilation compilation = javac()
+                .withProcessors(new ModelQueryProcessor(), new SourceGenerator("gen.BaseView", """
+                        package gen;
+
+                        public class BaseView {
+                            @com.rey.modelquery.annotations.Column
+                            public String carrier;
+                        }
+                        """))
+                .compile(BASED_VIEW, PLAIN_PARCEL);
+
+        assertThat(errors(compilation)).singleElement().asString()
+                .startsWith("MQ3048: BasedView.carrier: inherited from BaseView");
+    }
+
+    @Test
+    void ac_proc_79_a_harmless_generated_base_leaves_the_model_generated() {
+        Compilation compilation = javac()
+                .withProcessors(new ModelQueryProcessor(), new SourceGenerator("gen.BaseView", """
+                        package gen;
+
+                        public class BaseView {}
+                        """))
+                .compile(BASED_VIEW, PLAIN_PARCEL);
+
+        assertThat(compilation).succeededWithoutWarnings();
+        assertThat(compilation.generatedSourceFile("models.QBasedView")).isPresent();
+    }
+
+    @Test
+    void ac_proc_79_a_base_that_never_appears_is_left_to_javac() {
+        var processor = new ProcessorHarness.Recording();
+
+        Compilation compilation = processor.compile(BASED_VIEW, PLAIN_PARCEL);
+
+        assertThat(compilation).failed();
+        assertThat(errors(compilation)).isNotEmpty().noneMatch(error -> error.startsWith("MQ"));
+        assertThat(processor.messages()).isEmpty();
+        assertThat(processor.originating()).isEmpty();
+    }
+
+    @Test
+    void ac_proc_79_a_bound_model_over_a_generated_base_is_checked_in_a_later_round() {
+        Compilation compilation = javac()
+                .withProcessors(new ModelQueryProcessor(), new SourceGenerator("gen.BaseView", """
+                        package gen;
+
+                        public class BaseView {
+                            @com.rey.modelquery.annotations.Column
+                            public String carrier;
+                        }
+                        """))
+                .compile(source("models.BasedView", """
+                        package models;
+
+                        import com.rey.modelquery.annotations.PrimaryKey;
+
+                        public class BasedView extends gen.BaseView {
+                            @PrimaryKey Long id;
+
+                            public void setId(Long id) {}
+                        }
+                        """), PLAIN_PARCEL, source("persistence.Models", """
+                        package persistence;
+
+                        import com.rey.modelquery.annotations.BindQueryModel;
+                        import models.BasedView;
+                        import models.ParcelEntity;
+
+                        @BindQueryModel(model = BasedView.class, root = ParcelEntity.class)
+                        final class Models {}
+                        """));
+
+        assertThat(errors(compilation)).singleElement().asString()
+                .startsWith("MQ3048: BasedView.carrier: inherited from BaseView");
+    }
 }

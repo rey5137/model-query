@@ -19,6 +19,8 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 - `FieldIndex.only` accepts correlated child names and keeps their nested indexes. `correlatedNames()` lists
   them in declaration order and `MQ1105` includes them among the accepted names.
 - Generated `FieldIndex` metadata exposes the selection reader and nested model indexes.
+- A generated class with a composite key has `key(a, b, ...)`, the key with its component types checked, and
+  `Row.required` reads a generated mapper's primitive field.
 - The optional `model-query-jackson` adapter follows mapped selections and child loads when writing JSON
   with Jackson 2 (2.18 or later) or Jackson 3. Register the module before using the mapper. See
   [JSON output](docs/site/docs/json-output.md) for the supported serializers and access requirements.
@@ -30,6 +32,12 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 - **Breaking change** — An ungrouped export now fails with `MQ2213` when a source repeats a primary key
   within one page, even if other rows separate the duplicates. Repeats from filter-only to-many joins still
   export once.
+- **Breaking change** — A model that inherits a field carrying a model-query annotation, or named as an attribute of
+  its root, no longer compiles (`MQ3048`); it was silently left out. Declare the field on the model, or annotate it
+  `@Transient` on the base class.
+- **Breaking change** — A primitive field whose column can be `NULL` no longer compiles (`MQ3009`, on class models
+  too); use the boxed type, or declare `nullable = false` or `optional = false` on the entity. A `NULL` the processor
+  can't see now throws `MQ2216` instead of a `NullPointerException`.
 
 ### Fixed
 

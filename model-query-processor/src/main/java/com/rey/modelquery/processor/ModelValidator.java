@@ -106,10 +106,11 @@ final class ModelValidator {
     private final JoinSourceChecks joinSourceChecks;
     private final EntityJoinChecks entityJoinChecks;
     private final NestedJoinChecks nestedJoinChecks;
+    private final InheritedFieldChecks inheritedFieldChecks;
 
     ModelValidator(
             Types types, EntityMetamodel metamodel, NestedModels nestedModels, BuiltInConverters builtIns,
-            List<ModelDefinition> sources, EntityKeyDiscovery keys) {
+            List<ModelDefinition> sources, EntityKeyDiscovery keys, Set<String> compiled) {
         this.types = types;
         this.metamodel = metamodel;
         this.nestedModels = nestedModels;
@@ -121,6 +122,7 @@ final class ModelValidator {
         this.joinSourceChecks = new JoinSourceChecks(types, metamodel);
         this.entityJoinChecks = new EntityJoinChecks(types, metamodel, builtIns, keys);
         this.nestedJoinChecks = new NestedJoinChecks(metamodel, nestedModels, builtIns);
+        this.inheritedFieldChecks = new InheritedFieldChecks(metamodel, compiled);
     }
 
     void validate(ModelDefinition model, Diagnostics diagnostics) {
@@ -158,6 +160,7 @@ final class ModelValidator {
         if (!sourceChecks.kindOk(model, diagnostics)) {
             return;
         }
+        inheritedFieldChecks.check(model, diagnostics);
         // An update model is only read, and an insert model is instantiated by its caller, never by a mapper: neither
         // its shape nor its primitives matter.
         if (model.readModel()) {
@@ -309,11 +312,8 @@ final class ModelValidator {
                     && field.sourceColumn() == null) {
                 checkAttribute(model, field, where, diagnostics);
             }
-            if (field.column() && model.isRecord() && model.readModel() && field.type().getKind().isPrimitive()
-                    && !(ungrouped && field.primaryKey())) {
-                diagnostics.error(field.element(), DiagnosticCode.MQ3009,
-                        where + "primitive components can't be null when not selected; use "
-                                + display(types.boxedClass((PrimitiveType) field.type()).asType()));
+            if (field.column() && model.readModel() && field.type().getKind().isPrimitive()) {
+                checkPrimitive(model, field, ungrouped, where, diagnostics);
             }
             if (field.join() != null) {
                 // An @Aggregate on a @Join field is MQ3204; its constant is the join's own prefix, not a clash.
@@ -1832,6 +1832,25 @@ final class ModelValidator {
                     reported = true;
                 }
             }
+        }
+    }
+
+    /**
+     * {@code MQ3009} for a primitive column that would be NULL: a record's when unselected, unless it is the key of an
+     * ungrouped query, and any read model's where the mapping shows the column can be NULL (R-PROC-50, D-378).
+     */
+    private void checkPrimitive(ModelDefinition model, ModelField field, boolean ungrouped, String where,
+            Diagnostics diagnostics) {
+        String boxed = display(types.boxedClass((PrimitiveType) field.type()).asType());
+        if (model.isRecord() && !(ungrouped && field.primaryKey())) {
+            diagnostics.error(field.element(), DiagnosticCode.MQ3009,
+                    where + "primitive components can't be null when not selected; use " + boxed);
+            return;
+        }
+        String cause = sourceChecks.nullCause(model, field);
+        if (cause != null) {
+            diagnostics.error(field.element(), DiagnosticCode.MQ3009,
+                    where + "a primitive can't hold NULL, and the column " + cause + "; use " + boxed);
         }
     }
 

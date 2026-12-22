@@ -26,6 +26,7 @@ import com.squareup.javapoet.WildcardTypeName;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -296,6 +297,9 @@ final class QModelWriter {
             type.addField(FieldSpec.builder(ParameterizedTypeName.get(PRIMARY_KEY, modelName, keyType), "KEY", CONSTANT)
                     .initializer(keys.size() == 1 ? "$T.of($L)" : "$T.composite($L)", PRIMARY_KEY, constants(keys))
                     .build());
+        }
+        if (keys.size() > 1 && keyed && !writeOnly) {
+            type.addMethod(typedKey(keys, false));
         }
         // What a fetch plan names: the model's own @Joins and its @Child fields (R-FCH-03, R-FCH-07).
         for (ModelField join : writeOnly ? List.<ModelField>of() : model.joins()) {
@@ -748,6 +752,9 @@ final class QModelWriter {
                     .initializer(keys.size() == 1 ? "$T.of($L)" : "$T.composite($L)", primaryKey, constants(keys))
                     .build());
         }
+        if (keys.size() > 1) {
+            rows.addMethod(typedKey(keys, true));
+        }
         rows.addField(FieldSpec.builder(ParameterizedTypeName.get(qualified(ROW_MAPPER), rowModel), "MAPPER", CONSTANT)
                 .initializer("$T::map", qualified(generated.nestedClass("Rows"))).build());
         rows.addMethod(MethodSpec.constructorBuilder().addModifiers(Modifier.PRIVATE).build());
@@ -765,6 +772,43 @@ final class QModelWriter {
         }
         rows.addMethod(map.build());
         return rows.build();
+    }
+
+    /**
+     * {@code key(a, b, ...)}: a composite key's components, typed and in {@code @PrimaryKey} order, as the list
+     * {@code KEY} takes. A {@code null} one is refused as {@code PrimaryKey} refuses it in a list, since
+     * {@code List.of} would throw a bare {@code NullPointerException}. In {@code Rows}, names are fully qualified.
+     */
+    private MethodSpec typedKey(List<ModelField> keys, boolean inRows) {
+        ClassName list = ClassName.get(List.class);
+        ClassName arrays = ClassName.get(Arrays.class);
+        ClassName refusal = ClassName.get(IllegalArgumentException.class);
+        ClassName incubating = INCUBATING;
+        if (inRows) {
+            incubating = qualified(incubating);
+            list = qualified(list);
+            arrays = qualified(arrays);
+            refusal = qualified(refusal);
+        }
+        CodeBlock names = keys.stream().map(field -> CodeBlock.of("$L", field.name()))
+                .collect(CodeBlock.joining(",$W"));
+        MethodSpec.Builder method = MethodSpec.methodBuilder("key")
+                .addJavadoc("A composite key from its values, as {@code KEY} takes it; incubating.\n")
+                .addAnnotation(incubating)
+                .addModifiers(Modifier.PUBLIC, Modifier.STATIC)
+                .returns(ParameterizedTypeName.get(list, TypeName.OBJECT));
+        for (ModelField field : keys) {
+            TypeName type = column(field.type());
+            method.addParameter(inRows ? qualified(type) : type, field.name());
+        }
+        return method
+                .beginControlFlow("if ($L)", keys.stream().map(field -> CodeBlock.of("$L == null", field.name()))
+                        .collect(CodeBlock.joining("$W|| ")))
+                .addStatement("throw new $T($S$W+ $T.<$T>asList($L))", refusal, "a key component is null: ", arrays,
+                        TypeName.OBJECT, names)
+                .endControlFlow()
+                .addStatement("return $T.of($L)", list, names)
+                .build();
     }
 
     /** An import-free name keeps the nested Rows vocabulary from shadowing a user's types. */
@@ -1315,6 +1359,13 @@ final class QModelWriter {
         return CodeBlock.of("$T.$L.selectedIn(row)", generated, SELECTED_FIELDS);
     }
 
+    /** Reads {@code field}'s column; a primitive field goes through {@code required}, which refuses NULL (MQ2216). */
+    private static CodeBlock read(ModelDefinition model, ModelField field) {
+        return field.type().getKind().isPrimitive()
+                ? CodeBlock.of("row.required($L, $S)", field.constant(), model.name() + "." + field.name())
+                : CodeBlock.of("row.get($L)", field.constant());
+    }
+
     /** Passes every component to the canonical constructor in order; an unselected column reads as null (R-GEN-06). */
     private void mapRecord(
             ModelDefinition model, ClassName modelName, ClassName generated, MethodSpec.Builder map) {
@@ -1323,7 +1374,7 @@ final class QModelWriter {
                 .map(field -> field.join() != null ? nested(field) : field.child() != null ? unloaded(field)
                         : field.selected() ? selected(generated)
                         : field.column() || field.computed() || field.aggregate() != null || field.window() != null
-                        ? CodeBlock.of("row.get($L)", field.constant()) : CodeBlock.of(unset(field.type())))
+                        ? read(model, field) : CodeBlock.of(unset(field.type())))
                 .collect(CodeBlock.joining(",$W"));
         map.addStatement("return new $T($L)", modelName, arguments);
     }
@@ -1341,7 +1392,7 @@ final class QModelWriter {
                 continue;
             }
             map.beginControlFlow("if (row.isSelected($L))", field.constant())
-                    .addStatement("m.$L(row.get($L))", setter(field), field.constant())
+                    .addStatement("m.$L($L)", setter(field), read(model, field))
                     .endControlFlow();
         }
         for (ModelField field : model.selected()) {

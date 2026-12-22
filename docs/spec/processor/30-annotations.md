@@ -69,6 +69,17 @@ the nested model's annotation.
 whole-table total. Without it, that combination is a diagnostic (`processor/32` `MQ3203`). `singleGroup = true` on a
 model that has `@GroupBy` fields is `MQ3207` (D-47).
 
+**R-PROC-49** *(D-372)* **Inherited fields.** A model reads only the fields it declares itself. Every superclass of a
+class model up to `Object` is walked, generic bases and bases read from class files included, for every kind of model
+(query, update, insert, source, branch, bound and element). A non-static inherited field is `MQ3048` when it carries a
+model-query annotation other than `@Transient`, or is named as an attribute of the root (a readable field of the source,
+for a model that reads one). It is silent when it carries `@Transient`, when the model declares a field of that name,
+when a nearer base already declares that name, and when its name matches no attribute. The error is reported on the
+field when its class is compiled in the same compilation, else on the model, once per field, and names the model, the
+base class and the field, with the two ways out. A model with a superclass anywhere in its chain that names no class
+yet is deferred to the next round as for an unresolved `root` (D-107), and in the last round javac's own error stands
+alone.
+
 ## 3. `@Column` and converters
 
 **R-PROC-06** `attribute` is a dotted path from `root` only when it stays inside `@Embedded` or `@EmbeddedId` values
@@ -217,6 +228,22 @@ default continues to allow expression aggregates. An unknown join name is `MQ304
 `@Column.entityJoin`, including COUNT with no attribute; attribute and `orderBy` resolution are skipped for that
 aggregate so the unknown name produces no fallback-root diagnostics. A to-many path is also `MQ3046`; existing
 attribute, result-type and aggregate option diagnostics continue to apply for a known join.
+
+**R-PROC-50** *(D-378)* **Primitive fields.** A column field of a model that is read (never of an update or insert
+model) may be primitive only when the mapping shows nothing that makes it `NULL`. It is `MQ3009` when the attribute is
+nullable, when the column is a `treat`, or when it comes through a `LEFT` entity join or source join; a
+`@PrimaryKey` is no exception. For a model that reads a source, the source field is followed to the entity attribute
+through its inner sources and branches, and the same three causes count there. A `ColumnConverter` is never called for
+`NULL`, so a converted column gets no exemption. A record's component is also `MQ3009` unless it is the
+`@PrimaryKey` of a model without `@Aggregate` or `@GroupBy` fields, and one field gets one `MQ3009`.
+
+An attribute is never `NULL` when it is an `@Id`, a part of an `@EmbeddedId` at any depth or a `@MapsId` to-one, has
+a primitive type, or declares `nullable = false` or `optional = false` on the member. A boxed `@Version` without
+`nullable = false` is refused too, since legacy rows can hold `NULL`. A `nullable = false` given only in `@AttributeOverride` or
+`orm.xml` isn't seen, so the field is refused: use the boxed type. A `NULL` the mapping can't show is not a compile
+error: a column read through a source from an aggregate, window or computed value, or a path whose to-one segment is
+optional. It is `MQ2216` at read time (`processor/31` R-GEN-09). A `@Computed` field can't be primitive (`MQ3019`),
+nor an `@Aggregate` one (`MQ3201`).
 
 ## 4. `@Join` and nested models
 

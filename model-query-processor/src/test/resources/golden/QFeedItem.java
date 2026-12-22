@@ -10,6 +10,7 @@ import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.SourceQuery;
 import com.rey.modelquery.core.TableField;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import javax.annotation.processing.Generated;
 
@@ -36,6 +37,18 @@ public final class QFeedItem {
     public static final PrimaryKey<FeedItem, List<Object>> KEY = PrimaryKey.composite(KIND, ID);
 
     private QFeedItem() {
+    }
+
+    /**
+     * A composite key from its values, as {@code KEY} takes it; incubating.
+     */
+    @Incubating
+    public static List<Object> key(String kind, Long id) {
+        if (kind == null || id == null) {
+            throw new IllegalArgumentException("a key component is null: "
+                    + Arrays.<Object>asList(kind, id));
+        }
+        return List.of(kind, id);
     }
 
     public static SourceQuery.Builder<OrderEntity, FeedItem, FeedItem> source() {
@@ -83,6 +96,18 @@ public final class QFeedItem {
         public static final com.rey.modelquery.core.RowMapper<shop.FeedItem> MAPPER = shop.QFeedItem.Rows::map;
 
         private Rows() {
+        }
+
+        /**
+         * A composite key from its values, as {@code KEY} takes it; incubating.
+         */
+        @com.rey.modelquery.annotations.Incubating
+        public static java.util.List<Object> key(java.lang.String kind, java.lang.Long id) {
+            if (kind == null || id == null) {
+                throw new java.lang.IllegalArgumentException("a key component is null: "
+                        + java.util.Arrays.<Object>asList(kind, id));
+            }
+            return java.util.List.of(kind, id);
         }
 
         private static shop.FeedItem map(com.rey.modelquery.core.Row row) {

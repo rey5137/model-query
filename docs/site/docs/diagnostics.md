@@ -233,6 +233,7 @@ See [Running queries](queries.md), [Filters](filters.md), [Grouped queries](grou
 | `MQ2212` | A read that identifies a row by its key on a query over a non-unique source: `export`, `byKeys`, `one(q, key)`, a fetch plan with a child, a join plan or an enricher, or an offset `page` whose selected column cannot be ordered. |
 | `MQ2213` | More than one row has the model's key, or key-join validation found a duplicate target key. |
 | `MQ2215` | A query with key groups read by anything but `byKeys` or `one(q, key)`: `list`, `page`, `count`, `one(q)`, `first(q)`, `export`, `stream`, or as the `returning` query of a write; before any statement, naming the call and the params the groups bind. See [Key groups](reading-keys.md#key-groups-on-a-partitioned-table). |
+| `MQ2216` | A row holds `NULL` for a model's primitive field, which can't hold it; use the boxed type. The message names the field and the column. |
 | `MQ2301` | A sort property resolves to no column or to several, asks for `ignoreCase`, or names a sort on a query without a primary key. |
 | `MQ2501` | A bulk write ran without an active transaction. |
 | `MQ2502` | A chunk of a chunked write failed; `ChunkedWriteException` says what was committed. |
@@ -274,7 +275,7 @@ The processor reports these as compiler errors (a few as warnings) pointing at t
 | `MQ3006` | Nested model has no `@PrimaryKey`, so presence cannot be decided. |
 | `MQ3007` | Join cycle between nested models. |
 | `MQ3008` | Class model has no no-arg constructor visible from its package. |
-| `MQ3009` | Record component is primitive and not `@PrimaryKey`. |
+| `MQ3009` | Record component is primitive and not `@PrimaryKey`, or a primitive field's column can be `NULL`: a nullable attribute, a `treat` column or a `LEFT` entity or source join ([Models](models.md)). |
 | `MQ3010` | Record has only a non-canonical constructor, or is generic. |
 | `MQ3011` | `@FilterColumn` path does not resolve, crosses a collection with no explicit `joinType`, ends at an element collection's embeddable elements, or reaches an association inside them. |
 | `MQ3012` | Two `@FilterColumn`s with the same `alias` and path prefix but different `joinType`. |
@@ -310,6 +311,7 @@ The processor reports these as compiler errors (a few as warnings) pointing at t
 | `MQ3045` | `@Aggregate` with `orderBy` but not `FIRST_BY` (or `FIRST_BY` without one), an unknown or malformed `orderBy` key, a `filter` class that is no public `FilterDefinition` of the model with an `INSTANCE` or no-arg constructor, a `scale` outside 0 to 30 or on a field that is not a `BigDecimal`, or an `AVG` field typed `BigDecimal` over a `Double` or `Float` attribute. |
 | `MQ3046` | Invalid `@JoinEntity`, joined-entity column or joined-entity aggregate; see the checks below. |
 | `MQ3047` | Invalid `@Join(entityJoin)`: named join not found, entity mismatch with nested root, `type`, `attribute` or `treat` written with `entityJoin`, or an `INNER` join below a `LEFT` entity join ([Source models](source-models.md)). |
+| `MQ3048` | A model inherits a field that carries a model-query annotation or names a root attribute, and would lose it; declare it on the model or annotate it `@Transient` ([Models](models.md#shared-accessors-across-models)). |
 | `MQ3201` | Aggregate model: field is primitive. |
 | `MQ3202` | Aggregate model: field type does not match the function's result type. |
 | `MQ3203` | Aggregate model: no `@GroupBy` field and is not `singleGroup`. |

@@ -4824,6 +4824,13 @@ dropped. Rejecting it within the page with `MQ2213` would require a primary key 
 and would fail a query that `list` reads successfully. Dropping it within the page would silently lose a group.
 → `engine/21` R-PAG-11, AC-PAG-10.
 
+**D-391 — Generated mappers read a primitive field through `Row.required` (M52.3, 2026-12-22).**
+D-378 asks for a coded error at read time. `Row` gains the `@EngineFacing @Incubating` default
+`required(column, field)`, which returns `get(column)` or throws `ModelQueryExecutionException` `MQ2216`, so the check
+and the message live in `core` rather than in every generated mapper. A `ColumnConverter` is never called for `NULL`, so
+it can't supply a value and a converted column is refused at compile time like any other.
+→ `processor/31` R-GEN-09, `processor/30` R-PROC-50, AC-GEN-56.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.
