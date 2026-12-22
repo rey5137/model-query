@@ -16,3 +16,4 @@ com.rey.modelquery.jpa.NullSafeEqualityFoldTest$Support
 com.rey.modelquery.jpa.NullSafeEqualityFoldTest$NoHook
 com.rey.modelquery.jpa.AggregateFoldTest$Support
 com.rey.modelquery.jpa.AggregateFoldTest$NoHook
+com.rey.modelquery.jpa.StreamTimeoutTest$Scripted

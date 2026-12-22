@@ -27,6 +27,7 @@ import com.rey.modelquery.core.Phase;
 import com.rey.modelquery.core.RenderOptions;
 import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.PrimaryKeyFirst;
+import com.rey.modelquery.core.QueryCustomizer;
 import com.rey.modelquery.core.QueryParam;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.SourceQuery;
@@ -253,6 +254,68 @@ class TreatStatementsTest {
             }))).isEmpty();
             assertThat(statements(db,ds -> s.serving(ds,
                     executor -> assertThat(executor.list(distinctWithId, Limit.of(10))).hasSize(5)))).hasSize(1);
+        }
+    }
+
+    // AC-EXE-32
+    @TckTest
+    @SuppressWarnings("unchecked")
+    void ac_exe_32_a_distinct_treated_root_counts_the_rows_of_its_content_statement(TckDatabase db) {
+        Strategy<StPayment, StCard> s = (Strategy<StPayment, StCard>) STRATEGIES.get(0);
+        TableField<StPayment, StItem> items = TableField.join(s.root, "items", JoinType.LEFT);
+        var label = ColumnField.of(String.class, items, "label", String.class);
+        QueryCustomizer distinct = (spec, joins, statement, cb, phase) -> statement.distinct(true);
+        // Payment 1 has two items of one label, which DISTINCT makes one row, and a row per payment otherwise: a
+        // select-only treat narrows none away.
+        var labels = ModelQuery.builder(s.root, row -> row.get(s.id) + ":" + row.get(label))
+                .select(SelectSet.of(s.id, s.number, label)).primaryKey(PrimaryKey.of(s.id)).orderBy(s.id.asc())
+                .customize(distinct).build();
+        var keyless = ModelQuery.builder(s.root, row -> "" + row.get(s.id)).select(SelectSet.of(s.id, s.number))
+                .orderBy(s.id.asc()).customize(distinct).build();
+        var keyed = ModelQuery.builder(s.root, row -> "" + row.get(s.id)).select(SelectSet.of(s.id, s.number))
+                .primaryKey(PrimaryKey.of(s.id)).orderBy(s.id.asc()).customize(distinct).build();
+        var anchored = ModelQuery.builder(s.root, row -> row.get(s.number)).select(SelectSet.of(s.number))
+                .customize(distinct).build();
+        try (SessionFactory schema = s.schema(db)) {
+            schema.inTransaction(em -> {
+                s.insertRows(em);
+                item(em, 1, "a", 1L);
+                item(em, 2, "a", 1L);
+                item(em, 3, "b", 2L);
+            });
+            for (var query : List.of(labels, keyless, keyed)) {
+                List<Long> counts = new ArrayList<>();
+                List<String> sql = statements(db, ds -> ServingProvider.countingGroups(
+                        () -> s.serving(ds, executor -> counts.add(executor.count(query)))));
+                assertThat(counts).containsExactly(5L);
+                assertThat(sql).singleElement().asString().startsWith("select distinct ").doesNotContain("order by");
+                assertThat(sql.get(0).startsWith("select distinct count(")).isEqualTo(query == keyed);
+                statements(db, ds -> ServingProvider.countingGroups(() -> s.serving(ds, executor -> {
+                    assertThat(executor.list(query, Limit.unlimited())).hasSize(5);
+                    for (CountMode mode : List.of(CountMode.COUNT, CountMode.INLINE_COUNT, CountMode.ONLY_COUNT)) {
+                        var page = executor.page(query, PageSpec.of(1, 3), mode);
+                        assertThat(page.total()).as(mode.name()).hasValue(5);
+                        assertThat(page.hasNext()).as(mode.name()).isFalse();
+                    }
+                })));
+            }
+            // The rows are read, so they are preflighted as the content statement they are, before it runs.
+            var renderer = new Preflights();
+            assertThat(statements(db, ds -> ServingProvider.countingGroups(() -> s.serving(ds, renderer, executor -> {
+                assertThat(executor.count(labels)).isEqualTo(5);
+                assertThat(renderer.shapes).containsExactly(StatementShape.CONTENT);
+                renderer.clear();
+                renderer.refused = 0;
+                assertRefused(() -> executor.count(labels), "refused by the test");
+            })))).hasSize(1);
+            // With Hibernate's own renderer, whose measured cells decide.
+            schema.inSession(em -> {
+                var executor = ModelQueryExecutor.create(em, StPayment.class, ModelQueryConfig.defaults());
+                assertThat(executor.list(keyless, Limit.unlimited())).hasSize(5);
+                assertThat(executor.count(keyless)).isEqualTo(5);
+            });
+            assertThat(statements(db, ds -> s.serving(ds,
+                    executor -> assertRefused(() -> executor.count(anchored), "distinct")))).isEmpty();
         }
     }
 

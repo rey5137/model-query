@@ -569,9 +569,9 @@ public enum MqCode {
 
     /**
      * A read that identifies a row by its key over a non-unique source: {@code export}, {@code byKeys},
-     * {@code one(q, key)}, a fetch plan with a child, a join plan or an enricher. Also an offset {@code page} that
-     * would need a selected column the database cannot order as a tie-breaker (a LOB or a JSON type). Raised at the
-     * executor call, before any statement (R-SRC-09).
+     * {@code one(q, key)}, a fetch plan with a child, a join plan or an enricher. Also an offset {@code page} or a
+     * {@code first} that would need a selected column the database cannot order as a tie-breaker (a LOB or a JSON
+     * type). Raised at the executor call, before any statement (R-SRC-09).
      */
     MQ2212("A key-identified read over a non-unique source, or an unorderable tie-breaker column"),
 

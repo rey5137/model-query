@@ -35,7 +35,7 @@ public interface ProviderSupport {                             // what a persist
 
     default Optional<DatabaseVendor> detectVendor(EntityManagerFactory emf) { return Optional.empty(); }
 
-    default Optional<CriteriaQuery<Long>> countQuery(CriteriaQuery<?> groupedQuery) { return Optional.empty(); }
+    default Optional<CriteriaQuery<Long>> countQuery(CriteriaQuery<?> query) { return Optional.empty(); }
 
     default Optional<NullPrecedenceRenderer> nullPrecedence() { return Optional.empty(); }
 

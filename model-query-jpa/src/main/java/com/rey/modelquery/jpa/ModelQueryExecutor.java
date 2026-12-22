@@ -107,7 +107,8 @@ public interface ModelQueryExecutor<E> {
     /**
      * The number of rows {@code q} returns: the number of groups for a grouped query (R-EXE-03), the number of
      * distinct roots when a to-many join would inflate it, and the number of rows when a selected column is read
-     * through one (R-EXE-04).
+     * through one (R-EXE-04). A query a customizer made {@code DISTINCT} counts its distinct rows, unless its key is
+     * selected and tells them apart (R-EXE-05).
      */
     long count(ModelQuery<E, ?, ?> q);
 
@@ -121,6 +122,8 @@ public interface ModelQueryExecutor<E> {
      * @param body reads the stream and returns the result; it must not let the stream escape
      * @throws com.rey.modelquery.core.ModelQueryExecutionException {@code MQ2101} on PostgreSQL outside a
      *     transaction, before any statement runs (R-EXE-08)
+     * @throws jakarta.persistence.QueryTimeoutException when the configured timeout cancels the statement, as it opens
+     *     or while {@code body} pulls its rows (R-EXE-11)
      */
     <M, R> R stream(ModelQuery<E, ?, M> q, Limit limit, Function<Stream<M>, R> body);
 
@@ -177,10 +180,14 @@ public interface ModelQueryExecutor<E> {
      * The first row of {@code q} in a stable order, or empty when it has none: {@code q}'s {@code orderBy}, then the
      * primary key, or the group keys of a grouped query, wherever the {@code orderBy} does not cover them, each
      * ascending with NULLs last, so every vendor returns the same row (R-EXE-12, INV-6). It runs {@code list}'s
-     * statement with that order and a limit of 1, and the fetch plan on the row read.
+     * statement with that order and a limit of 1, and the fetch plan on the row read. Over a source whose rows no key
+     * tells apart it closes the order as an offset page does, with every selected column ascending, and returns that
+     * page's first row (R-SRC-09).
      *
      * @throws com.rey.modelquery.core.ModelQueryExecutionException {@code MQ2203} for a query with neither an
      *     {@code orderBy} nor a key, before any statement; a query that only aggregates has one row and needs neither
+     * @throws com.rey.modelquery.core.ModelQueryDefinitionException {@code MQ2212} over such a source for a selected
+     *     column that can't be ordered, before any statement
      * @implSpec R-EXE-12
      */
     @Incubating

@@ -387,8 +387,8 @@ On a query over one, every feature that identifies a row by its key is refused b
 
 `list`, `count`, `first`, `stream` and offset `page` work. On a non-unique source the key cannot break ties, so offset
 paging appends every selected outer column, ascending, as tie-breakers after the definition's `orderBy` and the key: two
-rows equal in every column cannot be told apart, but no row is visibly lost. A selected column that cannot be ordered
-(a LOB, a JSON type) is `MQ2212`.
+rows equal in every column cannot be told apart, but no row is visibly lost. `first` uses the same order, so it returns
+the first page's first row. A selected column that cannot be ordered (a LOB, a JSON type) is `MQ2212` in both.
 
 ## Recursive sources
 

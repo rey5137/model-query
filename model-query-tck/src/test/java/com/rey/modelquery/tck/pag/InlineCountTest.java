@@ -299,6 +299,11 @@ class InlineCountTest {
         assertFallsBack(db, InlineCountTest::withOrders,
                 new Case<>(NEW.customize((spec, joins, query, cb, phase) -> query.distinct(true)).build(), page),
                 "the statement is DISTINCT");
+        // Without a key COUNT counts the distinct rows, which the window, running before DISTINCT, wouldn't.
+        assertFallsBack(db, InlineCountTest::withOrders, new Case<>(ModelQuery.builder(ORDERS,
+                        row -> new OrderRow(null, row.get(STATUS), null)).select(SelectSet.of(STATUS))
+                .orderBy(STATUS.asc()).customize((spec, joins, query, cb, phase) -> query.distinct(true)).build(),
+                PageSpec.of(1, 3)), "the statement is DISTINCT");
         // A filter's to-many join renders as a semi-join, which the window counts (AC-EXE-18); a customizer's join
         // stays in the statement, and COUNT counts its distinct roots.
         var customizerJoin = ORDER_ROWS.customize((spec, joins, query, cb, phase) -> query.where(

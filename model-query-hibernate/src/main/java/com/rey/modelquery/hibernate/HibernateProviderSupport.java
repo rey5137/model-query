@@ -209,10 +209,10 @@ public final class HibernateProviderSupport implements ProviderSupport {
     }
 
     @Override
-    public Optional<CriteriaQuery<Long>> countQuery(CriteriaQuery<?> groupedQuery) {
+    public Optional<CriteriaQuery<Long>> countQuery(CriteriaQuery<?> query) {
         // Another provider's query: the executor counts client-side.
-        return groupedQuery instanceof JpaCriteriaQuery<?> grouped
-                ? Optional.of(grouped.createCountQuery())
+        return query instanceof JpaCriteriaQuery<?> counted
+                ? Optional.of(counted.createCountQuery())
                 : Optional.empty();
     }
 

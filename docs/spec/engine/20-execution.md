@@ -53,7 +53,7 @@ The fallback reads the total from `COUNT`'s statements. It applies:
 
 1. with `inlineCounts(emf)` false or `sources()` empty (no `model-query-hibernate`, a dialect without window
    functions, or a provider without a window renderer);
-2. on a `DISTINCT` statement;
+2. on a `DISTINCT` statement, whose rows the window would count before `DISTINCT` collapses them;
 3. where `COUNT` counts client-side for any reason besides the plain chain alone (R-EXE-03: no grouped count
    support, a single source root, a source carrying checks, a joined source, a refused
    `GROUPED_COUNT` treat site), conservatively, even where the content statement would count correctly; an ungrouped
@@ -132,6 +132,9 @@ join that nothing else in the statement keeps, which renders as a semi-join (R-E
 R-EXE-16 excludes. When a selected column is read through a to-many join, each joined row is a result, so `count`
 counts rows and agrees with `list`; key-based paging refuses that shape (`engine/21` R-PAG-13).
 
+A statement a customizer made `DISTINCT` is counted by its distinct rows where no key tells them apart (R-EXE-05).
+Where R-EXE-05 finds that the selected key does tell them apart, each row is one root, so the two counts above stand.
+
 **R-EXE-16** *(D-177, D-180, D-181)* **A filter-only to-many join renders as a semi-join.** When a statement's `where`
 makes a to-many join that nothing else in the statement keeps, its terms that join or nest an `exists(...)` render inside
 one correlated sub-query over a second root of the same entity, and the statement keeps its root terms and
@@ -198,7 +201,21 @@ rows when a selected column is read through one, as R-EXE-04). A treated column 
 absent from it. The customizer runs on it as on `MODEL`. A grouped query keeps its count of groups. A direct `count(q)` on a query with an `orderBy` logs one `WARNING`
 per definition (D-201), `<Model>: count(query) ignores the query's orderBy`; the count `page` runs for its total logs
 nothing, since `page` uses the order (D-126). `count` refuses a locked query with `MQ2211` (R-EXE-14): a count returns
-no row to lock. An unread to-one `LEFT` join stays in the Criteria statement of the count and is omitted from the SQL by the provider; an `INNER` one stays (D-315).
+no row to lock. *(D-375, D-395)* A content statement a customizer made `DISTINCT` returns one row per
+distinct selection, so a count of roots or joined rows is not its total. The total counts the distinct rows unless the
+selected key makes every row distinct, which takes all of: a declared primary key (always selected, R-QRY-04) that the
+customizer's selection keeps whole, over a source that is not non-unique (R-SRC-09); no key column that can be NULL, by
+R-EXE-12's test or through a `RIGHT` or `FULL` join, and a source's key counts as one that can; one root; no selected
+window; and no selected column read through a to-many join, one the customizer selected as a path included. The count
+then keeps the statement's own selection, each repeated item once, and drops its order. It runs in the database through `ProviderSupport#countQuery`, and a row of NULLs counts. The statement itself runs, and
+its rows are read and counted as grouped ones are (R-EXE-03), where the provider's copy would not count them: over a
+source or a joined source, with a source's or a key join's checks (read off the rows, so an empty result leaves a
+source's checks unread, as `list` does), with a treated node, or with a whole entity selected. Those counts log
+nothing; without a provider count the same read logs one `WARNING` per count. A treated root's content statement is
+checked and preflighted as `CONTENT`, and one `list` refuses with `MQ4016` is refused. A `DISTINCT` query that meets
+every condition keeps the count above.
+
+An unread to-one `LEFT` join stays in the Criteria statement of the count and is omitted from the SQL by the provider; an `INNER` one stays (D-315).
 
 ## 4. Limits and validation
 
@@ -234,7 +251,10 @@ keyset `export` is the documented default, because it runs short queries per pag
 `Statement.setQueryTimeout`, which has one-second granularity (`vendor/41`). `ModelQueryConfig.queryTimeout(Duration)`
 must be positive (`MQ4003`) and applies to every statement the executor runs; unset means none. The executor reports a
 statement its timeout cancelled as `QueryTimeoutException` on every supported Hibernate version, translating a
-cancellation (SQLState `57014`) a provider reports as a plain `PersistenceException`.
+cancellation (SQLState `57014`, or the driver's `SQLTimeoutException`, unless its SQLState `HYT00` says a lock wait
+expired) a provider reports as another `PersistenceException`. A `stream`, and a count that reads its rows, translates
+it as the statement opens and while rows are pulled. Only the provider's own read is translated: an exception `body`
+throws, a cancelled statement of its own included, reaches the caller as thrown.
 
 ## 7. Single-row reads
 
@@ -258,7 +278,13 @@ extra row, so none is one (`delivery/61` R-REL-07).
   the key spans several rows, so the chosen row is not deterministic, as with offset paging (`engine/21` R-PAG-13
   refuses only key-based paging). A query with neither an `orderBy` nor a key throws `MQ2203` (`api/11` R-QRY-03) before any
   statement; a grouped query's key is its group keys, and one that only aggregates (no `groupBy`) has exactly one
-  row, so it needs neither.
+  row, so it needs neither. Over a source whose rows no key tells apart, a non-unique one or an ungrouped `tree(...)`
+  query without a primary key, `first` closes its order exactly as an offset page does (`api/17` R-SRC-09): the key,
+  then every selected column, each plain ascending, so it is that page's first row and a NULL sorts where the vendor
+  puts it. Elsewhere the implicit `nullsLast` stays while a page's closing key is plain ascending, so where that key
+  holds a NULL and the vendor sorts NULLs first, `first` can differ from the first page's first row (D-395). A
+  selected column that can't be ordered is `MQ2212` before any statement, and an unkeyed `tree(...)` query
+  still needs an `orderBy`.
 - `one(q, key)` adds `primary key = key` to `q`'s filter, converting each component as `whereKey` does
   (`api/14` R-WRT-08), and behaves as `one(q)`. A `q` that already filters on its key is accepted: the filters AND
   together, and contradictory ones give empty. A `null` key, a `null` component, or a composite key with the wrong
@@ -456,7 +482,7 @@ returning clause, compose into one statement.
 | AC-EXE-06 | Streaming 20 000 rows keeps heap bounded; the assertion fails if the engine buffers (R-EXE-07). |
 | AC-EXE-07 | An early exit from `body` releases the connection, checked against the pool's active count (R-EXE-09). |
 | AC-EXE-08 | PostgreSQL streaming without a transaction throws `MQ2101` before executing (R-EXE-08). |
-| AC-EXE-09 | A slow query is cancelled by the configured timeout on every Tier-1 vendor (R-EXE-11). |
+| AC-EXE-09 | A slow query, a grouped count and a stream are cancelled by the configured timeout as `QueryTimeoutException` on every Tier-1 vendor and both lines; a stream cancelled while its rows are pulled is one too and closes, and an exception the caller's code throws is not translated (R-EXE-11). |
 | AC-EXE-11 | `one` reads at a limit of 2 and returns the single row or empty; a second row throws `MQ2003` before an enricher or `afterMap` sees it, and through a to-many join a customizer made, which no selected column reads, the message names the join and `Filters.exists` (R-EXE-12). |
 | AC-EXE-12 | `first` orders by `orderBy`, then the key with explicit `nullsLast`: on a nullable non-id `@PrimaryKey` it returns the same row on every Tier-1 vendor; a grouped `first` orders by its group keys; a query with neither an `orderBy` nor a key throws `MQ2203`, an aggregate-only query excepted (R-EXE-12). |
 | AC-EXE-13 | `one(q, key)` ANDs the converted key with `q`'s filter, and contradictory filters give empty; a `null` key or component, or a wrong component count, throws `IllegalArgumentException`; a keyless or grouped query throws `MQ2203`; a second row through a to-many join a customizer made is `MQ2003` naming the join and `Filters.exists` (R-EXE-12). |
@@ -478,6 +504,8 @@ returning clause, compose into one statement.
 | AC-EXE-29 | With `groupWhen`, `byKeys` whose rule returns `false` runs R-EXE-13's chunks with `all`'s values bound and no re-read, and one whose rule returns `true` runs per group, with the same map on both branches when rows lie in their group; the rule isn't called for one group, for keys whose ungrouped chunks equal the grouped rounds, or for no keys; a `null` group value is `MQ1502` and the rule's exception propagates unwrapped, both before any statement; `MQ1708` at `build()` for an `EQ`-read group param; at the `KeyGroups` terminal call, `MQ1502` for a `null` or mistyped catch-all value and `MQ1708` for `verifyMissing(all)` unequal to `groupWhen`'s `all`; `minKeysPerGroup(0)` and `maxGroups(0)` throw `IllegalArgumentException` (R-EXE-18, `api/15` R-FCH-18). |
 | AC-EXE-30 | A filter through an element collection, on a basic element, a converted one, an embeddable element's attribute, a map's value and an embeddable map value's attribute, alone or in an `or` with a root term, renders one `exists` and no outer join, and `list` and `count` return each root once though it holds a matching element twice; `exists(TAGS_TABLE, …)`, a bare `exists(TAGS_TABLE)` and `notExists` over the generated constant return the roots with such elements; a statement selecting `ColumnField.element(...)` keeps the join, a row per element, and `count` counts them; an element column on a join of embeddables is `MQ1002`; keyset paging and an offset export ordered by an element column are `MQ2204` (R-PAG-13) (R-EXE-16, R-EXE-04, D-249, D-258). Tested by `ElementFilterTest.ac_exe_30_*` and `ElementColumnTest.ac_exe_30_*`. |
 | AC-EXE-31 | The count of a query selecting a column through a to-one `LEFT` path renders no join to the target, the key step of a primary-key-first page renders none and its row step renders the `LEFT` join, and the count keeps an `INNER` to-one join, on every Tier-1 target; the test fails if a provider renders the unread join (R-EXE-05, R-QRY-09, D-315). Tested by `UnreadToOneJoinTest.ac_exe_31_*`. |
+| AC-EXE-32 | For a query a customizer made `DISTINCT`, on both lines and Tier 1, `count` equals `list`'s size, and each `CountMode`'s total and `hasNext` match it, past the end included: without a key, with NULL rows, with a key that can be NULL or that a `RIGHT` join nulls, with a second root, with a column read through a to-many join beside the key, by a window included, with a customizer's to-many join and no key, with a customizer's selection that drops the key or adds unnamed, repeated (in any place), embedded or entity values, over a source, a non-unique source and a joined source, beside a key-join check (a duplicate is `MQ2213`, on an empty result too), and on a treated root, preflighted as `CONTENT`; without a provider count it reads the rows with one `WARNING`; a query whose selected key makes every row distinct keeps its count statement (R-EXE-05, R-EXE-04, R-EXE-15, D-375, D-395). Tested by `DistinctCountTest`, `TreatStatementsTest`, `KeyJoinExecutionTest` and `CountPagePortabilityTest`, `ac_exe_32_*`. |
+| AC-EXE-33 | Over an overlapping union and a plain `recursive(...)` walk that meets a node twice, `first` returns the offset page's first row by the same `ORDER BY`, a NULL in the key or a closing column included; an unkeyed `tree(...)` query closes its `orderBy` the same way and without one is `MQ2203`; a column that can't be ordered is `MQ2212` naming `first(query)`, before any statement (R-EXE-12, R-SRC-09, D-389). Tested by `SetOperationExecutionTest` and `RecursiveSourceExecutionTest`, `ac_exe_33_*` and `ac_src_20_*`. |
 
 **AC-EXE-03.** A grouped count with a checked key join raises `MQ2213` even when `HAVING` erases the sole group
 (R-SRC-27). With a joined source, separate and inline-requested totals stream the checked groups (AC-SRC-52).

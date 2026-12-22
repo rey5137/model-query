@@ -50,11 +50,12 @@ public interface ProviderSupport {
     }
 
     /**
-     * A query counting, in the database, the rows {@code groupedQuery} returns, or empty when this implementation
-     * cannot build one; the executor then counts client-side (R-EXE-03). The executor runs the returned query itself,
-     * so the configured query timeout applies to it (R-EXE-11).
+     * A query counting, in the database, the rows {@code query} returns, or empty when this implementation
+     * cannot build one; the executor then counts client-side. {@code query} is grouped (R-EXE-03) or {@code DISTINCT}
+     * (R-EXE-05), and every row counts, one whose only column is {@code NULL} included. The executor runs the returned
+     * query itself, so the configured query timeout applies to it (R-EXE-11).
      */
-    default Optional<CriteriaQuery<Long>> countQuery(CriteriaQuery<?> groupedQuery) {
+    default Optional<CriteriaQuery<Long>> countQuery(CriteriaQuery<?> query) {
         return Optional.empty();
     }
 

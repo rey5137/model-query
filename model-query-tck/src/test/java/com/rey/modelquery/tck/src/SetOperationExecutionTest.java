@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.rey.modelquery.annotations.JoinKind;
+import com.rey.modelquery.core.Agg;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.CountMode;
 import com.rey.modelquery.core.ExportOptions;
@@ -653,6 +654,73 @@ class SetOperationExecutionTest {
         }));
 
         assertThat(sql).isEmpty();
+    }
+
+    // ---- AC-EXE-33
+
+    /** A source's model whose value is NULL in one branch and bound in the other. */
+    static final class Reading {}
+
+    record ReadingRow(Long id, Long value) {}
+
+    private static final QueryParam<Long> VALUE = QueryParam.of("value", Long.class);
+
+    @TckTest
+    void ac_exe_33_first_over_an_overlapping_union_is_the_offset_pages_first_row(TckDatabase db) {
+        // The key and the order values are equal in both rows; only the label tells them apart.
+        var labels = QDispatchRow.query(labelled("PAID", 1L, "B").union(labelled("PAID", 1L, "A")))
+                .select(QDispatchRow.ALL).orderBy(QDispatchRow.BRANCH.asc(), QDispatchRow.ID.asc()).build();
+        assertThat(firstAsPage(db, DispatchFeed.class, labels)).isEqualTo(new DispatchRow("PAID", 1L, "A"));
+        assertThat(firstAsPage(db, DispatchFeed.class, QDispatchRow.query(labelled("PAID", 1L, "A")
+                .union(labelled("PAID", 1L, "B"))).select(QDispatchRow.ALL).build()))
+                .isEqualTo(new DispatchRow("PAID", 1L, "A"));
+
+        // Order 1 has no referrer: (1, NULL) and (1, 7). The NULL sorts where the vendor puts it, in both reads,
+        // as a selected column that closes the order and as the query's own key.
+        var orders = TableField.root(OrderEntity.class);
+        var id = ColumnField.of(Reading.class, orders, "id", Long.class).named("id");
+        var referrer = ColumnField.of(Reading.class, orders, "referrerId", Long.class).named("value");
+        var none = SourceQuery.builder(Reading.class, orders, SelectSet.of(id, referrer), PrimaryKey.of(id))
+                .where(f -> f.eq(id, 1L)).build();
+        var seven = SourceQuery.builder(Reading.class, orders,
+                        SelectSet.of(id, Expr.<Reading, Long>param(VALUE).named("value")), PrimaryKey.of(id))
+                .where(f -> f.eq(id, 1L)).bind(VALUE, 7L).build();
+        var root = TableField.source(Reading.class);
+        var outerId = ColumnField.over(ReadingRow.class, root, id);
+        var outerValue = ColumnField.over(ReadingRow.class, root, referrer);
+        var readings = ModelQuery.<Reading, ReadingRow>builder(root,
+                        row -> new ReadingRow(row.get(outerId), row.get(outerValue)), none.unionAll(seven))
+                .select(SelectSet.of(outerId, outerValue)).orderBy(outerId.asc());
+        var closed = firstAsPage(db, Reading.class, readings.primaryKey(PrimaryKey.of(outerId)).build());
+        assertThat(firstAsPage(db, Reading.class, readings.primaryKey(PrimaryKey.of(outerValue)).build()))
+                .isEqualTo(closed);
+
+        // An aggregate alone is one row, which needs no order.
+        var lines = Agg.count(outerId);
+        var counted = ModelQuery.<Reading, ReadingRow>builder(root, row -> new ReadingRow(row.get(lines), null),
+                none.unionAll(seven)).select(SelectSet.of(lines)).build();
+        List<String> sql = SqlSnapshots.capture(db, ds -> withExecutor(ds, Reading.class,
+                executor -> assertThat(executor.first(counted)).contains(new ReadingRow(2L, null))));
+        assertThat(sql).singleElement().asString().doesNotContain("order by");
+    }
+
+    /** {@code query}'s {@code first}, checked to be its offset page's first row, chosen by the same order. */
+    private static <E, M> M firstAsPage(TckDatabase db, Class<E> source, ModelQuery<E, ?, M> query) {
+        List<M> rows = new ArrayList<>();
+        List<String> sql = SqlSnapshots.capture(db, ds -> withExecutor(ds, source, executor -> {
+            rows.add(executor.first(query).orElseThrow());
+            rows.addAll(executor.page(query, PageSpec.of(0, 1), CountMode.NO_COUNT).content().subList(0, 1));
+        }));
+        assertThat(rows.get(0)).isEqualTo(rows.get(1));
+        assertThat(sql).hasSize(2);
+        assertThat(order(sql.get(0))).isEqualTo(order(sql.get(1)));
+        return rows.get(0);
+    }
+
+    /** {@code sql}'s last {@code ORDER BY}, without its limit. */
+    private static String order(String sql) {
+        assertThat(sql).contains(" order by ");
+        return sql.substring(sql.lastIndexOf(" order by ")).replaceAll(" (limit|offset|fetch) .*", "");
     }
 
     // ---- support

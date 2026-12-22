@@ -103,6 +103,32 @@ class CountPagePortabilityTest {
     }
 
     @Test
+    void ac_exe_32_a_page_of_distinct_rows_reports_its_count_in_the_database_or_as_the_rows_it_reads() {
+        var keyless = ModelQuery.builder(ROOT, row -> new Value(null, row.get(STATUS))).select(SelectSet.of(STATUS))
+                .orderBy(STATUS.asc());
+        var counted = keyless.customize((spec, joins, query, cb, phase) -> query.distinct(true)).build();
+        // The provider's count copy reads no joined entity, so these rows are read and counted.
+        var read = keyless.customize((spec, joins, query, cb, phase) -> query.multiselect(
+                query.getSelection().getCompoundSelectionItems().get(0),
+                query.getRoots().iterator().next().get("referrer")).distinct(true)).build();
+        List<CallResult> results = run(List.of(
+                call("counted", executor -> executor.page(counted, PAGE, CountMode.COUNT)),
+                call("inline", executor -> executor.page(counted, PAGE, CountMode.INLINE_COUNT)),
+                call("read", executor -> executor.page(read, PAGE, CountMode.COUNT))));
+        assertThat(results).hasSize(6 * TARGETS.size());
+        for (Target target : TARGETS) {
+            for (String label : List.of("counted", "inline", "read")) {
+                List<CallResult> page = results(results, label, target);
+                assertThat(page).extracting(CallResult::statement).containsExactly(Statement.COUNT, Statement.CONTENT);
+                assertThat(page).extracting(CallResult::outcome).containsOnly(Outcome.REACHED);
+                assertThat(page.get(0).detail()).startsWith(label.equals("read") ? "select distinct "
+                        : "select count(*) from (select distinct ").doesNotContain("order by");
+                assertThat(page.get(1).detail()).startsWith("select distinct ").contains("order by");
+            }
+        }
+    }
+
+    @Test
     void ac_ins_13_inline_window_fallback_and_only_count_have_their_own_line_shapes() {
         var distinct = NEW.customize((spec, joins, query, cb, phase) -> query.distinct(true)).build();
         List<CallResult> results = run(List.of(

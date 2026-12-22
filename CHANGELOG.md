@@ -49,9 +49,19 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 - A `BigDecimal` or `BigInteger` from a request filter or a cursor is bounded to 1,000 digits and a scale from -1,000
   to 1,000 (`MQ1320`, `MQ2208`, and `MQ2210` when a page would issue such a cursor), and a longer text than 2,100
   characters is not parsed.
+- **Breaking change** — `count` and page totals of a query a customizer made `DISTINCT` now count the distinct rows
+  `list` returns, unless its selected primary key makes every row distinct; they counted roots or joined rows, so
+  `hasNext` could stay true. That covers a query without a primary key or with one that can be NULL, a source, a second
+  root, a selected window and a column selected through a to-many join. These counts can be slower, and read the rows
+  over a source or without `model-query-hibernate`. Other queries that select their key keep their count.
+- **Breaking change** — `first` over a non-unique source, or a `tree(...)` query without a primary key, orders by
+  every selected column after the key, as an offset page does, and fails with `MQ2212` when one can't be ordered, such
+  as a LOB or JSON column. Deselect it or make the source unique.
 
 ### Fixed
 
+- A stream cancelled by the query timeout now fails with `QueryTimeoutException`, as other reads do, instead of the
+  provider's own exception.
 - A persistence unit with a functional unique index, such as `@Index(columnList = "(lower(email))", unique = true)`,
   now starts. Such an index is not treated as a key, and a failure to read the keys at boot logs a warning.
 - A Hibernate version whose internals for the key-join statement check moved is refused with `MQ4014` before any SQL.

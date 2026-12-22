@@ -67,6 +67,7 @@ import com.rey.modelquery.core.ValueOperands;
 import com.rey.modelquery.core.ValuesInsert;
 import com.rey.modelquery.core.SourceRenderer;
 import com.rey.modelquery.core.SourceQuery;
+import com.rey.modelquery.core.WindowField;
 import com.rey.modelquery.core.WindowSpec;
 import com.rey.modelquery.jpa.spi.ConflictClause;
 import com.rey.modelquery.jpa.spi.EntityWriteSupport;
@@ -124,6 +125,7 @@ import jakarta.persistence.metamodel.SingularAttribute;
 import java.lang.reflect.AnnotatedElement;
 import java.math.BigDecimal;
 import java.sql.SQLException;
+import java.sql.SQLTimeoutException;
 import java.sql.Time;
 import java.sql.Timestamp;
 import java.time.Duration;
@@ -187,6 +189,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
 
     /** SQLState a provider reports for a statement its query timeout cancelled, PostgreSQL's {@code 57014}. */
     static final String CANCELLED_SQL_STATE = "57014";
+
+    /** SQLState of a lock wait that expired, which H2 reports with the exception type of a query timeout. */
+    static final String LOCK_WAIT_SQL_STATE = "HYT00";
 
     /**
      * The definitions whose phases and fetch-plan columns were checked, by {@code ModelQuery#definitionKey()}, which
@@ -694,15 +699,12 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         }
         CriteriaBuilder cb = em.getCriteriaBuilder();
         BuiltQuery<M> built = q.buildQuery(cb, Phase.MODEL, renderOptions);
-        // The key closes the order; a column that can be NULL sorts NULLs last on every vendor (R-EXE-12, INV-6).
-        List<Order> orders = new ArrayList<>(built.query().getOrderList());
-        for (SelectField<M, ?> column : tieBreakers) {
-            if (!isOrdered(q, column)) {
-                OrderField<M, ?> order = mayBeNull(column, built.joins()) ? column.asc().nullsLast() : column.asc();
-                orders.addAll(order.toOrders(built.joins(), cb, q.isGrouped()));
-            }
+        if (needsEveryColumn(q) && !(q.isGrouped() && tieBreakers.isEmpty())) {
+            // No key tells these rows apart: the order closes as an offset page's does, so both choose one row.
+            appendStableOrder(q, built, true, "first(query)");
+        } else {
+            closeFirstOrder(q, built, tieBreakers);
         }
-        built.query().orderBy(orders);
         selectKeyJoinGuards(q, built);
         Optional<LockSupport> lock = lockChecks(q, built, "first(query)");
         var validation = keyCheck(q, built, q.isGrouped(), OptionalInt.empty(), 1);
@@ -710,6 +712,21 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         TypedQuery<Tuple> query = limited(q, built, Limit.of(1), validation);
         applyLock(lock, q, query);
         return modelOf(q, built, rows(q, built, query, validation));
+    }
+
+    /** The key closes the order; a column that can be NULL sorts NULLs last on every vendor (R-EXE-12, INV-6). */
+    private <M> void closeFirstOrder(ModelQuery<E, ?, M> q, BuiltQuery<M> built,
+            List<? extends SelectField<M, ?>> tieBreakers) {
+        // An offset page closes with a plain asc, so where a tie-breaker holds a NULL (a nullable group key or declared
+        // key) a vendor that sorts NULLs first gives a first page this row doesn't open: a known difference (D-395).
+        List<Order> orders = new ArrayList<>(built.query().getOrderList());
+        for (SelectField<M, ?> column : tieBreakers) {
+            if (!isOrdered(q, column)) {
+                OrderField<M, ?> order = mayBeNull(column, built.joins()) ? column.asc().nullsLast() : column.asc();
+                orders.addAll(order.toOrders(built.joins(), em.getCriteriaBuilder(), q.isGrouped()));
+            }
+        }
+        built.query().orderBy(orders);
     }
 
     @Override
@@ -835,9 +852,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         Expression<?> total = renderer.window(cb, new WindowSpec(WindowFunction.COUNT, cb.literal(1), List.of(),
                 List.of(), WindowFrame.NONE, 0, null));
         CriteriaQuery<Tuple> query = built.query();
-        Selection<?> own = query.getSelection();
-        var selected = new ArrayList<Selection<?>>(own.isCompoundSelection() ? own.getCompoundSelectionItems()
-                : List.of(own));
+        var selected = new ArrayList<Selection<?>>(selected(query));
         Set<String> aliases = new HashSet<>();
         selected.forEach(selection -> aliases.add(selection.getAlias()));
         String alias = INLINE_TOTAL;
@@ -848,6 +863,12 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         selected.add(total.alias(alias));
         query.multiselect(selected);
         return slot;
+    }
+
+    /** {@code query}'s selected items, whatever a customizer made of them. */
+    private static List<Selection<?>> selected(CriteriaQuery<?> query) {
+        Selection<?> own = query.getSelection();
+        return own.isCompoundSelection() ? own.getCompoundSelectionItems() : List.of(own);
     }
 
     /** The total {@code tuple}'s window read, by its position in the final projection (R-EXE-15). */
@@ -1397,7 +1418,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
 
     /**
      * {@code built}'s rows, streamed by the factory's provider support, or portably when none, its
-     * source's checks read from the first row before that row is handed on (R-SRC-08, AC-SRC-25).
+     * source's checks read from the first row before that row is handed on (R-SRC-08, AC-SRC-25). A statement its
+     * timeout cancels, as the stream opens or while a row is read, is a {@link QueryTimeoutException} (R-EXE-11).
      */
     private <M> Stream<Tuple> resultStream(Object label, BuiltQuery<M> built, TypedQuery<Tuple> query,
             int fetchSize, CheckedKeyStatement validation) {
@@ -1411,9 +1433,71 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             }
             SourceChecks.checkRecursion(label, built, first);
         };
-        Stream<Tuple> provider = support.isPresent()
-                ? support.get().resultStream(query, fetchSize) : query.getResultStream();
-        return checkedStream(provider, each, checkFirst);
+        Stream<Tuple> provider;
+        try {
+            provider = support.isPresent()
+                    ? support.get().resultStream(query, fetchSize) : query.getResultStream();
+        } catch (PersistenceException e) {
+            throw timeoutCancellation(e);
+        }
+        return checkedStream(queryTimeout.isPresent() ? TimedRows.over(provider) : provider, each, checkFirst);
+    }
+
+    /**
+     * A provider's rows, read under a query timeout: only the provider's own read is translated, so an exception the
+     * caller's code throws on a row it was handed, or from another statement it runs, reaches the caller as thrown.
+     */
+    private static final class TimedRows implements Spliterator<Tuple> {
+        private final Spliterator<Tuple> rows;
+        private final Consumer<Tuple> hold = row -> this.next = row;
+        private Tuple next;
+
+        private TimedRows(Spliterator<Tuple> rows) {
+            this.rows = rows;
+        }
+
+        /** {@code provider}'s rows; closing the stream closes {@code provider}, which a failure here closes too. */
+        static Stream<Tuple> over(Stream<Tuple> provider) {
+            try {
+                return StreamSupport.stream(new TimedRows(provider.spliterator()), false).onClose(provider::close);
+            } catch (RuntimeException | Error failure) {
+                try (provider) {
+                    throw failure;
+                }
+            }
+        }
+
+        @Override
+        public boolean tryAdvance(Consumer<? super Tuple> action) {
+            boolean read;
+            try {
+                read = rows.tryAdvance(hold);
+            } catch (PersistenceException e) {
+                throw timeoutCancellation(e, true);
+            }
+            if (read) {
+                Tuple row = next;
+                next = null;
+                action.accept(row);
+            }
+            return read;
+        }
+
+        /** Never splits: a result set is read in order by one thread. */
+        @Override
+        public Spliterator<Tuple> trySplit() {
+            return null;
+        }
+
+        @Override
+        public long estimateSize() {
+            return rows.estimateSize();
+        }
+
+        @Override
+        public int characteristics() {
+            return rows.characteristics() & ~SORTED;
+        }
     }
 
     /** The caller takes ownership only once all checks and close handlers have been installed (R-SRC-08). */
@@ -1774,11 +1858,11 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     }
 
     /**
-     * {@code e} as JPA's {@link QueryTimeoutException} when {@code timeoutConfigured} and its cause chain holds a
-     * {@link SQLException} with SQLState {@code 57014} (a statement the query timeout cancelled), else {@code e}
-     * unchanged. Hibernate 6.6 already reports the cancellation as a {@code QueryTimeoutException}; Hibernate 7 on
-     * PostgreSQL reports it as a plain {@link PersistenceException}, so the executor translates it for callers on
-     * every supported version (R-EXE-11).
+     * {@code e} as JPA's {@link QueryTimeoutException} when {@code timeoutConfigured} and its cause chain holds the
+     * driver's cancellation of a statement the query timeout ended, else {@code e} unchanged. Hibernate 6.6 already
+     * reports the cancellation of a list as a {@code QueryTimeoutException}; Hibernate 7 on PostgreSQL reports it as a
+     * plain {@link PersistenceException}, and on every version a stream leaves Hibernate's own exception, so the
+     * executor translates it for callers (R-EXE-11).
      */
     static PersistenceException timeoutCancellation(PersistenceException e, boolean timeoutConfigured) {
         if (!timeoutConfigured || e instanceof QueryTimeoutException || !cancelledByTimeout(e)) {
@@ -1787,12 +1871,17 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         return new QueryTimeoutException(e.getMessage(), e);
     }
 
-    /** Whether {@code e}'s cause chain holds a {@link SQLException} with SQLState {@code 57014}. */
+    /**
+     * Whether {@code e}'s cause chain holds a {@link SQLException} with SQLState {@code 57014}, or a driver's
+     * {@link SQLTimeoutException}, which MySQL's throws with no SQLState. One with {@code HYT00} is a lock wait that
+     * expired, not a cancelled statement.
+     */
     private static boolean cancelledByTimeout(Throwable e) {
         // At most 32 causes deep, so a cyclic cause chain cannot loop forever.
         Throwable cause = e;
         for (int depth = 0; cause != null && depth < 32; cause = cause.getCause(), depth++) {
-            if (cause instanceof SQLException sql && CANCELLED_SQL_STATE.equals(sql.getSQLState())) {
+            if (cause instanceof SQLException sql && (CANCELLED_SQL_STATE.equals(sql.getSQLState())
+                    || sql instanceof SQLTimeoutException && !LOCK_WAIT_SQL_STATE.equals(sql.getSQLState()))) {
                 return true;
             }
         }
@@ -4001,7 +4090,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     /** An offset page's one-step statement, in the stable order (R-PAG-01, R-SRC-09). */
     private <M> BuiltQuery<M> offsetPage(ModelQuery<E, ?, M> q, boolean everyColumn) {
         BuiltQuery<M> built = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions);
-        appendStableOrder(q, built, everyColumn);
+        appendStableOrder(q, built, everyColumn, "an offset page");
         return built;
     }
 
@@ -4027,29 +4116,31 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      * closes the order (api/11 §5, R-PAG-01, R-PAG-11).
      */
     private <E2, M> void appendStableOrder(ModelQuery<E2, ?, M> q, BuiltQuery<M> built) {
-        appendStableOrder(q, built, false);
+        appendStableOrder(q, built, false, "");
     }
 
     /**
      * As {@link #appendStableOrder(ModelQuery, BuiltQuery)}, with every selected outer column appended after the key
      * when {@code everyColumn} is set: the key of a non-unique source can't break ties, so two rows equal in every
-     * column would otherwise swap between the statements of two offset pages (R-SRC-09).
+     * column would otherwise swap between the statements of two offset pages, or of two {@code first} calls
+     * (R-SRC-09, R-EXE-12). {@code read} names the read in a refusal.
      *
      * @throws ModelQueryDefinitionException {@code MQ2212} for a selected column that can't be ordered
      */
-    private <E2, M> void appendStableOrder(ModelQuery<E2, ?, M> q, BuiltQuery<M> built, boolean everyColumn) {
+    private <E2, M> void appendStableOrder(ModelQuery<E2, ?, M> q, BuiltQuery<M> built, boolean everyColumn,
+            String read) {
         List<SelectField<M, ?>> closing = new ArrayList<>(tieBreakers(q));
         if (everyColumn) {
             for (SelectField<M, ?> column : q.select().fields()) {
                 if (!orderable(column)) {
                     if (unkeyedTree(q)) {
                         throw new ModelQueryDefinitionException(MqCode.MQ2212, q + ": the query has no primary key, "
-                                + "so every selected column closes the order of an offset page, and the selected "
+                                + "so every selected column closes the order of " + read + ", and the selected "
                                 + "column '" + column.name() + "' can't be ordered; deselect it or declare "
                                 + ".primaryKey(...) on the query");
                     }
                     throw new ModelQueryDefinitionException(MqCode.MQ2212, q + ": the source has no unique key, so "
-                            + "every selected column closes the order of an offset page, and the selected column '"
+                            + "every selected column closes the order of " + read + ", and the selected column '"
                             + column.name() + "' can't be ordered; deselect it or make the source unique"
                             + (q.source().orElseThrow().recursive() ? ", or use tree(...)" : ""));
                 }
@@ -4090,8 +4181,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     }
 
     /**
-     * Whether an offset page orders by every selected column: a non-unique source, or an ungrouped source query with
-     * no primary key, over a {@code tree(...)}, which has no declared key to close the order (R-PAG-01, R-SRC-09).
+     * Whether an offset page and {@code first} order by every selected column: a non-unique source, or an ungrouped
+     * source query with no primary key, over a {@code tree(...)}, which has no declared key to close the order
+     * (R-PAG-01, R-SRC-09).
      */
     private static boolean needsEveryColumn(ModelQuery<?, ?, ?> q) {
         return nonUniqueSource(q) || unkeyedTree(q);
@@ -4837,7 +4929,12 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
 
     /** The nearest to-many join {@code column} is read through, or {@code null} (R-PAG-13, R-COL-19). */
     private static Join<?, ?> toManyJoin(ColumnField<?, ?, ?> column, JoinContext joins) {
-        for (Path<?> path = column.path(joins); path != null; path = path.getParentPath()) {
+        return toManyJoin(column.path(joins));
+    }
+
+    /** The nearest to-many join at or above {@code read}, or {@code null}. */
+    private static Join<?, ?> toManyJoin(Path<?> read) {
+        for (Path<?> path = read; path != null; path = path.getParentPath()) {
             if (path instanceof Join<?, ?> join && join.getAttribute() instanceof PluralAttribute<?, ?, ?>) {
                 return join;
             }
@@ -5851,7 +5948,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             counting = counting.withValidation(validation);
         }
         if (preflights(q)) {
-            preflight(q, "count", StatementShape.COUNT, counting.statement(),
+            // A DISTINCT statement counted by its rows is the content statement, whose reads it keeps (R-EXE-05).
+            preflight(q, "count", counting.distinctRows() ? StatementShape.CONTENT : StatementShape.COUNT,
+                    counting.statement(),
                     counting.built().expectedNarrowings());
         }
         return counting;
@@ -5865,8 +5964,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             var totals = rows(q, built, create(q, built, validation), validation, null);
             return totals.isEmpty() ? 0 : inlineTotal(totals.get(0), counting.groupTotalSlot());
         }
-        if (counting.groups() != null) {
-            var query = create(q, em, counting.groups(), null, null, built.joins());
+        if (counting.rows() != null) {
+            var query = create(q, em, counting.rows(), null, null, built.joins());
             auditTrustedKeys(built, null);
             return single(q, query);
         }
@@ -5876,12 +5975,16 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                         + "rows in memory, because the treat renderer refuses the count of its groups: {1} (R-EXE-03)",
                         rootEntity.getSimpleName(), counting.refusal().get());
             } else if (counting.route() == CountRoute.MISSING_PROVIDER) {
-                LOG.log(System.Logger.Level.WARNING, "count over the grouped query on {0} runs it and counts its "
-                        + "rows in memory, because no ProviderSupport counts groups for this persistence provider; "
-                        + "add model-query-hibernate for a count in the database (R-EXE-03)",
+                LOG.log(System.Logger.Level.WARNING, counting.distinctRows()
+                        ? "count over the DISTINCT query on {0} runs it and counts its rows in memory, because no "
+                                + "ProviderSupport counts distinct rows for this persistence provider; "
+                                + "add model-query-hibernate for a count in the database (R-EXE-05)"
+                        : "count over the grouped query on {0} runs it and counts its "
+                                + "rows in memory, because no ProviderSupport counts groups for this persistence "
+                                + "provider; add model-query-hibernate for a count in the database (R-EXE-03)",
                         rootEntity.getSimpleName());
             }
-            // Read through the check site: the group rows carry the checks, and no group carries none (R-SRC-08).
+            // Read through the check site: the counted rows carry the checks, and no row carries none (R-SRC-08).
             var query = validation == null ? create(q, built) : create(q, built, validation);
             int fetchSize = vendor.profile().streamingFetchSize(streamFetchSize);
             long start = System.nanoTime();
@@ -5889,8 +5992,6 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 long count = tuples.count();
                 traceTimed(q, count + (count == 1 ? " row" : " rows"), start);
                 return count;
-            } catch (PersistenceException e) {
-                throw timeoutCancellation(e);
             }
         }
         if (validation != null) {
@@ -5904,19 +6005,26 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     }
 
     /**
-     * A count's statement, built and not run: {@code built}'s own, or {@code groups}, the provider's count over a
-     * grouped statement. The route says whether to stream groups and whether provider support would help. The treat
+     * A count's statement, built and not run: {@code built}'s own, or {@code rows}, the provider's count over the rows
+     * of a grouped statement, or of a {@code DISTINCT} one where {@code distinctRows} is set (R-EXE-05). The route says
+     * whether to stream those rows and whether provider support would help. The treat
      * renderer's {@code refusal} explains its fallback (D-159). {@code notWindowed} says why a
      * window on the content statement would not count what this counts, and is empty where it would: the content
      * statement with its selection replaced by {@code count(root)} or {@code count(1)}, or the database's count of its
      * groups or the groups of a plain chain (R-EXE-15).
      */
-    private record Counting<M>(BuiltQuery<M> built, CriteriaQuery<Long> groups, CountRoute route,
+    private record Counting<M>(BuiltQuery<M> built, CriteriaQuery<Long> rows, boolean distinctRows, CountRoute route,
             Optional<String> refusal, Optional<String> notWindowed, int groupTotalSlot,
             CheckedKeyStatement validation) {
 
+        /** A count of roots, joined rows or groups. */
+        Counting(BuiltQuery<M> built, CriteriaQuery<Long> rows, CountRoute route, Optional<String> refusal,
+                Optional<String> notWindowed, int groupTotalSlot, CheckedKeyStatement validation) {
+            this(built, rows, false, route, refusal, notWindowed, groupTotalSlot, validation);
+        }
+
         Counting<M> withValidation(CheckedKeyStatement checked) {
-            return new Counting<>(built, groups, route, refusal, notWindowed, groupTotalSlot, checked);
+            return new Counting<>(built, rows, distinctRows, route, refusal, notWindowed, groupTotalSlot, checked);
         }
 
         /** The statement the count runs. */
@@ -5924,17 +6032,23 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             if (validation != null) {
                 return validation.query();
             }
-            return groups != null ? groups : built.query();
+            return rows != null ? rows : built.query();
         }
     }
 
     /**
      * The statement that counts {@code q}'s rows, or its groups for a grouped query (R-EXE-05), client-side when
-     * {@code clientSide} holds the renderer's refusal of the count of the groups (D-159).
+     * {@code clientSide} holds the renderer's refusal of the count of the groups (D-159). A statement the customizer
+     * made {@code DISTINCT} counts its distinct rows where no key tells them apart (D-375).
      */
     private <M> Counting<M> counting(ModelQuery<E, ?, M> q, Optional<String> clientSide) {
         CriteriaBuilder cb = em.getCriteriaBuilder();
         if (!q.isGrouped() && q.source().isEmpty() && TreatChecks.treated(q)) {
+            // The content statement decides what DISTINCT returns, and refuses what list refuses (MQ4016, R-COL-35).
+            BuiltQuery<M> content = q.buildQuery(cb, Phase.MODEL, renderOptions);
+            if (countsDistinctRows(q, content)) {
+                return distinctCounting(q, content);
+            }
             // Built fresh and counting the root id: the content statement with its selection replaced would lose the
             // rows a select-only or order-only treat narrows away, and count(root) those a null-accepting predicate
             // keeps (R-COL-35, R-EXE-05). A grouped query keeps its count of groups below.
@@ -5955,6 +6069,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         query.orderBy(List.<Order>of()); // the count needs no order (R-EXE-05)
         if (q.isGrouped()) {
             return groupCounting(q, built, clientSide, chains.stream().anyMatch(root -> root == query));
+        }
+        if (countsDistinctRows(q, built)) {
+            return distinctCounting(q, built);
         }
         // Every predicate and join stays, since one can change the number of rows; only the selection is replaced.
         // This drops select-only correlated sub-queries but keeps those in WHERE (R-EXE-05).
@@ -5981,6 +6098,95 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                         ? Optional.of("COUNT selects the recursive source's checks beside its count")
                         : Optional.empty();
         return new Counting<>(built, null, CountRoute.DATABASE, Optional.empty(), notWindowed, -1, null);
+    }
+
+    /**
+     * Whether {@code built}, {@code q}'s ungrouped content statement, is {@code DISTINCT} over rows no root's key tells
+     * apart, so equal rows of several roots collapse and a count of roots or joined rows is not what {@code list}
+     * returns (R-EXE-05, D-375, D-395): without a key, with one a source doesn't keep unique, a customizer's selection
+     * dropped or a NULL can reach, or where one root gives several rows: a second root, a window, whose reads are not
+     * walked, or a column read through a to-many join.
+     */
+    private <M> boolean countsDistinctRows(ModelQuery<?, ?, M> q, BuiltQuery<M> built) {
+        if (!built.query().isDistinct()) {
+            return false;
+        }
+        if (q.primaryKey().isEmpty() || nonUniqueSource(q) || built.query().getRoots().size() > 1
+                || built.selection().fields().stream().anyMatch(field -> field instanceof WindowField<?, ?>)
+                || readsThroughToMany(built) || nullsRoot(built)) {
+            return true;
+        }
+        List<Selection<?>> selected = selected(built.query());
+        // A key is always selected beside the model's columns (R-QRY-04), but a customizer can replace the selection.
+        for (ColumnField<M, ?, ?> key : q.primaryKey().orElseThrow().columns()) {
+            Selection<?> path = key.expression(built.joins());
+            if (mayBeNull(key, built.joins()) || selected.stream().noneMatch(item -> item == path)) {
+                return true;
+            }
+        }
+        return selected.stream().anyMatch(item -> item instanceof Path<?> path && toManyJoin(path) != null);
+    }
+
+    /** Whether a RIGHT or FULL join of {@code built} can give a row whose root, and so its key, is NULL (D-306). */
+    private boolean nullsRoot(BuiltQuery<?> built) {
+        Set<FetchParent<?, ?>> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        return built.query().getRoots().stream().anyMatch(root -> hasRightOrFullJoin(root, seen)
+                || vendor.providerSupport().flatMap(support -> support.hasRightOrFullJoin(root)).orElse(false));
+    }
+
+    /**
+     * {@code count(*)} over {@code built}'s distinct rows, its selection kept and its order dropped: in the database
+     * when the provider support can, else by reading the rows. The provider's copy would hide the checks of a source or
+     * a key join or lose a source's common table expression, as for groups (R-EXE-03), may drop a treated read, and
+     * leaves out the join a selected entity is read through, so those statements are read.
+     */
+    private <M> Counting<M> distinctCounting(ModelQuery<E, ?, M> q, BuiltQuery<M> built) {
+        CriteriaQuery<Tuple> query = built.query();
+        query.orderBy(List.<Order>of()); // the count needs no order (R-EXE-05)
+        boolean treated = preflights(q);
+        if (treated) {
+            // The count was checked as COUNT, which leaves out reads only the content statement makes (R-VND-26).
+            TreatChecks.check(q, renderOptions, em.getMetamodel(), StatementShape.CONTENT, false, false);
+        }
+        boolean plain = !treated && q.source().isEmpty() && !q.joinsSource() && built.recursionChecks().isEmpty()
+                && !built.hasKeyJoinChecks() && !selectsEntity(query);
+        CriteriaQuery<Long> rows = plain ? distinctRowCount(query) : null;
+        CountRoute route = rows != null ? CountRoute.DATABASE
+                : plain ? CountRoute.MISSING_PROVIDER : CountRoute.STREAM;
+        return new Counting<>(built, rows, true, route, Optional.empty(),
+                Optional.of("COUNT counts the rows of a DISTINCT statement"), -1, null);
+    }
+
+    /**
+     * The provider's count over {@code query}'s rows, or {@code null}. An item selected twice is one node, which
+     * Hibernate 6.6 names twice in its copy and then refuses, so the copy is made without repeats, which don't change
+     * which rows are distinct; {@code query} keeps its own selection.
+     */
+    private CriteriaQuery<Long> distinctRowCount(CriteriaQuery<Tuple> query) {
+        List<Selection<?>> selected = List.copyOf(selected(query));
+        List<Selection<?>> once = new ArrayList<>();
+        for (Selection<?> item : selected) {
+            if (once.stream().noneMatch(added -> added == item)) {
+                once.add(item);
+            }
+        }
+        boolean repeats = once.size() < selected.size();
+        if (repeats) {
+            query.multiselect(once);
+        }
+        CriteriaQuery<Long> rows =
+                vendor.providerSupport().flatMap(support -> support.countQuery(query)).orElse(null);
+        if (repeats) {
+            query.multiselect(selected);
+        }
+        return rows;
+    }
+
+    /** Whether {@code query} selects a whole entity, as a customizer's {@code root.get("customer")} does. */
+    private boolean selectsEntity(CriteriaQuery<?> query) {
+        Set<Class<?>> types = new HashSet<>();
+        selected(query).forEach(item -> types.add(item.getJavaType()));
+        return em.getMetamodel().getEntities().stream().anyMatch(entity -> types.contains(entity.getJavaType()));
     }
 
     /**

@@ -230,7 +230,7 @@ See [Running queries](queries.md), [Filters](filters.md), [Grouped queries](grou
 | `MQ2205` | A keyset page, keyset export or chunked write repeated a key (see below). |
 | `MQ2206` | A `QueryCustomizer` narrows the phases of a primary-key-first query differently. |
 | `MQ2211` | A lock on a read that refuses one: `page`, `count`, `stream` and `export` refuse any lock, `one(q)` refuses `SKIP_LOCKED`, and a locked query whose statement has a join, such as a to-one id read, is refused. Filter the related rows with `Filters.exists(...)` instead of joining. |
-| `MQ2212` | A read that identifies a row by its key on a query over a non-unique source: `export`, `byKeys`, `one(q, key)`, a fetch plan with a child, a join plan or an enricher, or an offset `page` whose selected column cannot be ordered. |
+| `MQ2212` | A read that identifies a row by its key on a query over a non-unique source: `export`, `byKeys`, `one(q, key)`, a fetch plan with a child, a join plan or an enricher, or an offset `page` or a `first(q)` whose selected column cannot be ordered. |
 | `MQ2213` | More than one row has the model's key, or key-join validation found a duplicate target key. |
 | `MQ2215` | A query with key groups read by anything but `byKeys` or `one(q, key)`: `list`, `page`, `count`, `one(q)`, `first(q)`, `export`, `stream`, or as the `returning` query of a write; before any statement, naming the call and the params the groups bind. See [Key groups](reading-keys.md#key-groups-on-a-partitioned-table). |
 | `MQ2216` | A row holds `NULL` for a model's primitive field, which can't hold it; use the boxed type. The message names the field and the column. |

@@ -71,6 +71,13 @@ active.
 customizer's join, or a shape the semi-join excludes (a treated node, a having, or a selected column, order or group
 key that keeps the to-many join, or a fetch-plan through load), the engine uses `count(distinct root)`.
 
+When a customizer calls `query.distinct(true)`, `count` and page totals count the distinct rows `list` returns. The
+usual count of roots stays where every row is one root already: the query declares a primary key that can't be NULL,
+reads one root that isn't a source, and selects no window and nothing through a to-many join.
+The count runs in the database with `model-query-hibernate`; over a source, a joined source, a checked key join, a
+treated node or a selected entity, and without that module, the rows are read and counted. Tested by
+`DistinctCountTest.ac_exe_32_*`.
+
 ## Reading one row
 
 Three methods read at most one model and return an `Optional` (D-123, `@Incubating`):

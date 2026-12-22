@@ -4676,6 +4676,7 @@ distinct rows: in the database where the provider can, else by streaming them, a
 that selects the whole key keeps today's SQL. Rejected: refusing with a new `MQ2xxx`, which is smaller but turns
 working pages into exceptions. Breaks: totals change to the correct number; such counts get slower, and run
 client-side without `model-query-hibernate`.
+*Amended by D-395:* the whole key keeps today's SQL only where it can't be NULL and one root gives one row.
 → `engine/20` R-EXE-05, R-EXE-15.
 
 **D-376 — `firstPerParent` ranks only safe parent keys and selected order terms (2026-12-22, user decision, amends
@@ -4857,6 +4858,33 @@ else its field, and a refused access skips the nested model instead of failing t
 models stays out (D-232); the processor today refuses the generated read models that would have none (`MQ3004`,
 `MQ3036`, `MQ3048`), so that cause is reached by a hand-written query class over a model with no model-query annotation.
 → `api/16` R-INS-18, R-INS-21, AC-INS-33..35.
+
+**D-395 — When a `DISTINCT` total counts rows, and where it reads them (M52.7, 2026-12-23, amends D-375).**
+Replacing the selection by a count of roots is trusted only where the selected key provably makes every content row
+distinct: the whole key is selected and can't be NULL, over one root, with no selected window and no selected column
+read through a to-many join. Any doubt counts the distinct rows, which is always right. So these count rows too:
+- a key column that can be NULL, by the test `first` uses for `nullsLast` or through a `RIGHT` or `FULL` join: an
+  exception to D-375's "a query that selects the whole key keeps today's SQL". Nothing proves a source's key not NULL,
+  so a `DISTINCT` query over a source always counts rows. A normal id keeps today's SQL.
+- any selected window, without asking what it reads, which core doesn't expose. A window can't nest in an expression,
+  since `Expr` takes only a `ScalarField`, so the selected fields show every one.
+- a second root, which only a customizer can add.
+
+Not seen: an expression the customizer selects over a to-many join, where only a path is; and an entity join the
+customizer adds through the provider's own API, which repeats a root as a second root does but isn't told apart
+without new SPI. The library's own entity joins match one row at most, or are checked.
+
+The rows are read rather than counted by the provider's copy over a source or a joined source and beside checks,
+for the reasons of D-192, D-299 and D-307; with a treated node, since the copy can drop a subtype join (D-159); and
+with a whole entity selected, since the copy leaves out the `INNER` join the content statement reads it through, on
+6.6 and 7.4. An item selected twice is given to the copy once, since 6.6 refuses its own duplicate alias. Rejected:
+counting treated rows through the copy where a measured cell allows it, which needs a new statement shape for a rare
+query.
+
+Known difference: over an entity root or a unique source, `first` keeps `nullsLast` for a closing key that can be NULL
+and an offset page keeps plain ascending, so where the key holds a NULL and the vendor sorts NULLs first the two can
+choose different rows. Aligning them would change the SQL of one.
+→ `engine/20` R-EXE-05, R-EXE-12, AC-EXE-32, AC-EXE-33.
 
 ## 2. Open questions
 

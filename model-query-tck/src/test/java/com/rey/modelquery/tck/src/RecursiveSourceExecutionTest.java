@@ -803,6 +803,12 @@ class RecursiveSourceExecutionTest {
                         MqCode.MQ2212);
                 if (source.recursive()) assertThat(refusal).hasMessageContaining("tree(...)");
                 else assertThat(refusal).hasMessageNotContaining("tree(...)");
+                assertThat(refusal).hasMessageContaining("the order of an offset page");
+                // first closes the same order, so it refuses the column too (AC-EXE-33).
+                assertThat(assertCode(() -> executor.first(ModelQuery.<FolderNode, byte[]>builder(root,
+                                row -> row.get(payload), source).select(SelectSet.of(payload))
+                        .orderBy(ColumnField.over(byte[].class, root, QFolderNode.ID).asc()).build()),
+                        MqCode.MQ2212)).hasMessageContaining("the order of first(query)", "'payload'");
             }
         }));
         assertThat(sql).isEmpty();
@@ -837,8 +843,60 @@ class RecursiveSourceExecutionTest {
             }
             assertThat(assertCode(() -> executor.page(query, PageSpec.ofOffset(0, 2), CountMode.NO_COUNT),
                     MqCode.MQ2212)).hasMessageContaining("primaryKey(...)").hasMessageNotContaining("make the source");
+            var ordered = ModelQuery.<FolderNode, byte[]>builder(root, row -> row.get(payload), tree)
+                    .select(SelectSet.of(payload))
+                    .orderBy(ColumnField.over(byte[].class, root, QFolderNode.ID).asc()).build();
+            assertThat(assertCode(() -> executor.first(ordered), MqCode.MQ2212))
+                    .hasMessageContaining("the order of first(query)", "primaryKey(...)");
         }));
         assertThat(sql).isEmpty();
+    }
+
+    @TckTest
+    void ac_exe_33_first_over_a_plain_walk_that_meets_a_node_twice_is_the_offset_pages_first_row(TckDatabase db) {
+        moveDiamondRoot(db, true);
+        try {
+            // Node 200 is a seed and, below node 2, a child: one key and one name at two levels.
+            var walk = QFolderNode.source().where(f -> f.in(QFolderNode.ID, List.of(1L, 200L)))
+                    .recursive(step -> step.childKey(QFolderNode.PARENT_ID).parentKey(QFolderNode.ID), 5).build();
+            for (boolean deepest : List.of(false, true)) {
+                var query = rowsBuilder(walk).where(f -> f.eq(QFolderRow.ID, 200L))
+                        .orderBy(QFolderRow.NAME.asc(), deepest ? QFolderRow.LEVEL.desc() : QFolderRow.ID.asc())
+                        .build();
+                List<FolderRow> read = new ArrayList<>();
+                List<String> sql = SqlSnapshots.capture(db, ds -> withExecutor(ds, FolderNode.class, executor -> {
+                    assertThat(executor.list(query, Limit.unlimited())).extracting(FolderRow::level)
+                            .containsExactlyInAnyOrder(0, 2);
+                    read.add(executor.first(query).orElseThrow());
+                    read.addAll(executor.page(query, PageSpec.of(0, 1), CountMode.NO_COUNT).content());
+                }));
+                assertThat(read).hasSize(2).extracting(FolderRow::level).containsOnly(deepest ? 2 : 0);
+                assertThat(order(sql.get(1))).isEqualTo(order(sql.get(2)));
+            }
+        } finally {
+            moveDiamondRoot(db, false);
+        }
+    }
+
+    @TckTest
+    void ac_exe_33_first_over_an_unkeyed_tree_closes_the_given_order_and_needs_one(TckDatabase db) {
+        Assumptions.assumeFalse(VendorSources.refusesCheckedTreeRead(db), "Requires checked tree support");
+        var ordered = unkeyedRows(checkedTree(3, 1L)).orderBy(QFolderRow.LEVEL.desc()).build();
+        List<FolderRow> read = new ArrayList<>();
+        List<String> sql = SqlSnapshots.capture(db, ds -> withExecutor(ds, FolderNode.class, executor -> {
+            read.add(executor.first(ordered).orElseThrow());
+            read.addAll(executor.page(ordered, PageSpec.of(0, 1), CountMode.NO_COUNT).content());
+            assertCode(() -> executor.first(unkeyedRows(checkedTree(3, 1L)).build()), MqCode.MQ2203);
+        }));
+        assertThat(sql).hasSize(2);
+        assertThat(read.get(0)).isEqualTo(read.get(1));
+        assertThat(order(sql.get(0))).isEqualTo(order(sql.get(1))).startsWith(" order by 4 desc,1,2,3");
+    }
+
+    /** {@code sql}'s last {@code ORDER BY}, without its limit. */
+    private static String order(String sql) {
+        assertThat(sql).contains(" order by ");
+        return sql.substring(sql.lastIndexOf(" order by ")).replaceAll(" (limit|offset|fetch) .*", "");
     }
 
     @TckTest

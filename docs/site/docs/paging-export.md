@@ -236,4 +236,5 @@ See [Hot paths](performance.md) for read costs and guidance on large flat reads 
 ## Timeouts
 
 A per-query timeout from `ModelQueryConfig.queryTimeout(Duration)` or `modelquery.query-timeout` is applied to every
-statement. JDBC timeouts have one-second granularity, so a sub-second value is rounded up.
+statement. JDBC timeouts have one-second granularity, so a sub-second value is rounded up. A cancelled statement is a
+`QueryTimeoutException`, a stream's included, whether it is cancelled as it opens or while its rows are read.

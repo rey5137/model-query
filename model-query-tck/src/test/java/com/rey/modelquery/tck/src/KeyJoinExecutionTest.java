@@ -395,6 +395,47 @@ class KeyJoinExecutionTest {
         }
     }
 
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("targets")
+    void ac_exe_32_a_distinct_count_reads_its_rows_beside_the_key_checks(TckTarget target) throws SQLException {
+        var statements = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = recordingFactory(scratch.database(), statements)) {
+            seed(factory);
+            var name = ColumnField.of(Row.class, LINES, "skuCode", String.class);
+            var join = byTargetName(KeyJoinValidation.CHECK);
+            var parentId = ColumnField.of(Row.class, LINES, "parentId", Long.class);
+            // Lines 2 to 4 share a parent and lines 1 and 5 have none.
+            var distinct = ModelQuery.builder(LINES, row -> new Row(row.get(parentId), null, null))
+                    .joinEntity(join.when(ID, 2L)).select(SelectSet.of(parentId)).orderBy(parentId.asc())
+                    .customize((spec, joins, criteria, cb, phase) -> criteria.distinct(true)).build();
+            var none = ModelQuery.builder(LINES, row -> new Row(row.get(parentId), null, null))
+                    .joinEntity(join).select(SelectSet.of(parentId)).where(f -> f.eq(name, "missing"))
+                    .customize((spec, joins, criteria, cb, phase) -> criteria.distinct(true)).build();
+            factory.inSession(session -> {
+                var executor = ModelQueryExecutor.create(session, OrderLine.class, ModelQueryConfig.defaults());
+                assertThat(executor.list(distinct, Limit.unlimited())).hasSize(2);
+                statements.clear();
+                assertThat(executor.count(distinct)).isEqualTo(2);
+                assertThat(statements).singleElement().asString().contains("select distinct ")
+                        .doesNotContain("count(*) from (select distinct ");
+                for (CountMode mode : List.of(CountMode.COUNT, CountMode.INLINE_COUNT, CountMode.ONLY_COUNT)) {
+                    var page = executor.page(distinct, PageSpec.of(1, 1), mode);
+                    assertThat(page.total()).as(mode.name()).hasValue(2);
+                    assertThat(page.hasNext()).as(mode.name()).isFalse();
+                }
+                assertThat(executor.count(none)).isZero();
+            });
+            duplicateTargetNames(factory);
+            factory.inSession(session -> {
+                var executor = ModelQueryExecutor.create(session, OrderLine.class, ModelQueryConfig.defaults());
+                for (var query : List.of(distinct, none)) {
+                    assertStatementDuplicate("skuByName", "name", () -> executor.count(query));
+                }
+            });
+        }
+    }
+
     private static EntityJoin<Row, Sku> byTargetName(KeyJoinValidation validation) {
         return EntityJoin.ofKey("skuByName", Sku.class, JoinKind.LEFT, Uniqueness.ASSERTED, validation,
                 List.of(EntityJoin.onKey(CODE, "name")));

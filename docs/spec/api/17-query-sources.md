@@ -249,7 +249,8 @@ name `tree(...)` as the opt-in for a checked recursive walk.
   rows that compare equal under the vendor's ordering can't be told apart, so no row is visibly lost. Orderability
   is judged by Java type, so an `@Lob String` fails at the database rather than as `MQ2212`. Known limits (`engine/21`, M25 gate): the vendor's ordering is not always the Java one, namely a MySQL `_ai_ci` collation or trailing-space
   padding, MySQL `TEXT` sorted by its first `max_sort_length` bytes, and a `BigDecimal` of scale 1.0 against 1.00; rows
-  the vendor calls equal are interchangeable to it, not to the caller.
+  the vendor calls equal are interchangeable to it, not to the caller. `first` closes its order the same way, so it is
+  the first page's first row (`engine/20` R-EXE-12).
 - **The tree exception.** A `tree(...)` source proves its node keys unique on each statement (R-SRC-14, R-SRC-15).
   Offset `page` therefore appends only the key after the definition's order, as R-PAG-01 does for a table. It adds no
   every-column tie-breakers and does not refuse an unorderable selected column on that ground. That holds when the
