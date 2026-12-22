@@ -144,6 +144,8 @@ through `bind` alone are one definition (D-201). Rejected: passing a
 `CriteriaBuilder` to `build()` (ties a definition to a persistence unit) and checking on every execution (log noise).
 → `api/11` R-QRY-09, AC-QRY-06.
 
+*Amended by D-389:* first-run checks run once per factory, not once per JVM.
+
 **D-22 — Ignore-case filters lower-case the value in Java and bind it.**
 JPA 3.1 has no bound value expression: `lower(cb.literal(v))` inlines the value into the SQL, against R-FLT-08, and a
 bound `lower(?)` cannot be typed by H2. So `likeIgnoreCase` and `eqIgnoreCase` render `lower(col) LIKE ?` and
@@ -605,6 +607,8 @@ so `lockKeys` is reachable only through `chunked`; `startAfter` is on the builde
 thrown before the flush. The executor captures these at construction (INV-8, D-56). Clearing and eviction run in a
 `finally`. → `api/14` R-WRT-19, `integration/50` R-SPR-10, R-SPR-11.
 
+*Amended by D-385:* `ChunkOptions` becomes a final class.
+
 **D-63 — Key-first and chunked writes share one keyset loop.** `Keyset.ofKey` carries the ordered column
 count and a label instead of a `ModelQuery`; `keyIn`, `keyOf` and the IN-list clamp move to a `Keys` helper with a pure
 `clamp(int ownBinds, int keyColumns, OptionalInt configured)` that counts the write statement's own binds, SET values
@@ -626,6 +630,8 @@ The loop reaches and refuses NULL keys under D-298. The definition check in R-WR
 `commitEachChunk()`/`lockKeys()` and names its components `commitsEachChunk`/`locksKeys`; a bad size throws
 `MQ2001`. `startAfter` is typed in M6.5, on a stage that knows `K`. `M6` joins the audit's started scope at M6.11, as
 `M5` did at its last slice. → `api/14` R-WRT-12, R-WRT-16, R-WRT-17.
+
+*Amended by D-389:* `MQ1602` counts `customer` and `customer.id` as one column.
 
 **D-65 — M6.2 write rendering surface.** `ModelUpdate` and `ModelDelete` gain the engine-facing methods `jpa` calls,
 as `ModelQuery` has `buildQuery` and `checkPhases`: `checkMetamodel(Metamodel)` (the D-61 checks, memoised by the
@@ -720,6 +726,8 @@ The processor emits the annotation when `Elements.getTypeElement` finds both `co
 `jakarta.validation.Constraint`. Within `jpa`, only the `ValidChanges*` classes import `jakarta.validation`, which
 ArchUnit checks. `hibernate-validator` and `tomcat-embed-el` are test-scope only, in `jpa` and `processor`.
 → `api/14` R-WRT-21, R-WRT-22, `processor/31` R-GEN-23, `delivery/61` R-REL-03.
+
+*Amended by D-383:* `@ValidChanges` is generated once per group, and the starter passes each context's `Validator` in.
 
 **D-72 — Engine-facing members.** Members of public `core` types that only an executor calls carry `@EngineFacing`
 (`core`, class retention, methods only; D-86 lets it mark a type too): `ModelQuery.buildQuery`, `checkPhases`,
@@ -1068,6 +1076,8 @@ compile error far from its cause). *Amended in M9:* the code is `MQ3017`; a mode
 `root`, through `@Join` or `@Child` at any depth, is deferred too and in the last round reports `MQ3017` on its own
 element, naming the nested model; and a `root` that is not a class, `int.class` included, is deferred and ends in
 `MQ3017` rather than being skipped silently. → `processor/32` R-DIAG-03.
+
+*Amended by D-389:* model generation waits for every class a model names.
 
 **D-108 — The fetch-size hint moves to `ProviderSupport` (resolves Q-9).** `VendorProfile` decides the size, through
 `int streamingFetchSize(int requested)` beside `checkStreamingPreconditions`, and no longer touches the `Query`;
@@ -1658,6 +1668,8 @@ types), as an optional processor module (a new SPI, and one model compiling two 
 they could not be ordered). A wrong `java.sql` model type stays a first-use `MQ1001`, not a compile error. → `api/10`
 R-COL-08, R-COL-17, AC-COL-28; `api/13` R-AGG-02.
 
+*Amended by D-389:* a write assignment declared `java.util.Date` is accepted too.
+
 **D-123 — Fewer models, fewer calls (`generateInserts`, `one`, `first`, `one(q, key)`; RFC 0007).** `@QueryModel`
 gains `generateInserts`, the insert twin of `generateChanges`: it generates `INSERT_COLUMNS`, `insert`, `insertFrom`
 and `persist` on the query model, each `@Incubating`, so a screen that reads and creates one row shape keeps one
@@ -1796,6 +1808,8 @@ and insert-value positions (`MQ1509`). Rejected: a library SQL renderer for writ
 `api/14` R-WRT-34, R-WRT-48, R-WRT-50..52, `api/10` R-COL-28, `engine/20`, `vendor/40` R-VND-17, `vendor/41`,
 `reference/90` (`MQ4011`, `MQ1509`, `MQ1804`, `MQ1809`), AC-WRT-42..45, AC-COL-33, AC-VND-14, Q-15.
 
+*Amended by D-371:* `deleteReturning` is refused for soft-delete and collection-owning entities.
+
 **D-130 — Write expressions through `setExpression(column, ExpressionField)` (M20.5).** Amends D-129's `nextval`
 positions: M20.4 ships `Expr.nextval` in a select only. A write takes an `ExpressionField` through
 `setExpression(column, ExpressionField)` at four sites, the update assignment, the conflict assignment, the insert
@@ -1823,6 +1837,8 @@ surfaces as a `LinkageError`, now caught and refused as `MQ4011`. The first-use 
 by the statement before its literals are spliced in, so one statement shape is one entry. A `distinct()` query
 selecting an `Expr.nextval` is `MQ1509`, as a group key over one is. Amends D-129 and D-130. → `api/10` R-COL-28,
 `api/14` R-WRT-50, R-WRT-52, R-WRT-53, `vendor/40` R-VND-14, R-VND-17, `reference/90`.
+
+*Amended by D-371:* the returning capability check also takes the statement kind.
 
 **D-133 — Target vendors and a portability dry run (RFC 0011, accepted 2026-10-13).** An application declares its
 target vendors and startup fails with `MQ4012` when the connected vendor is not one of them. Portability is decided by
@@ -1987,6 +2003,8 @@ user at the M23.3 audit stop point. → INV-5, D-82, D-132, D-133, `api/15` R-FC
 *Amended by D-204:* the refusals that follow the first statement add a key group's `MQ2607`, a group value's
 `MQ1502`, a group function's exception and a grouping rule's exception; all run before the child's first round.
 
+*Amended by D-389:* replayed calls carry the "first statement only" mark.
+
 **D-139 — `model-query-portability` and `jpa.vendor` (2026-10-14).** `model-query-portability` uses the not-API
 `jpa.vendor` members `VendorResolver.productNameOf`, `VendorResolver.resolve`, `VendorResolver.withSupplied`,
 `ResolvedVendor.profile()`, `InlineCountFallback.observe` (D-222) and `ChildStatements.run` (D-224), and is
@@ -2020,6 +2038,8 @@ state the Gradle limit and its workaround: the API module's classes declared a f
 module's `compileJava` (`inputs.files(configurations.runtimeClasspath).withNormalizer(ClasspathNormalizer)`), which
 recompiles that module in full when they change. Supersedes `rfc/0012`'s "declares itself aggregating for bindings". →
 D-45, D-107, `rfc/0012` "Unresolved questions", R-PROC-30.
+
+*Amended by D-389:* a `TABLE_PER_CLASS` join target outside the round is checked at first use.
 
 **D-141 — Bound update and insert models, and binding expressions (M24.2, 2026-10-14).** `MQ3023` counts bindings per
 kind: one model may be bound once as a query, once as an update and once as an insert model. A binding that would
@@ -2429,6 +2449,8 @@ existing deduplication (R-PAG-02, D-99, AC-PAG-12/13/23) and never raise `MQ2213
 such a join keeps `MQ2003` and its existing `Filters.exists` hint; without that join, duplicate keys are `MQ2213`.
 Child rows remain deduplicated per parent (R-FCH-04, D-99), even with a nested fetch plan; only parent rows are in
 R-PAG-26's scope. → `engine/20` R-EXE-12, R-EXE-13, `engine/21` R-PAG-26.
+
+*Amended by D-369:* a repeated key anywhere in an export page is `MQ2213`, adjacent or not.
 
 **D-161 — Check TABLE_PER_CLASS treated join targets as well as roots (M28, 2026-10-20, user decision).**
 D-157's root preflight does not prove that an `INNER` downcast target excludes other concrete types. The admitted
@@ -3317,6 +3339,8 @@ Nested source joins remain refused for all generated children.
 
 **D-223 — Recorded calls replay on the targets (RFC 0025 Parts B and D, 2026-11-12, user decision).** `CallRecorder` wraps an executor (`wrap(root, executor)`, with an `EntityManager` for transaction state) and records each call as a `RecordedCall` (root, `Method`, arguments with functions kept as markers, call site, times, transaction state, label), deduplicated and bounded, failing loudly on the bound, on a failed recording and on a root outside the unit. `PortabilityCheck.replay(...)` runs them on every target; `leaveOut(root, reason)` excludes a root; replay fidelity joins the limits list. `model-query-spring-data` gains `ModelQueryExecutorDecorator` and `ExecutorContext` (`rootEntity`, `entityManager`, `entityManagerFactory`, `config`), applied lazily and in order to every repository's executor, rethrowing unchanged; no starter property (INV-7). `PortabilityCheck.of(PersistenceUnitInfo, ModelQueryConfig)` reads the unit's classes, managed packages (when it has `getManagedPackages()`), mapping files, own properties and provider class name, and takes application properties from `emf.getProperties()`; dropped non-connection instance values are listed, connection keys blanked by `offlineProperties` (R-VND-20). The report notes unversioned targets; the docs cover the dry run's `SqlExceptionHelper` log lines and MockServer's JUL reset. Supersedes `delivery/62`'s deferred Boot-unit helper. Rejected: a public repository factory over an executor, a starter property, replaying the application's functions, `of(EntityManagerFactory)` from the metamodel. → `rfc/0025` Parts B and D, `api/16` R-INS-14 to R-INS-16, `integration/50` R-SPR-18, AC-INS-14 to AC-INS-16, AC-SPR-22.
 
+*Amended by D-389:* replayed calls carry the "first statement only" mark.
+
 **D-224 — A fetch plan's child statements render on placeholder keys (RFC 0025 Part C, 2026-11-12, user decision).** After a parent's statement, each child load is rendered with two placeholder keys of the child key's declared type (`in (?,?)`); a one-constant enum uses its constant once; an empty enum, a converted value object and `byte[]` give a failing line naming the type. A key-grouped child renders as one round, with the catch-all's values or the first placeholder's group asked with the child load as owner; a group function that knows only real keys gives a line naming the checker's limit. A parent refused on a target walks no children. The data-dependent codes (`MQ2601`, `MQ2603`, `MQ2604`, `MQ1502`, `MQ2607`) stay on the limits list. The engine entry is a not-API `jpa` method on D-139's allow-list (INV-7 amended to name it); it renders and returns nothing, since a key bound to another group's values reads rows no page would, and it checks for one or more distinct keys on every way in. → `rfc/0025` Part C, `api/16` R-INS-17, AC-INS-17, `SPEC.md` INV-7.
 
 **D-225 — Executor decorators extend a forwarding base (M37 gate, 2026-11-12, user decision).** `jpa` gains an `@Incubating` `ForwardingModelQueryExecutor<E>`, an abstract class holding its delegate (a protected constructor and `delegate()`) that forwards every `ModelQueryExecutor` method, and R-SPR-18 recommends it, or a JDK proxy, for decorators. From 1.0, a method added to `ModelQueryExecutor` is added to `ForwardingModelQueryExecutor` in the same release, so a decorator extending it stays binary-compatible; a unit test fails when one is missing. A class implementing the interface directly keeps the `AbstractMethodError` rule of `delivery/61`. Rejected: default methods on the executor (R-EXE-12, R-EXE-13), and freezing the method set. → `integration/50` R-SPR-18, `delivery/61` R-REL-10.
@@ -3822,6 +3846,8 @@ trusted-key scan, whose overload takes a `TrustedKey`. The spike's `HibernateUni
 `Table.uniqueKeys` field reflectively (`getUniqueKeys()` mutates boot metadata); M41 replaces that read or pins it per
 Hibernate line with a test. → `api/16` R-INS-*, AC-SRC-25; `integration/50` R-SPR-08; `vendor/40` R-VND-33.
 
+*Amended by D-389:* the trusted-key audit scans the unfiltered target first and caches a bounded set.
+
 **D-278 — Key joins are M41 in 0.18.0; the freeze moves to M42 (RFC 0031, 2026-12-12, user decision).** M41 ships in
 0.18.0 (the release waits for it), slices M41.0 to M41.6 at `opus` / `high`; the freeze, M42, stays last.
 → `docs/plan/mvp-plan` §41.
@@ -4172,6 +4198,8 @@ binding coexists with a `Pageable` argument. A value converts to the field's Jav
 converter for that type.
 → `rfc/0037` Part B, `api/10` R-COL-24.
 
+*Amended by D-374:* an exposed filter with a reserved name makes every `bind` throw `MQ1324`.
+
 **D-319 — A wrapped term is two-valued and stays out of `exists` (RFC 0037, 2026-12-18, user decision).**
 `Filters.not` over a wrapped term is `NOT EXISTS` and keeps a row whose condition is UNKNOWN, unlike R-FLT-05's plain
 `NOT`; `Specification.not` inside the wrap keeps SQL `NOT` and drops it, as Spring Data does. A wrapped term inside
@@ -4353,6 +4381,8 @@ window sources; no in-memory fallback.
 
 *Amended by D-347:* The partition key refusals also cover decimal and floating-point keys.
 
+*Amended by D-376:* a capped child also refuses an order term outside its selection across a collection.
+
 **D-344 — GraphQL `first` on a child list field (RFC 0039, 2026-12-20, user decision; amends D-329).**
 `first: Int` or `Int!` on a child list field is the cap. A stricter application cap wins; a `first` over an
 application `maxPerParent` is `MQ1323`, as are disagreeing merged selections; every other child argument stays
@@ -4377,6 +4407,8 @@ Java keeps `BigDecimal` keys such as `1.0` and `1.00` distinct by scale. Boxed f
 loader sees them. Refuse a `BigDecimal`, `Float`, `Double`, `float` or `double` parent key with `MQ1715` before SQL,
 regardless of the values in the request.
 → `api/15` R-FCH-27, AC-FCH-61, D-343.
+
+*Amended by D-376:* only integer, `Boolean` and `UUID` parent keys are ranked.
 
 **D-348 — Repeated operands and padding in ranked rounds (RFC 0039, 2026-12-20, user decision).**
 The one-key check and round sizing use the same bind count. An emulated null test repeats the order operand
@@ -4567,6 +4599,8 @@ gate runs a code review only.
 → `processor/30` R-PROC-39/44, `processor/32` `MQ3039`, AC-PROC-52, `api/17`, `api/18`; `docs/plan/mvp-plan.md` §51 and
 §52, `delivery/62`.
 
+*Amended by D-368:* the freeze moves to M53, and M50, M51 and M52 release together as 0.22.0.
+
 **D-367 — `FieldIndex.only` keeps a named correlated child (2026-12-22, user decision, amends D-121 and D-353).**
 `only(names)` refused a correlated child's name with `MQ1105`, because `names()` lists what `resolve` accepts and a
 correlated child is not in it, so D-353's "filters nested and correlated names" could never keep one. `only` now accepts
@@ -4574,6 +4608,214 @@ such a name and keeps the child and its nested index; leaving it out still drops
 `correlatedNames()` lists them, and the `MQ1105` message prints it beside `names()` and `filterNames()`. `names()` and
 `resolve` are unchanged: a correlated name stays unknown to `resolve`.
 → `api/10` R-COL-24, `processor/31` R-GEN-32.
+
+**D-368 — M52 is hardening in 0.22.0; the freeze moves to M53 (2026-12-22, user decision, amends D-366).**
+M52 fixes what a review of the code base found before the public API freezes. M50, M51 and M52 release together as
+0.22.0, once M52 is verified, and the freeze becomes M53. Rejected: releasing 0.22.0 after M51 and hardening later
+(known silent data loss would ship in one more release, and the freeze would hold shapes the fixes still change).
+Breaks: nothing by itself.
+→ `docs/plan/mvp-plan.md` §52 and §53, `delivery/62`.
+
+**D-369 — An export page refuses any repeated key (2026-12-22, user decision, amends D-160).**
+An export page that holds a key twice is `MQ2213` before the sink, whether or not the two rows are adjacent, for
+offset, primary-key-first and keyset exports. Rows repeated by a to-many join that only a predicate uses still
+deduplicate (D-160). A key already seen on the previous offset page is still dropped, since it cannot be told from a
+row that shifted between pages, so R-PAG-26 says such a row is not delivered. Rejected: keeping the adjacent-only
+check, which drops the second row with no error. Breaks: an export over a source with a non-adjacent duplicate key now
+fails.
+→ `engine/21` R-PAG-11, R-PAG-26.
+
+**D-370 — `Limit` becomes `RowLimit` and `Slice` becomes `PageSlice` (2026-12-22, user decision).**
+Both names are renamed before the freeze. `PageSlice` pairs with `PageSpec` as `KeysetSlice` does with `KeysetSpec`.
+Rejected: keeping the names, which are also the simple names of Spring Data types. Breaks: every use of the two names;
+search and replace.
+→ `engine/20` R-EXE-02.
+
+**D-371 — Returning deletes that Hibernate runs in several steps are refused (2026-12-22, user decision, amends D-129
+and D-132).**
+`deleteReturning` on a `@SoftDelete` entity, or on one that owns collection-table rows (an `@ElementCollection` or a
+join table), is `MQ4011` before the flush, checked over the whole hierarchy. The returning SPI learns the statement
+kind through a new `@Incubating` default on `ReturningSupport`, so update and insert returning keep working. Rejected:
+copying Hibernate's plan per Hibernate line (a soft-delete update and collection cleanup), which is more provider
+internals to track (P-5). Breaks: `deleteReturning` on such an entity, even where it works today (no collection rows,
+or a cascading foreign key); read the rows, then `delete`.
+→ `api/14` R-WRT-09, R-WRT-50, `vendor/40` R-VND-17, `reference/90`.
+
+**D-372 — An inherited field a model would lose is a compile error (2026-12-22, user decision).**
+A field a model inherits from a base class is never read or inserted. It is the new `MQ3048` when it carries a
+model-query annotation, or when its name is an attribute of the root (a field, for a source root). `@Transient` on it,
+or a field of that name on the model, opts out. An inherited field with another name, such as a renamed one, stays
+silent, and the rule says so. Rejected: refusing every inherited field, which would break models that extend a library
+base class whose fields the user cannot annotate; mapping inherited fields would need an RFC. Breaks: models that
+already return null or drop values for such a field stop compiling.
+→ `processor/30`, `processor/32`, `reference/90`.
+
+**D-373 — Columns paired by a join, comparison or copy must store values alike (2026-12-22, user decision).**
+Joins, column comparisons and insert-select copies require the same model converter, the same `@Convert` class and the
+same `@Enumerated` mode on both sides; joins and copies also require the same `@Temporal`. The codes stay `MQ1001`,
+`MQ1801`, `MQ1910`, `MQ1911`, `MQ3034`, `MQ3044` and `MQ3046`. A mapping the library cannot see (an auto-applied
+converter, `orm.xml`) is allowed and documented. Rejected: leaving it to the caller; PostgreSQL and H2 often fail
+loudly, but MySQL returns wrong rows or stores wrong values (P-4, INV-5). Breaks: queries that compare or join
+differently converted columns on purpose; they need `Filters.add` or a customizer.
+→ `api/10` R-COL-14, `api/12` R-FLT-15/19/20/29, `api/14` R-WRT-27, `api/17` R-SRC-21, R-SRC-25, `processor/30`,
+`processor/32`.
+
+**D-374 — A request filter named `page`, `size` or `sort` fails every bind (2026-12-22, user decision, amends
+D-318).**
+When an exposed filter has one of the reserved paging names, `bind` throws the new `MQ1324` on every call, because it
+is an application error and not a client error. `reserving(...)` or `only(...)` fixes it. Rejected: throwing only when
+the request carries that key, which tests would miss. Breaks: an application that exposes such a column fails on every
+filtered request until it picks one of the two fixes; today the filter is silently ignored and the list comes back
+unfiltered.
+→ `api/12` R-FLT-30, `integration/50` R-SPR-23.
+
+**D-375 — Totals for a `DISTINCT` query count the distinct rows (2026-12-22, user decision, amends R-EXE-05 and
+R-EXE-15).**
+When a customizer makes the query distinct and the key is not fully selected, `count` and page totals count the
+distinct rows: in the database where the provider can, else by streaming them, as grouped counts already do. A query
+that selects the whole key keeps today's SQL. Rejected: refusing with a new `MQ2xxx`, which is smaller but turns
+working pages into exceptions. Breaks: totals change to the correct number; such counts get slower, and run
+client-side without `model-query-hibernate`.
+→ `engine/20` R-EXE-05, R-EXE-15.
+
+**D-376 — `firstPerParent` ranks only safe parent keys and selected order terms (2026-12-22, user decision, amends
+D-343 and D-347).**
+The parent key of a ranked child must be an integer type, `Boolean` or `UUID`. Across a collection, an order term
+outside the child's selection is refused. Both are `MQ1715` before any SQL. Rejected: asking the provider for the
+key's database type, which keeps typed ids over integer columns but adds SPI. Breaks: ranked children keyed by a
+converted id class, an enum, `Character` or a date type, which shipped in 0.21.0; today a text-backed key can lose
+child rows silently.
+→ `api/15` R-FCH-27.
+
+**D-377 — "First" values over a source without a unique key are refused (2026-12-22, user decision, amends
+R-SRC-09).**
+Over a source without a unique key, `Agg.firstBy` is `MQ1412` and an order-sensitive window, such as `ROW_NUMBER` or
+`LAG`, is `MQ1901`, before any statement. `RANK`, `DENSE_RANK`, `PERCENT_RANK` and `CUME_DIST` do not depend on ties
+and stay allowed. Rejected: appending every source field as a tie-breaker, which keeps the feature but cannot order
+LOB or JSON columns. Breaks: reports that use either over a `union` or `unionAll` without a discriminator, or over a
+plain `recursive(...)`; today they can pick a different row on each run.
+→ `api/13` R-AGG-16, `api/17` R-SRC-09.
+
+**D-378 — NULL read into a primitive field is a coded error (2026-12-22, user decision).**
+A primitive field that would receive NULL is a compile error where NULL is visible: the attribute is nullable, the
+column is a `treat`, or it comes through a `LEFT` entity join or source join. Everywhere else the read throws the new
+`MQ2216`, naming the model and the column, and `MQ3009` widens to the compile-time cases. Rejected: the runtime
+exception alone, under which nothing stops compiling but the failure stays data-dependent. Breaks: `int` over an
+`Integer` attribute without `nullable = false` stops compiling; use `Integer`.
+→ `processor/30`, `processor/31` R-GEN-09, `reference/90`.
+
+**D-379 — `treat` of an entity join's root or a source join's outer column is refused (2026-12-22, user decision,
+amends R-COL-34).**
+A hand-written `treat` of an entity join's root is `MQ1106`, and of the outer column of a source join `MQ1910`.
+Generated models already refuse the first. Rejected: measuring these shapes per inheritance strategy and Hibernate
+line, then allowing the good ones. Breaks: hand-written uses of either; whether their rows are wrong today is
+unproven.
+→ `api/10` R-COL-34, `api/17` R-SRC-21.
+
+**D-380 — Numbers from clients are bounded (2026-12-22, user decision, amends R-FLT-31 and R-PAG-18).**
+A `BigDecimal` or `BigInteger` from a client with more than 1,000 digits, or with a scale beyond ±1,000, is refused:
+`MQ1320` for a request filter, `MQ2208` for a cursor. Rejected: a configurable bound, an option nobody is likely to
+need. Breaks: nothing realistic (MySQL decimals stop at 65 digits); today one short parameter can make a driver build
+a billion-character string.
+→ `api/12` R-FLT-31, `engine/21` R-PAG-18.
+
+**D-381 — A GraphQL connection field the adapter does not fill is refused (2026-12-22, user decision, amends
+R-GQL-05).**
+A selection of a connection field the adapter does not fill, such as `nodes` beside `edges { node }`, is `MQ1323`.
+`nodes` can be supported later. Rejected: supporting `nodes` now, which is a feature and not hardening. Breaks:
+schemas whose own resolver fills an extra connection field, such as `nodes` or a custom total; today such a selection
+returns rows with only the key filled.
+→ `integration/51` R-GQL-05.
+
+**D-382 — Errors reached by data or mapping carry a code (2026-12-22, user decision, amends R-ERR-01).**
+A check on a builder's own argument, and a "cannot happen" check, may throw a plain `IllegalArgumentException` or
+`IllegalStateException`. A failure reached by data or mapping has a code: a null or wrong-sized key is the new
+`MQ1211`, and a `persist` mapping failure joins an existing `MQ18xx` row. An ArchUnit list of the allowed throws
+blocks new ones. Rejected: converting every plain throw in `core` and `jpa`. Breaks: code that catches
+`IllegalArgumentException` from `byKeys`, `whereKeys` or `persist`.
+→ `reference/90` R-ERR-01.
+
+**D-383 — Change sets are validated per group, with the application's validator (2026-12-22, user decision, amends
+D-71).**
+`@ValidChanges` becomes repeatable and is generated once per validation group. The Spring starter passes each
+context's `Validator` in through a bean post-processor, since Spring creates constraint validators as beans; no
+process-wide validator is kept. Rejected: documenting both limits. Breaks: requests that passed unchecked can now be
+rejected, and messages may change to the application's own.
+→ `api/14` R-WRT-21, `processor/31` R-GEN-23, `integration/50`.
+
+**D-384 — Annotation pairs with no effect are compile errors (2026-12-22, user decision).**
+Every pair of annotations where one is silently ignored is refused: `MQ3204` for `@Join` with `@Column` or
+`@PrimaryKey` and for a misplaced `@GroupBy`, `MQ3032` for `@Window`, `MQ3401` for `@Child`. `@ExcludeFromDefaults` on
+a `@Join` stays. Rejected: refusing only `@Join` with `@Column`, the one pair with wrong data (it joins another
+association). Breaks: models that carry such a pair stop compiling; delete the ignored annotation.
+→ `processor/30`, `processor/32`.
+
+**D-385 — Public types that must grow after 1.0 are final classes (2026-12-22, user decision, amends D-62).**
+`PageSlice`, `ChunkOptions`, `SortSpec`, `SortSpec.Key`, `OrderField`, `GraphQlConnection`, `Edge` and `PageInfo`
+become final classes with factories and the same accessor names, with hand-written `equals` and `hashCode`. Rejected:
+freezing them as records, which cannot gain a component without breaking callers. Breaks: `new X(...)` and record
+patterns on these types.
+→ `api/10`, `api/12`, `engine/20` R-EXE-02, `integration/51`.
+
+**D-386 — Sibling annotations name the same member alike (2026-12-22, user decision).**
+`@Window(function)` becomes `fn`, as on `@Aggregate`, and `@FilterColumn(joinType)` becomes `type`, as on `@Join`.
+`@ElementModel(value)` stays, since it names an embeddable and not a root. Rejected: keeping all names. Breaks: source
+that uses those two members; the fix is mechanical.
+→ `processor/30`.
+
+**D-387 — A query timeout under one second fails startup (2026-12-22, user decision).**
+`modelquery.query-timeout` keeps Spring's millisecond default, which the docs state, and a value under one second is
+the new `MQ4021` at startup. Rejected: reading a bare number as seconds, which would silently turn an existing `30000`
+into eight hours. Breaks: applications that set less than one second no longer start; today `30` means 30 ms, rounded
+up to a one-second timeout on every statement.
+→ `integration/50` §3.
+
+**D-388 — Spring request filters read ISO date text first (2026-12-22, user decision, amends R-SPR-23).**
+For a `java.time` type, `SpringFilters` tries ISO text first, as plain JPA does, then falls back to the application's
+conversion service. From Spring's documented behaviour, Boot's service otherwise reads dates by the request's locale,
+so one URL can filter different rows; the slice's test confirms that first. Rejected: only documenting
+`spring.mvc.format.*=iso`. Breaks: only an application whose own converter gives ISO text another meaning.
+→ `integration/50` R-SPR-23.
+
+**D-389 — The smaller hardening changes (2026-12-22, user decision, amends D-21, D-64, D-107, D-122, D-138, D-140,
+D-223 and D-277).**
+Accepted as one batch. Each line gives the rule and what it breaks; the alternative rejected for each, except the
+last, is to leave the behavior as it is, and the last keeps it.
+- `MQ1808` compares conflict keys after conversion and ignores decimal scale (R-WRT-37). Breaks: inserts with such
+  duplicates now fail.
+- `customer` and `customer.id` count as one column (`MQ1602`, `MQ1804`; D-64). Breaks: MySQL writes that set both.
+- A write assignment declared `java.util.Date` is accepted (D-122). Breaks: nothing.
+- `first` over a non-unique source orders by every selected column, or is `MQ2212` when it cannot. Breaks: such reads
+  of LOB or JSON columns.
+- Hand-built sources are checked for a real key when built or combined (`MQ1904`, `MQ1906`). Breaks: sources with a
+  wrong key.
+- A source's own filter on its discriminator or depth field is refused (`MQ1904`, `MQ1902`). Breaks: filters that
+  matched the wrong attribute.
+- The trusted-key audit scans the unfiltered target first, then caches a bounded set (D-277). Breaks: a larger first
+  scan.
+- Embedded attributes, and `MIN`/`MAX` of `Boolean`, are refused in aggregates and windows (`MQ3002`, `MQ3032`,
+  `MQ3202`). Breaks: `MAX` of a boolean on H2 and MySQL.
+- `compare` with `<` or `>` on a type that has no order is `MQ1001`. Breaks: comparisons the database refused or
+  guessed.
+- An invalid generated class name is `MQ3015`, and two models that generate one name are `MQ3023`. Breaks: nothing
+  that compiled.
+- A `shape` that is itself a branch is `MQ3034`. Breaks: nothing usable.
+- `@Window(orderBy)` accepts `DESC` and `nulls first/last`; with no written precedence the vendor default stays.
+  Breaks: nothing.
+- A `TABLE_PER_CLASS` join target outside the round is checked at first use (D-140). Breaks: nothing.
+- Model generation waits for every class a model names (D-107). Breaks: nothing.
+- `check(schema)` reports an enum that lacks a Java constant (`MQ4020`). Breaks: startup with an incomplete schema
+  enum.
+- `MQ4006` also covers prototype-scoped config beans. Breaks: startup where settings were dropped.
+- `selectionContains()` and `fetchSelectionContains()` with no arguments fail. Breaks: assertions that tested nothing.
+- Replayed calls carry the "first statement only" mark (D-138, D-223). Breaks: report text.
+- `graphql` is tied to `jpa`'s exact version and a listed set of engine members (INV-7 text). Breaks: mixed versions,
+  already unsafe.
+- First-run checks run once per factory, not once per JVM (D-21). Breaks: nothing.
+- Composite-key models get a typed `key(a, b)` method. Breaks: nothing.
+- Models not registered with the Jackson module stay unguarded, as chosen; a strict option can be added after 1.0.
+  Breaks: nothing.
+→ the spec rows land with their slices; `docs/plan/mvp-plan.md` §52.
 
 ## 2. Open questions
 

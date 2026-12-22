@@ -884,7 +884,7 @@ returning a `core.EntityJoinRenderer` (R-VND-32); the Hibernate provider calls `
 looks up `on` reflectively, once per join. New codes `MQ1911`, `MQ1912`, `MQ3046`; `MQ4014` widened. Every new type,
 member and annotation member is `@Incubating`. Model: `architect-review` at the gate (public API, the `ProviderSupport`
 surface, paging correctness of an `INNER` entity join and of a filtered `ON` in every phase); M33.1 and M33.3 run at
-`opus` / `high`. Ships in 0.11.0 with M31 and M32; the freeze moves to M34 (then to M35, D-197, then to M36, D-204, then to M37, D-213, then to M38, D-222, then to M39, D-231, then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345, then to M50, D-357, then to M51, D-359, then to M52, D-366) and stays last.
+`opus` / `high`. Ships in 0.11.0 with M31 and M32; the freeze moves to M34 (then to M35, D-197, then to M36, D-204, then to M37, D-213, then to M38, D-222, then to M39, D-231, then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345, then to M50, D-357, then to M51, D-359, then to M52, D-366, then to M53, D-368) and stays last.
 
 | Slice | Content | Done when |
 |---|---|---|
@@ -918,7 +918,7 @@ is attached to, read from the statement's join record, and `@Aggregate#entityJoi
 `MQ1911`, `MQ1912`, `MQ3046` widened; the `MQ4015` gate narrows to source-anchored entity joins. Every new type, member
 and annotation member is `@Incubating`. Model: `architect-review` at the gate (INV-7 and INV-9, paging correctness of
 a column-anchored `INNER` join in every phase, the `QueryParam` public API); M34.1, M34.3 and M34.4 run at `opus` /
-`high`. Ships in 0.11.0 with M31 to M33; the freeze moves to M35 (then to M36, D-204, then to M37, D-213, then to M38, D-222, then to M39, D-231, then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345, then to M50, D-357, then to M51, D-359, then to M52, D-366) and stays last.
+`high`. Ships in 0.11.0 with M31 to M33; the freeze moves to M35 (then to M36, D-204, then to M37, D-213, then to M38, D-222, then to M39, D-231, then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345, then to M50, D-357, then to M51, D-359, then to M52, D-366, then to M53, D-368) and stays last.
 
 | Slice | Content | Done when |
 |---|---|---|
@@ -943,7 +943,7 @@ each group (R-FCH-05, R-EXE-13). Every declaration ends in `verifyMissing(all)` 
 `byKeys` and `one(q, key)` (D-207). New codes `MQ1708`, `MQ2215`, `MQ2607`, `MQ2608`; `MQ1512` narrowed to params no
 key group binds. Every new type and member is `@Incubating`. Model: `architect-review` at the gate (public API of
 `KeyGroups` and `GroupingRule`, INV-5 and INV-9, child-load correctness under D-138 and D-206); M35.1 and M35.2 run at
-`opus` / `high`. Ships in 0.12.0; the freeze moves to M36 (then to M37, D-213, then to M38, D-222, then to M39, D-231, then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345, then to M50, D-357, then to M51, D-359, then to M52, D-366) and stays last. No SQL snapshot changes for a query or plan
+`opus` / `high`. Ships in 0.12.0; the freeze moves to M36 (then to M37, D-213, then to M38, D-222, then to M39, D-231, then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345, then to M50, D-357, then to M51, D-359, then to M52, D-366, then to M53, D-368) and stays last. No SQL snapshot changes for a query or plan
 without key groups.
 
 | Slice | Content | Done when |
@@ -966,7 +966,7 @@ with a checked name map; `Row.scoped` stops at joined roots and never falls back
 takes the nested `SourceQuery`s (R-GEN-43); `MQ3044` narrowed, `MQ3039` walks nested joins. Part C: R-SRC-25 relaxed to chained
 column anchors, creation order `MQ1911`, `MQ1912`'s message names the join. Every new type and member is `@Incubating`. Model:
 `architect-review` at the gate (public API, INV-5 name-map failure, R-SRC-25); M36.1, M36.3, M36.5 and M36.6 run at `opus` / `high`.
-Ships in 0.13.0; the freeze moves to M37 (then to M38, D-222, then to M39, D-231, then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345, then to M50, D-357, then to M51, D-359, then to M52, D-366) and stays last.
+Ships in 0.13.0; the freeze moves to M37 (then to M38, D-222, then to M39, D-231, then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345, then to M50, D-357, then to M51, D-359, then to M52, D-366, then to M53, D-368) and stays last.
 
 | Slice | Content | Done when |
 |---|---|---|
@@ -991,7 +991,7 @@ content statement (and an `INLINE_COUNT` fallback's) checked by a second `NO_COU
 config)`. Part C: child statements on placeholder keys, key groups as one round. Part D: the unversioned-target note
 and the logging docs. Every new type and member is `@Incubating`; INV-7 and D-139's allow-list gain two not-API `jpa`
 entries. Model: `architect-review` at the gate (public API, the Spring SPI, INV-7); M37.2, M37.3 and M37.5 run at
-`opus` / `high`. Ships in 0.14.0; the freeze moves to M38 (then to M39, D-231, then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345, then to M50, D-357, then to M51, D-359, then to M52, D-366) and stays last.
+`opus` / `high`. Ships in 0.14.0; the freeze moves to M38 (then to M39, D-231, then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345, then to M50, D-357, then to M51, D-359, then to M52, D-366, then to M53, D-368) and stays last.
 
 | Slice | Content | Done when |
 |---|---|---|
@@ -1015,7 +1015,7 @@ each model class loads (Part B), an unselected read failing the test and a repor
 `api/16` gains R-INS-18 to R-INS-22 and AC-INS-18 to AC-INS-24; `SPEC.md` INV-7 gains the module's own clause
 (D-230); `delivery/61` the module and its BOM entry. Every new type and member is `@Incubating`. Model:
 `architect-review` at the gate (INV-7, the `jpa` observer type); M38.1 and M38.3 run at `opus` / `high`. Ships in
-0.15.0; the freeze moves to M39 (then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345, then to M50, D-357, then to M51, D-359, then to M52, D-366) and stays last. Spec rows land with the slice that implements them.
+0.15.0; the freeze moves to M39 (then to M40, D-250, then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345, then to M50, D-357, then to M51, D-359, then to M52, D-366, then to M53, D-368) and stays last. Spec rows land with the slice that implements them.
 
 | Slice | Content | Done when |
 |---|---|---|
@@ -1040,7 +1040,7 @@ AC-FCH rows from AC-FCH-26; R-FCH-03, -04, -14, -18, R-PROC-13, R-PROC-39, R-GEN
 codes `MQ1713`, `MQ2609`, `MQ3407`, `MQ3408`. Every new type, member and annotation is `@Incubating`. Model:
 `architect-review` at the gate (public API of the value-child types and `@ElementModel`, INV-3 for converted elements
 and keys, INV-5 for bag rows, R-EXE-16 over an element-collection join); M39.1, M39.2 and M39.4 run at `opus` /
-`high`. Ships in 0.16.0; the freeze moves to M40 (then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345, then to M50, D-357, then to M51, D-359, then to M52, D-366) and stays last. Spec rows land with the slice that implements them.
+`high`. Ships in 0.16.0; the freeze moves to M40 (then to M41, D-272, then to M42, D-278, then to M43, D-284, then to M44, D-291, then to M45, D-297, then to M46, D-313, then to M47, D-323, then to M48, D-334, then to M49, D-345, then to M50, D-357, then to M51, D-359, then to M52, D-366, then to M53, D-368) and stays last. Spec rows land with the slice that implements them.
 
 | Slice | Content | Done when |
 |---|---|---|
@@ -1066,7 +1066,7 @@ only. The JMH fetch-plan harness moves into the TCK's `-Pbenchmarks` profile and
 R-REL-14 and R-REL-16 gain the optimisation lines. No public signature, `INV-*` or rendered-SQL change. The spike's
 `src/main` switches are what ships; they reach `main` only through these slices. Model: `architect-review` at the gate
 (INV-7 for the `core` switch and the TCK hooks, the rows-read bound against R-PAG-02 and INV-4); M40.1 runs at
-`opus` / `high`. Ships in 0.18.0; the freeze moves to M41 (D-272), then to M42 (D-278), then to M43 (D-284), then to M44 (D-291), then to M45 (D-297), then to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345), then to M50 (D-357), then to M51 (D-359), then to M52 (D-366). Spec rows land with the slice that implements them.
+`opus` / `high`. Ships in 0.18.0; the freeze moves to M41 (D-272), then to M42 (D-278), then to M43 (D-284), then to M44 (D-291), then to M45 (D-297), then to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345), then to M50 (D-357), then to M51 (D-359), then to M52 (D-366), then to M53 (D-368). Spec rows land with the slice that implements them.
 
 | Slice | Content | Done when |
 |---|---|---|
@@ -1094,7 +1094,7 @@ and the reflective `Table.uniqueKeys` read is replaced or pinned (D-277). Every 
 member is `@Incubating`. Model: `architect-review` at the gate (public API of `KeyOn`/`ofKey` and the annotation
 members, INV-4 and INV-5 under a violated key on every paging and export path, the `VendorProfile` and
 `ProviderSupport` surface, INV-6 and INV-7 for the proof and the offline seam); every slice runs at `opus` / `high`.
-Ships in 0.18.0; the freeze moves to M42 (D-278), then to M43 (D-284), then to M44 (D-291), then to M45 (D-297), then to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345), then to M50 (D-357), then to M51 (D-359), then to M52 (D-366). Spec rows land with the slice that implements them.
+Ships in 0.18.0; the freeze moves to M42 (D-278), then to M43 (D-284), then to M44 (D-291), then to M45 (D-297), then to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345), then to M50 (D-357), then to M51 (D-359), then to M52 (D-366), then to M53 (D-368). Spec rows land with the slice that implements them.
 
 | Slice | Content | Done when |
 |---|---|---|
@@ -1124,7 +1124,7 @@ Parts C and D (`MULTISET`, batched values) and Part A's `ChildStrategy` surface 
 without the C, D and strategy code. Every new type, member and annotation member is `@Incubating`. Model:
 `architect-review` at the gate (the `CorrelatedChildField`/`FetchPlan#child` shape, the same-statement lift and its
 refusals, the bound under every paging and export path); every slice runs at `opus` / `high` except M42.4. Ships in
-0.19.0 with RFC 0033's milestone; the freeze moves to M43 (D-284), then to M44 (D-291), then to M45 (D-297), then to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345), then to M50 (D-357), then to M51 (D-359), then to M52 (D-366). Spec rows land with the slice that implements them.
+0.19.0 with RFC 0033's milestone; the freeze moves to M43 (D-284), then to M44 (D-291), then to M45 (D-297), then to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345), then to M50 (D-357), then to M51 (D-359), then to M52 (D-366), then to M53 (D-368). Spec rows land with the slice that implements them.
 
 | Slice | Content | Done when |
 |---|---|---|
@@ -1149,7 +1149,7 @@ marks applied by the executor through a marked `RowSelection` and outside equali
 `c43d6281`) is the reference for Part A. Every new public type and member is `@Incubating`. Model: `architect-review`
 at the gate (the `WindowField` withers and `@Window` members, the `ChildProperty`/`SelectSet#loaded` shape, load marks
 under every paging and export path, INV-9); M43.3 runs at `opus` / `high`, the rest at the default tier. Ships in
-0.19.0 with M42, released once M43 is verified; the freeze moves to M44 (D-291), then to M45 (D-297), then to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345), then to M50 (D-357), then to M51 (D-359), then to M52 (D-366). Spec rows land with the slice that
+0.19.0 with M42, released once M43 is verified; the freeze moves to M44 (D-291), then to M45 (D-297), then to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345), then to M50 (D-357), then to M51 (D-359), then to M52 (D-366), then to M53 (D-368). Spec rows land with the slice that
 implements them.
 
 | Slice | Content | Done when |
@@ -1169,7 +1169,7 @@ M43.2 follows M43.1; M43.3 is independent of M43.1 and M43.2; M43.4 follows M43.
 
 Spec: D-296..D-305, `rfc/0034` (accepted, Spike results). D-298 ships separately on `main` before M44.
 Model: `architect-review` at the gate (INV-4/5/6, checked trees, grouped counts and keyset expectations).
-M44.3 runs at `opus` / `high`, the rest at the default tier. The freeze moves to M45 (D-297), then to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345), then to M50 (D-357), then to M51 (D-359), then to M52 (D-366).
+M44.3 runs at `opus` / `high`, the rest at the default tier. The freeze moves to M45 (D-297), then to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345), then to M50 (D-357), then to M51 (D-359), then to M52 (D-366), then to M53 (D-368).
 Spec rows land with the slice that implements them.
 
 | Slice | Content | Done when |
@@ -1187,7 +1187,7 @@ Spec rows land with the slice that implements them.
 
 Spec: D-310..D-313, `rfc/0035` (accepted; no spike: no execution path changes). Model: `architect-review` at the gate
 (the `SelectSet#orEmpty` signatures and the `ValueChildField#isSet()` seam). Both slices at the default tier. Ships in
-0.20.0 with M44; the freeze moves to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345), then to M50 (D-357), then to M51 (D-359), then to M52 (D-366). Spec rows land with the slice that implements them.
+0.20.0 with M44; the freeze moves to M46 (D-313), then to M47 (D-323), then to M48 (D-334), then to M49 (D-345), then to M50 (D-357), then to M51 (D-359), then to M52 (D-366), then to M53 (D-368). Spec rows land with the slice that implements them.
 
 | Slice | Content | Done when |
 |---|---|---|
@@ -1203,7 +1203,7 @@ on H2, all on both Hibernate lines (D-314). Docs build and AC audit green.
 
 Spec: D-316..D-323, `rfc/0037` (accepted; spike `rfc/0037-spike-results.md`). Model: `architect-review` at the gate
 (the public API, the `@EngineFacing` `JoinContext#wrap` hook, paging correctness). M46.1 at `opus` / `high`, the rest
-at the default tier. Ships in 0.21.0; the freeze moves to M47 (D-323), then to M48 (D-334), then to M49 (D-345), then to M50 (D-357), then to M51 (D-359), then to M52 (D-366). Spec rows land with the slice that implements
+at the default tier. Ships in 0.21.0; the freeze moves to M47 (D-323), then to M48 (D-334), then to M49 (D-345), then to M50 (D-357), then to M51 (D-359), then to M52 (D-366), then to M53 (D-368). Spec rows land with the slice that implements
 them.
 
 | Slice | Content | Done when |
@@ -1222,7 +1222,7 @@ M46.2 follows M46.1; M46.4 follows M46.3.
 Spec: D-327..D-334, `rfc/0038` (accepted; spike `rfc/0038-spike-results.md`). Model: `architect-review` at the gate
 (the new module boundary and INV-7, the `@Incubating` surface, row-cursor positioning under R-PAG-28). M47.1 at
 `opus` / `high`, M47.2 and M47.3 at `sonnet` / `high`, M47.4 at the default tier. Ships in 0.21.0 with M46 (D-334);
-the freeze moves to M48 (D-334), then to M49 (D-345), then to M50 (D-357), then to M51 (D-359), then to M52 (D-366). Spec rows land with the slice that implements them; `integration/51-graphql.md` is created by
+the freeze moves to M48 (D-334), then to M49 (D-345), then to M50 (D-357), then to M51 (D-359), then to M52 (D-366), then to M53 (D-368). Spec rows land with the slice that implements them; `integration/51-graphql.md` is created by
 M47.2.
 
 | Slice | Content | Done when |
@@ -1241,7 +1241,7 @@ M47.2 follows M47.1; M47.3 follows M47.2; M47.4 follows M47.3.
 Spec: D-341..D-345, `rfc/0039` (accepted; spike `rfc/0039-spike-results.md`, first run and re-spike). Model:
 `architect-review` at the gate (the ranked round's paging correctness and bind sizing, the `ChildQuery` public API, the
 GraphQL amendment of D-329). M48.2 and M48.3 at `opus` / `high`, the rest at the default tier. Ships in 0.21.0 with
-M46 and M47 (D-345); the freeze moves to M49, then to M50 (D-357), then to M51 (D-359), then to M52 (D-366). Spec rows land with the slice that implements them; R-FCH-27 and
+M46 and M47 (D-345); the freeze moves to M49, then to M50 (D-357), then to M51 (D-359), then to M52 (D-366), then to M53 (D-368). Spec rows land with the slice that implements them; R-FCH-27 and
 AC-FCH-59..62, AC-GQL-17/18 take their numbers in slice order.
 
 | Slice | Content | Done when |
@@ -1262,7 +1262,7 @@ Spec: D-356 as amended by D-358, D-357. The processor accepts keyed and `through
 `@JoinEntity`. It still reports `MQ3039` for generated correlated children over those models.
 Tier: M49.1 at `sonnet` / `high`, M49.2 at the default tier; the gate runs a
 code review, no `architect-review`. Ships in 0.21.0 with M46, M47 and M48, released once M49 is verified; the freeze
-moves to M50 (D-357), then to M51 (D-359), then to M52 (D-366). Spec rows land with the slice that implements them; new AC rows take their numbers in slice
+moves to M50 (D-357), then to M51 (D-359), then to M52 (D-366), then to M53 (D-368). Spec rows land with the slice that implements them; new AC rows take their numbers in slice
 order. Fixtures use neutral models (an `Order` parent, `OrderLine` children with one-to-one detail tables joined by
 `@JoinEntity` on a unique `line_id` column).
 
@@ -1282,8 +1282,8 @@ D-355, D-359. Part A ships a manual `startup` benchmark route and a docs section
 Part B ships `model-query-jackson`, a Jackson 2 and a Jackson 3 module that skip unselected properties and unloaded
 children (`integration/52`, new). Tier: default (`sonnet` / `medium`) for every slice. Model: the gate runs an
 `architect-review` of the new `@Incubating` surface (the `FieldIndex` additions, the module API, INV-7) before its code
-review. Ships in 0.22.0, followed by the milestone for generated correlated children over entity-joined models; the
-freeze moves to M51 (D-359), then to M52 (D-366). The spike's code on local `spike/rfc-0040` is a reference, not a merge source. Spec rows
+review. Ships in 0.22.0 with M51 and M52, released once M52 is
+verified (D-368); the freeze moves to M51 (D-359), then to M52 (D-366), then to M53 (D-368). The spike's code on local `spike/rfc-0040` is a reference, not a merge source. Spec rows
 land with the slice that implements them; new AC rows take their numbers in slice order. Fixtures use neutral models
 (`Book`, `Author`, `Review`).
 
@@ -1301,8 +1301,8 @@ M50.2 follows M50.1; M50.3 follows M50.2.
 
 Spec: D-366, D-367. The processor accepts a generated correlated child over a model with `@JoinEntity`, as D-356 and
 D-358 did for keyed and `through` children, and `FieldIndex.only(...)` keeps a named correlated child. Tier: default
-(`sonnet` / `medium`) for both slices; the gate runs a code review, no `architect-review`. Ships in 0.22.0 with M50,
-released once M51 is verified; the freeze moves to M52 (D-366). Spec rows land with the slice that implements them; new
+(`sonnet` / `medium`) for both slices; the gate runs a code review, no `architect-review`. Ships in 0.22.0 with M50 and M52,
+released once M52 is verified (D-368); the freeze moves to M52 (D-366), then to M53 (D-368). Spec rows land with the slice that implements them; new
 AC rows take their numbers in slice order. Fixtures use neutral models (an `Order` parent, `OrderLine` children with
 one-to-one detail tables joined by `@JoinEntity` on a unique `line_id` column).
 
@@ -1316,16 +1316,234 @@ M51.2 follows M51.1. If a ranked correlated load over an entity join misbehaves 
 
 **Exit:** the M51 rows' criteria green on Tier 1 and both Hibernate lines.
 
-## 52. M52 — Freeze → 1.0.0
+## 52. M52 — Hardening before the freeze → 0.22.0
+
+Spec: D-368..D-389. A review of the code base found places that lose or change data without a message, or accept a shape
+they cannot serve. M52 fixes them before the public API freezes. Tier: default (`sonnet` / `medium`); slices marked
+`opus` / `high` run there. The gate runs an `architect-review` (paging, public API, INV-7). M50, M51 and M52 release
+together as 0.22.0 once M52 is verified; the freeze moves to M53 (D-368).
+
+Nearly every finding comes from reading the code, so each slice starts from a failing test, and a finding that does not
+reproduce ends as "no change". Spec rows land with their slice; new AC rows take their numbers in slice order. New codes:
+`MQ1211`, `MQ1324`, `MQ2216`, `MQ3048`, `MQ4021`. Fixtures use neutral models.
+
+A finding keeps the id given here, with its meaning in brackets.
+
+| Slice | Content | Done when |
+|---|---|---|
+| M52.1 Export duplicates and executor caches (`opus` / `high`) | A-H1 (export drops a non-adjacent duplicate key), A-M1 (unsynchronized audit cache), A-M2 (untested primary-key-first boundary dedupe), A-L1 (first-run checks global to the JVM), A-L2 (array group keys compared by identity), 2-L2 (bind limit untested with padding on) | A non-adjacent duplicate on one export page is `MQ2213` before the sink, for offset, primary-key-first and keyset; a shifted row past the threshold is exported once; padding-on chunks stay within the limit |
+| M52.2 Returning and conflict writes in Hibernate (`opus` / `high`) | 6-H1 (returning delete removes soft-delete rows), 6-M1 (returning delete leaves collection rows), 6-L3 (checked-SQL cache grows without bound), 2-L4 (conflict literal quoting ignores backslashes) | `@SoftDelete` and collection-owning roots are `MQ4011` with no statement and no flush; plain `delete` on `@SoftDelete` flags rows; the first-use set stays bounded |
+| M52.3 Model fields the processor misses | 1-H1 (inherited fields silently not columns), 1-M1 (NULL into a primitive field), 1-L3 (composite key is an untyped list) | `MQ3048`, widened `MQ3009` and `MQ2216` tested; QModel goldens regenerated once |
+| M52.4 Request filters and cursors | 3-H1 (filter named like a paging key dropped), 9-M2 (unbounded client numbers), 3-M4 (dates read by locale) | `MQ1324` at the first bind; oversized numbers refused before the driver; ISO dates bind alike in two locales |
+| M52.5 Select audit | 3-H2 (reads inside computed getters unseen), 12-M2 (non-public model with a selected `@Join` fails), 12-L1 (unhooked model reported as unread), 12-L4 (merged report splits names on commas), 3-L5 (spec and docs differ on blind spots) | A computed getter's unselected read throws; package-private models are audited; the report does not call an unhooked model's columns unread |
+| M52.6 Hibernate boot and provider edges | 12-M1 (unique functional index fails boot), 6-L2 (missing internal not coded), 2-L1 (bind-count mirrors pinned on two lines only), 2-L5 (unrun key probe cached as failed), 2-L3 (wire-compatible database taken for PostgreSQL), A-L3 (bind limit assumes a driver version) | A unit with a unique functional index boots on both lines; a missing internal is `MQ4014`; a probe that did not run is not cached |
+| M52.7 Counts, streams and `first` (`opus` / `high`) | 9-M1 (totals ignore `DISTINCT`), 9-L1 (stream timeout not translated), 9-L2 (`first` leaves its order open) | `count(q)` equals `list(q).size()` for keyless `DISTINCT` in every `CountMode`; a stream timeout is `QueryTimeoutException`; `first` equals the offset page's first row |
+| M52.8 Ranked children and fetch checks (`opus` / `high`) | 2-M1 (text-backed parent keys lose child rows), 2-M2 (unselected order term fails in the database), 7-M1 (entity-join key column gives a misleading `MQ1003`) | Unsafe keys and unselected order terms are `MQ1715` even for an empty page and in the dry run; a plan keyed on an entity-join column runs on every vendor |
+| M52.9 Stored form, core (`opus` / `high`) | 8-M2 (column comparisons accept different converters), 11-M2 (insert-select copies compare Java types only), and the hand-written half of 4-M2 (join pairs compare Java types only) | One predicate used by comparisons, copies, `SourceJoin` and `EntityJoin`; an unseen mapping still passes |
+| M52.10 Stored form and deferral, processor | 4-M1 (generated source root not deferred), 4-M2 (join pairs compare Java types only), 4-M4 (`shape` crashes the processor), 13-L1 (self-naming join source overflows the stack) | `MQ3044`, `MQ3046` and `MQ3034` for differing storage; no stack overflow or NPE; four deferral cases generate correct code |
+| M52.11 Treated paths (`opus` / `high`) | 10-M1 (joined source bodies not scanned for treats), 10-M2 (treat of an entity-join root), 10-L1 (uncoded exception over nested sources), 6-L1 (hierarchy checks read annotations only) | A treated aggregate in a joined source is `MQ4016`; `treat` on an entity-join root is `MQ1106`; an `orm.xml` hierarchy with a null discriminator is refused |
+| M52.12 Source keys and windows (`opus` / `high`) | 11-M1 (`firstBy` over a non-unique source), 10-L2 (hand-built source keys trusted), 10-L3 (discriminator filter resolves an entity attribute), 10-L4 (audit scans once per filter value), 11-L1 (hand-written window result type unchecked) | `firstBy` and order-sensitive windows over a non-unique source are refused; 1,000 filter values cause one audit scan |
+| M52.13 Change-set validation | 5-M1 (grouped constraints never checked), 5-M2 (the application's `Validator` unused) | A grouped constraint is reported in its group; a starter test sees the context's `Validator`; two contexts stay separate |
+| M52.14 Bound values and scratch builds | 8-M1 (raw operands inlined as literals), 8-L1 (always-true `or` leaves parameters), 8-L2 (`java.time` enums pass the value rule), 8-L3 (renamed lifted column loses the lift), 8-L4 (untested null-safe bind), 7-L1 (scratch probe adds real joins) | No marker value reaches SQL text in inline mode; no extra join below an entity join; default-mode SQL changes only for 7-L1 |
+| M52.15 Write guards (`opus` / `high`) | 5-L1 (conflict keys compared before conversion), 5-L2 (one foreign key set twice), 5-L3 (NULL `@Version` stays NULL), 9-L3 (`Date` assignment refused) | Converted duplicate keys are `MQ1808`; one foreign key set twice is refused; `Date` assignments run through every write path |
+| M52.16 Annotation pairs and model shape | 4-M3 (`@Discriminator` outside a source model), 13-M2 (annotation pairs silently ignored), 13-L2 (generated class name unchecked), 13-L3 (model type kinds only javac refuses), 4-L3 (two models generate one name) | One matrix row per pair and per shape, class and record; no uncoded processor failure |
+| M52.17 GraphQL and Jackson | 3-M1 (connection `nodes` returns key-only rows), 3-M2 (error handler drops internal failures), 3-M3 (`graphql` uses engine members unlisted), 3-L1 (enum check compares names only), 6-L4 (null selection on a join-scoped model) | `nodes` is `MQ1323` with no SQL; an internal failure is logged once with its cause; the ArchUnit allowlist has a bad fixture |
+| M52.18 Test and portability modules | 12-M3 (six filter operators without a matcher), 6-M2 (replay lacks the "first statement only" mark), 12-L3 (child assertions reach the root plan only), 3-L7 (assertions pass with no arguments) | Every `Filters` operator has a matcher, checked by a test; a replayed `persist` line carries the mark |
+| M52.19 Error contract | 1-M2 (uncoded exceptions in `core`), 5-L4 (uncoded exceptions in `jpa`), 11-L2 (code messages lag their rows) | `MQ1211` for null and wrong-sized keys; the ArchUnit list of allowed throws is green; every `MqCode` has a `reference/90` row |
+| M52.20 Starter, samples and Spring docs | 13-M1 (sample keyset over a nullable column), 13-L5 (sample habits adopters copy), 3-L2 (prototype config bean bypasses `MQ4006`), 12-L2 (unitless query timeout), 3-L3 (AOT, native and devtools unstated) | The sample pages books with a null `released` both ways; a bad cursor is 400; `MQ4021` at startup |
+| M52.21 Processor terms and diagnostic tests | 4-L1 (checks depend on the round's elements), 4-L2 (aggregate types only the database refuses), 13-L4 (two `orderBy` grammars), 1-L1 (`@Child` default key with id-form `@PrimaryKey`), 1-L2 (untested diagnostic branches), 4-L4 (untested local error branches) | Matrix rows for every listed branch; the vendor test for `MIN` and `MAX` types is recorded |
+| M52.22 Renames and growable types (`opus` / `high`) | A-L5 (names shared with Spring Data), 11-L3 (option records cannot grow), 8-L5 (`compare`, `notExists` and `OrderField` shapes), 13-L7 (annotation member names), 3-L6 (GraphQL public shapes) | Build, samples and docs use the new names; `equals` and `hashCode` tests for each former record; changelog migration table |
+| M52.23 Closing | 1-L4 (Javadoc on writing every row), 13-L6 (stale annotation Javadoc), A-L4 (no structural test for INV-9) | INV-9 ArchUnit rule green; Javadoc matches the spec; `M52` in the AC audit's started scope; docs build |
+
+Four fixes can surface in an upgrade and go in the changelog: 3-H2 (audit tests may newly fail, correctly), 8-L2
+(`DayOfWeek` and `Month` are refused, as R-FLT-21 already says), 11-L1 (mistyped hand-written windows are refused) and
+6-L4 (a null selection on a hand-built nested JSON model is refused, as R-JSN-05 says).
+
+### Order and independence
+
+One commit per slice, in table order (R-REL-04).
+
+- Executor file: M52.1, then M52.7, then M52.8. Core: M52.9 before M52.14 (`ConditionGroup`); M52.8, M52.11, M52.14
+  in that order (`ModelQuery`); M52.9 before M52.12 (`WindowMapping`).
+- Processor: M52.3, M52.10, M52.16, M52.21 in that order. M52.10 also needs M52.9's rule text (D-373).
+- M52.15 follows M52.9 (`InsertMetamodel`) and M52.7 (executor). M52.19 follows every slice that adds or removes a
+  throw (M52.1 to M52.18).
+- M52.22 follows all others, since it touches about 200 files. M52.23 is last.
+- M52.2, M52.4, M52.5, M52.6, M52.13, M52.17, M52.18 and M52.20 are independent of each other. All of them land before
+  M52.19 and M52.22.
+
+### Entry points, spec and traps per slice
+
+Path prefixes: `core/` = `model-query-core/src/main/java/com/rey/modelquery/core/`, `jpa/` =
+`model-query-jpa/src/main/java/com/rey/modelquery/jpa/`, `hib/` =
+`model-query-hibernate/src/main/java/com/rey/modelquery/hibernate/`, `proc/` =
+`model-query-processor/src/main/java/com/rey/modelquery/processor/`. `DMQE` = `jpa/DefaultModelQueryExecutor.java`.
+Line numbers are as of the start of M52.
+
+**M52.1** `DMQE:4552-4590` (offset loop), `:4695-4724` (keyset loop), `:4833` (`checkAdjacentKeys`), `:386`
+(`trustedFetchAudits`), `:196` and `:3538` (`FIRST_RUN_CHECKED`), `:4755` (`groupKeyOf`). Tests: `DuplicateKeyPagingTest`,
+`OffsetExportTest`, `PrimaryKeyFirstTest`, `VendorLimitsTest`, `FirstPerParentBindTest`. Spec: `engine/21` R-PAG-26,
+R-PAG-11, AC-PAG-31, D-160, D-21, AC-PRF-03.
+- Only the strict path (no filter-only to-many join) refuses. The other path keeps its dedupe (AC-PAG-12/13/23).
+- A key seen on the previous offset page is still dropped: it cannot be told from a shifted row. `ExportOptions.of(1)`
+  in the existing test still returns 1. R-PAG-26 must say such a row is not delivered.
+- Keyset, next page: `MQ2205` names a duplicate key as a third cause. `page()` keeps the adjacent check.
+- A-L2: compare array group keys by content; do not refuse them, since `list` and `page` work.
+
+**M52.2** `hib/HibernateMutations.java:118` (`rendered`), `:222-244`, `:97`, `:319`; `hib/ArbiterSql.java:79`;
+`jpa/spi/ReturningSupport.java:27`; `DMQE:2612`. Spec: `api/14` R-WRT-09, R-WRT-50, AC-WRT-42; `vendor/40` R-VND-17;
+`reference/90` `MQ4011`.
+- Check soft delete and collection tables on the whole hierarchy, subclasses included.
+- Test that `updateReturning` skips rows already soft-deleted.
+- 2-L4: prefer a PostgreSQL escape string for text holding a backslash. First confirm PostgreSQL is the only vendor
+  serving the predicate; otherwise refuse with `MQ1508`.
+
+**M52.3** `proc/QueryModelReader.java:150`, `proc/ModelValidator.java:312`, `proc/QModelWriter.java:140`, `:354`, `:761`,
+`proc/EntityMetamodel.java:367` (`nullable`). Spec: `processor/30` (new R-PROC), `processor/31` R-GEN-09,
+`processor/32`, `reference/90`; `docs/site/docs/models.md:63`, `:467`.
+- Existing fixtures with fieldless or unrelated base classes must still compile (`SelectedModelTest`, `GuardJsonTest`).
+
+**M52.4** `jpa/RequestFilters.java:47` (constructor), `:76` (`bind`), `:251`, `:264-271`, `:351`;
+`core/KeysetCursorCodec.java:353`; `SpringFilters.java:33` in `model-query-spring-data`. Spec: `api/12` R-FLT-30,
+R-FLT-31; `engine/21` R-PAG-18; `integration/50` R-SPR-23, AC-SPR-32; `docs/site/docs/spring-data-filters.md:72`.
+- Check the bound before `toBigIntegerExact`, and on a custom converter's result too.
+- `over(...)` cannot throw, because `reserving(...)` is chained after it.
+
+**M52.5** In `model-query-select-audit`: `ReadTransformer.java:317-356`, `ReadAccess.java:44-69`,
+`ModelProperties.java:423`, `AuditObserver.java:159`, `SelectAuditReport.java:286`, `:339`, `:353`, `:367`. Test:
+`AcIns19Test`. Spec: `api/16` R-INS-18, R-INS-19, R-INS-21; `docs/site/docs/select-audit.md:354`.
+- A plain getter must not count twice. Static methods and nestmate reads stay documented limits.
+
+**M52.6** `hib/HibernateUniqueKeys.java:58`, `:167`; `hib/HibernateKeyJoinStatement.java:42`;
+`hib/HibernateEntityJoinRenderer.java:47`, `:71`; `hib/HibernateProviderSupport.java:409`, `:667`;
+`jpa/KeyJoinProofs.java:43-60`; `jpa/vendor/VendorResolver.java:162`. Spec: `vendor/40` R-VND-33, `vendor/41` §2,
+`api/17` R-SRC-26, R-SRC-27, D-276.
+- 2-L1: document the measured lines and test the unreachable branch. Do not gate it: on Hibernate 7.0 to 7.3 that would
+  switch off checked key joins that work today, and an undercount already fails loudly in the driver.
+- 2-L3: documentation only. A version-string check is not known to identify CockroachDB.
+
+**M52.7** `DMQE:5919` (`counting`), `:5974` (`groupCounting`), `:1396`, `:1406` (`resultStream`), `:688`
+(`firstInCall`). Test: `StreamingAndTimeoutTest`, new count test in `tck/exe`. Spec: `engine/20` R-EXE-03/04/05, R-EXE-11,
+R-EXE-12, R-EXE-15; `api/17` R-SRC-09.
+- Decide per statement: distinct, and either the key is not fully selected or a to-many column is read.
+- The treated branch returns before the statement is built, so it needs the check as well.
+- Cover a model that has a key but does not select it: `count` must match what `page` delivers.
+
+**M52.8** `DMQE:3763` (`checkedChild`), `:5735` (`distinct(true)`); `core/ModelQuery.java:1644` (`checkFetch`). Tests:
+`FirstPerParentKeyTest`, `FirstPerParentRefusalTest`, `EntityJoinTest`. Spec: `api/15` R-FCH-27, AC-FCH-61, R-FCH-02;
+`api/17` beside AC-SRC-43.
+- 7-M1 skips only columns whose path starts at a joined entity. A to-many below one is still `MQ1911`; test that.
+
+**M52.9** `core/WindowMapping.java:15`, `core/ConditionGroup.java:535`, `:629`, `core/FilterGroup.java:404`,
+`core/InsertMetamodel.java:88`, `core/InsertDraft.java:120`, `core/SourceJoin.java:181`, `core/EntityJoin.java:534`. Tests:
+both `ConvertedColumnTest`s, `InsertDefinitionTest`, a TCK `map` case on three vendors. Spec: `api/10` R-COL-14;
+`api/12` R-FLT-15/19/20/29; `api/14` R-WRT-27; `api/17` R-SRC-21, R-SRC-25.
+- `WindowMapping` treats an unresolved path as converted. The shared rule needs a third answer, "unknown", that passes.
+- It must carry the converter class: two columns with the same converter stay comparable.
+- An expression operand stays typed by its attribute (R-FLT-18).
+
+**M52.10** `proc/NestedModels.java:86`, `proc/QueryModelReader.java:199-211`, `:275`, `proc/JoinSourceChecks.java:109`,
+`proc/EntityJoinChecks.java:200`, `:222`, `proc/ModelValidator.java:674`, `proc/EntityMetamodel.java:731`. Tests:
+`RoundDeferralTest`, `SetOperationModelTest`, `JoinSourceModelTest`, `EntityKeyChecksTest`. Spec: `processor/30`
+R-PROC-38, R-PROC-46; `processor/32` R-DIAG-03, `MQ3017`, `MQ3034`, `MQ3044`, `MQ3046`.
+
+**M52.11** `core/ModelQuery.java:1777` (`checkTreats`), `core/TreatChecks.java:427`, `:798`, `:813`,
+`core/TableField.java:115`, `core/SourceJoin.java:181`; `hib/HibernateTreatRenderer.java:449`, `:544`. Tests:
+`TreatSitesTest`, `TreatSourceTest`, `EntityJoinTest:541`, `PresenceKeyTest:137`. Spec: `api/10` R-COL-34, `api/17`
+R-SRC-21, `vendor/40` R-VND-26, AC-VND-18.
+
+**M52.12** `core/AggregateField.java:328`, `core/SourceQuery.java:131`, `:352`, `:491`, `:599`, `:1127`, `:1153`, `:1179`,
+`core/WindowField.java:86`, `core/TrustedFilter.java:49`, `jpa/TrustedKeys.java:20`. Tests: both `FirstByTest`s,
+`SourceQueryTest`, `WindowFieldTest`. Spec: `api/13` R-AGG-16; `api/17` R-SRC-02, R-SRC-04, R-SRC-06, R-SRC-09, R-SRC-28;
+`reference/90` §4.
+- `RANK`, `DENSE_RANK`, `PERCENT_RANK` and `CUME_DIST` do not depend on ties and stay allowed.
+- Add the missing `else throw` for an unknown root in `firstBy`.
+
+**M52.13** `jpa/ValidChanges.java`, `jpa/ValidChangesValidator.java:33`, `:51`, `:81`; `proc/ChangesWriter.java:38`; a
+static `BeanPostProcessor` in the starter. Tests: `ValidChangesValidatorTest`, `ValidChangesTest`. Spec: `api/14`
+R-WRT-21, `processor/31` R-GEN-23, `integration/50`.
+- No process-wide `Validator`: Spring test suites hold several contexts. Spring 6.2.7's
+  `SpringConstraintValidatorFactory` creates validators with `createBean`, which should run post-processors; the starter
+  test proves it on Boot 3 and 4.
+- Read groups from getter, container-element and `.List` constraints too.
+
+**M52.14** `core/ExpressionField.java:544`, `:570`, `:621`, `:694`; `core/ConditionGroup.java:563`, `:864`;
+`core/ValueOperands.java:101`; `core/ColumnField.java:738`, `:758`; `core/ModelQuery.java:1426`;
+`core/JoinContext.java:965`; `DMQE:1641`, `:1654`, `:1661`. Tests: `InlineValueFiltersTest`, `ValueOperandsTest`,
+`EntityJoinExecutionTest`. Spec: `api/10` R-COL-18, `api/12` R-FLT-08, R-FLT-21, AC-FLT-35, `engine/20` R-EXE-16.
+
+**M52.15** `core/InsertDraft.java:259`, `:274`; `core/WriteRendering.java:44`; `core/ModelUpdate.java:131`, `:586`,
+`:746`; `core/ModelInsert.java:204`, `:506`; `jpa/WriteAssignments.java:91`. Tests: `InsertDefinitionTest`, both
+`WriteAssignmentTest`s. Spec: `api/14` R-WRT-13, R-WRT-16, R-WRT-34, R-WRT-37, R-WRT-49, D-64, D-122.
+- 5-L3 is a sentence and a pinning test. `coalesce(version, 0) + 1` would change SQL for every versioned write.
+
+**M52.16** `proc/ModelValidator.java:291-311`, `:1136`, `:1839`; `proc/ChildChecks.java:27`;
+`proc/QueryModelReader.java:135`, `:492`; `proc/ModelQueryProcessor.java:361`, `:393`. Tests: `DiagnosticMatrixTest`,
+`GenerationTest`, `SetOperationModelTest`. Spec: `processor/30` R-PROC-04, R-PROC-20; `processor/32` `MQ3008`,
+`MQ3015`, `MQ3023`, `MQ3024`, `MQ3032`, `MQ3034`, `MQ3204`, `MQ3401`.
+
+**M52.17** In `model-query-graphql`: `GraphQlModel.java:129`, `:153`, `:290`, `:395`, `ModelQueryGraphQlErrors.java:28`;
+`LayeringRules.java:442`; `model-query-jackson` `internal/Selections.java:210`, `:240`. Tests: `GqlConnectionTest`,
+`GqlErrorsTest`, `LayeringTest`, `SelectionJsonTest`. Spec: `integration/51` R-GQL-03/05/08/09, `integration/52`
+R-JSN-05, `delivery/61:59`, `SPEC.md` INV-7.
+- 6-L4: a generated nested mapper fills its own `@Selected` (AC-GEN-16), so only hand-built instances are refused.
+- `toError` used from a Spring resolver does not log; document that.
+
+**M52.18** In `model-query-test`: `FilterMatchers.java`, `QueryAssert.java:96`, `:127-203`; in `model-query-portability`:
+`internal/DryCall.java:41`, `PortabilityCheck.java:313`, `:335`, `Sweep.java:86-102`. Test: `DryRunConformanceTest`. Spec:
+`api/16` R-INS-07, R-INS-12, R-INS-15.
+
+**M52.19** `core/PrimaryKey.java:140`, `core/WriteRendering.java:44`, `jpa/PersistedEntity.java:147-250`, `DMQE:916`,
+`core/MqCode.java`; `LayeringRules`. Spec: `reference/90` R-ERR-01 with new AC-ERR-01.
+- Start by listing all 83 sites as coded, exempt argument check or exempt invariant.
+
+**M52.20** `samples/spring-boot` `BookSearchService.java:33`, `:46`, `BookController.java:67`, `:104`, `:118`,
+`FilmReportController.java:51`, `:63`, `MusicService.java:34`; `samples/graphql` `GraphQlShop.java:53`; starter
+`ModelQueryAutoConfiguration.java:261`, `:316`, `TargetVendorCheck.java:113`, `ModelQueryProperties.java:26`. Test:
+`SampleApplicationTest`. Spec: `integration/50` §3, R-SPR-13; `docs/site/docs/spring.md:126`.
+- 3-L3: state that AOT, native image and devtools restarts are untested and unsupported.
+
+**M52.21** `proc/ModelQueryProcessor.java:137`, `:148`; `proc/EntityKeyDiscovery.java:86`; `proc/ModelValidator.java:1030`,
+`:1072`, `:1260`, `:1411`, `:1470`; `proc/QueryModelReader.java:358`; `proc/ChildChecks.java:414`. Tests:
+`DiagnosticMatrixTest`, `FetchFieldTest`, `WindowModelTest`, `GenerationTest`. Spec: `processor/30` R-PROC-34, R-PROC-36,
+R-PROC-45; `api/13` R-AGG-03; D-140.
+- Run the vendor cases for embedded and `Boolean` terms before refusing them. A `UUID` difference is only recorded.
+
+**M52.22** `core/Limit.java:12`, `core/Slice.java:23`, `core/ChunkOptions.java:19`, `core/SortSpec.java:15`, `:45`,
+`core/OrderField.java:23`, `core/ConditionGroup.java:629`; `Window.java`, `FilterColumn.java` in
+`model-query-annotations`; `GraphQlConnection.java:10-23`. Spec: `api/10`, `api/12` §1, `engine/20` R-EXE-02,
+`processor/30`, `integration/51`, D-62, D-88, `delivery/61`; docs site; `CHANGELOG.md`.
+- Former records need hand-written `equals` and `hashCode`: the engine compares `OrderField` values.
+- Confirm graphql-java still reads the converted connection types through their accessors.
+- 3-L6's options overload for `connection(...)` is additive and is left for later.
+
+**M52.23** `core/ModelDelete.java:412`, `core/ModelUpdate.java:902`, `core/ModelInsert.java:955`; annotation Javadoc
+listed in 13-L6; `LayeringRules`. Spec: `SPEC.md` INV-9, `api/14` R-WRT-12, `delivery/62`.
+
+### No change
+
+- 7-M2 (`FieldIndex.only` cannot keep a correlated child): done in M51.2 (D-367).
+- A-L6 (the japicmp gate compares nothing before the freeze, and D-85's type list predates most of the API): the gate
+  works as D-90 designed it. The freeze review (M53.1) rebuilds the type list.
+- 3-L4 (a model the Jackson module was not given is written whole): the documented scope of the module, and the select
+  audit already warns. A strict option can be added after 1.0 without breaking anyone (D-389).
+
+Parts of findings also left as they are: 2-L1 is documented, not gated; 2-L3 is documentation only; 5-L3 keeps the SQL;
+the second note of 8-L5 gets a Javadoc line, not a `notExists(path)` overload; 3-L6 gets no options overload;
+`@ElementModel(value)` keeps its name.
+
+**Exit:** the M52 rows' criteria green on Tier 1 and both Hibernate lines, and the AC audit green with `M52` started.
+
+## 53. M53 — Freeze → 1.0.0
 
 Spec: D-85 (amended by D-106, D-116 and D-118), D-86, D-111, D-116, D-118. Starts only when the user says the D-111 adopter has migrated onto 0.5.0 or later
-and run it in production long enough. Model: `architect-review` at M52.1. Both slices are attended. Tagging `v1.0.0`
+and run it in production long enough. Model: `architect-review` at M53.1. Both slices are attended. Tagging `v1.0.0`
 is the user's step after the gate, never a slice's.
 
 | Slice | Contents | Done when |
 |---|---|---|
-| M52.1 | Freeze review: `architect-review` of every public type against D-85, placing the fetch-plan (`api/15`), inspection (`api/16`), M9, adoption, M10 insert and M11 entity-write and M12 selected-field, M13 field-index, M14 single-model and M15 insert-column and multi-key types frozen or `@Incubating`, with the adopter's production feedback; recorded as `D-n`. Review only, no code | every public type has a recorded placement |
-| M52.2 | Apply the freeze: `@Incubating` removed from the frozen types, `Filters` and `Having` `sealed` (D-85), `CHANGELOG.md` `1.0.0` section, docs site and stability page say 1.0.0, `M52` added to the audit's started scope | build and TCK green; `JapicmpExclusionsTest` green; AC audit green with M52 started |
+| M53.1 | Freeze review: `architect-review` of every public type against D-85, placing the fetch-plan (`api/15`), inspection (`api/16`), M9, adoption, M10 insert and M11 entity-write and M12 selected-field, M13 field-index, M14 single-model and M15 insert-column and multi-key types frozen or `@Incubating`, with the adopter's production feedback; recorded as `D-n`. The review first rebuilds D-85's list of public types from the sources, since the list predates most of the API. Review only, no code | every public type has a recorded placement |
+| M53.2 | Apply the freeze: `@Incubating` removed from the frozen types, `Filters` and `Having` `sealed` (D-85), `CHANGELOG.md` `1.0.0` section, docs site and stability page say 1.0.0, `M53` added to the audit's started scope | build and TCK green; `JapicmpExclusionsTest` green; AC audit green with M53 started |
 
-**Exit:** the M52 rows' criteria green on Tier 1 and the freeze applied per D-85 and the M52.1 decision, so the user can
+**Exit:** the M53 rows' criteria green on Tier 1 and the freeze applied per D-85 and the M53.1 decision, so the user can
 push the `v1.0.0` tag.
