@@ -2989,7 +2989,8 @@ pairs, types and names. → `processor/30` R-PROC-44, `api/17` AC-SRC-45.
 hand-written `SourceJoin` pair is `MQ1910` when its source key field has a converter or the two attribute types differ.
 `on(...)` is typed by the model type, but the join compares database values, so a converted key would match nothing or the
 wrong rows. Matches the processor's `MQ3044` (D-189). The check runs in `SourceJoin.check` because the signature can't
-express the attribute type (P-2 fallback, INV-5). → `api/17` R-SRC-21, AC-SRC-51.
+express the attribute type (P-2 fallback, INV-5). *Amended by D-373:* the two columns must also store their values
+alike. → `api/17` R-SRC-21, AC-SRC-51.
 
 **D-192 — A grouped query that joins a source counts its groups client-side (fix before 0.11.0, 2026-10-24).** Found
 by RFC 0021's spike: Hibernate's `createCountQuery()` loses a joined source's CTE when it wraps the grouped query in its
@@ -4658,6 +4659,10 @@ same `@Enumerated` mode on both sides; joins and copies also require the same `@
 converter, `orm.xml`) is allowed and documented. Rejected: leaving it to the caller; PostgreSQL and H2 often fail
 loudly, but MySQL returns wrong rows or stores wrong values (P-4, INV-5). Breaks: queries that compare or join
 differently converted columns on purpose; they need `Filters.add` or a customizer.
+*Amended by D-397:* it lists what counts as a mapping the library cannot see. The "allowed" sentence above holds only
+for a converter class that is itself `autoApply`, and for two attributes without annotations: one without annotations
+against an annotated one is refused, whatever `orm.xml` or the provider's configuration says. It also adds a recursive
+source's step, `MQ1902`.
 → `api/10` R-COL-14, `api/12` R-FLT-15/19/20/29, `api/14` R-WRT-27, `api/17` R-SRC-21, R-SRC-25, `processor/30`,
 `processor/32`.
 
@@ -4905,6 +4910,34 @@ precedence passes the check and fails in the database on MySQL (error 3065), wit
 mark a formula, and asking the provider adds SPI. Rejected: selecting the null test as a hidden column, which changes
 rendering, direct-mapping slots and bind counts.
 → `api/15` R-FCH-27, AC-FCH-63.
+
+**D-397 — What counts as an unseen mapping, and when a pair is checked (M52.9, 2026-12-23, amends D-373).**
+One predicate answers same, different or unknown for every pair of columns, and unknown passes. Unknown is:
+- an unresolved path, an erased attribute type or a provider's mapping annotation, found by its name since `core`
+  imports no provider (INV-7);
+- an unannotated attribute against a `@Convert` class that is itself `autoApply`;
+- an unannotated enum with JPA 3.2's `@EnumeratedValue`, and a map with a `@Convert`, on it or by an override of its
+  entity, down to the components of its key or value.
+
+This narrows D-373's "allowed" sentence. A mapping in `orm.xml`, or a converter registered with the provider as
+auto-applied, can't be seen, so the attribute is read by its annotations. Two attributes without annotations pass, and a
+difference only a mapping file makes between them is not caught. One without against `@Convert(X)` or
+`@Enumerated(STRING)` is refused even when such a mapping stores both alike, since a default `ORDINAL` enum against a
+`STRING` one is the main case. The way out is the matching annotation on that attribute (where a mapping file overrides
+it, it changes nothing) or `@Converter(autoApply = true)` on `X`. Rejected: treating every unannotated attribute as
+unknown, which would let that main case through.
+
+A recursive source's step joins its child key to its parent key, so the two are checked as a join's columns are, for
+`recursive(...)` and `tree(...)`. The code is `MQ1902`, which already refuses a recursive source built wrongly.
+
+A whole embeddable is compared as one attribute, so an override on a component is not seen. An expression has no mapping
+and stays checked by its type. A `java.util.Date` or `Calendar` without `@Temporal` counts as `TIMESTAMP` and a
+`java.sql` type as itself, following D-122. The mapping needs no metamodel, so copies, source joins and entity joins are
+checked at `build()`, and a recursive step where it is given; attribute types stay where they were, at first execution
+for a copy and an entity join. The branches of a combined source are not checked, since D-373 covers joins, comparisons
+and copies. Rejected: refusing unknown pairs, which would break every query over a generic id or a provider type that
+works today; a window keeps refusing them (D-290).
+→ `api/10` R-COL-14, `api/17` R-SRC-07, AC-FLT-46, AC-WRT-49, AC-SRC-84.
 
 ## 2. Open questions
 

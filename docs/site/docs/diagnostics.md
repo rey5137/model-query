@@ -41,7 +41,7 @@ throws when it affects no rows (see [Bulk writes](bulk-writes.md)).
 
 | Code | What went wrong |
 |---|---|
-| `MQ1001` | A column's declared type does not match the entity attribute; a value or map child field's declared element, key or value type is not the element collection's, at the plan build. |
+| `MQ1001` | A column's declared type does not match the entity attribute; two compared columns are not [stored alike](filters.md#columns-stored-alike); a value or map child field's declared element, key or value type is not the element collection's, at the plan build. |
 | `MQ1002` | An attribute named by a column or join does not exist on its entity. |
 | `MQ1003` | A column or table sits on a root entity the query is not rooted at. |
 | `MQ1004` | A write reads a to-one by its id in its filter, set clause or an upsert's `doUpdate(...).where(...)`, but the provider does not report the foreign key as a column of the entity's own table referencing the target's primary key. The message says "the provider reports that it is not" or "the provider cannot tell". |
@@ -118,7 +118,7 @@ throws when it affects no rows (see [Bulk writes](bulk-writes.md)).
 | `MQ1611` | Write assignment: an unknown path, an id, a `@Version`, a collection, a to-one or a whole embeddable, overlapping kinds for one path, or an entity class that is a subclass of the write's root. |
 | `MQ1612` | Write assignment: a type the attribute cannot take, or a supplier returning `null` or the wrong type. |
 | `MQ1613` | Write assignment: a `setExpression(column, ExpressionField)` whose expression reads a column or binds a parameter, or an insert-values with one on a provider that cannot render it. |
-| `MQ1801` | Insert: a column is not mapped, is mapped or set twice, is not on the written root, or is not in the model's `InsertColumns`; a `map` between columns with different converters or types; `lockKeys()` on insert-values; `insertReturningKeys` with `commitEachChunk()`. |
+| `MQ1801` | Insert: a column is not mapped, is mapped or set twice, is not on the written root, or is not in the model's `InsertColumns`; a `map` between columns of different types or not [stored alike](filters.md#columns-stored-alike); `lockKeys()` on insert-values; `insertReturningKeys` with `commitEachChunk()`. |
 | `MQ1802` | Insert: the model names a generated id, lacks an id that has no generator, a `setExpression` writes the id, or a row has a `null` assigned id; `persist` names a generated id (where the provider reports the generator) or part of a composite id. |
 | `MQ1803` | Insert: a `null` row. |
 | `MQ1804` | Invalid insert conflict clause or unsupported conflict filter; see below. |
@@ -128,12 +128,12 @@ throws when it affects no rows (see [Bulk writes](bulk-writes.md)).
 | `MQ1808` | Insert: two rows of one insert-values call with a conflict clause share a conflict-key tuple. |
 | `MQ1809` | `persist(persist, returning)`: a query with a `where` or `having` that recorded a filter, `groupBy`, a fetch plan, `customize`, `orderBy`, `keyset` or `primaryKeyFirst`, a lock, a `joinSource(...)`, or a column the flushed entity cannot fill. A returning write also refuses a column on a table other than the written one, `throughEntities()` and `commitEachChunk()`. |
 | `MQ1901` | `keyset()` or `primaryKeyFirst(...)` on a query over a non-unique source, whose key does not identify a row. |
-| `MQ1902` | A recursive source built wrongly: a `maxDepth` below 1 or above `Integer.MAX_VALUE - 2`, `recursive(...)` on a model with no `@Depth`, a `@Depth` model built without `recursive(...)`, or a `depth(...)` column that is not among the fields. |
+| `MQ1902` | A recursive source built wrongly: a `maxDepth` below 1 or above `Integer.MAX_VALUE - 2`, `recursive(...)` on a model with no `@Depth`, a `@Depth` model built without `recursive(...)`, a `depth(...)` column that is not among the fields, or a step whose two keys are not [stored alike](filters.md#columns-stored-alike). |
 | `MQ1903` | A row lock on a query that reads or joins a source: a locking clause cannot follow through a common table expression. |
 | `MQ1904` | Two branches of one set operation fix the same `@Discriminator` value, two combined sources read different shapes or fields in a different order, type or converter, a `discriminator` column is not a key column, or a side of the operation is a recursive source. |
 | `MQ1905` | A hand-written `ColumnField.of` or `TableField.join` over a source root, or `joinSource` on a query rooted at a source; a generated outer column is `ColumnField.over(model, root, sourceConstant)`. |
 | `MQ1906` | A source's `where` predicate whose path crosses a to-many join, which no join inside the CTE can express; use `Filters.exists(path, inner)`. |
-| `MQ1910` | A `joinSource` binding refused when the query is built, before any statement: its `SourceJoin` pairs miss a key field of the source, name a field that is not a key field or pair one twice; the source is not unique (a set operation, a plain `recursive(...)` source or an ungrouped source over one; the message names `tree(...)` when it recurses); one join is bound twice, by name; a source of another model is bound through a raw type; the joined chains walk more than one recursive source; a hand-written `on(...)` pair has a converted source key field or differing attribute types; or an outer column reads an entity join the query does not bind, one anchored on a joined source, another joined source's columns, or, for an `INNER` source, a `LEFT` entity join; at first resolution, an outer column read through a to-many path, which would repeat an outer row. See [Joining a source](source-models.md#joining-a-source). |
+| `MQ1910` | A `joinSource` binding refused when the query is built, before any statement: its `SourceJoin` pairs miss a key field of the source, name a field that is not a key field or pair one twice; the source is not unique (a set operation, a plain `recursive(...)` source or an ungrouped source over one; the message names `tree(...)` when it recurses); one join is bound twice, by name; a source of another model is bound through a raw type; the joined chains walk more than one recursive source; a hand-written `on(...)` pair has a converted source key field or differing attribute types, or its columns are not [stored alike](filters.md#columns-stored-alike); or an outer column reads an entity join the query does not bind, one anchored on a joined source, another joined source's columns, or, for an `INNER` source, a `LEFT` entity join; at first resolution, an outer column read through a to-many path, which would repeat an outer row. See [Joining a source](source-models.md#joining-a-source). |
 | `MQ1911` | Invalid hand-written entity join; see the checks below. |
 | `MQ1912` | Invalid request-bound join filter; see the checks below. |
 
@@ -155,16 +155,17 @@ For `MQ1514`, match the boxed attribute type exactly. For example, use a `QueryP
 attribute. For mixed numeric arithmetic, use the three-argument overload that declares the result type.
 A converted column uses its underlying attribute type. Existing `MQ1001` checks take priority.
 
-`MQ1911` rejects a converted anchor, pairs over two joined sources or an unbound source, pairs mixing a joined source's
-columns with the root's, a refused chain (a column anchor over an entity join bound after it, its own root, one the
-query does not bind or one anchored on a joined source, or an `INNER` join anchored on a `LEFT` one), a treated node, a
-source or an `Outer` lift, a query rooted at a source, a duplicate name, or a bad `when` term (a second one, a converted
-column, one a chain could not read, or on a source-anchored join one off the root and its to-one paths, or a value that
-is null, not of the column's boxed type or not bindable) at build. At first resolution before SQL it rejects partial,
-extra, repeated, non-id or association-id pairs, boxed-type mismatches, to-many paths, and a column anchor through a
-to-many path or reading a to-one by its id; an entity class the render options' metamodel rejects as unmapped (without a
-metamodel, the provider decides: Hibernate may throw its own exception). A column over an entity join the query does not
-bind is `MQ1003`. See [Entity joins](source-models.md#joining-an-entity).
+`MQ1911` rejects a converted anchor, one not [stored alike](filters.md#columns-stored-alike) with its attribute, pairs
+over two joined sources or an unbound source, pairs mixing a joined source's columns with the root's, a refused chain (a
+column anchor over an entity join bound after it, its own root, one the query does not bind or one anchored on a joined
+source, or an `INNER` join anchored on a `LEFT` one), a treated node, a source or an `Outer` lift, a query rooted at a
+source, a duplicate name, or a bad `when` term (a second one, a converted column, one a chain could not read, or on a
+source-anchored join one off the root and its to-one paths, or a value that is null, not of the column's boxed type or
+not bindable) at build. At first resolution before SQL it rejects partial, extra, repeated, non-id or association-id
+pairs, boxed-type mismatches, to-many paths, and a column anchor through a to-many path or reading a to-one by its id;
+an entity class the render options' metamodel rejects as unmapped (without a metamodel, the provider decides: Hibernate
+may throw its own exception). A column over an entity join the query does not bind is `MQ1003`. See [Entity
+joins](source-models.md#joining-an-entity).
 
 For a [key join](source-models.md#joining-on-a-unique-non-id-key), `MQ1911` also covers a missing mode in
 `ofKey(...)`, invalid key pairs and declared `CHECK` pairs that fail to match one complete key at resolution.

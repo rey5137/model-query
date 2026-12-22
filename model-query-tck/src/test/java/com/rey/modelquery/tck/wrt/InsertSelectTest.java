@@ -8,6 +8,7 @@ import static jakarta.persistence.criteria.JoinType.INNER;
 import static jakarta.persistence.criteria.JoinType.LEFT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 import com.rey.modelquery.core.ChunkOptions;
 import com.rey.modelquery.core.ChunkedWriteException;
@@ -39,6 +40,7 @@ import com.rey.modelquery.tck.col.OrderArchiveEntity;
 import com.rey.modelquery.tck.col.OrderEntity;
 import com.rey.modelquery.tck.col.LabelEntity;
 import com.rey.modelquery.tck.col.OrderItemEntity;
+import com.rey.modelquery.tck.col.OrderStatus;
 import com.rey.modelquery.tck.col.StampedOrderEntity;
 import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckTest;
@@ -47,16 +49,26 @@ import com.rey.modelquery.tck.vnd.ins.InsIdentityEntity;
 import com.rey.modelquery.tck.vnd.ins.InsSequenceEntity;
 import com.rey.modelquery.tck.vnd.ins.InsSourceEntity;
 import com.rey.modelquery.tck.vnd.ins.InsertProbes;
+import jakarta.persistence.AttributeConverter;
+import jakarta.persistence.Convert;
+import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.EntityTransaction;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.FlushModeType;
+import jakarta.persistence.Id;
 import jakarta.persistence.RollbackException;
+import jakarta.persistence.Table;
+import jakarta.persistence.Temporal;
+import jakarta.persistence.TemporalType;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Date;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.UUID;
@@ -66,6 +78,9 @@ import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
 import javax.sql.DataSource;
 import org.hibernate.SessionFactory;
+import org.hibernate.boot.registry.StandardServiceRegistryBuilder;
+import org.hibernate.cfg.AvailableSettings;
+import org.hibernate.cfg.Configuration;
 import org.hibernate.exception.ConstraintViolationException;
 
 /**
@@ -447,6 +462,115 @@ class InsertSelectTest {
                 assertThat(copySources(p, InsSequenceEntity.class)).containsExactly("s1", "s2", "s3");
             }
         }
+    }
+
+    // ---- AC-WRT-49
+
+    /** Stores {@code SKU:<code>}, so a value copied as an attribute value would read back changed. */
+    static final class Prefixed implements AttributeConverter<String, String> {
+        @Override
+        public String convertToDatabaseColumn(String code) {
+            return code == null ? null : "SKU:" + code;
+        }
+
+        @Override
+        public String convertToEntityAttribute(String stored) {
+            return stored == null ? null : stored.substring(4);
+        }
+    }
+
+    @Entity
+    @Table(name = "stored_form_rows")
+    static class StoredRow {
+        @Id
+        Long id;
+        @Convert(converter = Prefixed.class)
+        String code;
+        @Enumerated(EnumType.STRING)
+        OrderStatus status;
+        @Enumerated(EnumType.ORDINAL)
+        OrderStatus rankNo;
+        Date instant;
+
+        StoredRow() {}
+
+        StoredRow(long id, String code, OrderStatus status, Date instant) {
+            this.id = id;
+            this.code = code;
+            this.status = status;
+            this.rankNo = status;
+            this.instant = instant;
+        }
+    }
+
+    @Entity(name = "StoredCopy")
+    @Table(name = "stored_form_copies")
+    static class StoredCopy {
+        @Id
+        Long id;
+        @Convert(converter = Prefixed.class)
+        String copiedCode;
+        @Enumerated(EnumType.STRING)
+        OrderStatus copiedStatus;
+        @Temporal(TemporalType.TIMESTAMP)
+        Date copiedInstant;
+    }
+
+    record StoredView(Long id, String code, OrderStatus status, Date instant) {}
+
+    @TckTest
+    void ac_wrt_49_columns_stored_alike_copy_and_read_back_and_a_refused_map_runs_no_statement(TckDatabase db) {
+        var instant = Timestamp.valueOf("2026-03-04 05:06:07");
+        List<String> sql = SqlSnapshots.capture(db, ds -> {
+            var settings = new StandardServiceRegistryBuilder()
+                    .applySetting(AvailableSettings.JAKARTA_NON_JTA_DATASOURCE, ds)
+                    .applySetting(AvailableSettings.HBM2DDL_AUTO, "create-drop").build();
+            try (SessionFactory sf = new Configuration().addAnnotatedClass(StoredRow.class)
+                    .addAnnotatedClass(StoredCopy.class).buildSessionFactory(settings)) {
+                sf.inTransaction(session -> {
+                    session.persist(new StoredRow(1, "A", OrderStatus.PAID, instant));
+                    session.persist(new StoredRow(2, null, null, null));
+                });
+                sf.inTransaction(em -> assertThatThrownBy(() -> copyStored(em, "rankNo"))
+                        .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                                e -> assertThat(e.code()).isEqualTo(MqCode.MQ1801))
+                        .hasMessageContaining("StoredView.copiedStatus (OrderStatus stored as its STRING)")
+                        .hasMessageContaining("StoredView.rankNo (OrderStatus stored as its ORDINAL)"));
+                sf.inTransaction(em -> assertThat(copyStored(em, "status")).isEqualTo(2));
+                sf.inSession(em -> {
+                    assertThat(em.createQuery("from StoredCopy c order by c.id", StoredCopy.class).getResultList())
+                            .extracting(c -> c.id, c -> c.copiedCode, c -> c.copiedStatus,
+                                    c -> c.copiedInstant == null ? null : c.copiedInstant.getTime())
+                            .containsExactly(tuple(1L, "A", OrderStatus.PAID, instant.getTime()),
+                                    tuple(2L, null, null, null));
+                    // The columns hold what the source's do, not the attribute values.
+                    assertThat(em.createNativeQuery("select copiedCode from stored_form_copies where id = 1",
+                            String.class).getSingleResult()).isEqualTo("SKU:A");
+                });
+            }
+        });
+        // One copy ran: the refused one left nothing.
+        assertThat(writes(sql, "insert into stored_form_copies")).hasSize(1);
+    }
+
+    /** Copies every {@link StoredRow}, its {@code status} attribute read as the copy's status. */
+    private static long copyStored(EntityManager em, String status) {
+        TableField<StoredRow, StoredRow> rows = TableField.root(StoredRow.class);
+        TableField<StoredCopy, StoredCopy> copies = TableField.root(StoredCopy.class);
+        var id = ColumnField.of(StoredView.class, copies, "id", Long.class);
+        var code = ColumnField.of(StoredView.class, copies, "copiedCode", String.class);
+        var copiedStatus = ColumnField.of(StoredView.class, copies, "copiedStatus", OrderStatus.class);
+        var copiedInstant = ColumnField.of(StoredView.class, copies, "copiedInstant", Date.class);
+        var columns = InsertColumns.<StoredView, StoredCopy>of(copies).addKey(id, StoredView::id)
+                .add(code, StoredView::code).add(copiedStatus, StoredView::status)
+                .add(copiedInstant, StoredView::instant);
+        var insert = ModelInsert.select(columns, rows)
+                .map(id, ColumnField.of(StoredView.class, rows, "id", Long.class))
+                .map(code, ColumnField.of(StoredView.class, rows, "code", String.class))
+                .map(copiedStatus, ColumnField.of(StoredView.class, rows, status, OrderStatus.class))
+                .map(copiedInstant, ColumnField.of(StoredView.class, rows, "instant", Date.class))
+                .all().build();
+        return ModelQueryExecutor.create(em, StoredCopy.class, ModelQueryConfig.defaults()).insert(insert);
     }
 
     // ---- AC-WRT-27

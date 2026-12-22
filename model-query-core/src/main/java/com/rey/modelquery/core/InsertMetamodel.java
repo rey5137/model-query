@@ -80,7 +80,7 @@ final class InsertMetamodel {
 
     /**
      * Checks that every {@code map} of an insert-select reads a column of {@code source}, the entity it reads, and
-     * copies it to an attribute of the same type: the database copies attribute values, and the read path would
+     * copies it to an attribute of the same type: the database copies stored values, and the read path would
      * otherwise read another root's column from it. A to-one attribute and its target's id count as one type.
      *
      * @throws ModelQueryDefinitionException {@code MQ1801} otherwise (R-WRT-27)
@@ -95,7 +95,7 @@ final class InsertMetamodel {
             if (written != null && copied != null && !sameType(written, copied)) {
                 throw new ModelQueryDefinitionException(MqCode.MQ1801, mapping.target() + ": mapped from "
                         + mapping.source() + ", whose attribute is a " + describe(copied) + ", but written to a "
-                        + describe(written) + "; the database copies attribute values, so both need one type");
+                        + describe(written) + "; the database copies stored values, so both need one type");
             }
         }
     }

@@ -3,6 +3,14 @@ package com.rey.modelquery.core;
 import com.rey.modelquery.annotations.JoinKind;
 import com.rey.modelquery.annotations.KeyJoinValidation;
 import com.rey.modelquery.annotations.Uniqueness;
+import com.rey.modelquery.core.ConvertedColumnTest.Parcel;
+import com.rey.modelquery.core.ConvertedColumnTest.Status;
+import com.rey.modelquery.core.InsertDefinitionTest.Dated;
+import jakarta.persistence.Convert;
+import jakarta.persistence.Embeddable;
+import jakarta.persistence.EmbeddedId;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Predicate;
@@ -15,6 +23,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -629,6 +638,124 @@ class EntityJoinTest {
     private static ModelQuery.Builder<Day, Long, View> managed() {
         return ModelQuery.builder(DAY, row -> new View()).primaryKey(PrimaryKey.of(V_ID))
                 .joinSource(SOURCE, SALES).joinEntity(MANAGER);
+    }
+
+    /** Columns paired by an id component, which the embedded id's own mapping settles. */
+    static final class Pallet {
+        @EmbeddedId
+        PalletKey key;
+    }
+
+    @Embeddable
+    static final class PalletKey {
+        @Enumerated(EnumType.STRING)
+        Status status;
+        @Convert(converter = ConvertedColumnTest.Lower.class)
+        String code;
+    }
+
+    private static final TableField<Parcel, Parcel> PARCEL = TableField.root(Parcel.class);
+
+    private static ModelQuery.Builder<Parcel, Object, View> parcels() {
+        return ModelQuery.builder(PARCEL, row -> new View())
+                .select(SelectSet.of(ColumnField.of(View.class, PARCEL, "plain", String.class)));
+    }
+
+    /** The id join and the key join of {@code entity} whose one pair is {@code anchor} and {@code attribute}. */
+    private static <E> List<EntityJoin<View, E>> joins(Class<E> entity, ColumnField<View, ?, ?> anchor,
+            String attribute) {
+        return List.of(EntityJoin.of("other", entity, JoinKind.LEFT, List.of(EntityJoin.on(anchor, attribute))),
+                EntityJoin.ofKey("other", entity, JoinKind.LEFT, Uniqueness.ASSERTED, KeyJoinValidation.CHECK,
+                        List.of(EntityJoin.onKey(anchor, attribute))));
+    }
+
+    private static <E> void unlike(TableField<E, E> root, String anchor, Class<?> type, Class<?> entity,
+            String attribute, String anchorForm, String attributeForm) {
+        for (var join : joins(entity, ColumnField.of(View.class, root, anchor, type), attribute)) {
+            mq1911(() -> ModelQuery.builder(root, row -> new View())
+                    .select(SelectSet.of(ColumnField.of(View.class, root, anchor, type))).joinEntity(join).build(),
+                    "entity join 'other' of " + entity.getSimpleName() + ": anchor View." + anchor + " (" + anchorForm
+                            + ") and " + entity.getSimpleName() + "." + attribute + " (" + attributeForm
+                            + ") do not store their values alike; join columns stored alike, or write the join in a "
+                            + "customizer");
+        }
+    }
+
+    private static <E> void alike(TableField<E, E> root, String anchor, Class<?> type, Class<?> entity,
+            String attribute) {
+        for (var join : joins(entity, ColumnField.of(View.class, root, anchor, type), attribute)) {
+            assertThatCode(() -> ModelQuery.builder(root, row -> new View())
+                    .select(SelectSet.of(ColumnField.of(View.class, root, anchor, type))).joinEntity(join).build())
+                    .as("%s to %s", anchor, attribute).doesNotThrowAnyException();
+        }
+    }
+
+    @Test
+    void ac_src_84_an_anchor_stored_unlike_its_attribute_is_mq1911_at_build() {
+        unlike(PARCEL, "ordinal", Status.class, Parcel.class, "name", "Status stored as its ORDINAL",
+                "stored as its STRING");
+        unlike(PARCEL, "name", Status.class, Parcel.class, "unannotated", "Status stored as its STRING",
+                "stored as its ORDINAL");
+        String lower = "stored through @Convert " + ConvertedColumnTest.Lower.class.getName();
+        String upper = "stored through @Convert " + ConvertedColumnTest.Upper.class.getName();
+        unlike(PARCEL, "lower", String.class, Parcel.class, "upper", "String " + lower, upper);
+        unlike(PARCEL, "plain", String.class, Parcel.class, "lower", "plain String", lower);
+        unlike(PARCEL, "lower", String.class, Parcel.class, "work.city", "String " + lower, "plain");
+        alike(PARCEL, "ordinal", Status.class, Parcel.class, "unannotated");
+        alike(PARCEL, "name", Status.class, Parcel.class, "home.kind");
+        alike(PARCEL, "lower", String.class, Parcel.class, "lowerToo");
+        alike(PARCEL, "lower", String.class, Parcel.class, "home.city");
+        alike(PARCEL, "plain", String.class, Parcel.class, "disabled");
+    }
+
+    @Test
+    void ac_src_84_an_anchor_on_an_embedded_id_component_reads_the_components_mapping() {
+        String lower = "stored through @Convert " + ConvertedColumnTest.Lower.class.getName();
+        unlike(PARCEL, "ordinal", Status.class, Pallet.class, "key.status", "Status stored as its ORDINAL",
+                "stored as its STRING");
+        unlike(PARCEL, "plain", String.class, Pallet.class, "key.code", "plain String", lower);
+        alike(PARCEL, "name", Status.class, Pallet.class, "key.status");
+        alike(PARCEL, "lower", String.class, Pallet.class, "key.code");
+    }
+
+    @Test
+    void ac_src_84_an_anchor_of_another_temporal_type_is_mq1911_at_build() {
+        var dated = TableField.root(Dated.class);
+        unlike(dated, "day", Date.class, Dated.class, "instant", "Date stored as a DATE", "stored as a TIMESTAMP");
+        unlike(dated, "unannotated", Date.class, Dated.class, "day", "Date stored as a TIMESTAMP",
+                "stored as a DATE");
+        alike(dated, "instant", Date.class, Dated.class, "unannotated");
+        alike(dated, "day", Date.class, Dated.class, "sqlDay");
+    }
+
+    @Test
+    void ac_src_84_a_pair_whose_mapping_the_library_cannot_see_builds() {
+        for (String unseen : List.of("missing", "erased", "unnamed", "everywhere")) {
+            alike(PARCEL, "plain", String.class, Parcel.class, unseen);
+            alike(PARCEL, unseen, String.class, Parcel.class, "plain");
+        }
+        alike(PARCEL, "lower", String.class, Parcel.class, "erased");
+    }
+
+    @Test
+    void ac_src_84_a_source_or_chained_anchor_carries_its_attributes_mapping() {
+        var id = ColumnField.of(View.class, PARCEL, "plain", String.class);
+        var key = ColumnField.of(Nested.class, PARCEL, "plain", String.class).named("plain");
+        var selected = ColumnField.of(Nested.class, PARCEL, "ordinal", Status.class).named("ordinal");
+        var source = SourceQuery.builder(Nested.class, PARCEL, SelectSet.of(key, selected), PrimaryKey.of(key)).build();
+        var join = SourceJoin.of("source", Nested.class, JoinKind.LEFT, List.of(SourceJoin.on(id, key)));
+        var onSource = ColumnField.over(View.class, join.root(), selected);
+        mq1911(() -> parcels().joinSource(join, source).joinEntity(joins(Parcel.class, onSource, "name").get(0))
+                .build(), "(Status stored as its ORDINAL) and Parcel.name (stored as its STRING)");
+        assertThatCode(() -> parcels().joinSource(join, source)
+                .joinEntity(joins(Parcel.class, onSource, "unannotated").get(0)).build()).doesNotThrowAnyException();
+
+        var first = EntityJoin.of("first", Parcel.class, JoinKind.LEFT, List.of(EntityJoin.on(id, "plain")));
+        var chained = ColumnField.of(View.class, first.root(), "ordinal", Status.class);
+        mq1911(() -> parcels().joinEntity(first).joinEntity(joins(Parcel.class, chained, "name").get(0)).build(),
+                "(Status stored as its ORDINAL) and Parcel.name (stored as its STRING)");
+        assertThatCode(() -> parcels().joinEntity(first)
+                .joinEntity(joins(Parcel.class, chained, "unannotated").get(0)).build()).doesNotThrowAnyException();
     }
 
     private static void mq1911(Runnable action, String detail) {

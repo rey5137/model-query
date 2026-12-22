@@ -13,6 +13,7 @@ import jakarta.persistence.criteria.Root;
 import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Date;
 import java.util.List;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
@@ -152,6 +153,74 @@ class SourceJoinTest {
 
         assertThat(mq1910(() -> base().joinSource(join, keyed(key)).build()))
                 .hasMessageContaining("on(id, code) joins a converted or differently typed key");
+    }
+
+    /** Builds a query of {@code root} joined to a source of it, {@code column} on the source's {@code key}. */
+    private static <E, C> void pair(TableField<E, E> root, ColumnField<View, E, C> column,
+            ColumnField<Keyed, E, C> key) {
+        var source = SourceQuery.builder(Keyed.class, root, SelectSet.of(key), PrimaryKey.of(key)).build();
+        ModelQuery.builder(root, MAPPER).select(SelectSet.of(column)).joinSource(SourceJoin.of("keyed", Keyed.class,
+                JoinKind.LEFT, List.of(SourceJoin.on(column, key))), source).build();
+    }
+
+    private static <E, C> void pair(TableField<E, E> root, String column, String key, Class<C> type) {
+        pair(root, ColumnField.of(View.class, root, column, type),
+                ColumnField.of(Keyed.class, root, key, type).named("key"));
+    }
+
+    private static <E> void unlike(TableField<E, E> root, String column, String key, Class<?> type,
+            String columnForm, String keyForm) {
+        assertThat(mq1910(() -> pair(root, column, key, type))).hasMessageContaining("join 'keyed' of Keyed: "
+                + "on(...) pairs View." + column + " (" + columnForm + ") with Keyed." + key + " (" + keyForm
+                + "), which do not store their values alike; join columns stored alike, or write the join in a "
+                + "customizer");
+        assertThat(mq1910(() -> pair(root, key, column, type))).hasMessageContaining("store their values alike");
+    }
+
+    private static <E> void alike(TableField<E, E> root, String column, String key, Class<?> type) {
+        assertThatCode(() -> pair(root, column, key, type)).as("%s on %s", column, key).doesNotThrowAnyException();
+        assertThatCode(() -> pair(root, key, column, type)).as("%s on %s", key, column).doesNotThrowAnyException();
+    }
+
+    @Test
+    void ac_src_84_a_pair_of_columns_stored_unlike_is_mq1910_at_build() {
+        var parcel = TableField.root(ConvertedColumnTest.Parcel.class);
+        unlike(parcel, "ordinal", "name", ConvertedColumnTest.Status.class, "Status stored as its ORDINAL",
+                "Status stored as its STRING");
+        String lower = "String stored through @Convert " + ConvertedColumnTest.Lower.class.getName();
+        unlike(parcel, "lower", "upper", String.class, lower,
+                "String stored through @Convert " + ConvertedColumnTest.Upper.class.getName());
+        unlike(parcel, "lower", "plain", String.class, lower, "plain String");
+        alike(parcel, "ordinal", "unannotated", ConvertedColumnTest.Status.class);
+        alike(parcel, "name", "home.kind", ConvertedColumnTest.Status.class);
+        alike(parcel, "lower", "lowerToo", String.class);
+
+        var dated = TableField.root(InsertDefinitionTest.Dated.class);
+        unlike(dated, "day", "instant", Date.class, "Date stored as a DATE", "Date stored as a TIMESTAMP");
+        alike(dated, "instant", "unannotated", Date.class);
+    }
+
+    @Test
+    void ac_src_84_a_model_converter_of_the_same_type_is_mq1910_on_either_side() {
+        var parcel = TableField.root(ConvertedColumnTest.Parcel.class);
+        var trimmed = new ConvertedColumnTest.Trimmed();
+        var column = ColumnField.of(View.class, parcel, "plain", String.class, String.class, trimmed);
+        var key = ColumnField.of(Keyed.class, parcel, "plain", String.class, String.class, trimmed).named("key");
+
+        assertThat(mq1910(() -> pair(parcel, column, ColumnField.of(Keyed.class, parcel, "plain", String.class)
+                .named("key")))).hasMessageContaining("String read through the converter "
+                        + ConvertedColumnTest.Trimmed.class.getName());
+        // Refused even when both sides share it, as before.
+        assertThat(mq1910(() -> pair(parcel, column, key))).hasMessageContaining("joins a converted");
+    }
+
+    @Test
+    void ac_src_84_a_pair_whose_mapping_the_library_cannot_see_builds() {
+        var parcel = TableField.root(ConvertedColumnTest.Parcel.class);
+        for (String unseen : List.of("missing", "erased", "unnamed", "everywhere")) {
+            alike(parcel, unseen, "plain", String.class);
+        }
+        alike(parcel, "erased", "lower", String.class);
     }
 
     @Test

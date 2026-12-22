@@ -890,9 +890,13 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
         /**
          * Copies {@code source}, a column of the source query model {@code Q}, into {@code target}. This first call
          * fixes {@code Q}, so a later {@code map} from another model, an aggregate or a grouped source does not
-         * compile. Both columns need the same converter class or none, checked at {@code build()}, and equal entity
-         * attribute types, checked on first execution: either failure is {@code MQ1801}, since the database copies
-         * attribute values (R-WRT-27).
+         * compile. The database copies stored values, so both columns need the same model converter, the same
+         * {@code @Convert} class, the same {@code @Enumerated} mode and the same {@code @Temporal} type, checked at
+         * {@code build()}, and equal entity attribute types, checked on first execution: either failure is
+         * {@code MQ1801} (R-WRT-27, R-COL-14). Each column is read by its attribute's annotations. An attribute
+         * without any is refused against an annotated one even when {@code orm.xml} or a converter registered with the
+         * provider stores both alike: put the matching annotation on it, or {@code @Converter(autoApply = true)} on
+         * the converter.
          */
         public <Q, C> Mapping<E, M, Q> map(ColumnField<M, E, C> target, ColumnField<Q, ?, C> source) {
             return new Mapping<>(draft.map(Objects.requireNonNull(target, "target"),
@@ -1003,7 +1007,7 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
          *
          * @throws ModelQueryDefinitionException {@code MQ1601} when the rows were chosen by a {@code where} whose
          *     every filter was skipped; {@code MQ1801} for a column of the insert model not mapped, mapped twice, or
-         *     mapped from a column with another converter class, a {@code map} target not in the model's
+         *     mapped from a column that stores its values unlike it, a {@code map} target not in the model's
          *     {@code InsertColumns}, a {@code set} on a column the model has, a column set twice, or a {@code set}
          *     column not on the root
          */

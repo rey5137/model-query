@@ -111,7 +111,14 @@ public sealed interface Having<M> permits HavingGroup {
     /** A tri-state flag: {@code true} is {@link #isNull}, {@code false} is {@link #isNotNull}, empty skips. */
     Having<M> isNull(AggregateField<M, ?> aggregate, Optional<Boolean> isNull);
 
-    /** {@code left op right}, aggregate against aggregate, with plain SQL comparison semantics. */
+    /**
+     * {@code left op right}, aggregate against aggregate, with plain SQL comparison semantics. The database compares
+     * stored values, so a {@code min} or {@code max} against another needs both columns stored alike, as
+     * {@link Filters#compare} does (R-COL-14); a value the database computes, such as a {@code count} or a
+     * {@code sum}, is checked by its type alone.
+     *
+     * @throws ModelQueryDefinitionException {@code MQ1001} for two aggregates that do not store their values alike
+     */
     <C> Having<M> compare(AggregateField<M, C> left, Op op, AggregateField<M, C> right);
 
     /**
@@ -126,7 +133,12 @@ public sealed interface Having<M> permits HavingGroup {
     @Incubating
     <C, V> Having<M> op(FilterOperator<C, V> operator, AggregateField<M, C> aggregate, Optional<? extends V> value);
 
-    /** {@code operator} of two aggregates, as {@link Filters#op(FilterOperator, ScalarField, ScalarField)}. */
+    /**
+     * {@code operator} of two aggregates, as {@link Filters#op(FilterOperator, ScalarField, ScalarField)}. For a
+     * {@code FilterOperator<C, C>} the two are stored alike, as in {@link #compare}.
+     *
+     * @throws ModelQueryDefinitionException {@code MQ1001} for two aggregates that do not store their values alike
+     */
     @Incubating
     <C, V> Having<M> op(FilterOperator<C, V> operator, AggregateField<M, C> left, AggregateField<M, V> right);
 

@@ -47,6 +47,7 @@ The available filters:
   `NOT (...)`, so rows where the group is unknown are excluded. `compare(left, Op, right)` is also plain SQL
   comparison: a `NULL` on either side never matches, `Op.NE` included (use `notDistinctFromColumn` / `distinctFromColumn`
   for null-safe column comparison).
+- **Compared columns are stored alike.** See [Columns stored alike](#columns-stored-alike).
 - **Strings are escaped.** `CONTAINS`, `STARTS_WITH` and `ENDS_WITH` escape `%`, `_` and the escape character, so a
   search for `50%` finds that literal text. `EXACT` passes the pattern through unchanged.
 - **Filtering by entity type.** `ofType(table, Subtype.class)` restricts rows to the named entity subtype and its
@@ -113,7 +114,8 @@ two-valued, so they stay correct under `not(...)`, where `not(eq(...))` would dr
 - `distinctFrom(COLUMN, value)` is its negation: a row whose column differs from the value, including a `NULL` one.
 - `notDistinctFromColumn(COLUMN, OTHER)` and `distinctFromColumn(COLUMN, OTHER)` compare two columns, both `NULL`
   counting as equal. H2 and MySQL render their own operator (`is not distinct from`, `<=>`); PostgreSQL, and a provider
-  without the hook, render the portable two-valued `or` form. Two columns with different converters are `MQ1001`.
+  without the hook, render the portable two-valued `or` form. Two columns
+  that are not [stored alike](#columns-stored-alike) are `MQ1001`.
 
 Each value form has an `Optional` twin, and an empty `Optional` still skips the filter. A literal `null` is a value
 here, not `MQ1301`, but a bare `null` is ambiguous with the `Optional` overload and does not compile, so type it:
@@ -124,6 +126,46 @@ here, not `MQ1301`, but a bare `null` is ambiguous with the `Optional` overload 
         .notDistinctFrom(QOrderView.REGION, region)                         // Optional<String>: skipped when empty
         .distinctFromColumn(QOrderView.TOTAL, QOrderView.PAID_TOTAL))   // differs, NULL counted as a value
 ```
+
+## Columns stored alike
+
+The database compares stored values and applies no converter to a column. An enum stored by its ordinal never equals
+one stored by its name, and MySQL returns wrong rows for the comparison instead of failing. So two columns you
+compare must have the same model converter (`@Column(converter = ...)`), the same `@Convert` class and the same
+`@Enumerated` mode, or none on both sides; otherwise the filter fails with [`MQ1001`](diagnostics.md) when you add it,
+naming both columns and how each is stored. The rule covers `compare`, `notDistinctFromColumn`, `distinctFromColumn`,
+`in` and `notIn` over columns or a [sub-select](subqueries-expressions.md), and `op` between two columns. Test:
+`ConvertedColumnTest`.
+
+The same rule holds for the pairs of a [source or entity join](source-models.md#joining-a-source) (`MQ1910`, `MQ1911`),
+the two keys of a recursive source's step (`MQ1902`) and the pairs of an [insert-select](inserts.md#insert-select) `map`
+(`MQ1801`), which also need the same `@Temporal` type. A date without `@Temporal` counts as its `java.sql` type, or as a
+timestamp for `java.util.Date` and `Calendar`.
+
+The library reads the mapping from the attribute's annotations only. It does not see `orm.xml`, or a converter you
+register with the provider, such as Hibernate's `addAttributeConverter(X.class, true)`. So an attribute without
+annotations is refused against one with `@Convert(converter = X.class)` or `@Enumerated(EnumType.STRING)`, even when
+such a mapping stores both alike. To pair them, for a copy too, put the matching annotation on that attribute (where a
+mapping file overrides it, it changes nothing), or declare `X` with `@Converter(autoApply = true)`. Two attributes
+without annotations are allowed, so a difference that only a mapping file makes between them is not caught.
+
+When the annotations cannot tell how a column is stored, the pair is allowed and you must make sure that it matches:
+
+- an attribute without annotations against a `@Convert` whose converter is declared `@Converter(autoApply = true)`;
+- a provider annotation, such as Hibernate's `@Type` or `@JdbcTypeCode`;
+- an attribute whose type is a type variable, such as `T id` in a mapped superclass;
+- an enum that marks its stored value with JPA 3.2's `@EnumeratedValue`;
+- a map with a `@Convert`, on the attribute or on its entity, and the components of its key or value;
+- a whole embeddable, which is compared as one attribute: a converter on one of its components is not seen.
+
+An expression is checked by its type only. To pair columns stored differently on purpose, the way out depends on where:
+
+| Pair | Way out |
+|---|---|
+| A comparison | Write the predicate with `Filters.add`, converting one side yourself. |
+| A join | Write it in a [customizer](queries.md), or join a column stored alike. |
+| A recursive step | None: recurse over columns stored alike. |
+| An insert-select `map` | None: map a column stored alike. |
 
 ## Literal filters
 

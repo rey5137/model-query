@@ -10,6 +10,7 @@ import jakarta.persistence.metamodel.ManagedType;
 import jakarta.persistence.metamodel.Metamodel;
 import jakarta.persistence.metamodel.SingularAttribute;
 import jakarta.persistence.metamodel.Type;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -46,6 +47,8 @@ public final class EntityJoin<M, E> {
     private final Set<String> keyAttributes;
     private final TableField<E, E> root;
     private final When<M> when;
+    /** Each pair's target attribute, read once on first use: a query built per request binds constant joins. */
+    private List<WindowMapping> targets;
 
     private EntityJoin(String name, Class<E> entity, JoinKind kind, List<On<M>> on, List<KeyOn<M>> onKey,
             UniqueKey key, KeyJoinValidation keyValidation, When<M> when, TableField<?, ?> within) {
@@ -329,13 +332,23 @@ public final class EntityJoin<M, E> {
         }
     }
 
-    /** Pairs {@code anchor}, a joined source's or the root's column, with an entity id attribute path (R-SRC-23). */
+    /**
+     * Pairs {@code anchor}, a joined source's or the root's column, with an entity id attribute path (R-SRC-23). The
+     * database compares stored values, so the anchor has no model converter, and both need the same {@code @Convert}
+     * class, {@code @Enumerated} mode and {@code @Temporal} type; building the query is {@code MQ1911} otherwise. Each
+     * is read by its attribute's annotations. An attribute without any is refused against an annotated one even when
+     * {@code orm.xml} or a converter registered with the provider stores both alike: put the matching annotation on
+     * it, or {@code @Converter(autoApply = true)} on the converter (R-COL-14).
+     */
     @Incubating
     public static <M> On<M> on(ColumnField<M, ?, ?> anchor, String idAttribute) {
         return new On<>(anchor, idAttribute);
     }
 
-    /** A column paired with a flattened, basic target key attribute (R-SRC-26). */
+    /**
+     * A column paired with a flattened, basic target key attribute (R-SRC-26), stored alike as in
+     * {@link #on(ColumnField, String)}.
+     */
     @Incubating
     public static <M> KeyOn<M> onKey(ColumnField<M, ?, ?> anchor, String attribute) {
         return new KeyOn<>(anchor, attribute);
@@ -443,7 +456,8 @@ public final class EntityJoin<M, E> {
     /**
      * The checks that need no metamodel, run when the query is built (D-193, D-197, Resolution 8): every pair reads
      * one bound joined source, or every pair reads the root, an entity join bound before {@code join} in
-     * {@code joins}, or a to-one path from either, unconverted (D-215).
+     * {@code joins}, or a to-one path from either, unconverted (D-215), and is not known to store its values unlike
+     * the attribute it equals (R-COL-14, D-373).
      */
     static void check(String model, EntityJoin<?, ?> join, Set<JoinKey> sources, TableField<?, ?> root,
             List<? extends EntityJoin<?, ?>> joins) {
@@ -483,6 +497,31 @@ public final class EntityJoin<M, E> {
         }
         if (!onSource && join.when != null) {
             checkChain(where + ": when(" + join.when.column.name() + ", ...)", join, join.when.column, joins);
+        }
+        join.checkStoredAlike(where);
+    }
+
+    /** {@code MQ1911} for a pair whose anchor and target do not store their values alike (R-COL-14). */
+    private void checkStoredAlike(String where) {
+        List<WindowMapping> known = targets;
+        if (known == null) {
+            // Racing threads read the same immutable values.
+            var read = new ArrayList<WindowMapping>();
+            for (int i = 0; i < pairs.size(); i++) {
+                read.add(WindowMapping.ofAttribute(entity, targetAttribute(i)));
+            }
+            known = List.copyOf(read);
+            targets = known;
+        }
+        for (int i = 0; i < known.size(); i++) {
+            ColumnField<M, ?, ?> anchor = pairs.get(i).anchor();
+            if (WindowMapping.storedUnlike(anchor, known.get(i))) {
+                throw new ModelQueryDefinitionException(MqCode.MQ1911, String.format(
+                        "%s: anchor %s (%s) and %s.%s (%s) do not store their values alike; join columns stored "
+                                + "alike, or write the join in a customizer", where, anchor,
+                        WindowMapping.describe(anchor), entity.getSimpleName(), targetAttribute(i),
+                        known.get(i).describe()));
+            }
         }
     }
 

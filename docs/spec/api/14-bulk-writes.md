@@ -361,6 +361,7 @@ public interface ModelQueryExecutor<E> {
 | AC-WRT-46 | On H2 and PostgreSQL, on both Hibernate lines, `setExpression(COL, Expr.nextval("seq"))` writes a distinct value per row: a chunked update's values increase across chunks, a chunked insert-values gives each row its own value with no bind for it, and an insert-select one per source row; `insertReturning` of a counter upsert writing `nextval` as the insert value and `setExpression(N, (s, i, cb) -> cb.sum(s, 1))` on conflict returns the sequence value, then the stored value plus one. `MQ1613` for an expression reading a column or binding a value, `MQ1609` for a converted column, `MQ1610` with `throughEntities()`, `MQ1802` for an insert's id, `MQ1804` in an arbiter, `MQ1809` selected by a returning query, `MQ1509` in a conflict update's `where`; on MySQL `MQ1509` with no statement run (R-WRT-53, R-COL-28). |
 | AC-WRT-47 | Two workers, each in its own transaction, run the claim of R-WRT-50 at once: each reads the next two pending rows' keys with `RowLock.exclusive(SKIP_LOCKED)`, an order and a limit, the second passing the first's locked rows over, then claims them by `whereKeys` and reads them back, by `updateReturning` on PostgreSQL and on H2 with Hibernate 7.x, by `update` then `byKeys` on MySQL; the two claims are disjoint, both commit, and an unclaimed row stays pending. The same claim runs through `ModelQueryRepository` (`findAll`, `updateReturning` or `update` then `findAllByKeys`) in one Spring transaction. On H2 with Hibernate 6.6, which drops `SKIP_LOCKED`, the locked read is `MQ4010` before any statement (`vendor/41` §6) (R-WRT-50, R-WRT-08, R-EXE-14, D-131). |
 | AC-WRT-48 | `setExpression(COL, Correlated.sum(..))` is `MQ1613` at the call, before any statement (R-WRT-13, D-153). |
+| AC-WRT-49 | A `map` between columns that do not store their values alike is `MQ1801` at `build()`, with no statement run: `ORDINAL` against `STRING` both ways, different `@Convert` classes or one against none, different model converters, and `DATE` against `TIMESTAMP`. Each case R-COL-14 lists as unseen builds. On every Tier-1 vendor and both lines, a `map` between two attributes of one `@Convert` class and one between two `STRING` enums copy the stored values and read back equal (R-WRT-27, D-373, D-397). |
 
 ## 10. Inserts
 
@@ -458,8 +459,8 @@ column of another model, an aggregate or a grouped source does not compile (P-2)
 `set(ColumnField<?, E, C>, C)`; then `where(UnaryOperator<Filters<Q>>)` or `all()` (R-WRT-12, `MQ1601`); then the
 options `chunked(...)` and `persistenceContext(...)`, and `build()`. There is no conflict clause (D-116), no
 `keepVersion` and no `startAfter`: a resumed copy narrows the `where` on the source key. No converter runs inside the
-statement (the database copies attribute values), so `build()` requires both columns of a `map` to have the same
-converter class or none, and the first execution (D-61) requires equal entity attribute types. Either failure is
+statement (the database copies stored values), so `build()` requires both columns of a `map` to store their values
+alike (`api/10` R-COL-14), and the first execution (D-61) requires equal entity attribute types. Either failure is
 `MQ1801`, as is, at `build()`, a column of `columns` not mapped, a column mapped twice or not in `columns`, a `set` on a
 column the model has, a column set twice, or a `set` column not on the root. A source column may be joined: the select
 is built with the same `JoinContext` as the read path.

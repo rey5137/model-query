@@ -1,17 +1,21 @@
 package com.rey.modelquery.tck.col;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 
 import com.rey.modelquery.core.ColumnConverter;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.CountMode;
 import com.rey.modelquery.core.ExportOptions;
+import com.rey.modelquery.core.Filters;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelQuery;
+import com.rey.modelquery.core.Op;
 import com.rey.modelquery.core.PageSpec;
 import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.PrimaryKeyFirst;
 import com.rey.modelquery.core.SelectSet;
+import com.rey.modelquery.core.SubSelect;
 import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
@@ -19,13 +23,31 @@ import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckFixture;
 import com.rey.modelquery.tck.harness.TckTest;
 import com.rey.modelquery.tck.sql.SqlSnapshots;
+import jakarta.persistence.AttributeConverter;
+import jakarta.persistence.Convert;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 import javax.sql.DataSource;
 import org.hibernate.SessionFactory;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.boot.registry.StandardServiceRegistryBuilder;
+import org.hibernate.cfg.AvailableSettings;
+import org.hibernate.cfg.Configuration;
+import org.hibernate.type.SqlTypes;
+import org.junit.jupiter.api.Test;
 
 /** Columns carrying a {@link ColumnConverter} (spec api/10 R-COL-14, R-COL-11, D-37). */
 class ConvertedColumnTest {
@@ -159,6 +181,112 @@ class ConvertedColumnTest {
         assertThat(exported).isSortedAccordingTo(
                 Comparator.comparing((OrderView order) -> (String) order.rawStatus()).thenComparing(OrderView::id));
         assertThat(byOffset).extracting(OrderView::ref).hasSize(TckFixture.ORDERS).doesNotHaveDuplicates();
+    }
+
+    // ---- columns paired by a comparison (D-373)
+
+    /** Stores {@code SKU:<code>}, so a stored value never equals the attribute value. */
+    static final class Prefixed implements AttributeConverter<String, String> {
+        @Override
+        public String convertToDatabaseColumn(String code) {
+            return code == null ? null : "SKU:" + code;
+        }
+
+        @Override
+        public String convertToEntityAttribute(String stored) {
+            return stored == null ? null : stored.substring(4);
+        }
+    }
+
+    /** A provider mapping behind an annotation of the application's own. */
+    @Retention(RetentionPolicy.RUNTIME)
+    @Target(ElementType.FIELD)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @interface StoredText {}
+
+    @Entity
+    @Table(name = "paired_form_rows")
+    static class PairedRow {
+        @Id
+        Long id;
+        @Convert(converter = Prefixed.class)
+        String code;
+        @Convert(converter = Prefixed.class)
+        String other;
+        Long ref;
+        Long otherRef;
+        @Enumerated(EnumType.STRING)
+        OrderStatus status;
+        @JdbcTypeCode(SqlTypes.VARCHAR)
+        OrderStatus typed;
+        @StoredText
+        OrderStatus composed;
+
+        PairedRow() {}
+
+        PairedRow(long id, String code, String other, Long ref, Long otherRef) {
+            this.id = id;
+            this.code = code;
+            this.other = other;
+            this.ref = ref;
+            this.otherRef = otherRef;
+        }
+    }
+
+    record PairedView(Long id) {}
+
+    private static final TableField<PairedRow, PairedRow> PAIRS = TableField.root(PairedRow.class);
+    private static final ColumnField<PairedView, PairedRow, Long> PAIR_ID =
+            ColumnField.of(PairedView.class, PAIRS, "id", Long.class);
+
+    @TckTest
+    void ac_flt_46_columns_stored_through_one_converter_match_their_equal_rows(TckDatabase db) {
+        var code = ColumnField.of(PairedView.class, PAIRS, "code", String.class);
+        var other = ColumnField.of(PairedView.class, PAIRS, "other", String.class);
+        var ref = ColumnField.of(PairedView.class, PAIRS, "ref", String.class, Long.class, RefConverter.INSTANCE);
+        var otherRef = ColumnField.of(PairedView.class, PAIRS, "otherRef", String.class, Long.class,
+                RefConverter.INSTANCE);
+        var settings = new StandardServiceRegistryBuilder()
+                .applySetting(AvailableSettings.JAKARTA_NON_JTA_DATASOURCE, JoinTestSupport.dataSource(db))
+                .applySetting(AvailableSettings.HBM2DDL_AUTO, "create-drop").build();
+        try (SessionFactory sf = new Configuration().addAnnotatedClass(PairedRow.class).buildSessionFactory(settings)) {
+            sf.inTransaction(session -> {
+                session.persist(new PairedRow(1, "A", "A", 7L, 7L));
+                session.persist(new PairedRow(2, "A", "B", 7L, 8L));
+                session.persist(new PairedRow(3, null, null, null, null));
+                session.persist(new PairedRow(4, "C", null, 9L, null));
+            });
+            sf.inSession(em -> {
+                var executor = ModelQueryExecutor.create(em, PairedRow.class, ModelQueryConfig.defaults());
+                for (var pair : List.of(List.of(code, other), List.of(ref, otherRef))) {
+                    var left = pair.get(0);
+                    var right = pair.get(1);
+                    assertThat(ids(executor, f -> f.compare(left, Op.EQ, right))).containsExactly(1L);
+                    assertThat(ids(executor, f -> f.notDistinctFromColumn(left, right))).containsExactly(1L, 3L);
+                    assertThat(ids(executor, f -> f.distinctFromColumn(left, right))).containsExactly(2L, 4L);
+                    assertThat(ids(executor, f -> f.in(left, right, right))).containsExactly(1L);
+                    assertThat(ids(executor, f -> f.in(left, SubSelect.of(right)))).containsExactly(1L, 2L);
+                    assertThat(ids(executor, f -> f.notIn(left, SubSelect.of(right)))).containsExactly(3L, 4L);
+                }
+            });
+        }
+    }
+
+    private static List<Long> ids(ModelQueryExecutor<PairedRow> executor, UnaryOperator<Filters<PairedView>> filter) {
+        var query = ModelQuery.builder(PAIRS, row -> new PairedView(row.get(PAIR_ID))).select(SelectSet.of(PAIR_ID))
+                .primaryKey(PrimaryKey.of(PAIR_ID)).orderBy(PAIR_ID.asc()).where(filter).build();
+        return executor.list(query, Limit.unlimited()).stream().map(PairedView::id).toList();
+    }
+
+    @Test
+    void ac_flt_46_a_provider_mapping_annotation_is_unknown_so_the_pair_passes() {
+        var status = ColumnField.of(PairedView.class, PAIRS, "status", OrderStatus.class);
+        for (String attribute : List.of("typed", "composed")) {
+            var provided = ColumnField.of(PairedView.class, PAIRS, attribute, OrderStatus.class);
+            assertThatCode(() -> ModelQuery.builder(PAIRS, row -> new PairedView(row.get(PAIR_ID)))
+                    .select(SelectSet.of(PAIR_ID)).where(f -> f.compare(status, Op.EQ, provided))).as(attribute)
+                    .doesNotThrowAnyException();
+        }
     }
 
     private static void withExecutor(DataSource ds, Consumer<ModelQueryExecutor<OrderEntity>> work) {

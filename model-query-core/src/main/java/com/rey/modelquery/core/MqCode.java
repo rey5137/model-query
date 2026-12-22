@@ -11,7 +11,10 @@ import com.rey.modelquery.annotations.Incubating;
 @Incubating
 public enum MqCode {
 
-    /** A column's declared type does not match the entity attribute (R-COL-08). */
+    /**
+     * A column's declared type does not match the entity attribute (R-COL-08), or two compared columns do not store
+     * their values alike (R-COL-14).
+     */
     MQ1001("A column's declared type does not match the entity attribute"),
 
     /** An attribute named by a column or join does not exist on its entity (R-COL-01, R-COL-08). */
@@ -385,12 +388,12 @@ public enum MqCode {
     MQ1716("firstPerParent exceeds maxPerParent"),
 
     /**
-     * An insert column not mapped, mapped twice or from a column with another converter, set twice or set though
-     * the model has it, or not on the root; {@code lockKeys()} on insert-values; or {@code insertReturningKeys} with
-     * {@code commitEachChunk()} (R-WRT-27, R-WRT-29, R-WRT-32, R-WRT-33, D-117).
+     * An insert column not mapped, mapped twice or from a column that stores its values unlike it, set twice or
+     * set though the model has it, or not on the root; {@code lockKeys()} on insert-values; or
+     * {@code insertReturningKeys} with {@code commitEachChunk()} (R-WRT-27, R-WRT-29, R-WRT-32, R-WRT-33, D-117).
      */
-    MQ1801("An insert column is unmapped, mapped or set twice, mapped with another converter, or not on the root; "
-            + "or the insert's chunk options do not apply"),
+    MQ1801("An insert column is unmapped, mapped or set twice, mapped from one stored unlike it, or not on the "
+            + "root; or the insert's chunk options do not apply"),
 
     /** An insert row with a {@code null} assigned id, or a model naming the id against its generator (R-WRT-26). */
     MQ1802("An insert's id does not match the root's generator, or a row has a null assigned id"),
@@ -436,10 +439,12 @@ public enum MqCode {
 
     /**
      * A recursive source built wrongly: a {@code maxDepth} below 1 or above {@code Integer.MAX_VALUE - 2},
-     * {@code recursive(...)} or {@code tree(...)} on a model with no {@code @Depth}, or a {@code @Depth} model built
-     * without the step (R-SRC-07, R-PROC-37). Raised where the source is built, before any statement.
+     * {@code recursive(...)} or {@code tree(...)} on a model with no {@code @Depth}, a {@code @Depth} model built
+     * without the step, or a step whose two keys do not store their values alike (R-SRC-07, R-PROC-37, R-COL-14).
+     * Raised where the source is built, before any statement.
      */
-    MQ1902("recursive(...) or tree(...): maxDepth is out of range, or the step and @Depth do not match"),
+    MQ1902("recursive(...) or tree(...): maxDepth is out of range, the step and @Depth do not match, or the step's "
+            + "keys are not stored alike"),
 
     /**
      * A row lock on a query that reads a source: the source's rows come from a CTE, which a locking clause cannot
@@ -482,9 +487,10 @@ public enum MqCode {
 
     /**
      * A hand-written {@code SourceJoin} binding that is not unique, or joined on a partial key, a repeated or non-key
-     * field, a converted key or an outer column that is not a to-one read of the root, an unbound or source-anchored
-     * entity join, or a {@code LEFT} one below an {@code INNER} source; raised when the query is built, or at first
-     * resolution for an outer column through a to-many path (R-SRC-21, D-187, D-218, D-219).
+     * field, a converted key, a pair not stored alike (R-COL-14) or an outer column that is not a to-one read of the
+     * root, an unbound or source-anchored entity join, or a {@code LEFT} one below an {@code INNER} source; raised when
+     * the query is built, or at first resolution for an outer column through a to-many path (R-SRC-21, D-187, D-218,
+     * D-219).
      */
     @Incubating
     MQ1910("A joined source must be unique, joined on its full key, once, and read its outer columns to one row"),
@@ -492,7 +498,8 @@ public enum MqCode {
     /**
      * An entity join is bound twice, has an invalid source or column anchor (a chain over an unbound, later, own or
      * source-anchored entity join, an {@code INNER} one on a {@code LEFT} one, a to-many path), or does not pair that
-     * source with every basic entity id attribute exactly once using the same boxed Java types, or names an entity
+     * source with every basic entity id attribute exactly once using the same boxed Java types, pairs an anchor with
+     * an attribute that is not stored alike (R-COL-14), or names an entity
      * class the render options' metamodel rejects. Without a metamodel the renderer or provider decides (Hibernate may
      * throw its own {@code IllegalArgumentException}; a {@code From} whose model is no {@code EntityType} is MQ4014)
      * (R-SRC-23, R-SRC-24, D-215).

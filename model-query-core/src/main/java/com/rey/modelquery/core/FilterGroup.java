@@ -394,20 +394,14 @@ final class FilterGroup<M> extends ConditionGroup<M, Filters<M>> implements Filt
 
     /**
      * Checks the two sides of {@code in}/{@code notIn} over a sub-select before recording it: the same invariant
-     * {@code C} is compile-time, and a converter that hides different attribute types is {@code MQ1001} here, as for
+     * {@code C} is compile-time, and two columns that do not store their values alike are {@code MQ1001} here, as for
      * {@code compare} (R-FLT-15).
      */
     private void checkSubSelect(String operator, ScalarField<M, ?> column, SubSelect<?, ?> values) {
         check(Objects.requireNonNull(column, "column"));
         Objects.requireNonNull(values, "values");
         ColumnField<?, ?, ?> selected = values.column();
-        if ((converted(column) != null || converted(selected) != null)
-                && attributeType(column) != attributeType(selected)) {
-            throw new ModelQueryDefinitionException(MqCode.MQ1001, String.format(
-                    "%s(%s, %s): the columns read attributes of type %s and %s, which a converter makes look alike",
-                    operator, column, values, attributeType(column).getSimpleName(),
-                    attributeType(selected).getSimpleName()));
-        }
+        checkStoredAlike(operator + "(..., " + values + ")", column, selected);
         checkParamTypes(operator, column, selected);
     }
 

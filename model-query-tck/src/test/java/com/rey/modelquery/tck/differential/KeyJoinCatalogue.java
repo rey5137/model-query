@@ -74,12 +74,14 @@ final class KeyJoinCatalogue implements AutoCloseable {
             OrderedColumnField.of(Row.class, LINES, "id", Long.class);
     private static final ColumnField<Row, OrderLine, String> CODE =
             ColumnField.of(Row.class, LINES, "skuCode", String.class);
+    private static final ColumnField<Row, OrderLine, String> KEY =
+            ColumnField.of(Row.class, LINES, "skuKey", String.class);
     private static final ColumnField<KeySource, OrderLine, Long> SOURCE_ID =
             ColumnField.of(KeySource.class, LINES, "id", Long.class).named("id");
-    private static final ColumnField<KeySource, OrderLine, String> SOURCE_CODE =
-            ColumnField.of(KeySource.class, LINES, "skuCode", String.class).named("skuCode");
+    private static final ColumnField<KeySource, OrderLine, String> SOURCE_KEY =
+            ColumnField.of(KeySource.class, LINES, "skuKey", String.class).named("skuCode");
     private static final SourceQuery<KeySource> KEYS = SourceQuery.builder(KeySource.class, LINES,
-            SelectSet.of(SOURCE_ID, SOURCE_CODE), PrimaryKey.of(SOURCE_ID)).where(f -> f.lt(SOURCE_ID, 5L)).build();
+            SelectSet.of(SOURCE_ID, SOURCE_KEY), PrimaryKey.of(SOURCE_ID)).where(f -> f.lt(SOURCE_ID, 5L)).build();
     private static final SourceJoin<Row, KeySource> SOURCE = SourceJoin.of("keys", KeySource.class,
             JoinKind.LEFT, List.of(SourceJoin.on(ID, SOURCE_ID)));
     private static final PageSpec PAGE = PageSpec.ofOffset(1, 2);
@@ -202,7 +204,7 @@ final class KeyJoinCatalogue implements AutoCloseable {
         var parent = rows(key).where(f -> f.eq(ID, 1L)).build();
         var plan = FetchPlan.of(parent.select());
         var sourceKey = EntityJoin.ofKey("sku", Sku.class, kind, Uniqueness.DECLARED, KeyJoinValidation.CHECK,
-                List.of(EntityJoin.onKey(ColumnField.over(Row.class, SOURCE.root(), SOURCE_CODE), "code")));
+                List.of(EntityJoin.onKey(ColumnField.over(Row.class, SOURCE.root(), SOURCE_KEY), "code")));
         var fromSource = rows(sourceKey).joinSource(SOURCE, KEYS).build();
 
         var routes = new ArrayList<>(List.of(
@@ -255,7 +257,7 @@ final class KeyJoinCatalogue implements AutoCloseable {
     private static EntityJoin<Row, Sku> key(JoinKind kind, String attribute, Uniqueness uniqueness,
             KeyJoinValidation validation) {
         return EntityJoin.ofKey("sku", Sku.class, kind, uniqueness, validation,
-                List.of(EntityJoin.onKey(CODE, attribute)));
+                List.of(EntityJoin.onKey(attribute.equals("code") ? KEY : CODE, attribute)));
     }
 
     private static ColumnField<Row, Sku, Long> targetId(EntityJoin<Row, Sku> key) {

@@ -24,7 +24,7 @@ public final class RecursiveStep<S> {
 
     /**
      * The column a child row is reached by: the child's foreign key to the parent. The {@link StepBuilder} it returns
-     * takes the parent's matching column of the same type.
+     * takes the parent's matching column of the same type, stored alike (R-COL-14).
      */
     public <C> StepBuilder<S, C> childKey(ColumnField<S, ?, C> childKey) {
         return new StepBuilder<>(Objects.requireNonNull(childKey, "childKey"));

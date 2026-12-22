@@ -53,6 +53,8 @@ class KeyDiscoveryExecutionTest {
     private static final TableField<OrderLine, OrderLine> LINES = TableField.root(OrderLine.class);
     private static final ColumnField<Row, OrderLine, String> CODE =
             ColumnField.of(Row.class, LINES, "skuCode", String.class);
+    private static final ColumnField<Row, OrderLine, String> KEY =
+            ColumnField.of(Row.class, LINES, "skuKey", String.class);
 
     record Row(Long id) {
     }
@@ -258,7 +260,8 @@ class KeyDiscoveryExecutionTest {
 
     private static <E> void resolve(SessionFactory factory, RenderOptions options, Class<E> target,
             Uniqueness uniqueness, String... paths) {
-        var pairs = Arrays.stream(paths).map(path -> EntityJoin.onKey(CODE, path)).toList();
+        var anchor = target == Sku.class ? KEY : CODE;
+        var pairs = Arrays.stream(paths).map(path -> EntityJoin.onKey(anchor, path)).toList();
         var join = EntityJoin.ofKey("keyJoin", target, JoinKind.LEFT, uniqueness, KeyJoinValidation.CHECK, pairs);
         var id = ColumnField.of(Row.class, join.root(), "id", Long.class);
         ModelQuery.builder(LINES, row -> new Row(row.get(id))).joinEntity(join).select(SelectSet.of(id)).build()

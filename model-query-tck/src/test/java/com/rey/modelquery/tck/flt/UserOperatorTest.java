@@ -350,7 +350,12 @@ class UserOperatorTest {
         SqlSnapshots.capture(db, ds -> {
             results.add(rows(ds, f -> f.or(a -> a.op(EQUALS, LABEL, "plain"), b -> b.op(STARTS, LABEL, "O'"))));
             results.add(rows(ds, f -> f.op(EQUALS, LABEL, Optional.empty())));
-            results.add(rows(ds, f -> f.op(EQUALS, LABEL, TRIMMED_LABEL)));
+            results.add(rows(ds, f -> f.op(EQUALS, LABEL, LABEL)));
+            // A converted column stores its values unlike a plain one (D-373).
+            assertThatThrownBy(() -> rows(ds, f -> f.op(EQUALS, LABEL, TRIMMED_LABEL)))
+                    .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                            e -> assertThat(e.code()).isEqualTo(MqCode.MQ1001))
+                    .hasMessageContaining("op(equals)").hasMessageContaining(Trimmed.class.getName());
         });
         assertThat(results.get(0)).extracting(R::id).containsExactly(1L, 2L);
         assertThat(results.get(1)).extracting(R::id).containsExactly(1L, 2L, 3L, 4L, 5L, 6L);

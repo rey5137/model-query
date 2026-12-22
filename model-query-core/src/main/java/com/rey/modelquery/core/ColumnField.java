@@ -90,6 +90,8 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
     private final Outer<?, ?> childCorrelation;
     /** A CTE alias has no persistent member of its own (R-SRC-04). */
     final WindowMapping sourceMapping;
+    /** Read once per column on first use, since a filter built per request compares constants (R-COL-14). */
+    private WindowMapping mapping;
     /** Cached: a row looks every column up by it, once per row (R-COL-10). */
     private final int hash;
 
@@ -877,6 +879,17 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
     /** The converter's class, which two equal columns share, or {@code null} without a converter (R-COL-14). */
     Class<?> converterClass() {
         return converter == null ? null : converter.getClass();
+    }
+
+    /** How the column's values are stored, as far as its attribute's annotations say (R-COL-14). */
+    WindowMapping mapping() {
+        WindowMapping known = mapping;
+        if (known == null) {
+            // Racing threads read the same immutable value.
+            known = liftedFrom != null ? liftedFrom.mapping() : WindowMapping.read(this);
+            mapping = known;
+        }
+        return known;
     }
 
     /** The column's equality components, without the table or converter instances (R-SRC-28). */

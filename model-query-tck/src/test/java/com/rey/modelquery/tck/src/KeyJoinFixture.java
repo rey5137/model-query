@@ -123,6 +123,10 @@ public final class KeyJoinFixture {
         Long id;
         @Column(name = "sku_code")
         String skuCode;
+        /** The same column, stored as {@link Sku#code} is, so a join may pair the two (R-COL-14). */
+        @Column(name = "sku_code", insertable = false, updatable = false)
+        @Convert(converter = SkuCodeConverter.class)
+        String skuKey;
         @ManyToOne(fetch = FetchType.LAZY)
         @JoinColumn(name = "parent_id")
         OrderLine parent;
@@ -170,7 +174,8 @@ public final class KeyJoinFixture {
 
         @Override
         public String convertToEntityAttribute(String value) {
-            return value == null ? null : value.substring("stored:".length());
+            // An orphan line's code was never converted, and a key check reads it with the row.
+            return value == null || !value.startsWith("stored:") ? value : value.substring("stored:".length());
         }
     }
 

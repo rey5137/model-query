@@ -256,8 +256,8 @@ static final SubSelect<RefundView, Long> REFUNDED = SubSelect.of(QRefundView.ORD
 ```
 
 `in(column, sub)` and `notIn(column, sub)` take a `ScalarField<M, C>` and a `SubSelect<?, C>` with the same,
-invariant `C`, so a `Long` column against an `Integer` sub-select does not compile; when a converter hides different
-attribute types on either side, the check is `MQ1001` at definition, as for `compare`.
+invariant `C`, so a `Long` column against an `Integer` sub-select does not compile; two columns that do not store
+their values alike (`api/10` R-COL-14) are `MQ1001` at definition, as for `compare`.
 
 ```java
 public final class SubSelect<S, C> {                                   // @Incubating, immutable
@@ -335,9 +335,9 @@ nested `exists(path, …)` inside the correlation may use it (exempt from `MQ130
   planner must see in the set (`api/10` R-COL-18, R-COL-27) and a mismatched operand, or one of another model, does
   not compile. The operands record as the condition's `operands()` under `IN_FIELDS`/`NOT_IN_FIELDS`, and `values()`
   is empty (`api/16` R-INS-09).
-- If either field has a converter, each operand must match the column's underlying boxed attribute type
-  (R-COL-14). The factory raises `MQ1001` on a mismatch even without a `QueryParam`. Use fields with matching
-  attribute types.
+- Each operand must store its values as the column does (R-COL-14), and if either field has a converter, also match
+  the column's underlying boxed attribute type. The factory raises `MQ1001` on a mismatch even without a
+  `QueryParam`. Use fields stored alike.
 - For `notIn`: (a) a NULL-valued operand makes `NOT IN` unknown for every row, so only rows whose column is NULL
   match; (b) the `OR column IS NULL` can stop a partial index's predicate from matching, so for a plain `NOT IN` use
   `not(g -> g.in(col, a, b))`.
@@ -413,7 +413,7 @@ value form with an `Optional` twin.
   converted as `eq`'s is (R-FLT-06).
 - **Two operands** render the two-valued portable form
   `(a = b AND a IS NOT NULL AND b IS NOT NULL) OR (a IS NULL AND b IS NULL)`, and `distinctFrom` its `NOT`. Columns
-  with different converters are `MQ1001` (R-COL-14), as `compare`.
+  that do not store their values alike are `MQ1001` (R-COL-14), as `compare`.
 - **Native form.** Where `VendorProfile#nativeNullSafeEquality()` (R-VND-29) is `true` (MySQL, H2) and the provider has
   `ProviderSupport#nullSafeEquality()` (R-VND-30), the two-operand form renders the database's own operator
   (`<=>`, `IS NOT DISTINCT FROM`); PostgreSQL and a provider without the hook render the portable form, and a vendor
@@ -524,8 +524,8 @@ is for logs, inspection and messages only, and two definitions with one name are
   is rendered, before any statement, the vendor's answer is checked first (`MQ4015`), then the provider's (`MQ4014`);
   rendered with no operator gate, such an operator is `MQ4014`. An operator that requires none is never gated.
 - **Field form.** Both sides are fields of the query's model, as in `compare` (R-FLT-18); an expression on either side
-  is an operand. For a `FilterOperator<C, C>`, a converted column on either side whose attribute type differs from the
-  other side's is `MQ1001`, as `compare` refuses it. It has no `Optional` twin.
+  is an operand. For a `FilterOperator<C, C>`, two columns that do not store their values alike are `MQ1001`
+  (R-COL-14), as `compare` refuses them. It has no `Optional` twin.
 - **`Optional` form.** Empty skips the filter, with no join (R-FLT-01, R-FLT-03).
 - **Scope.** Inside `or`, `not`, `exists` and a sub-select an `op` behaves like any operator: a join it first needs
   inside `or` is LEFT (R-FLT-10), and a column outside an `exists` path is `MQ1302`.
@@ -616,6 +616,7 @@ collection means "none"; negation includes NULLs; `like` input is escaped; long 
 | AC-FLT-42 | `MQ1318` for unknown and excluded names alike; `MQ1319`, `MQ1320`, `MQ1321` for each listed malformed case; every code in `requestErrors()`. |
 | AC-FLT-44 | A filter named like a reserved key makes `bind` raise `MQ1324` for every map, an empty one included, after `reserving(...)` too; `over`, `reserving`, `only(...)` without it and `bindValues` do not; `MQ1324` is not in `requestErrors()`. |
 | AC-FLT-45 | A `BigDecimal` or `BigInteger` of exactly 1,000 digits, or scale ±1,000, binds; one past either bound is `MQ1320` from `standard()`, a custom converter, a typed `bindValues` value of the column's type or another, and `1e1000000000` and `1e-1000000000` as well; a text over 2,100 characters never reaches the converter (R-FLT-31). |
+| AC-FLT-46 | Two columns that do not store their values alike are `MQ1001` in `compare`, both column forms of null-safe equality, `in` and `notIn` over fields and over a sub-select, a `FilterOperator<C, C>` and `having` over `min`/`max`: a model converter or `@Convert` against none or another, and `ORDINAL` against `STRING`, over embedded, to-one, element, treated and source columns. The same mapping, an expression and each case R-COL-14 lists as unseen pass; on every Tier-1 vendor and both lines two columns of one `@Convert` or model converter return the right rows, a sub-select's included (R-COL-14, D-373, D-397). |
 | AC-FLT-43 | `RequestFilters` with `ValueConverter.standard()` and with a lambda converter, no Spring on the class path (INV-8). |
 
 AC-FLT-15 includes compile-failure cases for a mismatched `C` and another model's lifted column, and cases for

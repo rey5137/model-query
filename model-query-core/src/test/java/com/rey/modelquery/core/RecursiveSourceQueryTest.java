@@ -3,6 +3,13 @@ package com.rey.modelquery.core;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
+import jakarta.persistence.AttributeConverter;
+import jakarta.persistence.Convert;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.Temporal;
+import jakarta.persistence.TemporalType;
+import java.util.Date;
 import java.util.List;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
@@ -121,6 +128,100 @@ class RecursiveSourceQueryTest {
         assertThat(thrown.code()).isEqualTo(MqCode.MQ1902);
         assertThat(thrown.getMessage()).isEqualTo("MQ1902: Other: only a source whose model declares a @Depth field "
                 + "recurses, and this one has none");
+    }
+
+    static final class Prefixed implements AttributeConverter<String, String> {
+        @Override
+        public String convertToDatabaseColumn(String value) {
+            return "K:" + value;
+        }
+
+        @Override
+        public String convertToEntityAttribute(String stored) {
+            return stored.substring(2);
+        }
+    }
+
+    static final class Same implements ColumnConverter<String, String> {
+        @Override
+        public String toModel(String attribute) {
+            return attribute;
+        }
+
+        @Override
+        public String toAttribute(String model) {
+            return model;
+        }
+    }
+
+    enum Rank { LOW, HIGH }
+
+    static final class Keyed {
+        String plain;
+        String plainToo;
+        @Convert(converter = Prefixed.class)
+        String prefixed;
+        @Convert(converter = Prefixed.class)
+        String prefixedToo;
+        Rank ordinal;
+        @Enumerated(EnumType.STRING)
+        Rank name;
+        @Temporal(TemporalType.DATE)
+        Date day;
+        Date instant;
+    }
+
+    private static final TableField<Keyed, Keyed> KEYED_ROOT = TableField.root(Keyed.class);
+
+    private static <C> OrderedColumnField<Node, Keyed, C> keyed(String attribute, Class<C> type) {
+        return ColumnField.of(Node.class, KEYED_ROOT, attribute, type).named(attribute);
+    }
+
+    /** The walk whose step pairs {@code child} with {@code parent}, through {@code tree} or {@code recursive}. */
+    private static <C> SourceQuery<Node> walk(ColumnField<Node, Keyed, C> child, ColumnField<Node, Keyed, C> parent,
+            boolean tree) {
+        OrderedColumnField<Node, Keyed, Integer> level = keyed("level", Integer.class);
+        OrderedColumnField<Node, Keyed, String> id = keyed("id", String.class);
+        var builder = SourceQuery.builder(Node.class, KEYED_ROOT, SelectSet.of(id, child, parent, level),
+                PrimaryKey.of(id)).depth(level);
+        return (tree ? builder.tree(step -> step.childKey(child).parentKey(parent), 3)
+                : builder.recursive(step -> step.childKey(child).parentKey(parent), 3)).build();
+    }
+
+    private static <C> void unlike(ColumnField<Node, Keyed, C> child, ColumnField<Node, Keyed, C> parent,
+            String childForm, String parentForm) {
+        for (boolean tree : new boolean[] {false, true}) {
+            ModelQueryDefinitionException thrown = code(() -> walk(child, parent, tree));
+
+            assertThat(thrown.code()).isEqualTo(MqCode.MQ1902);
+            assertThat(thrown.getMessage()).isEqualTo("MQ1902: Node: the step pairs childKey " + child + " ("
+                    + childForm + ") with parentKey " + parent + " (" + parentForm + "), which do not store their "
+                    + "values alike; recurse over columns stored alike");
+            assertThat(code(() -> walk(parent, child, tree)).code()).isEqualTo(MqCode.MQ1902);
+        }
+    }
+
+    @Test
+    void ac_src_84_a_step_whose_keys_do_not_store_their_values_alike_is_mq1902() {
+        unlike(keyed("prefixed", String.class), keyed("plain", String.class),
+                "String stored through @Convert " + Prefixed.class.getName(), "plain String");
+        unlike(keyed("ordinal", Rank.class), keyed("name", Rank.class), "Rank stored as its ORDINAL",
+                "Rank stored as its STRING");
+        unlike(keyed("day", Date.class), keyed("instant", Date.class), "Date stored as a DATE",
+                "Date stored as a TIMESTAMP");
+    }
+
+    @Test
+    void ac_src_84_a_step_whose_keys_share_a_converter_builds() {
+        var plain = ColumnField.of(Node.class, KEYED_ROOT, "plain", String.class, String.class, new Same())
+                .named("plain");
+        var plainToo = ColumnField.of(Node.class, KEYED_ROOT, "plainToo", String.class, String.class, new Same())
+                .named("plainToo");
+        for (boolean tree : new boolean[] {false, true}) {
+            assertThat(walk(keyed("prefixed", String.class), keyed("prefixedToo", String.class), tree).recursive())
+                    .isTrue();
+            assertThat(walk(plain, plainToo, tree).recursive()).isTrue();
+        }
     }
 
     @Test

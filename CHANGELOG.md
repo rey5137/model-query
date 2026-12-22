@@ -64,8 +64,22 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
   expression with a provider renderer, and on a column too without one. A few such forms ran on MySQL before. Drop the
   null precedence there. Ordering by a column the child does not select still works.
 
+- **Breaking change** — Two columns that a comparison, a join or an insert-select pairs must store their values alike:
+  the same model converter, `@Convert` class and `@Enumerated` mode, and for joins and copies the same `@Temporal`
+  type. An `ORDINAL` enum against a `STRING` one, or a converted column against a plain one, matched wrong rows or
+  stored wrong values, silently on MySQL. `compare`, the null-safe column forms, `in` and `notIn` over columns or a
+  sub-select and a two-column `op` now fail with `MQ1001`, an insert-select `map` with `MQ1801`, a source join with
+  `MQ1910`, an entity join with `MQ1911`, generated joins included, and the two keys of a `recursive(...)` or
+  `tree(...)` step with `MQ1902`. For a comparison meant that way, use
+  `Filters.add`; for a join, use a customizer or a column stored alike; for a copy, map a column stored alike. A
+  provider annotation or a converter declared `autoApply` is still allowed. The library reads annotations only: an
+  attribute without any is refused against an annotated one even when `orm.xml` or a converter registered with the
+  provider stores both alike. Put the matching annotation on it, or `@Converter(autoApply = true)` on the converter.
+
 ### Fixed
 
+- `in` and `notIn` over a sub-select of a column whose converter changes the attribute type now run. Hibernate
+  refused the statement.
 - A stream cancelled by the query timeout now fails with `QueryTimeoutException`, as other reads do, instead of the
   provider's own exception.
 - A persistence unit with a functional unique index, such as `@Index(columnList = "(lower(email))", unique = true)`,

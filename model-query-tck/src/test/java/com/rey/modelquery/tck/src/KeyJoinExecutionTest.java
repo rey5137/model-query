@@ -106,12 +106,14 @@ class KeyJoinExecutionTest {
             ColumnField.of(Row.class, LINES, "id", Long.class);
     private static final ColumnField<Row, OrderLine, String> CODE =
             ColumnField.of(Row.class, LINES, "skuCode", String.class);
+    private static final ColumnField<Row, OrderLine, String> KEY =
+            ColumnField.of(Row.class, LINES, "skuKey", String.class);
     private static final ColumnField<KeySource, OrderLine, Long> SOURCE_ID =
             ColumnField.of(KeySource.class, LINES, "id", Long.class).named("id");
-    private static final ColumnField<KeySource, OrderLine, String> SOURCE_CODE =
-            ColumnField.of(KeySource.class, LINES, "skuCode", String.class).named("skuCode");
+    private static final ColumnField<KeySource, OrderLine, String> SOURCE_KEY =
+            ColumnField.of(KeySource.class, LINES, "skuKey", String.class).named("skuCode");
     private static final SourceQuery<KeySource> KEYS = SourceQuery.builder(KeySource.class, LINES,
-            SelectSet.of(SOURCE_ID, SOURCE_CODE), PrimaryKey.of(SOURCE_ID)).where(f -> f.lt(SOURCE_ID, 5L)).build();
+            SelectSet.of(SOURCE_ID, SOURCE_KEY), PrimaryKey.of(SOURCE_ID)).where(f -> f.lt(SOURCE_ID, 5L)).build();
     private static final SourceJoin<Row, KeySource> SOURCE = SourceJoin.of("keys", KeySource.class,
             JoinKind.LEFT, List.of(SourceJoin.on(ID, SOURCE_ID)));
     private static final String NATIVE_ROWS = "select l.id, s.id, s.name from mq_sku_order_lines l ";
@@ -146,7 +148,7 @@ class KeyJoinExecutionTest {
                 var expected = nativeRows(db, NATIVE_ROWS + NATIVE_SOURCE + kind + NATIVE_KEY_ON
                         + "k.sku_code order by l.id");
                 assertThat(expected).hasSize(kind == JoinKind.LEFT ? 5 : 2);
-                var join = keyJoin(ColumnField.over(Row.class, SOURCE.root(), SOURCE_CODE), kind);
+                var join = keyJoin(ColumnField.over(Row.class, SOURCE.root(), SOURCE_KEY), kind);
                 var query = queryBuilder(join).joinSource(SOURCE, KEYS).build();
                 factory.inSession(session -> {
                     var executor = ModelQueryExecutor.create(session, OrderLine.class, ModelQueryConfig.defaults());
@@ -155,7 +157,7 @@ class KeyJoinExecutionTest {
                 });
             }
 
-            var key = keyJoin(CODE, JoinKind.LEFT);
+            var key = keyJoin(KEY, JoinKind.LEFT);
             var name = ColumnField.of(Row.class, key.root(), "name", String.class);
             var filtered = queryBuilder(key).joinFilter(key, f -> f.ne(name, "hidden")).build();
             var conditional = queryBuilder(key.when(ID, 2L)).build();
@@ -184,7 +186,7 @@ class KeyJoinExecutionTest {
             for (var kind : JoinKind.values()) {
                 var expected = nativeRows(db, NATIVE_ROWS + kind + NATIVE_KEY_ON + "l.sku_code order by l.id");
                 assertThat(expected).hasSize(kind == JoinKind.LEFT ? 5 : 3);
-                var key = keyJoin(CODE, kind);
+                var key = keyJoin(KEY, kind);
                 factory.inTransaction(session -> readEveryPath(
                         reference(ModelQueryExecutor.create(session, OrderLine.class, ModelQueryConfig.defaults()),
                                 KEY_JOIN_PROOF),
@@ -215,7 +217,7 @@ class KeyJoinExecutionTest {
                 assertThat(parent).hasSize(1);
                 assertThat(plain).hasSize(kind == JoinKind.LEFT ? 3 : 1);
                 assertThat(through).containsExactlyElementsOf(plain);
-                var query = queryBuilder(keyJoin(CODE, kind)).where(f -> f.eq(ID, 1L)).build();
+                var query = queryBuilder(keyJoin(KEY, kind)).where(f -> f.eq(ID, 1L)).build();
                 var plan = FetchPlan.of(query.select());
                 factory.inSession(session -> {
                     var executor = ModelQueryExecutor.create(session, OrderLine.class, ModelQueryConfig.defaults());
@@ -256,9 +258,55 @@ class KeyJoinExecutionTest {
         }
     }
 
+    static final class SkuSource {}
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("targets")
+    void ac_src_84_a_join_on_a_converted_key_matches_only_from_a_column_converted_alike(TckTarget target)
+            throws SQLException {
+        var statements = new ArrayList<String>();
+        TableField<Sku, Sku> skus = TableField.root(Sku.class);
+        var code = ColumnField.of(SkuSource.class, skus, "code", String.class).named("code");
+        var skuName = ColumnField.of(SkuSource.class, skus, "name", String.class).named("name");
+        var source = SourceQuery.builder(SkuSource.class, skus, SelectSet.of(code, skuName), PrimaryKey.of(code))
+                .build();
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = recordingFactory(scratch.database(), statements)) {
+            seed(factory);
+            factory.inSession(session -> {
+                var executor = ModelQueryExecutor.create(session, OrderLine.class, ModelQueryConfig.defaults());
+                assertThat(executor.list(queryBuilder(keyJoin(KEY, JoinKind.INNER)).build(), Limit.unlimited()))
+                        .containsExactly(new Row(1L, 101L, "visible"), new Row(2L, 102L, "hidden"),
+                                new Row(5L, 101L, "visible"));
+                assertThat(executor.list(onSource(KEY, code, skuName, source), Limit.unlimited())).containsExactly(
+                        new Row(1L, null, "visible"), new Row(2L, null, "hidden"), new Row(5L, null, "visible"));
+
+                statements.clear();
+                assertThatThrownBy(() -> executor.list(queryBuilder(keyJoin(CODE, JoinKind.INNER)).build(),
+                        Limit.unlimited())).isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                                e -> assertThat(e.code()).isEqualTo(MqCode.MQ1911))
+                        .hasMessageContaining("do not store their values alike");
+                assertThatThrownBy(() -> executor.list(onSource(CODE, code, skuName, source), Limit.unlimited()))
+                        .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                                e -> assertThat(e.code()).isEqualTo(MqCode.MQ1910))
+                        .hasMessageContaining("do not store their values alike");
+                assertThat(statements).isEmpty();
+            });
+        }
+    }
+
+    private static ModelQuery<OrderLine, Object, Row> onSource(ColumnField<Row, OrderLine, String> anchor,
+            ColumnField<SkuSource, Sku, String> code, ColumnField<SkuSource, Sku, String> skuName,
+            SourceQuery<SkuSource> source) {
+        var join = SourceJoin.of("skus", SkuSource.class, JoinKind.INNER, List.of(SourceJoin.on(anchor, code)));
+        var name = ColumnField.over(Row.class, join.root(), skuName);
+        return ModelQuery.builder(LINES, row -> new Row(row.get(ID), null, row.get(name)))
+                .joinSource(join, source).select(SelectSet.of(ID, name)).orderBy(ID.asc()).build();
+    }
+
     private static ModelQuery<OrderLine, Long, Row> query(JoinKind kind, KeyJoinValidation validation) {
         var sku = EntityJoin.ofKey("sku", Sku.class, kind, Uniqueness.DECLARED, validation,
-                List.of(EntityJoin.onKey(CODE, "code")));
+                List.of(EntityJoin.onKey(KEY, "code")));
         return queryBuilder(sku).build();
     }
 
@@ -346,11 +394,15 @@ class KeyJoinExecutionTest {
                 var factory = KeyJoinFixture.factory(scratch.database(), OrderLine.class, Sku.class)) {
             seed(factory);
             duplicateTargetNames(factory);
-            var anchor = ColumnField.over(Row.class, SOURCE.root(), SOURCE_CODE);
+            // The name is stored plain, so its anchor is too (R-COL-14).
+            var code = ColumnField.of(KeySource.class, LINES, "skuCode", String.class).named("skuCode");
+            var codes = SourceQuery.builder(KeySource.class, LINES, SelectSet.of(SOURCE_ID, code),
+                    PrimaryKey.of(SOURCE_ID)).where(f -> f.lt(SOURCE_ID, 5L)).build();
+            var anchor = ColumnField.over(Row.class, SOURCE.root(), code);
             var key = EntityJoin.ofKey("skuByName", Sku.class, JoinKind.LEFT, Uniqueness.ASSERTED,
                     KeyJoinValidation.CHECK, List.of(EntityJoin.onKey(anchor, "name"))).when(ID, 2L);
             var mapped = new AtomicInteger();
-            var builder = queryBuilder(key, mapped).joinSource(SOURCE, KEYS).where(f -> f.eq(ID, 2L));
+            var builder = queryBuilder(key, mapped).joinSource(SOURCE, codes).where(f -> f.eq(ID, 2L));
             var duplicate = builder.build();
             var targetId = ColumnField.of(Row.class, key.root(), "id", Long.class);
             var filtered = builder.joinFilter(key, f -> f.eq(targetId, 103L)).build();
@@ -448,7 +500,7 @@ class KeyJoinExecutionTest {
         try (var scratch = DifferentialDatabases.open(target);
                 var factory = recordingFactory(scratch.database(), statements)) {
             seed(factory);
-            var join = keyJoin(CODE, JoinKind.LEFT);
+            var join = keyJoin(KEY, JoinKind.LEFT);
             var name = ColumnField.of(Row.class, join.root(), "name", String.class);
             var page = PageSpec.ofOffset(1, 1);
             factory.inSession(session -> {
@@ -500,7 +552,7 @@ class KeyJoinExecutionTest {
                     return sql;
                 }, OrderLine.class, Sku.class)) {
             seed(factory);
-            var join = keyJoin(CODE, JoinKind.LEFT);
+            var join = keyJoin(KEY, JoinKind.LEFT);
             var name = ColumnField.of(Row.class, join.root(), "name", String.class);
             var parent = queryBuilder(join).where(f -> f.eq(ID, 1L)).build();
             var plan = FetchPlan.of(parent.select());
@@ -540,7 +592,7 @@ class KeyJoinExecutionTest {
                     return sql;
                 }, OrderLine.class, Sku.class)) {
             seed(factory);
-            var join = keyJoin(CODE, JoinKind.LEFT);
+            var join = keyJoin(KEY, JoinKind.LEFT);
             var name = ColumnField.of(Row.class, join.root(), "name", String.class);
             var page = PageSpec.ofOffset(1, 1);
             var builder = queryBuilder(join)
@@ -1130,7 +1182,7 @@ class KeyJoinExecutionTest {
         try (var scratch = DifferentialDatabases.open(target);
                 var factory = recordingFactory(scratch.database(), statements)) {
             seed(factory);
-            var join = keyJoin(ColumnField.over(Row.class, SOURCE.root(), SOURCE_CODE), JoinKind.LEFT);
+            var join = keyJoin(ColumnField.over(Row.class, SOURCE.root(), SOURCE_KEY), JoinKind.LEFT);
             var query = queryBuilder(join).joinSource(SOURCE, KEYS).customize((spec, joins, criteria, cb, phase) -> {
                 var selected = new ArrayList<Selection<?>>(criteria.getSelection().getCompoundSelectionItems());
                 selected.add(cb.abs(criteria.getRoots().iterator().next().<Long>get("id")).alias("mq_0total"));
@@ -1261,7 +1313,7 @@ class KeyJoinExecutionTest {
                 var factory = recordingFactory(scratch.database(), statements)) {
             seed(factory);
             duplicateTargetNames(factory);
-            var parent = queryBuilder(keyJoin(CODE, JoinKind.LEFT)).where(f -> f.eq(ID, 1L)).build();
+            var parent = queryBuilder(keyJoin(KEY, JoinKind.LEFT)).where(f -> f.eq(ID, 1L)).build();
             var plan = FetchPlan.of(parent.select());
             var config = ModelQueryConfig.defaults().trustedKeyAudit(TrustedKeyAudit.FIRST_USE);
             factory.inSession(session -> {
@@ -1299,7 +1351,7 @@ class KeyJoinExecutionTest {
             public void close() { }
         };
         var join = EntityJoin.ofKey("trustedSku", Sku.class, JoinKind.LEFT, Uniqueness.DECLARED,
-                KeyJoinValidation.TRUST, List.of(EntityJoin.onKey(CODE, "code")));
+                KeyJoinValidation.TRUST, List.of(EntityJoin.onKey(KEY, "code")));
         var unproved = EntityJoin.ofKey("unprovedSku", Sku.class, JoinKind.LEFT, Uniqueness.DECLARED,
                 KeyJoinValidation.TRUST, List.of(EntityJoin.onKey(CODE, "name")));
         assertThat(join.toString()).contains("DECLARED, TRUST (unguarded)");
@@ -1590,7 +1642,7 @@ class KeyJoinExecutionTest {
                 .when(ID, -1L);
         var targetId = ColumnField.of(Row.class, composite.root(), "id", Long.class);
         var trusted = byTargetName(KeyJoinValidation.TRUST).when(ID, -1L);
-        return builder.joinEntity(keyJoin(CODE, JoinKind.LEFT)).joinEntity(composite).joinEntity(trusted)
+        return builder.joinEntity(keyJoin(KEY, JoinKind.LEFT)).joinEntity(composite).joinEntity(trusted)
                 .joinFilter(composite, f -> f.ne(targetId, excludedTarget));
     }
 
@@ -1828,7 +1880,7 @@ class KeyJoinExecutionTest {
     }
 
     private static ChildField<Row, Row> children(boolean through, JoinKind kind) {
-        return children(through, keyJoin(CODE, kind));
+        return children(through, keyJoin(KEY, kind));
     }
 
     private static ChildField<Row, Row> children(boolean through, EntityJoin<Row, Sku> key) {

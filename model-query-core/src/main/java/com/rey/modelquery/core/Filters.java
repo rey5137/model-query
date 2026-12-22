@@ -62,7 +62,7 @@ public sealed interface Filters<M> permits FilterGroup {
      * {@code column} equals {@code other}, two NULLs matching. It renders the portable
      * {@code (a = b AND a IS NOT NULL AND b IS NOT NULL) OR (a IS NULL AND b IS NULL)}, or the database's native
      * {@code IS NOT DISTINCT FROM} where the vendor and the provider have it (R-FLT-29, R-VND-29, R-VND-30). The
-     * columns need the same converter, else {@code MQ1001}.
+     * columns must store their values alike, else {@code MQ1001}, as in {@link #compare(ScalarField, Op, ScalarField)}.
      */
     @Incubating
     <C> Filters<M> notDistinctFromColumn(ScalarField<M, C> column, ScalarField<M, C> other);
@@ -201,7 +201,8 @@ public sealed interface Filters<M> permits FilterGroup {
     /**
      * {@code column IN (first, second)} over scalar fields of the column's own model and type, so an
      * {@link Expr#constant} operand puts the literal a planner must see in the set; an operand of another model or
-     * type does not compile (R-FLT-19). A null operand throws {@code MQ1301}.
+     * type does not compile (R-FLT-19). A null operand throws {@code MQ1301}, and one that does not store its values
+     * as the column does {@code MQ1001}, as in {@link #compare(ScalarField, Op, ScalarField)}.
      */
     <C> Filters<M> in(ScalarField<M, C> column, ScalarField<M, C> first, ScalarField<M, C> second);
 
@@ -211,7 +212,8 @@ public sealed interface Filters<M> permits FilterGroup {
 
     /**
      * {@code column NOT IN (first, second) OR column IS NULL}: rows whose column is NULL match, as the value form
-     * does (R-FLT-04, R-FLT-19). A null operand throws {@code MQ1301}.
+     * does (R-FLT-04, R-FLT-19). A null operand throws {@code MQ1301}, and one that does not store its values as the
+     * column does {@code MQ1001}, as in {@link #compare(ScalarField, Op, ScalarField)}.
      */
     <C> Filters<M> notIn(ScalarField<M, C> column, ScalarField<M, C> first, ScalarField<M, C> second);
 
@@ -223,7 +225,8 @@ public sealed interface Filters<M> permits FilterGroup {
      * {@code column IN (SELECT s.c FROM ... WHERE ...)} over a {@link SubSelect} (R-FLT-15, R-FLT-16). The sub-select
      * is never correlated and is never skipped, even when every one of its own filters was skipped; skip it with
      * {@link #when}. An empty sub-select matches no row. A {@code Long} column against an {@code Integer} sub-select
-     * does not compile; when a converter hides different attribute types the check is {@code MQ1001} at definition.
+     * does not compile; two columns that do not store their values alike are {@code MQ1001} at definition, as in
+     * {@link #compare(ScalarField, Op, ScalarField)}.
      *
      * @throws ModelQueryDefinitionException {@code MQ1312} for an embeddable-valued column on either side
      * @throws ModelQueryDefinitionException {@code MQ1909} for a sub-select rooted at a source
@@ -297,7 +300,14 @@ public sealed interface Filters<M> permits FilterGroup {
 
     /**
      * {@code left op right}, column against column. This is plain SQL comparison: a row where either side is NULL
-     * never matches, {@link Op#NE} included.
+     * never matches, {@link Op#NE} included. The database compares stored values, so both columns need the same model
+     * converter, the same {@code @Convert} class and the same {@code @Enumerated} mode (R-COL-14); an expression is
+     * checked by its type alone. A column is read by its attribute's annotations. One without any is refused against
+     * an annotated one even when {@code orm.xml} or a converter registered with the provider stores both alike: put
+     * the matching annotation on it, or {@code @Converter(autoApply = true)} on the converter. To compare columns
+     * stored differently on purpose, write the predicate with {@link #add(BiFunction)}.
+     *
+     * @throws ModelQueryDefinitionException {@code MQ1001} for two columns that do not store their values alike
      */
     <C> Filters<M> compare(ScalarField<M, C> left, Op op, ScalarField<M, C> right);
 
@@ -325,7 +335,7 @@ public sealed interface Filters<M> permits FilterGroup {
 
     /**
      * {@code operator} applied to two fields of this model, either of which may be an expression (R-FLT-20). For a
-     * {@code FilterOperator<C, C>} two columns that convert to different attribute types are {@code MQ1001}, as in
+     * {@code FilterOperator<C, C>} two columns that do not store their values alike are {@code MQ1001}, as in
      * {@link #compare(ScalarField, Op, ScalarField)}.
      *
      * @throws ModelQueryDefinitionException {@code MQ1001} as above, and on a {@code left} whose attribute is not the

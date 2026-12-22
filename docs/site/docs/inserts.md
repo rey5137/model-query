@@ -82,6 +82,11 @@ If the target overlaps the source (the same entity or a shared table), the provi
 source joins through a link or collection table (a `@ManyToMany`, an `@ElementCollection`, or a `@OneToMany` over a
 join table), a chunked insert-select fails with `MQ1806` before the flush; guard such a copy with `notExists` over the
 target, or leave it unchunked. A `@OneToMany` with `mappedBy` or a join column, and any to-one join, stay allowed. Test: `InsertSelectTest.ac_wrt_21_a_chunked_insert_select_over_its_own_entity_or_a_shared_table_throws_mq1806_before_the_flush`.
+The database copies stored values, so both columns of a `map` must be
+[stored alike](filters.md#columns-stored-alike), their `@Temporal` type included, or `build()` fails with `MQ1801`. Map
+a column stored alike instead; a copy has no escape hatch. Test:
+`InsertSelectTest.ac_wrt_49_columns_stored_alike_copy_and_read_back_and_a_refused_map_runs_no_statement`.
+
 An insert-select needs a generator Hibernate renders inline: a pooled sequence or a `JOINED` root fails with `MQ1805`.
 
 ## Insert-values

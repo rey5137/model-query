@@ -268,7 +268,8 @@ public final class SourceQuery<S> {
          * @param step names the pair of keys a row is a child of another by
          * @param maxDepth the deepest level {@code build()}'s source returns, the seeds being level 0
          * @throws ModelQueryDefinitionException {@code MQ1902} when {@code maxDepth} is below 1 or above
-         *     {@code Integer.MAX_VALUE - 2}, or the model declares no {@code @Depth}
+         *     {@code Integer.MAX_VALUE - 2}, the model declares no {@code @Depth}, or the two keys do not store their
+         *     values alike, as {@link SourceJoin#on} requires of a join's columns (R-COL-14)
          */
         public Builder<E, M, S> recursive(Function<RecursiveStep<M>, RecursiveKeys<M, ?>> step, int maxDepth) {
             return recurse(step, maxDepth, false);
@@ -280,7 +281,8 @@ public final class SourceQuery<S> {
          *
          * @param step names the pair of keys a row is a child of another by
          * @param maxDepth the deepest level the source returns, the seeds being level 0
-         * @throws ModelQueryDefinitionException {@code MQ1902} for an invalid depth or a model without {@code @Depth}
+         * @throws ModelQueryDefinitionException {@code MQ1902} for an invalid depth, a model without {@code @Depth},
+         *     or keys that do not store their values alike (R-COL-14)
          */
         @Incubating
         public Builder<E, M, S> tree(Function<RecursiveStep<M>, RecursiveKeys<M, ?>> step, int maxDepth) {
@@ -300,6 +302,14 @@ public final class SourceQuery<S> {
                         + "model declares a @Depth field recurses, and this one has none");
             }
             RecursiveKeys<M, ?> keys = Objects.requireNonNull(step, "step").apply(new RecursiveStep<>());
+            // The recursive term joins each level to the one before by these two columns.
+            if (WindowMapping.storedUnlike(keys.childKey(), keys.parentKey(), true)) {
+                throw new ModelQueryDefinitionException(MqCode.MQ1902, String.format(
+                        "%s: the step pairs childKey %s (%s) with parentKey %s (%s), which do not store their values "
+                                + "alike; recurse over columns stored alike", model.getSimpleName(), keys.childKey(),
+                        WindowMapping.describe(keys.childKey()), keys.parentKey(),
+                        WindowMapping.describe(keys.parentKey())));
+            }
             return new Builder<>(model, root, fields, key, groupKeys, where, having,
                     settings.withRecursion(new Recursion(depth, keys, maxDepth, tree)), inner);
         }

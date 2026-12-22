@@ -424,8 +424,10 @@ maxDepth)` names the two columns a row is a child of another by, both of the sou
 reads wrong at the call site rather than at run time. A recursive model must call `recursive(...)` or `tree(...)`
 before `build()`:
 without it the source would quietly return the seed rows alone, which is `MQ1902`, as is a `maxDepth` below 1 or above
-`Integer.MAX_VALUE - 2`. A recursive source takes no `@Window`, `@Aggregate` or `@GroupBy` — every database forbids
-all three in the recursive term — and exactly one `@Depth`, an `Integer` (`MQ3037`).
+`Integer.MAX_VALUE - 2`. The walk joins each level to the one before by those two columns, so they must be [stored
+alike](filters.md#columns-stored-alike), or the step is `MQ1902` too. A recursive source takes no `@Window`,
+`@Aggregate` or `@GroupBy` — every database forbids all three in the recursive term — and exactly one `@Depth`, an
+`Integer` (`MQ3037`).
 
 The CTE steps to level `maxDepth + 1`, and the cycle clause marks the row that closes a cycle; the outer query filters
 both out. The statement reads the smallest key past `maxDepth` and the smallest marked key from its own first row and
@@ -597,7 +599,9 @@ joins of one source model (a high band and a low band, say) stay apart by name.
   repeated pair is [`MQ3044`](diagnostics.md) at compile time for `@JoinSource` and [`MQ1910`](diagnostics.md) when a
   hand-written query is built. A hand-written `on(...)` pair is also `MQ1910` when the source key field has a
   converter or the two attribute types differ (`Long` against `Integer`; `int` against `Integer` is fine), since the join
-  compares database values.
+  compares database values. For the same reason the two columns must be
+  [stored alike](filters.md#columns-stored-alike): a `STRING` enum against an `ORDINAL` one, or two different `@Convert`
+  classes, is `MQ1910` too.
 - **What `on` reads.** An outer column reads the root, a to-one path from it, or a column-anchored entity join the query
   binds ([below](#joining-an-entity)) and its to-one paths; every statement creates such a source after the entity
   joins, whatever the binding order. A column of another joined source or of a source-anchored entity join, an entity
@@ -779,12 +783,13 @@ var query = ModelQuery.builder(ORDERS, row -> new Row(row.get(ID), row.get(name)
   anchor kind. For id joins, `id` defaults to the sole basic id. Composite ids need explicit pairs for every attribute,
   including flattened embedded paths such as `id = "key.part"`. Hand-written `EntityJoin.on(anchor, "id")` names
   the id explicitly. Use `attribute` to [join on a unique non-id key](#joining-on-a-unique-non-id-key).
-  Converted anchors, partial or extra ids, association ids and differing boxed types are refused. `int` and `Integer`
-  agree. Names must be unique across source and entity joins.
+  Converted anchors, partial or extra ids, association ids and differing boxed types are refused, and so is an anchor
+  not [stored alike](filters.md#columns-stored-alike) with the attribute it equals. `int` and `Integer` agree. Names
+  must be unique across source and entity joins.
 - **What an anchor may read.** A column anchor is the root or a to-one path from it (`customer.legacyRepCode`), or an
   earlier entity join (see the chains below), not a joined source (use `field`), a to-many or treated path, an
   expression, a correlated column, or a to-one read by its id (anchor on the foreign key's basic column). Pairs over
-  two anchor kinds, a converted anchor, a refused chain and a query rooted at a source are
+  two anchor kinds, a converted anchor, one not stored alike, a refused chain and a query rooted at a source are
   [`MQ1911`](diagnostics.md) at build; the id rules and a to-many path are `MQ1911` at first resolution, before any
   statement. A generated declaration is [`MQ3046`](diagnostics.md) instead.
 - **Chains.** A column-anchored join may read the columns of an entity join created before it, or a to-one path below
@@ -860,8 +865,9 @@ order line's `skuCode` and a SKU's `code`. In a generated model, set `@JoinEntit
 `EntityJoin.ofKey(...)`. All pairs in a join must be key pairs or all must be id pairs.
 
 Pair each distinct basic key attribute once, in any order. Basic paths through embeddables are allowed. Paths
-through associations or rooted at the id are refused. Each anchor is unconverted and has the same boxed type as
-its target attribute. A target converter is allowed and equality uses the stored value. SQL equality leaves NULL
+through associations or rooted at the id are refused. Each anchor has no model converter and the same boxed type as
+its target attribute, and the two are [stored alike](filters.md#columns-stored-alike): a target attribute with a
+`@Convert` needs an anchor attribute with the same one. Equality uses the stored value. SQL equality leaves NULL
 keys and anchors unmatched. A `LEFT` join keeps the outer row with null joined values, and an `INNER` join drops it.
 
 `Uniqueness` describes the evidence for the key (R-SRC-26, R-VND-33):

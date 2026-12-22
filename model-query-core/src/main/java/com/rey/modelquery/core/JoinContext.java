@@ -1393,7 +1393,9 @@ public final class JoinContext {
         if (query == null) {
             throw new IllegalStateException("in(...) over a sub-select needs the JoinContext of a ModelQuery build");
         }
-        Subquery<C> sq = query.subquery(sub.column().type());
+        // Typed by the attribute, as the path it selects is, so a converted column compares attribute values (D-37).
+        @SuppressWarnings("unchecked")
+        Subquery<C> sq = (Subquery<C>) query.subquery(sub.column().attributeType());
         Root<?> inner = sq.from(sub.rootEntity());
         JoinContext ctx = new JoinContext(inner, sub.rootEntity(), cb, sq, null, Set.of(), renderOptions,
                 existsJoined, null, statementState, parameters, foreignKeyReads, narrowings, joinedSources);

@@ -12,6 +12,7 @@ import com.rey.modelquery.core.LikeMode;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.ModelQueryConfigurationException;
+import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.SubSelect;
@@ -55,7 +56,7 @@ class CatalogueOperatorsTest {
     static final ColumnField<R, ConstantRowEntity, Long> ID = ColumnField.of(R.class, ROWS, "id", Long.class);
     static final ColumnField<R, ConstantRowEntity, String> LABEL =
             ColumnField.of(R.class, ROWS, "label", String.class);
-    /** The label column again, through a converter, so it can be the right side of a field form. */
+    /** The label column again, through a converter, which a field form refuses beside the plain one. */
     static final ColumnField<R, ConstantRowEntity, String> LABEL_AGAIN =
             ColumnField.of(R.class, ROWS, "label", String.class, String.class, new Same());
     /** The label column through a converter that stores a {@code p} before the model value. */
@@ -142,8 +143,15 @@ class CatalogueOperatorsTest {
             results.add(ids(rows(ds, f -> f.op(CONTAINS, LABEL, Optional.empty()))));
             // The right column is the pattern as stored. EXACT renders escape '' as like does, so its \ is literal;
             // under CONTAINS it escapes the next character, so 3 and 6 miss.
-            results.add(ids(rows(ds, f -> f.op(EXACT, LABEL, LABEL_AGAIN))));
-            results.add(ids(rows(ds, f -> f.op(CONTAINS, LABEL, LABEL_AGAIN))));
+            results.add(ids(rows(ds, f -> f.op(EXACT, LABEL, LABEL))));
+            results.add(ids(rows(ds, f -> f.op(CONTAINS, LABEL, LABEL))));
+            // A converted column stores its values unlike a plain one (D-373).
+            for (var operator : List.of(EXACT, CONTAINS)) {
+                assertThatThrownBy(() -> rows(ds, f -> f.op(operator, LABEL, LABEL_AGAIN)))
+                        .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                                e -> assertThat(e.code()).isEqualTo(MqCode.MQ1001))
+                        .hasMessageContaining(Same.class.getName());
+            }
             results.add(ids(rows(ds, f -> f.or(a -> a.op(STARTS_WITH, LABEL, "PL"),
                     b -> b.op(ENDS_WITH, LABEL, "ED")))));
             // NOT drops the NULL row as well (R-FLT-22).

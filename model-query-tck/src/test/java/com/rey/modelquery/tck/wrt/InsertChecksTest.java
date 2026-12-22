@@ -167,7 +167,8 @@ class InsertChecksTest {
                 .map(id(root), SOURCE_ID).map(code, lyingId).all().build();
 
         try (InsertProbes p = InsertProbes.open(db)) {
-            assertCode(p, InsAssignedEntity.class, MqCode.MQ1801, "the database copies attribute values",
+            assertCode(p, InsAssignedEntity.class, MqCode.MQ1801,
+                    "the database copies stored values, so both need one type",
                     executor -> executor.insert(insert));
         }
     }

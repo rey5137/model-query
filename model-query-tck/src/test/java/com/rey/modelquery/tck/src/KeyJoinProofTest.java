@@ -53,6 +53,8 @@ class KeyJoinProofTest {
     private static final TableField<OrderLine, OrderLine> LINES = TableField.root(OrderLine.class);
     private static final ColumnField<Row, OrderLine, String> CODE =
             ColumnField.of(Row.class, LINES, "skuCode", String.class);
+    private static final ColumnField<Row, OrderLine, String> KEY =
+            ColumnField.of(Row.class, LINES, "skuKey", String.class);
     private static final OrderedColumnField<Row, OrderLine, Long> ID =
             ColumnField.of(Row.class, LINES, "id", Long.class);
     static final ModelQuery<OrderLine, Long, Row> CHECKED = query("code", KeyJoinValidation.CHECK);
@@ -265,7 +267,7 @@ class KeyJoinProofTest {
     static ModelQuery.Builder<OrderLine, Long, Row> queryBuilder(String attribute, KeyJoinValidation validation,
             boolean toMany) {
         var sku = EntityJoin.ofKey("sku", Sku.class, JoinKind.LEFT, Uniqueness.ASSERTED, validation,
-                List.of(EntityJoin.onKey(CODE, attribute)));
+                List.of(EntityJoin.onKey(attribute.equals("code") ? KEY : CODE, attribute)));
         var skuId = ColumnField.of(Row.class, sku.root(), "id", Long.class);
         var selection = SelectSet.of(ID, skuId);
         if (toMany) {

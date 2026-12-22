@@ -340,8 +340,9 @@ SourceQuery<CategoryNode> tree = QCategoryNode.source()
   levels 0 to 20. A recursive model must call `recursive(...)` or `tree(...)` (R-SRC-13) before `build()`: without
   either the source would quietly return the seed rows alone.
 - **`MQ1902`, before any statement:** a `maxDepth` below 1 or above `Integer.MAX_VALUE - 2` (whose `maxDepth + 2`
-  ceiling check would overflow), `recursive(...)` or `tree(...)` on a source whose model declares no `@Depth`, and a
-  `@Depth` model built without its step.
+  ceiling check would overflow), `recursive(...)` or `tree(...)` on a source whose model declares no `@Depth`, a
+  `@Depth` model built without its step, and a step whose two keys do not store their values alike, since the CTE joins
+  each level to the one before by them (`api/10` R-COL-14, D-397).
 - **`MQ3037`, where the model is written:** a recursive source has no `@Window`, `@Aggregate` or `@GroupBy` (every
   database forbids all three in the recursive term), exactly one `@Depth`, and it is an `Integer`. A `@Depth` outside a
   `@SourceModel`, or on a branch or a shape, is `MQ3037` and `MQ3034` (`processor/30`, `processor/32`).
@@ -653,7 +654,8 @@ runtime API they generate against.
   of another model bound through a raw type; a second walk; a hand-written `on(column, key)` pair whose source key
   field has a converter or whose outer column and key differ in boxed attribute type (a converted outer column, `Long`
   against `Integer`; `int` against `Integer` is the same type), since the join compares database values (D-191, as the
-  processor's `MQ3044`); an outer column reading an entity join the query does not bind (not the run-time `MQ1003`),
+  processor's `MQ3044`); a hand-written or generated pair whose two columns do not store their values alike
+  (`api/10` R-COL-14); an outer column reading an entity join the query does not bind (not the run-time `MQ1003`),
   one anchored on a joined source, another joined source's columns, or, for an `INNER` source, a `LEFT` entity join
   (directly or through a to-one path below it), which would drop every outer row that join misses (D-218).
   `joinSource` on a query rooted at a source is `MQ1905`:
@@ -713,17 +715,18 @@ of a hand-written `DECLARED` join indicates that its origin is resolved per pers
 
 Id pairs cover every basic id attribute exactly once, including all attributes of an `@IdClass` or the flattened
 basic attributes of an `@EmbeddedId`. A pair's unconverted source attribute type equals the id attribute's type
-after boxing (`int` and `Integer` agree, D-191). Association ids and to-many paths below a joined entity are refused.
-`MQ1911` is raised at build, without a metamodel, for a converted anchor, pairs spanning two joined sources, an
-unbound source or a name registered twice (including a source join's name). At first resolution, before any
-statement, it refuses partial or extra id pairs, repeated or non-id attributes, association id attributes,
-boxed-type mismatches and to-many paths, and an entity class the render options' metamodel rejects as unmapped (without a
-metamodel, the renderer or provider decides: Hibernate may throw its own `IllegalArgumentException`, and a joined
-`From` whose model is no `EntityType` is `MQ4014`). A column over an entity join the query does not bind,
-or a named source or entity-join column under a join plan (R-FCH-07, AC-FCH-05), is `MQ1003`; `MQ1910` stays the
-source-binding code. A to-one column below an entity join resolves by its model field name, as the root's does. A cursor's identity
-path for an entity-join column is `entity(<join>).<attr...>` (R-PAG-19, D-196).
-R-PROC-46 covers the processor forms and `MQ3046`.
+after boxing (`int` and `Integer` agree, D-191), and the two store their values alike (`api/10` R-COL-14).
+Association ids and to-many paths below a joined entity are refused.
+`MQ1911` is raised at build, without a metamodel, for a converted anchor, a pair not stored alike, pairs spanning two
+joined sources, an unbound source or a name registered twice (including a source join's name). At first resolution,
+before any statement, it refuses partial or extra id pairs, repeated or non-id attributes, association id attributes,
+boxed-type mismatches and to-many paths, and an entity class the render options' metamodel rejects as unmapped (without
+a metamodel, the renderer or provider decides: Hibernate may throw its own `IllegalArgumentException`, and a joined
+`From` whose model is no `EntityType` is `MQ4014`). A column over an entity join the query does not bind, or a named
+source or entity-join column under a join plan (R-FCH-07, AC-FCH-05), is `MQ1003`; `MQ1910` stays the source-binding
+code. A to-one column below an entity join resolves by its model field name, as the root's does. A cursor's identity
+path for an entity-join column is `entity(<join>).<attr...>` (R-PAG-19, D-196). R-PROC-46 covers the processor forms and
+`MQ3046`.
 
 `Agg.count` over an INNER joined entity, its id column or an INNER to-one join below it renders the row count
 `count(*)` when its attached root is eligible (R-AGG-19, D-199), for source and column anchors alike, including
@@ -778,8 +781,9 @@ All pairs of one join read one joined source, or all read the root, earlier enti
 pairs may span several of them.
 
 - **Anchor rule.** `MQ1911` at build, without a metamodel: pairs mixing a joined source's columns with the root's, an
-  anchor over a treated node (R-COL-35), over a source, an `Outer` lift, a converted anchor, and any entity join on a
-  query rooted at a source.
+  anchor over a treated node (R-COL-35), over a source, an `Outer` lift, a converted anchor, an anchor that does not
+  store its values as the attribute it equals does (`api/10` R-COL-14), and any entity join on a query rooted at a
+  source.
 - **Chains** *(D-215)*. An anchor, or the `when` column, may read another entity join or a to-one path below it when
   that join is column-anchored and bound before this one: joins are created in registration order, so its table
   precedes this join's `ON`. `MQ1911` at build, naming both joins: an anchor reading a join bound after this one or not
@@ -825,8 +829,9 @@ pairs may span several of them.
 
 **R-SRC-26** *(D-275, `@Incubating`)* **Unique non-id keys of joined entities.** Each key pair names a distinct
 basic attribute, including a basic path through embeddables. Paths rooted at an id and paths through associations
-are refused. The anchor is unconverted and has the same boxed type as the attribute. A target converter is
-allowed and equality uses the database value. A checked, declared join's pairs cover exactly one unique key,
+are refused. The anchor has no model converter and the same boxed type as the attribute, and the two store their
+values alike (`api/10` R-COL-14), so a target attribute with a `@Convert` needs an anchor attribute with the same
+one. Equality uses the database value. A checked, declared join's pairs cover exactly one unique key,
 irrespective of pair order. A trusted join follows R-SRC-28. SQL equality never matches a null key or anchor.
 A `LEFT` preserves the unmatched outer row and returns null joined columns. An `INNER` drops the row.
 
@@ -1031,6 +1036,7 @@ Duplicate trusted keys can duplicate or skip rows.
 | AC-SRC-80 | Traverse grouped and discriminated source keys and check NULL handling below (D-298, D-300..D-302). |
 | AC-SRC-81 | Keyed reads follow uniqueness and projection equivalence (R-SRC-05/06/09/16/21, D-309). |
 | AC-SRC-82 | A probe that did not run is not cached; a moved member of the statement check is `MQ4014` with no statement (R-SRC-27). |
+| AC-SRC-84 | A join pair that does not store its values alike is refused when the query is built, `MQ1910` for a source join and `MQ1911` for an id or key pair of an entity join; so is a recursive source's step, `MQ1902`, as detailed below (R-COL-14, D-373, D-397). |
 
 - **AC-SRC-07** Each operator renders the SQL written, pinned per vendor. For equal rows with a NULL non-key
   column, `union` keeps one, `unionAll` both, `intersect` one and `except` neither. Direct `count` equals the list
@@ -1051,6 +1057,12 @@ Duplicate trusted keys can duplicate or skip rows.
 - AC-SRC-82 drives a provider whose first savepoint probe answers empty and whose second proves, then reads a third
   time without probing; a "no" and a failed probe stay cached. A checked join on a factory whose statement-check line
   is unserved runs no statement. Tests: `ac_src_82_*`.
+- AC-SRC-84 refuses `ORDINAL` against `STRING`, different `@Convert` classes or one against none, and `DATE` against
+  `TIMESTAMP`, over a root, source-anchored or chained anchor and an embedded id's component. Pairs stored alike and
+  each case R-COL-14 lists as unseen build. On every Tier-1 vendor and both lines, a source join and a key join
+  between two columns of one `@Convert` class match the seeded rows, and the same joins from a plain column run no
+  statement. A step of `recursive(...)` or `tree(...)` refuses the same three differences between its keys, and builds
+  when they share a `@Convert` or a model converter. Tests: `ac_src_84_*`.
 
 Compare AC-SRC-77..80 with independently ordered SQL on both Hibernate lines and each Tier-1 vendor. Exercise
 each admitted R-SRC-12 read, including offset pages with and without counts, the inline request, streams, every

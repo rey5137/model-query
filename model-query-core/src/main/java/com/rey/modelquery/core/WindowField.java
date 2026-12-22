@@ -124,7 +124,7 @@ public final class WindowField<M, C> implements SelectField<M, C> {
     WindowMapping resultMapping() {
         return switch (function) {
             case LAG, LEAD, FIRST_VALUE, LAST_VALUE, NTH_VALUE, MIN, MAX -> WindowMapping.of(argument);
-            default -> WindowMapping.PLAIN;
+            default -> WindowMapping.COMPUTED;
         };
     }
 
@@ -156,7 +156,7 @@ public final class WindowField<M, C> implements SelectField<M, C> {
     @Incubating
     public WindowField<M, C> withFallback(C value) {
         if (!offsetFunction() || fallback != null || value == null || !matches(value.getClass())
-                || !literalType(value) || !WindowMapping.of(argument).equals(WindowMapping.PLAIN)) {
+                || !literalType(value) || !WindowMapping.of(argument).plain()) {
             throw new IllegalArgumentException(function + ": invalid literal fallback");
         }
         return new WindowField<>(model, function, type, argument, partitionBy, orderBy, frame, property,

@@ -375,6 +375,48 @@ refused with `MQ1308` when a value filter or a write converts it. A plain `java.
 an inclusive upper bound is written half-open, `lt(nextDayStart)`: `lte(23:59:59.999)` excludes a stored
 `23:59:59.999500`.
 
+**Columns paired by a join, a comparison or a copy store their values alike** *(D-373, D-397)*. The database compares
+and copies stored values and applies no converter to a column, so an `ORDINAL` enum against a `STRING` one, or two
+different converters, would give wrong rows or store wrong values. This is the one rule for every such pair:
+
+- **What must be the same.** The model `ColumnConverter` class or none, the `@Convert` class or none, and the
+  `@Enumerated` mode, `ORDINAL` for an enum without the annotation. A join and an insert-select copy also need the
+  same temporal type: the one `@Temporal` names, else `DATE`, `TIME` or `TIMESTAMP` for that `java.sql` type and
+  `TIMESTAMP` for a `java.util.Date` or a `Calendar`. A comparison does not check it. A converted column against a
+  plain one is refused even when both attributes are of one type.
+- **How a side is read.** From the attribute's annotations, through embedded paths and the `@Convert` overrides of the
+  containing class or member. `disableConversion = true` is a plain column. A to-one has its target's single basic
+  id's mapping, a source's column the mapping of the attribute it was selected from, and `min` or `max` its column's.
+  An expression, and any other value the database computes, has no mapping: only its type is checked (R-FLT-18).
+- **Only annotations are read.** A mapping in `orm.xml`, or a converter registered with the provider (Hibernate's
+  `addAttributeConverter(X.class, true)`), can't be seen, so an attribute reads as its annotations, or their absence,
+  say. Two attributes without annotations pass. One without against `@Convert(X)` or `@Enumerated(STRING)` is refused,
+  even when such a mapping stores both alike: a default `ORDINAL` enum against a `STRING` one is the main case this
+  rule is for. The way out, for a copy too, is the matching annotation on that attribute, which changes nothing where a
+  mapping file overrides it, or `@Converter(autoApply = true)` on `X`. Conversely, a difference that only a mapping
+  file makes between two unannotated attributes is not caught.
+- **What passes because the library cannot tell**, here and in every rule that cites this one. A pair with such a side
+  is allowed, and storing its values alike is then the caller's to ensure:
+  - a path the library does not resolve, or an attribute whose declared type is erased (a mapped superclass's `T id`);
+  - a provider's mapping annotation (Hibernate's `@Type`, `@JdbcTypeCode`, `@JavaType` and the like), alone or on an
+    annotation of its own;
+  - a converter applied by `autoApply`: an unannotated attribute passes against a `@Convert` whose class is
+    `@Converter(autoApply = true)`, since that converter may apply to it too;
+  - an enum without `@Enumerated` that marks its stored value with JPA 3.2's `@EnumeratedValue`;
+  - a map's key or value, or a component of either, where the map has a `@Convert`, on it or by an override of the
+    entity that names it;
+  - a whole embeddable, which is compared as one attribute, so an override on one of its components is not seen.
+- **Codes.** `MQ1001` for a comparison (R-FLT-15, R-FLT-19, R-FLT-20, R-FLT-29), `MQ1801` for a copy (R-WRT-27),
+  `MQ1910` for a source join (R-SRC-21), `MQ1911` for an entity join (R-SRC-23, R-SRC-25, R-SRC-26) and `MQ1902` for a
+  recursive source's step, which joins its child key to its parent key (R-SRC-07), each when the filter is added or the
+  definition is built. The message names both columns and how each is stored.
+- **On purpose.** A comparison of columns stored differently is written with `Filters.add`, and such a join in a
+  `QueryCustomizer` (R-QRY-07). A copy and a recursive step have neither: use a column
+  stored alike.
+
+The branches of a combined source are not compared: two branches may store one field differently, and a column over the
+source carries only the mapping of the field it was built from.
+
 ## 3a. `ExpressionField` and `Expr` — a value the database computes
 
 ```java

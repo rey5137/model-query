@@ -113,7 +113,8 @@ record InsertDraft<E, M>(
     }
 
     /**
-     * Checks that every column is mapped exactly once, from a source column with the same converter class or none.
+     * Checks that every column is mapped exactly once, from a source column that stores its values alike
+     * (R-COL-14); one whose mapping cannot be told passes (D-373).
      *
      * @throws ModelQueryDefinitionException {@code MQ1801} otherwise
      */
@@ -128,13 +129,12 @@ record InsertDraft<E, M>(
             if (!mapped.add(index)) {
                 throw new ModelQueryDefinitionException(MqCode.MQ1801, mapping.target() + ": mapped twice");
             }
-            Class<?> targetConverter = mapping.target().converterClass();
-            Class<?> sourceConverter = mapping.source().converterClass();
-            if (targetConverter != sourceConverter) {
-                throw new ModelQueryDefinitionException(MqCode.MQ1801, mapping.target() + ": mapped from "
-                        + mapping.source() + " with " + converterName(sourceConverter) + ", but written with "
-                        + converterName(targetConverter) + "; the database copies attribute values, so both "
-                        + "columns need the same converter or none");
+            if (WindowMapping.storedUnlike(mapping.target(), mapping.source(), true)) {
+                throw new ModelQueryDefinitionException(MqCode.MQ1801, String.format(
+                        "%s (%s): mapped from %s (%s), which does not store its values alike; the database copies "
+                                + "stored values, so map a column stored alike", mapping.target(),
+                        WindowMapping.describe(mapping.target()), mapping.source(),
+                        WindowMapping.describe(mapping.source())));
             }
         }
         List<ColumnField<M, E, ?>> all = columns.columns();
@@ -144,10 +144,6 @@ record InsertDraft<E, M>(
                         + "maps every column of the insert model once");
             }
         }
-    }
-
-    private static String converterName(Class<?> converter) {
-        return converter == null ? "no converter" : converter.getSimpleName();
     }
 
     /** The written entity and how many rows, or where they come from, for a log; never a value (D-95). */

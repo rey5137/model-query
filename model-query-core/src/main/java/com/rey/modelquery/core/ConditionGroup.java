@@ -404,7 +404,7 @@ abstract class ConditionGroup<M, G> {
                         + "(...) received a null operand; pass a column or an expression");
             }
             guard(operand, "operand");
-            checkConvertedTypes(operator, column, operand);
+            checkStoredAlike(operator, column, operand);
             checkParamTypes(operator, column, operand);
         }
         Kind recorded = kind == Kind.IN ? Kind.IN_FIELDS : Kind.NOT_IN_FIELDS;
@@ -532,13 +532,15 @@ abstract class ConditionGroup<M, G> {
 
     // ---- null-safe equality (R-FLT-29)
 
-    private static void checkConvertedTypes(String operator, SelectField<?, ?> left, SelectField<?, ?> right) {
-        if ((converted(left) != null || converted(right) != null) && attributeType(left) != attributeType(right)) {
-            // The database compares attribute values, and no converter applies to a column (R-COL-14).
+    /** {@code MQ1001} for two fields {@code operation} compares that do not store their values alike (R-COL-14). */
+    static void checkStoredAlike(String operation, SelectField<?, ?> left, SelectField<?, ?> right) {
+        // The database compares stored values, and no converter applies to a column. An expression has only its type.
+        if ((converted(left) != null || converted(right) != null) && attributeType(left) != attributeType(right)
+                || WindowMapping.storedUnlike(left, right, false)) {
             throw new ModelQueryDefinitionException(MqCode.MQ1001, String.format(
-                    "%s %s %s: the columns read attributes of type %s and %s, which a converter makes look alike; "
-                            + "compare columns of one attribute type", left, operator,
-                    right, attributeType(left).getSimpleName(), attributeType(right).getSimpleName()));
+                    "%s: %s (%s) and %s (%s) do not store their values alike; compare columns stored alike, or write "
+                            + "the predicate with Filters.add", operation, left, WindowMapping.describe(left), right,
+                    WindowMapping.describe(right)));
         }
     }
 
@@ -577,7 +579,7 @@ abstract class ConditionGroup<M, G> {
         guard(left, "left");
         guard(right, "right");
         String operator = negated ? "distinctFrom" : "notDistinctFrom";
-        checkConvertedTypes(operator, left, right);
+        checkStoredAlike(operator, left, right);
         checkParamTypes(operator, left, right);
         return record(Condition.nullSafe(negated ? Kind.DISTINCT_FROM_COLUMN : Kind.NOT_DISTINCT_FROM_COLUMN, left,
                 right), ctx -> {
@@ -629,7 +631,7 @@ abstract class ConditionGroup<M, G> {
         guard(left, "left");
         Objects.requireNonNull(op, "op");
         guard(right, "right");
-        checkConvertedTypes(op.toString(), left, right);
+        checkStoredAlike("compare " + op, left, right);
         checkParamTypes("compare", left, right);
         return record(Condition.compare(left, op, right), ctx -> {
             CriteriaBuilder cb = ctx.cb();
@@ -699,13 +701,8 @@ abstract class ConditionGroup<M, G> {
         Objects.requireNonNull(operator, "operator");
         guard(left, "left");
         guard(right, "right");
-        if (operator.valueType() == null && (converted(left) != null || converted(right) != null)
-                && attributeType(left) != attributeType(right)) {
-            // As compare: the database compares attribute values, and no converter applies to a column (R-COL-14).
-            throw new ModelQueryDefinitionException(MqCode.MQ1001, String.format(
-                    "op(%s, %s, %s): the columns read attributes of type %s and %s, which a converter makes look "
-                            + "alike; apply the operator to columns of one attribute type", operator.name(), left,
-                    right, attributeType(left).getSimpleName(), attributeType(right).getSimpleName()));
+        if (operator.valueType() == null) {
+            checkStoredAlike("op(" + operator.name() + ")", left, right);
         }
         requireOperatorAttribute(operator, left);
         if (operator.valueType() == null) {

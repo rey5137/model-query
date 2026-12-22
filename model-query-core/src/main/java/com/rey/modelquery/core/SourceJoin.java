@@ -82,7 +82,14 @@ public final class SourceJoin<M, S> {
         return new SourceJoin<>(name, source, kind, on, join);
     }
 
-    /** The pair joining the outer {@code column} to the source key field {@code key}, compared by {@code =}. */
+    /**
+     * The pair joining the outer {@code column} to the source key field {@code key}, compared by {@code =}. The
+     * database compares stored values, so neither has a model converter, and both need the same {@code @Convert}
+     * class, {@code @Enumerated} mode and {@code @Temporal} type; building the query is {@code MQ1910} otherwise. Each
+     * is read by its attribute's annotations. An attribute without any is refused against an annotated one even when
+     * {@code orm.xml} or a converter registered with the provider stores both alike: put the matching annotation on
+     * it, or {@code @Converter(autoApply = true)} on the converter (R-COL-14).
+     */
     public static <M, S, C> On<M, S> on(ColumnField<M, ?, C> column, ColumnField<S, ?, C> key) {
         return new On<>(column, key);
     }
@@ -127,7 +134,8 @@ public final class SourceJoin<M, S> {
      * query is built (R-SRC-21).
      *
      * @throws ModelQueryDefinitionException {@code MQ1910} for a source of another model, a non-unique source (a
-     *     plain {@code recursive(...)} walk included), or pairs that miss or exceed its key
+     *     plain {@code recursive(...)} walk included), pairs that miss or exceed its key, or a pair whose columns do
+     *     not store their values alike (R-COL-14)
      */
     static void check(String model, SourceJoin<?, ?> join, SourceQuery<?> source) {
         String where = model + ": join '" + join.name + "' of " + join.source.getSimpleName();
@@ -156,6 +164,12 @@ public final class SourceJoin<M, S> {
                 throw new ModelQueryDefinitionException(MqCode.MQ1910, where + ": on(" + pair.column.name() + ", "
                         + field + ") joins a converted or differently typed key; the join compares database values, "
                         + "so a converted or differently typed key can't be joined");
+            }
+            if (WindowMapping.storedUnlike(pair.column, pair.key, true)) {
+                throw new ModelQueryDefinitionException(MqCode.MQ1910, String.format(
+                        "%s: on(...) pairs %s (%s) with %s (%s), which do not store their values alike; join columns "
+                                + "stored alike, or write the join in a customizer", where, pair.column,
+                        WindowMapping.describe(pair.column), pair.key, WindowMapping.describe(pair.key)));
             }
             if (!paired.add(field)) {
                 throw new ModelQueryDefinitionException(MqCode.MQ1910, where + ": on(...) pairs the key field "

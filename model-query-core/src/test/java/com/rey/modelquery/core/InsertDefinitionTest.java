@@ -6,12 +6,17 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.entry;
 
+import com.rey.modelquery.core.ConvertedColumnTest.Status;
+import jakarta.persistence.Temporal;
+import jakarta.persistence.TemporalType;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Calendar;
+import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -160,9 +165,128 @@ class InsertDefinitionTest {
     void ac_wrt_32_a_mapping_between_columns_with_different_converters_throws_mq1801() {
         assertCode(() -> ModelInsert.select(COLUMNS, SOURCE).map(ID, SOURCE_ID).map(REF, SOURCE_REF)
                 .map(STATUS, SOURCE_STATUS).map(FLAGGED, SOURCE_FLAGGED).all().build(), MqCode.MQ1801)
-                .hasMessage("MQ1801: NewOrder.flagged: mapped from OrderView.flagged with no converter, but written "
-                        + "with FlagConverter; the database copies attribute values, so both columns need the same "
-                        + "converter or none");
+                .hasMessage("MQ1801: NewOrder.flagged (String read through the converter "
+                        + FlagConverter.class.getName() + "): mapped from OrderView.flagged (Boolean), which "
+                        + "does not store its values alike; the database copies stored values, so map a column "
+                        + "stored alike");
+    }
+
+    // ---- columns that do not store their values alike (D-373)
+
+    /** Date attributes that say how they are stored, and some whose type or whose provider's default does. */
+    static final class Dated {
+        @Temporal(TemporalType.DATE)
+        Date day;
+        @Temporal(TemporalType.TIME)
+        Date time;
+        @Temporal(TemporalType.TIMESTAMP)
+        Date instant;
+        Date unannotated;
+        java.sql.Date sqlDay;
+        java.sql.Time sqlTime;
+        java.sql.Timestamp sqlInstant;
+        Calendar calendar;
+        @Temporal(TemporalType.DATE)
+        Calendar calendarDay;
+        @Temporal(TemporalType.TIMESTAMP)
+        Calendar calendarInstant;
+    }
+
+    private static final TableField<ConvertedColumnTest.Parcel, ConvertedColumnTest.Parcel> PARCEL =
+            TableField.root(ConvertedColumnTest.Parcel.class);
+    private static final TableField<Dated, Dated> DATED = TableField.root(Dated.class);
+
+    /** Builds an insert-select copying {@code source} to {@code target}, both attributes of {@code root}. */
+    private static <E, C> void copy(TableField<E, E> root, String source, String target, Class<C> type) {
+        copy(root, ColumnField.of(OrderView.class, root, source, type), ColumnField.of(NewOrder.class, root, target,
+                type));
+    }
+
+    private static <E, C> void copy(TableField<E, E> root, ColumnField<OrderView, E, C> source,
+            ColumnField<NewOrder, E, C> target) {
+        ModelInsert.select(InsertColumns.<NewOrder, E>of(root).add(target, row -> null), root).map(target, source)
+                .all().build();
+    }
+
+    /** Both directions of one copy are {@code MQ1801}, each naming both columns and how each is stored. */
+    private static <E, C> void refused(TableField<E, E> root, String a, String b, Class<C> type, String aForm,
+            String bForm) {
+        assertCode(() -> copy(root, a, b, type), MqCode.MQ1801).hasMessage("MQ1801: NewOrder." + b + " (" + bForm
+                + "): mapped from OrderView." + a + " (" + aForm + "), which does not store its values alike; the "
+                + "database copies stored values, so map a column stored alike");
+        assertCode(() -> copy(root, b, a, type), MqCode.MQ1801)
+                .hasMessageContaining("NewOrder." + a + " (" + aForm + ")")
+                .hasMessageContaining("OrderView." + b + " (" + bForm + ")");
+    }
+
+    private static <E> void copies(TableField<E, E> root, String a, String b, Class<?> type) {
+        assertThatCode(() -> copy(root, a, b, type)).as("%s to %s", a, b).doesNotThrowAnyException();
+        assertThatCode(() -> copy(root, b, a, type)).as("%s to %s", b, a).doesNotThrowAnyException();
+    }
+
+    @Test
+    void ac_wrt_49_a_copy_between_an_ordinal_and_a_string_enum_throws_mq1801() {
+        String ordinal = "Status stored as its ORDINAL";
+        String string = "Status stored as its STRING";
+        refused(PARCEL, "ordinal", "name", Status.class, ordinal, string);
+        refused(PARCEL, "unannotated", "name", Status.class, ordinal, string);
+        refused(PARCEL, "ordinal", "home.kind", Status.class, ordinal, string);
+        // The to-one stores its target's STRING id.
+        refused(PARCEL, "ordinal", "region", Status.class, ordinal, string);
+        copies(PARCEL, "ordinal", "unannotated", Status.class);
+        copies(PARCEL, "name", "home.kind", Status.class);
+        copies(PARCEL, "name", "region", Status.class);
+    }
+
+    @Test
+    void ac_wrt_49_a_copy_between_different_jpa_converters_or_to_a_plain_column_throws_mq1801() {
+        String lower = "String stored through @Convert " + ConvertedColumnTest.Lower.class.getName();
+        String upper = "String stored through @Convert " + ConvertedColumnTest.Upper.class.getName();
+        refused(PARCEL, "lower", "upper", String.class, lower, upper);
+        refused(PARCEL, "lower", "plain", String.class, lower, "plain String");
+        refused(PARCEL, "home.city", "work.city", String.class, lower, "plain String");
+        copies(PARCEL, "lower", "lowerToo", String.class);
+        copies(PARCEL, "lower", "home.city", String.class);
+        copies(PARCEL, "plain", "disabled", String.class);
+    }
+
+    @Test
+    void ac_wrt_49_one_model_converter_over_attributes_stored_unlike_throws_mq1801() {
+        var trimmed = new ConvertedColumnTest.Trimmed();
+        assertCode(() -> copy(PARCEL,
+                ColumnField.of(OrderView.class, PARCEL, "lower", String.class, String.class, trimmed),
+                ColumnField.of(NewOrder.class, PARCEL, "plain", String.class, String.class, trimmed)), MqCode.MQ1801)
+                .hasMessageContaining(ConvertedColumnTest.Lower.class.getName());
+        assertThatCode(() -> copy(PARCEL,
+                ColumnField.of(OrderView.class, PARCEL, "lower", String.class, String.class, trimmed),
+                ColumnField.of(NewOrder.class, PARCEL, "lowerToo", String.class, String.class, trimmed)))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void ac_wrt_49_a_copy_between_dates_stored_as_different_temporal_types_throws_mq1801() {
+        refused(DATED, "day", "instant", Date.class, "Date stored as a DATE", "Date stored as a TIMESTAMP");
+        refused(DATED, "day", "time", Date.class, "Date stored as a DATE", "Date stored as a TIME");
+        refused(DATED, "day", "unannotated", Date.class, "Date stored as a DATE", "Date stored as a TIMESTAMP");
+        refused(DATED, "calendarDay", "calendar", Calendar.class, "Calendar stored as a DATE",
+                "Calendar stored as a TIMESTAMP");
+        // A date with no @Temporal is a TIMESTAMP, and a java.sql type is stored as itself.
+        copies(DATED, "instant", "unannotated", Date.class);
+        copies(DATED, "calendarInstant", "calendar", Calendar.class);
+        copies(DATED, "day", "sqlDay", Date.class);
+        copies(DATED, "time", "sqlTime", Date.class);
+        copies(DATED, "instant", "sqlInstant", Date.class);
+    }
+
+    @Test
+    void ac_wrt_49_a_copy_whose_mapping_the_library_cannot_see_builds() {
+        for (String unseen : List.of("missing", "erased", "unnamed")) {
+            copies(PARCEL, unseen, "lower", String.class);
+            copies(PARCEL, unseen, "plain", String.class);
+        }
+        copies(PARCEL, "everywhere", "plain", String.class);
+        copies(PARCEL, "erased", "name", Status.class);
+        copies(PARCEL, "place", "ordinal", Status.class);
     }
 
     @Test
