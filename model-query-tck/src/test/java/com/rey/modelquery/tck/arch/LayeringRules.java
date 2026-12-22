@@ -423,6 +423,7 @@ final class LayeringRules {
     /** The optional JSON adapter is a leaf on core (INV-7, R-JSN-01). */
     ArchRule jacksonDependencies() {
         var adapter = classes().that().resideInAPackage(pkg("jackson"))
+                .and().resideOutsideOfPackage(pkg("jackson.internal"))
                 .should().onlyDependOnClassesThat(resideInAnyPackage(
                         pkg("jackson"), pkg("core"), pkg("annotations"), "java..", "com.fasterxml.jackson.."));
         var adapter3 = classes().that().resideInAPackage(pkg("jackson3"))
@@ -430,8 +431,9 @@ final class LayeringRules {
                         pkg("jackson3"), pkg("jackson.internal"), pkg("core"), pkg("annotations"),
                         "java..", "tools.jackson..", "com.fasterxml.jackson.annotation.."))
                 .allowEmptyShould(allowEmptyShould);
-        var shared = noClasses().that().resideInAPackage(pkg("jackson.internal"))
-                .should().dependOnClassesThat().resideInAnyPackage("com.fasterxml.jackson..", "tools.jackson..")
+        var shared = classes().that().resideInAPackage(pkg("jackson.internal"))
+                .should().onlyDependOnClassesThat(resideInAnyPackage(
+                        pkg("jackson.internal"), pkg("core"), pkg("annotations"), "java.."))
                 .allowEmptyShould(allowEmptyShould);
         return CompositeArchRule.of(adapter).and(adapter3).and(shared).allowEmptyShould(allowEmptyShould);
     }

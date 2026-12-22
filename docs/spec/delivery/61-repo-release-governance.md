@@ -311,9 +311,10 @@ through the `rey5137` GitHub account. The Java package `com.rey.modelquery` inte
 
 **R-REL-10** Sub-packages follow the modules: `.core`, `.test`, `.jpa`, `.hibernate`, `.processor`, `.spring.data`,
 `.spring.boot`, `.portability`. `com.rey.modelquery.jpa.vendor` (the built-in profiles, `VendorResolver`,
-`ResolvedVendor`, `InlineCountFallback`, `ChildStatements`, `TrustedKeyScans`) and
-`com.rey.modelquery.portability.internal` (the dry run's factory, stub and recording) are not API, whatever the
-visibility of their types: they may change in any
+`ResolvedVendor`, `InlineCountFallback`, `ChildStatements`, `TrustedKeyScans`),
+`com.rey.modelquery.portability.internal` (the dry run's factory, stub and recording) and
+`com.rey.modelquery.jackson.internal` (shared adapter support, D-362) are not API, whatever the visibility of
+their types. They may change in any
 release, and extensions go through `jpa.spi`. The one exception in use is `model-query-portability`, which calls
 `VendorResolver.productNameOf`, `resolve` and `withSupplied`, `ResolvedVendor.profile()`,
 `InlineCountFallback.observe` (D-222), `ChildStatements.run` (D-224) and `TrustedKeyScans.offline` (D-277)
