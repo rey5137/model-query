@@ -319,6 +319,10 @@ public final class ModelQueryJacksonModule extends JacksonModule {
         }
     }
 
+    private static boolean needsGuard(BeanSerializerBase bean, Selections registry) {
+        return !(bean instanceof ScopedBean scoped && scoped.registry == registry);
+    }
+
     // Jackson 3 hides modifier order. Gate the result of the complete chain, including earlier modules.
     private static final class GuardedFactory extends SerializerFactory {
         private final SerializerFactory delegate;
@@ -333,24 +337,20 @@ public final class ModelQueryJacksonModule extends JacksonModule {
         public ValueSerializer<Object> createSerializer(SerializationContext context, JavaType type,
                 BeanDescription.Supplier bean, JsonFormat.Value format) {
             var result = delegate.createSerializer(context, type, bean, format);
-            if (result instanceof BeanSerializerBase base && needsGuard(base)) {
+            if (result instanceof BeanSerializerBase base && needsGuard(base, registry)) {
                 return new ScopedBean(base, registry, bean.get(), null);
             }
             // Jackson builds a class converter's delegate inside the factory. A later modifier may have
             // replaced our gate there too. Custom serializer subclasses own their output.
             if (result instanceof StdDelegatingSerializer converter
                     && converter.getClass() == StdDelegatingSerializer.class
-                    && converter.getDelegatee() instanceof BeanSerializerBase output && needsGuard(output)) {
+                    && converter.getDelegatee() instanceof BeanSerializerBase output && needsGuard(output, registry)) {
                 JavaType target = converter.getConverter().getOutputType(context.getTypeFactory());
                 var description = context.lazyIntrospectBeanDescription(target);
                 return new StdDelegatingSerializer(converter.getConverter(), target,
                         new ScopedBean(output, registry, description.get(), null), null);
             }
             return result;
-        }
-
-        private boolean needsGuard(BeanSerializerBase bean) {
-            return !(bean instanceof ScopedBean scoped && scoped.registry == registry);
         }
 
         @Override
@@ -422,7 +422,7 @@ public final class ModelQueryJacksonModule extends JacksonModule {
                 var writer = result.get(i);
                 if (writer.getClass() == BeanPropertyWriter.class && writer.hasSerializer()
                         && writer.getSerializer() instanceof BeanSerializerBase assigned
-                        && !(assigned instanceof ScopedBean scoped && scoped.registry == registry)) {
+                        && needsGuard(assigned, registry)) {
                     if (result == writers) {
                         result = new ArrayList<>(writers);
                     }
@@ -459,11 +459,14 @@ public final class ModelQueryJacksonModule extends JacksonModule {
                     || serializer.getClass() == UnrolledBeanSerializer.class) {
                 return null;
             }
-            if (serializer instanceof BeanAsArraySerializer
-                    || serializer instanceof UnrolledBeanAsArraySerializer) {
+            if (isArrayShape(serializer)) {
                 return "array shape " + serializer.getClass().getName();
             }
             return "unsupported bean serializer " + serializer.getClass().getName();
+        }
+
+        private static boolean isArrayShape(BeanSerializerBase serializer) {
+            return serializer instanceof BeanAsArraySerializer || serializer instanceof UnrolledBeanAsArraySerializer;
         }
 
         @Override
@@ -507,8 +510,7 @@ public final class ModelQueryJacksonModule extends JacksonModule {
             if (handledType() != model.type()) {
                 return;
             }
-            if (ordinary instanceof BeanAsArraySerializer
-                    || ordinary instanceof UnrolledBeanAsArraySerializer) {
+            if (isArrayShape(ordinary)) {
                 throw model.error("@JsonFormat", unsupported);
             }
             if (unsupported != null) {
@@ -556,7 +558,10 @@ public final class ModelQueryJacksonModule extends JacksonModule {
                 return contextual;
             }
             var result = copy(bean);
-            if (result != this && bean.usesObjectId() && property != null && property.getMember() != null) {
+            if (result == this) {
+                return this;
+            }
+            if (bean.usesObjectId() && property != null && property.getMember() != null) {
                 var info = provider.getAnnotationIntrospector()
                     .findObjectIdInfo(provider.getConfig(), property.getMember());
                 if (info != null) {
@@ -564,7 +569,7 @@ public final class ModelQueryJacksonModule extends JacksonModule {
                 }
             }
             // An active traversal validates the contextual copy at the incoming edge.
-            if (result != this && provider.getAttribute(Validation.class) == null) {
+            if (provider.getAttribute(Validation.class) == null) {
                 result.validateRoot(provider);
             }
             return result;

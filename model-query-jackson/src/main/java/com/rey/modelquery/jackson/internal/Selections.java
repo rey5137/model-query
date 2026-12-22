@@ -35,9 +35,8 @@ public final class Selections {
             var model = new Model(index, roots.contains(index));
             found.put(index.model(), model);
             for (var property : model.properties.values()) {
-                var target = property.target;
-                if (target != null && (property.child == null || target.selectedMember().isPresent())) {
-                    pending.add(target);
+                if (property.hasControlledTarget()) {
+                    pending.add(property.target);
                 }
             }
         }
@@ -62,21 +61,12 @@ public final class Selections {
 
     /** A registered model or its subtype, whose serializer must pass through the guard (D-363). */
     public boolean claims(Class<?> type) {
-        for (var model : models.keySet()) {
-            if (model.isAssignableFrom(type)) {
-                return true;
-            }
-        }
-        return false;
+        return needsTripwire(type, false);
     }
 
     /** Only joins and selected children extend the controlled graph (R-JSN-04). */
     public Model target(Property property) {
-        if (property == null || property.target == null
-                || property.child != null && property.target.selectedMember().isEmpty()) {
-            return null;
-        }
-        return models.get(property.target.model());
+        return property != null && property.hasControlledTarget() ? models.get(property.target.model()) : null;
     }
 
     /**
@@ -127,6 +117,7 @@ public final class Selections {
             this.root = root;
             index = (FieldIndex<Object>) fields;
             var declared = new HashMap<String, Property>();
+            String selected = index.selectedMember().orElse(null);
             for (Field field : fields.model().getDeclaredFields()) {
                 if (field.isSynthetic() || Modifier.isStatic(field.getModifiers())) {
                     continue;
@@ -136,7 +127,7 @@ public final class Selections {
                         .or(() -> index.valueChild(name)).or(() -> index.mapChild(name))
                         .or(() -> index.correlatedChild(name)).orElse(null);
                 declared.put(name, new Property(name, child, index.nestedIndex(name).orElse(null),
-                        index.selectedMember().filter(name::equals).isPresent()));
+                        name.equals(selected)));
             }
             properties = Map.copyOf(declared);
         }
@@ -208,8 +199,12 @@ public final class Selections {
         /** Validate mapped join paths in the enclosing index before reading any values (R-JSN-02). */
         private void requirePath(String path, boolean join) {
             if (join ? index.presenceKey(path).isEmpty() : index.select(path).isEmpty()) {
-                throw error(path, "unresolved nested model property");
+                throw missing(path);
             }
+        }
+
+        private IllegalArgumentException missing(String path) {
+            return error(path, "unresolved nested model property");
         }
 
         /** Open a root, join or child scope after resolving the declared edge (R-JSN-04). */
@@ -225,7 +220,11 @@ public final class Selections {
     }
 
     /** A resolved property independent of the serializer's wire name (R-JSN-03). */
-    public record Property(String name, ChildProperty<Object> child, FieldIndex<?> target, boolean selection) {}
+    public record Property(String name, ChildProperty<Object> child, FieldIndex<?> target, boolean selection) {
+        private boolean hasControlledTarget() {
+            return target != null && (child == null || target.selectedMember().isPresent());
+        }
+    }
 
     private record Edge(Scope enclosing, Property property, Class<?> bound) {}
 
@@ -255,18 +254,14 @@ public final class Selections {
         private boolean includes(String path, boolean join) {
             if (selection != null) {
                 boolean included = join
-                        ? model.index.presenceKey(path).orElseThrow(() -> missing(path)).fields().stream()
+                        ? model.index.presenceKey(path).orElseThrow(() -> model.missing(path)).fields().stream()
                                 .allMatch(selection::contains)
-                        : selection.contains(model.index.select(path).orElseThrow(() -> missing(path)));
+                        : selection.contains(model.index.select(path).orElseThrow(() -> model.missing(path)));
                 if (!included) {
                     return false;
                 }
             }
             return parent == null || parent.enclosing.includes(parent.property.name + "." + path, join);
-        }
-
-        private IllegalArgumentException missing(String path) {
-            return model.error(path, "unresolved nested model property");
         }
 
         /** Context for one nested delegate call; {@code bound} is the edge's declared value or element type. */

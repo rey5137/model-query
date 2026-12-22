@@ -505,14 +505,17 @@ public final class ModelQueryJacksonModule extends Module {
                 return contextual;
             }
             var result = copy(bean);
-            if (result != this && bean.usesObjectId() && property != null && property.getMember() != null) {
+            if (result == this) {
+                return this;
+            }
+            if (bean.usesObjectId() && property != null && property.getMember() != null) {
                 var info = provider.getAnnotationIntrospector().findObjectIdInfo(property.getMember());
                 if (info != null) {
                     result.identity = info.getPropertyName().getSimpleName();
                 }
             }
             // An active traversal validates the contextual copy at the incoming edge.
-            if (result != this && provider.getAttribute(Validation.class) == null) {
+            if (provider.getAttribute(Validation.class) == null) {
                 result.validateRoot(provider);
             }
             return result;

@@ -452,7 +452,7 @@ final class QModelWriter {
             TypeSpec.Builder index, CodeBlock.Builder init) {
         ModelField field = model.selected().get(0);
         String name = field.name();
-        String getter = model.isRecord() ? name : "get" + Character.toUpperCase(name.charAt(0)) + name.substring(1);
+        String getter = model.isRecord() ? name : "get" + ChangesWriter.capitalized(name);
         var runtime = elements.getTypeElement("java.lang.RuntimeException").asType();
         var error = elements.getTypeElement("java.lang.Error").asType();
         if (model.isRecord() || ElementFilter.methodsIn(elements.getAllMembers(model.type())).stream()
