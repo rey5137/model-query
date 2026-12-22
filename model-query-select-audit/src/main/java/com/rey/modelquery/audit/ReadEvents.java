@@ -21,12 +21,15 @@ final class ReadEvents {
 
     record InheritedKey(String model, String inherited, String reader, String callSite, String method) {}
 
-    record MissingHookKey(String model, String callSite, String method) {}
+    /** A model, or one of its joins ({@code join} empty for the model itself), whose reads were not recorded. */
+    record MissingHookKey(String model, String join, String callSite, String method, String cause) {}
 
     static final class CallSiteStats {
         final LongAdder calls = new LongAdder();
         final Set<String> tests = ConcurrentHashMap.newKeySet();
         final Set<String> readProperties = ConcurrentHashMap.newKeySet();
+        /** Set when the model's reads are not recorded, so nothing here is known to be unread. */
+        volatile boolean unobserved;
     }
 
     private static final ConcurrentHashMap<Key, LongAdder> COUNTS = new ConcurrentHashMap<>();
@@ -67,8 +70,8 @@ final class ReadEvents {
         INHERITED.computeIfAbsent(key, ignored -> new LongAdder()).increment();
     }
 
-    static void recordMissingHook(String model, String callSite, String method) {
-        MissingHookKey key = new MissingHookKey(model, callSite, method);
+    static void recordMissingHook(String model, String join, String callSite, String method, String cause) {
+        MissingHookKey key = new MissingHookKey(model, join, callSite, method, cause);
         MISSING_HOOKS.computeIfAbsent(key, ignored -> new LongAdder()).increment();
     }
 

@@ -70,6 +70,8 @@ final class ModelProperties {
      */
     private final Set<String> children;
     private final Set<String> mapped;
+    /** Non-private fields with no public getter: another class reads them unseen, so none is reported unread. */
+    private final Set<String> unreportable;
     private final Map<String, String> constants;
     private final Map<SelectField<?, ?>, String> fieldProperties;
     private final Map<SelectSet<?>, String> setNames;
@@ -99,7 +101,20 @@ final class ModelProperties {
                 }
             }
         }
-        this.propertyBits = Map.copyOf(bits);
+        // A mapped field with no getter is read only through other methods, so it is a property too (R-INS-19).
+        Set<String> candidates = new LinkedHashSet<>(bits.keySet());
+        Set<String> direct = new HashSet<>();
+        if (!modelClass.isRecord()) {
+            for (var field : modelClass.getDeclaredFields()) {
+                if (!Modifier.isStatic(field.getModifiers())) {
+                    candidates.add(field.getName());
+                    if (!Modifier.isPrivate(field.getModifiers()) && !bits.containsKey(field.getName())) {
+                        direct.add(field.getName());
+                    }
+                }
+            }
+        }
+        this.unreportable = Set.copyOf(direct);
         Map<String, TableField<?, ?>> tables = new LinkedHashMap<>();
         for (var field : qClass.getFields()) {
             if (!Modifier.isStatic(field.getModifiers()) || !TableField.class.isAssignableFrom(field.getType())) {
@@ -110,7 +125,7 @@ final class ModelProperties {
                 if (table.presenceKey() == null) {
                     continue;
                 }
-                for (String property : bits.keySet()) {
+                for (String property : candidates) {
                     String path = prefix + property;
                     boolean matches = table.presenceKey().columns().stream().allMatch(column ->
                             fields.select(path + "." + column.property().orElse(column.name()))
@@ -125,11 +140,13 @@ final class ModelProperties {
         }
         this.joins = Map.copyOf(tables);
         this.children = prefix.isEmpty() ? correlatedChildren(qClass) : joinedChildren(qClass, modelClass);
-        this.mapped = bits.keySet().stream().filter(property -> joins.containsKey(property)
+        this.mapped = candidates.stream().filter(property -> joins.containsKey(property)
                 || children.contains(property)
                 || fields.select(prefix + property).isPresent() || fields.child(prefix + property).isPresent()
                 || fields.valueChild(prefix + property).isPresent() || fields.mapChild(prefix + property).isPresent())
                 .collect(Collectors.toUnmodifiableSet());
+        mapped.forEach(property -> bits.putIfAbsent(property, bits.size()));
+        this.propertyBits = Map.copyOf(bits);
         Map<String, String> names = new LinkedHashMap<>();
         Map<SelectField<?, ?>, String> propertiesByField = new LinkedHashMap<>();
         for (String property : bits.keySet()) {
@@ -203,7 +220,7 @@ final class ModelProperties {
                 continue;
             }
             String property = fieldProperties.get(field);
-            if (property != null && !requested.contains(property)) {
+            if (property != null && !unreportable.contains(property) && !requested.contains(property)) {
                 requested.add(property);
             }
         }
@@ -420,19 +437,36 @@ final class ModelProperties {
         return selected;
     }
 
+    /** What {@link #read} returns for a join reflection may not reach. */
+    static final Object INACCESSIBLE = new Object();
+
+    /**
+     * The join {@code property} of {@code model}, through its public getter or, a class having none, its declared
+     * field; {@link #INACCESSIBLE} when access is refused.
+     */
     static Object read(Object model, String property) {
         try {
-            Method getter;
-            try {
-                getter = model.getClass().getMethod(property);
-            } catch (NoSuchMethodException e) {
-                getter = model.getClass().getMethod("get" + Character.toUpperCase(property.charAt(0))
-                        + property.substring(1));
+            Method getter = getter(model.getClass(), property);
+            if (getter != null) {
+                return getter.trySetAccessible() || getter.canAccess(model) ? getter.invoke(model) : INACCESSIBLE;
             }
-            return getter.invoke(model);
+            var field = model.getClass().getDeclaredField(property);
+            return field.trySetAccessible() ? field.get(model) : INACCESSIBLE;
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException("Cannot read join " + model.getClass().getName() + "." + property, e);
         }
+    }
+
+    private static Method getter(Class<?> modelClass, String property) {
+        for (String name : List.of(property,
+                "get" + Character.toUpperCase(property.charAt(0)) + property.substring(1))) {
+            try {
+                return modelClass.getMethod(name);
+            } catch (NoSuchMethodException e) {
+                // Try the next name, then the field.
+            }
+        }
+        return null;
     }
 
     private static String propertyName(String method) {

@@ -4839,6 +4839,25 @@ keeps passing the text to the `ConversionService` only. Non-ISO text still follo
 ISO first wouldn't change. Rejected: adding the ISO attempt anyway.
 → `integration/50` R-SPR-23, AC-SPR-33.
 
+**D-393 — Field reads inside accessors count (M52.5, 2026-12-22, amends D-232).**
+The agent hooks the field reads of every instance method of a model but `equals`, `hashCode`, `toString` and withers,
+accessors included, so a computed getter over an unselected column fails the test. An accessor skips its own property's
+field (the property name or the method name, decided as the class is transformed), so a plain getter counts once. A
+class model's mapped field with no getter is a property, or such a read would be of an unknown name; a non-private one
+is never reported unread, since another class reads it unseen. `static` methods,
+non-capturing lambdas and nestmates stay documented limits: hooking them means transforming code that is not reading
+`this`, or other classes.
+→ `api/16` R-INS-19, AC-INS-32.
+
+**D-394 — What the report says of a model it did not observe (M52.5, 2026-12-22, amends D-232).**
+No read of an unhooked model can arrive, so its columns are not reported unread, and the state travels in the fork
+record. The cause is worked out from the class file at hand-off, once per class, rather than by keeping every class the
+transformer saw; a failure at load is recorded so it reads as a failed hook. A join is read through its public getter,
+else its field, and a refused access skips the nested model instead of failing the query. Hooking annotation-free bound
+models stays out (D-232); the processor today refuses the generated read models that would have none (`MQ3004`,
+`MQ3036`, `MQ3048`), so that cause is reached by a hand-written query class over a model with no model-query annotation.
+→ `api/16` R-INS-18, R-INS-21, AC-INS-33..35.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

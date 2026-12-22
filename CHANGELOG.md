@@ -27,6 +27,10 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Changed
 
+- The select audit counts field reads inside a model's accessors, so an audited test may newly fail because a computed
+  getter (such as `getDisplayName()`) read an unselected column. Select the column or ignore the reader.
+- The select audit report gives no unread columns for a model it did not observe, names why each was not observed, and
+  audits package-private models through their joins instead of failing the query.
 - **Breaking change** — `RequestFilters.bind` now fails with `MQ1324` on every call when an allowed filter has a
   reserved name (`page`, `size`, `sort` or a `reserving` key); it was silently ignored. Reserve other keys with
   `reserving(...)` or drop the field with `FieldIndex.only(...)`.

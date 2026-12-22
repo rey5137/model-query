@@ -255,6 +255,17 @@ MODELS NOT OBSERVED (hook missing)
   LegacyView  model of LegacyService.load:12 list x3: loaded before the agent; reads not recorded
 ```
 
+A model listed under `MODELS NOT OBSERVED` has no unread columns: nothing is known about its reads. Each entry names its
+cause:
+
+| Cause | What to do |
+|---|---|
+| `loaded before the agent` | Pass the jar with `-javaagent`, or check what loads the model before the session opens. |
+| `no model-query annotation in its class file` | `-javaagent` does not help: annotate the model, for example with `@PrimaryKey`. |
+| `its hook failed or was removed` | See the hook warning in the log; another agent may have rewritten the class. |
+| `not accessible by reflection` | Listed as `Owner.join`: open the model's package to the audit, or add a public getter. |
+| `hook missing` | The class file could not be read. |
+
 - **Other-thread reads (`may not have failed a test`).** Each tag records the thread that handed the model off. An
   unselected read on a different thread (such as an `@Async` task or a worker pool whose future was not awaited) is
   labelled `(may not have failed a test)` because the audit cannot know whether the test joined that thread. Because
@@ -356,8 +367,15 @@ build).
 - **Branches no test runs**, just like any dynamic coverage tool.
 - **Models built outside an executor hand-off:** direct `new` calls, copies built by a custom user wither, direct calls
   to `BuiltQuery.map(Tuple)`, or a custom `ModelQueryExecutor` implementation.
-- **Direct reads of a `public` field from another class**, which would require transforming every caller class. Field
-  reads inside the model's own methods are hooked and attributed to the caller of that model method.
+- **Direct reads of a non-private field from another class**, which would require transforming every caller class.
+  Field reads inside the model's instance methods, computed getters included, are hooked and attributed to the caller of
+  that model method. A non-private field with no public getter is therefore never listed as unread.
+- **Reads of a private field by a nestmate** (a nested or enclosing class reading the model's field directly). A column
+  read only this way can be listed as unread.
+- **Reads in methods returning the model's own type.** All of them are skipped as withers, a hand-written
+  `merge(other)` included.
+- **Reads in a `static` method or a non-capturing lambda of the model.**
+- **A model with no model-query annotation** in its class file, such as one under a hand-written query class.
 - **Reflective field reads**, including Gson and Jackson or JSON-B configured for field visibility rather than getters.
   (JSON-B and Jackson getter reads are seen and classified as serializer reads; generated bean mappers such as
   MapStruct call ordinary accessors and are seen as application reads.)

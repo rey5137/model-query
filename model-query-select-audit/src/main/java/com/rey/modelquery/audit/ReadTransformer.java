@@ -8,6 +8,7 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 import java.lang.instrument.Instrumentation;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -29,6 +30,7 @@ import net.bytebuddy.jar.asm.ClassWriter;
 import net.bytebuddy.jar.asm.MethodVisitor;
 import net.bytebuddy.jar.asm.Opcodes;
 import net.bytebuddy.matcher.ElementMatcher;
+import net.bytebuddy.pool.TypePool;
 import net.bytebuddy.utility.JavaModule;
 
 /** Installs load-time, retransformation-capable hooks without retransformation of loaded models (D-232). */
@@ -36,6 +38,8 @@ final class ReadTransformer {
     private static final String ANNOTATIONS = "com.rey.modelquery.annotations.";
     private static final Map<ClassLoader, Map<String, Boolean>> LOADS =
             Collections.synchronizedMap(new WeakHashMap<>());
+    /** Hooks that failed at load. Kept out of {@link #LOADS}, whose names a redefinition hooks again (D-232). */
+    private static final Map<ClassLoader, Set<String>> LOAD_FAILURES = Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<ClassLoader, Set<String>> SUPERS = Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<ClassLoader, Set<String>> FAILED_SUPERS = Collections.synchronizedMap(new WeakHashMap<>());
     private static final ClassValue<AtomicBoolean> HOOKED = new ClassValue<>() {
@@ -131,6 +135,23 @@ final class ReadTransformer {
         return HOOKED.get(type).get();
     }
 
+    /** Why {@code type} carries no read hooks, as the report states it (R-INS-21). */
+    static String missingHookCause(Class<?> type) {
+        if (known(type.getName(), type.getClassLoader()) || failedAtLoad(type.getName(), type.getClassLoader())) {
+            return "its hook failed or was removed";
+        }
+        try {
+            var description = TypePool.Default.of(type.getClassLoader()).describe(type.getName());
+            if (description.isResolved()) {
+                return model(description.resolve()) ? "loaded before the agent"
+                        : "no model-query annotation in its class file";
+            }
+        } catch (RuntimeException | LinkageError ignored) {
+            // A loader can define a valid model but serve an unreadable class file.
+        }
+        return "hook missing";
+    }
+
     private static void status(String name, ClassLoader loader, boolean loaded, boolean value) {
         synchronized (LOADS) {
             LOADS.computeIfAbsent(loader, ignored -> new ConcurrentHashMap<>()).put(name, value);
@@ -170,6 +191,12 @@ final class ReadTransformer {
                             Throwable error) {
                         if (loaded && known(name, loader)) {
                             status(name, loader, true, false);
+                        } else if (!loaded) {
+                            // Recorded so the report names it (R-INS-21).
+                            synchronized (LOAD_FAILURES) {
+                                LOAD_FAILURES.computeIfAbsent(loader, ignored -> ConcurrentHashMap.newKeySet())
+                                        .add(name);
+                            }
                         }
                         System.getLogger(ReadTransformer.class.getName()).log(System.Logger.Level.WARNING,
                                 "Select-audit hook failed for " + name, error);
@@ -189,8 +216,10 @@ final class ReadTransformer {
                                     .to(AccessorAdvice.class).on(accessors))
                             .visit(Advice.to(ObjectAdvice.class).on(objectMethods()))
                             .visit(new AsmVisitorWrapper.ForDeclaredMethods().writerFlags(ClassWriter.COMPUTE_MAXS)
-                                    .method(ownMethods(type, accessors), (instrumented, method, visitor, context,
-                                            pool, writerFlags, readerFlags) -> new Fields(visitor, type)));
+                                    .method(ownMethods(type), (instrumented, method, visitor, context, pool,
+                                            writerFlags, readerFlags) -> new Fields(visitor, type,
+                                            accessors.matches(method) ? ownProperty(method, type.isRecord())
+                                                    : Set.of())));
                 })
                 .type(seamType(named(CORE + "ModelQuery")))
                 .transform((builder, type, loader, module, domain) -> builder
@@ -213,6 +242,12 @@ final class ReadTransformer {
     private static boolean known(String name, ClassLoader loader) {
         synchronized (LOADS) {
             return LOADS.getOrDefault(loader, Map.of()).containsKey(name);
+        }
+    }
+
+    private static boolean failedAtLoad(String name, ClassLoader loader) {
+        synchronized (LOAD_FAILURES) {
+            return LOAD_FAILURES.getOrDefault(loader, Set.of()).contains(name);
         }
     }
 
@@ -351,22 +386,28 @@ final class ReadTransformer {
                 .or(named("toString").and(takesArguments(0)));
     }
 
-    private static ElementMatcher<MethodDescription> ownMethods(TypeDescription type,
-            ElementMatcher<MethodDescription> accessors) {
-        return isMethod().<MethodDescription>and(not(isStatic())).and(not(accessors)).and(not(objectMethods()))
+    /** The methods whose field reads are hooked: every instance method but the object methods and withers. */
+    private static ElementMatcher<MethodDescription> ownMethods(TypeDescription type) {
+        return isMethod().<MethodDescription>and(not(isStatic())).and(not(objectMethods()))
                 .and(method -> !method.getReturnType().asErasure().equals(type));
+    }
+
+    /** The field names an accessor's own hook already records, so a read of them is not recorded twice. */
+    private static Set<String> ownProperty(MethodDescription accessor, boolean record) {
+        String name = accessor.getInternalName();
+        return record ? Set.of(name) : Set.copyOf(Arrays.asList(name, propertyName(name)));
     }
 
     private static final class Fields extends MethodVisitor {
         private final String owner;
         private final Set<String> fields = new HashSet<>();
 
-        Fields(MethodVisitor visitor, TypeDescription type) {
+        Fields(MethodVisitor visitor, TypeDescription type, Set<String> skipped) {
             super(Opcodes.ASM9, visitor);
             owner = type.getInternalName();
             Set<String> selected = selectedFields(type);
             type.getDeclaredFields().forEach(field -> {
-                if (!selected.contains(field.getName())) {
+                if (!selected.contains(field.getName()) && !skipped.contains(field.getName())) {
                     fields.add(field.getName());
                 }
             });

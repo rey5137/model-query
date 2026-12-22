@@ -473,8 +473,11 @@ answer false. `loaded` reads only the marks, so it records no model read under t
   selected when `Row.isSelected` accepts its constant; engine-added keys count, since the model holds them.
 - **`@Join` and `@Child`.** A `@Join` property is selected when its presence key is (R-GEN-15); the nested model is
   tagged from the parent's row scoped to the join, and an empty `Optional` tags nothing, so a join plan's models are
-  not handed off by themselves. A `@Child` property is selected only when the query's fetch plan loads it; reading an
-  unloaded `@Child` is an unselected read. Each child load hands its children off once, after the child's own plan
+  not handed off by themselves. A join is read through its public getter or, a class having none, its declared field,
+  made accessible; a package-private model is therefore audited. Where reflection is refused the call still succeeds,
+  the nested model is not tagged and `Owner.join` is listed under `MODELS NOT OBSERVED` (D-394); an exception the getter
+  itself throws still fails the call. A `@Child` property is selected only when the query's fetch plan loads it; reading
+  an unloaded `@Child` is an unselected read. Each child load hands its children off once, after the child's own plan
   ran and before they are set on their parents, from the child query's own rows, with the child load named; they are
   reported under the parent's call site as `child LINES select …`.
 
@@ -493,12 +496,20 @@ implementation `RowSelection.ValueRow`; `ReadAccess` keys on a frame named `raw`
 attached fails with `IllegalStateException` naming each seam whose type loaded without its hook, so a rename shows
 as a failing test, not as engine reads counted as unselected reads.
 
-- Record accessors, class getters and field reads inside model methods count against `fields()` properties; computed
-  reads are attributed to the first frame outside the model. An inherited getter's unmapped field is a warning.
+- Record accessors, class getters and field reads inside a model's instance methods, accessors and computed getters
+  included, count against `fields()` properties; computed reads are attributed to the first frame outside the model. An
+  accessor's read of its own property's field counts once (D-393). A class model's mapped field is a property with or
+  without a getter. An inherited getter's unmapped field is a warning.
 - A model's own `equals`, `hashCode`, `toString`, generated withers, `@Selected` reads, engine reads during mapping,
   fetch plans and enrichers, and reads of untagged instances do not count.
 - `Row.get` and `Row.raw` reads in `afterMap` or a finisher count as reads and never fail.
-- Reflective field reads, including Gson and field-visibility Jackson or JSON-B, are invisible to the hooks (D-238).
+- The hooks do not see: a direct read of a non-private field from another class; a read of a private field by a
+  nestmate; a read in a method returning the model's own type (all are skipped as withers, a hand-written
+  `merge(other)` included); a read in a `static` method or a non-capturing lambda of the model; a reflective field
+  read, including Gson and field-visibility Jackson or JSON-B (D-238); any read on a model with no model-query
+  annotation in its class file, such as one under a hand-written query class (D-232). A private field read only by a
+  nestmate can therefore be listed as unread. A non-private field with no public getter never is: it is still a
+  property, so an unselected read of it in a model method throws.
 
 **R-INS-20** *(D-232, D-237, D-238, `@Incubating`)* **Unselected reads.** A read of an unselected property throws
 `UnselectedColumnRead`, an `AssertionError`, at the reading line. Its message names the property, reading line,
@@ -537,19 +548,25 @@ failure policy stays the same.
   method the JUnit listener recorded for the calling thread, else by the outermost application frame (D-240).
   Engine-added keys (a child load's `foreignKey` among them, even where its plan names it, R-FCH-05) and
   `PortabilityCheck` replays are excluded. Unread
-  columns are a warning, never a failure;
+  columns are a warning, never a failure. A call site whose model was not observed, in any fork, has no unread line and
+  does not count in the summary's unread number (D-394); a join's nested model is judged by its own class;
 - **Reads of unmapped inherited fields** (`READS OF UNMAPPED INHERITED FIELDS (warning)`);
 - **Models not observed** (`MODELS NOT OBSERVED (hook missing)`), for tagged models whose class was not hooked at load
-  time (D-232).
+  time (D-232) and joins reflection could not read, each with its cause, found once per class at hand-off (D-394):
+  `loaded before the agent` (its class file carries a model-query annotation), `no model-query annotation in its class
+  file` (`-javaagent` does not help), `its hook failed or was removed`, `not accessible by reflection`, or, for a class
+  file that cannot be read, `hook missing`; each followed by `; reads not recorded`. The log warning names the same
+  cause.
 
 Each JVM fork writes its own file; `SelectAuditReport.main(dir)` (and `SelectAuditReport.merge(Path)`) merges a
 directory's fork files into `select-audit.txt`, unioning read columns per call site and select set so a column is
 reported unread only when no fork read it (AC-INS-22). Each file starts with a run header (`# RUN`, a run id and the
 fork's start instant): the run id is `modelquery.selectAudit.run` when set, else the parent process and its start
 instant, so the forks of one build share it. The merge keeps only the newest run's files and logs one `WARNING` naming
-how many older files it skipped; a fork or file with an unknown run is never skipped (D-244). The module's public
-classes are `AuditAgent`, `AuditObserver`, `AuditLauncherSessionListener`, `ReadAccess` (not API: called by injected
-code), `UnselectedColumnRead` and `SelectAuditReport`, and a TCK test holds the list (D-243).
+how many older files it skipped; a fork or file with an unknown run is never skipped (D-244). A fork's call-site record
+carries whether the model was observed, and joins test names with `\u001f`, since a name may hold a comma. The module's
+public classes are `AuditAgent`, `AuditObserver`, `AuditLauncherSessionListener`, `ReadAccess` (not API: called by
+injected code), `UnselectedColumnRead` and `SelectAuditReport`, and a TCK test holds the list (D-243).
 
 **R-INS-22** *(D-228, D-230, D-265, `@Incubating`)* **The select-audit module and agent setup.**
 `model-query-select-audit` depends on `model-query-jpa` at its exact version and Byte Buddy (with its agent attacher),
@@ -616,3 +633,7 @@ that class loader (D-242), so nothing attaches later.
 | AC-INS-29 | A `Model#property` rule ignores an unselected read of that property (it neither fails nor is recorded, D-240) and leaves other properties' reads alone; an existing `Class#method` rule still ignores the frames it did. |
 | AC-INS-30 | Under the select audit agent, a test that reads unloaded children, an unselected `@Join` and an unselected column through `orEmpty` passes, and the same reads without it fail (R-INS-18) |
 | AC-INS-31 | Dry runs reach keyed, `through` and correlated children with entity joins on placeholder keys (D-358, D-366, R-INS-17). |
+| AC-INS-32 | A computed getter's read of an unselected column, through a field with or without its own getter, fails at the reading line, and a record accessor reading another component does too; selected reads leave no unread line; each read counts once; a serializer reading a computed getter warns; `equals`, `hashCode` and `toString` calling one don't count (R-INS-19, D-393). Tested by `AcIns32Test.ac_ins_32_*`. |
+| AC-INS-33 | A package-private record and class model are audited through a selected `@Join`, a join or child with no public getter is read through its field, and a join reflection may not reach is refused without an exception (R-INS-18, D-394). Tested by `AcIns33Test.ac_ins_33_*` and `AcIns34Test.ac_ins_33_*`. |
+| AC-INS-34 | A model that was not observed, root or nested, has no unread line and is not counted, in one JVM or when any merged fork did not observe it; each cause is told apart and every cause and an `Owner.join` entry survive a merge (R-INS-21, D-394). Tested by `AcIns34Test.ac_ins_34_*`. |
+| AC-INS-35 | A test name holding a comma counts once across two forks (R-INS-21, D-394). Tested by `AcIns34Test.ac_ins_35_*`. |

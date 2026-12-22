@@ -354,7 +354,7 @@ class AcIns22Test extends AuditTestBase {
                     && line.endsWith("  model of OrderService.search:142 list"));
             assertThat(lines).contains("MODELS NOT OBSERVED (hook missing)");
             assertThat(lines).anyMatch(line -> line.startsWith("  AuditOrderView  model of AuditCaller.executorCall:")
-                    && line.endsWith(" one: loaded before the agent; reads not recorded"));
+                    && line.endsWith(" one: its hook failed or was removed; reads not recorded"));
         }
     }
 

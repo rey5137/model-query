@@ -209,12 +209,17 @@ public final class SelectAuditReport {
         final Set<String> read = new LinkedHashSet<>();
         final Set<String> tests = new LinkedHashSet<>();
         long calls;
+        boolean unobserved;
     }
 
     private record InheritedKey(String modelProperty, String inherited, String reader, String callSite,
             String method) {}
 
-    private record MissingHookKey(String model, String callSite, String method) {}
+    private record MissingHookKey(String model, String callSite, String method, String cause) {}
+
+    private static final String NOT_RECORDED = "; reads not recorded";
+    /** Joins test names in a fork's record line; a test name may hold a comma. */
+    private static final String TEST_SEPARATOR = "\u001f";
 
     private static final class Snapshot {
         final Map<UnselectedKey, Long> unselected = new LinkedHashMap<>();
@@ -267,6 +272,7 @@ public final class SelectAuditReport {
                     cs.read.addAll(stats.readProperties);
                     cs.tests.addAll(stats.tests);
                     cs.calls += stats.calls.sum();
+                    cs.unobserved |= stats.unobserved;
                 });
 
         ReadEvents.inheritedReads().entrySet().stream()
@@ -286,10 +292,13 @@ public final class SelectAuditReport {
         ReadEvents.missingHooks().entrySet().stream()
                 .sorted(Comparator.comparing((Map.Entry<ReadEvents.MissingHookKey, Long> e) -> e.getKey().callSite())
                         .thenComparing(e -> e.getKey().method())
-                        .thenComparing(e -> e.getKey().model()))
+                        .thenComparing(e -> e.getKey().model())
+                        .thenComparing(e -> e.getKey().join())
+                        .thenComparing(e -> e.getKey().cause()))
                 .forEach(entry -> {
                     ReadEvents.MissingHookKey k = entry.getKey();
-                    snap.missingHooks.merge(new MissingHookKey(simpleModelName(k.model()), k.callSite(), k.method()),
+                    String model = simpleModelName(k.model()) + (k.join().isEmpty() ? "" : "." + k.join());
+                    snap.missingHooks.merge(new MissingHookKey(model, k.callSite(), k.method(), k.cause()),
                             entry.getValue(), Long::sum);
                 });
         return snap;
@@ -321,8 +330,7 @@ public final class SelectAuditReport {
         List<String> unreadLines = new ArrayList<>();
         snap.callSites.forEach((id, entry) -> {
             String simpleModel = simpleModelName(id.model());
-            List<String> unread = entry.requested.stream()
-                    .filter(p -> !entry.read.contains(p))
+            List<String> unread = unread(entry)
                     .map(p -> simpleModel + "." + p)
                     .toList();
             if (!unread.isEmpty()) {
@@ -356,7 +364,7 @@ public final class SelectAuditReport {
                 sb.append("  ").append(k.model()).append("  model of ").append(k.callSite()).append(' ')
                         .append(k.method());
                 appendCount(sb, count);
-                sb.append(": loaded before the agent; reads not recorded\n");
+                sb.append(": ").append(k.cause()).append(NOT_RECORDED).append('\n');
             });
         }
         if (includeRecords && !snap.callSites.isEmpty()) {
@@ -367,9 +375,15 @@ public final class SelectAuditReport {
                     .append(String.join(",", entry.requested)).append('\t')
                     .append(String.join(",", entry.read)).append('\t')
                     .append(entry.calls).append('\t')
-                    .append(String.join(",", entry.tests)).append('\n'));
+                    .append(String.join(TEST_SEPARATOR, entry.tests)).append('\t')
+                    .append(entry.unobserved ? '1' : '0').append('\n'));
         }
         return sb.toString();
+    }
+
+    /** The requested properties no run read; none for a model whose reads were not recorded. */
+    private static Stream<String> unread(CallSiteEntry entry) {
+        return entry.unobserved ? Stream.empty() : entry.requested.stream().filter(p -> !entry.read.contains(p));
     }
 
     private static void appendCount(StringBuilder sb, long count) {
@@ -398,12 +412,13 @@ public final class SelectAuditReport {
                     }
                     entry.calls += parseLong(parts[5], 1L);
                     if (parts.length >= 7) {
-                        for (String t : parts[6].split(",")) {
+                        for (String t : parts[6].split(TEST_SEPARATOR)) {
                             if (!t.isEmpty()) {
                                 entry.tests.add(t);
                             }
                         }
                     }
+                    entry.unobserved |= parts.length >= 8 && parts[7].equals("1");
                 }
                 continue;
             }
@@ -478,17 +493,17 @@ public final class SelectAuditReport {
                 }
             }
             case "MISSING" -> {
-                String suffix = ": loaded before the agent; reads not recorded";
-                if (body.endsWith(suffix)) {
-                    String head = body.substring(0, body.length() - suffix.length());
+                if (body.endsWith(NOT_RECORDED)) {
+                    String head = body.substring(0, body.length() - NOT_RECORDED.length());
+                    int causeAt = head.lastIndexOf(": ");
                     int modelOf = head.indexOf("  model of ");
-                    if (modelOf > 0) {
-                        String model = head.substring(0, modelOf);
-                        CountTail tail = splitCount(head.substring(modelOf + 11));
+                    if (modelOf > 0 && causeAt > modelOf) {
+                        CountTail tail = splitCount(head.substring(modelOf + 11, causeAt));
                         int sp = tail.rest().indexOf(' ');
                         if (sp > 0) {
-                            MissingHookKey key = new MissingHookKey(model,
-                                    tail.rest().substring(0, sp), tail.rest().substring(sp + 1));
+                            MissingHookKey key = new MissingHookKey(head.substring(0, modelOf),
+                                    tail.rest().substring(0, sp), tail.rest().substring(sp + 1),
+                                    head.substring(causeAt + 2));
                             target.missingHooks.merge(key, tail.count(), Long::sum);
                         }
                     }
@@ -521,7 +536,7 @@ public final class SelectAuditReport {
 
     private static String summary(Snapshot snap, Path file) {
         long unreadCount = snap.callSites.values().stream()
-                .mapToLong(e -> e.requested.stream().filter(p -> !e.read.contains(p)).count())
+                .mapToLong(e -> unread(e).count())
                 .sum();
         return "select-audit report written to " + file + " (" + snap.unselected.size() + " unselected, "
                 + snap.serializer.size() + " serializer warnings, " + unreadCount + " unread columns)"

@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import net.bytebuddy.pool.TypePool;
@@ -59,8 +60,9 @@ public final class AuditObserver implements HandOffObserver {
     private static final Logger LOG = System.getLogger(AuditObserver.class.getName());
     private static final AtomicBoolean WARNED_MISSING_AGENT = new AtomicBoolean();
     private static final WeakIdentityMap<Object, Tag> TAGS = new WeakIdentityMap<>();
-    private static final Set<Class<?>> MISSING_HOOKS = Collections.synchronizedSet(
-            Collections.newSetFromMap(new WeakHashMap<>()));
+    /** The cause found for each class without hooks, so it is read and logged once. */
+    private static final Map<Class<?>, String> MISSING_HOOKS = Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<Class<?>, Set<String>> REFUSED_JOINS = Collections.synchronizedMap(new WeakHashMap<>());
 
     /** Creates an audit observer. */
     @Incubating
@@ -81,6 +83,7 @@ public final class AuditObserver implements HandOffObserver {
 
     static void clearMissingHooks() {
         MISSING_HOOKS.clear();
+        REFUSED_JOINS.clear();
     }
 
     private static final ThreadLocal<Call> CALL = new ThreadLocal<>();
@@ -205,23 +208,13 @@ public final class AuditObserver implements HandOffObserver {
         });
         props.recordMappingReads(tag, row);
         if (!ReadTransformer.hooked(model.getClass())) {
-            ReadEvents.recordMissingHook(model.getClass().getName(), callSite, method);
-            if (MISSING_HOOKS.add(model.getClass())) {
-                LOG.log(Level.WARNING, "MODELS NOT OBSERVED (hook missing): " + model.getClass().getName()
-                        + " model of " + callSite + " " + method);
-            }
+            notObserved(tag, model.getClass(), callSite, method);
         }
         for (String property : props.joins().keySet()) {
             if (!tag.isSelected(property)) {
                 continue;
             }
-            Object value;
-            ReadAccess.enterObjectMethod();
-            try {
-                value = ModelProperties.read(model, property);
-            } finally {
-                ReadAccess.exitObjectMethod();
-            }
+            Object value = readJoin(model, property, callSite, method);
             if (value instanceof Optional<?> optional && optional.isPresent()) {
                 Object nested = optional.get();
                 tagModel(nested, row, query, props.nested(property, nested.getClass()), engineKey, tags, callSite,
@@ -229,5 +222,47 @@ public final class AuditObserver implements HandOffObserver {
             }
         }
         TAGS.put(model, tag);
+    }
+
+    private static void notObserved(Tag tag, Class<?> model, String callSite, String method) {
+        if (tag.callSiteStats() != null) {
+            tag.callSiteStats().unobserved = true;
+        }
+        String cause = MISSING_HOOKS.get(model);
+        if (cause == null) {
+            cause = ReadTransformer.missingHookCause(model);
+            if (MISSING_HOOKS.putIfAbsent(model, cause) == null) {
+                warnNotObserved(model.getName(), callSite, method, cause);
+            }
+        }
+        ReadEvents.recordMissingHook(model.getName(), "", callSite, method, cause);
+    }
+
+    /** The join's value without recording a read; a refused access is reported as not observed (R-INS-18). */
+    static Object readJoin(Object model, String property, String callSite, String method) {
+        Object value;
+        ReadAccess.enterObjectMethod();
+        try {
+            value = ModelProperties.read(model, property);
+        } finally {
+            ReadAccess.exitObjectMethod();
+        }
+        if (value == ModelProperties.INACCESSIBLE) {
+            joinRefused(model.getClass(), property, callSite, method);
+        }
+        return value;
+    }
+
+    private static void joinRefused(Class<?> owner, String join, String callSite, String method) {
+        String cause = "not accessible by reflection";
+        if (REFUSED_JOINS.computeIfAbsent(owner, ignored -> ConcurrentHashMap.newKeySet()).add(join)) {
+            warnNotObserved(owner.getName() + "." + join, callSite, method, cause);
+        }
+        ReadEvents.recordMissingHook(owner.getName(), join, callSite, method, cause);
+    }
+
+    private static void warnNotObserved(String what, String callSite, String method, String cause) {
+        LOG.log(Level.WARNING, "MODELS NOT OBSERVED (hook missing): " + what + " model of " + callSite + " " + method
+                + ": " + cause + "; reads not recorded");
     }
 }
