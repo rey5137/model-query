@@ -146,7 +146,7 @@ public final class SourceQuery<S> {
   of an outer model is `MQ3011`, since it aliases a CTE column of its own and the CTE's columns are the source's
   fields. A `@Join` on a model rooted at a source is `MQ3035`: a source root has no associations. A `@Child` whose
   model is rooted at or joins a source at any depth is `MQ3039` because the plan has no `SourceQuery` to pass it.
-  Entity joins are `MQ3039` only on a correlated `@Child` (D-358). On a parent
+  All three child kinds accept direct and nested entity joins (D-366). On a parent
   rooted at a source, a `@Child`'s parent-side key names a source field, and a `through` child is `MQ3406`, since
   it joins along entity associations the source does not have.
 
@@ -448,8 +448,8 @@ SourceQuery<CategoryNode> tree = QCategoryNode.source()
   row. Pages already delivered stay delivered, as with the depth check. No check state is kept between statements;
   REPEATABLE READ or a snapshot around the call is the full guarantee (`engine/21` R-PAG-01).
 - **Fetch children.** Child rounds read the child entity, not the source, so they carry no recursive CTE or check.
-  A generated child rooted at or joining a source at any depth is `MQ3039`, as is a generated correlated child
-  with a direct or nested entity join (D-358). A hand-written
+  A generated child rooted at or joining a source at any depth is `MQ3039`. Generated correlated children retain
+  direct and nested entity joins (D-366). A hand-written
   `ChildField` whose `query()` joins a walk is the one child round that carries it: its load joins the walk and reads
   its checks as any other statement. The checked parent keys identify the rows children attach to (R-FCH-05); a
   write between parent and child reads is the same race as a table-rooted fetch plan.
@@ -814,7 +814,7 @@ pairs may span several of them.
   client-side (D-192).
 - **Locks.** A locked read of a query with an entity join is `MQ2211` before any statement (R-EXE-14): the provider
   reports the entity join as a join of the statement.
-- **Children.** Generated and hand-written keyed and `through` children load column-anchored entity joins.
+- **Children.** Keyed, `through` and correlated children load column-anchored entity joins (D-366).
   A `through` statement reads anchors on the path's last join (D-358).
 - **Writes.** Columns over an entity join are read-only, as columns over a `@Join` path are:
   `ModelUpdate`'s `set` on one is `MQ1604` (a column of another entity type does not compile, R-WRT-06);

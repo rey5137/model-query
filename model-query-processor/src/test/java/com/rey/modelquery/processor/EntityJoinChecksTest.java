@@ -467,6 +467,15 @@ class EntityJoinChecksTest {
 
     @Test
     void ac_proc_71_keyed_child_generates_conditional_and_chained_entity_joins() {
+        checkGeneratedChildJoins(false);
+    }
+
+    @Test
+    void ac_proc_76_correlated_child_generates_conditional_and_chained_entity_joins() {
+        checkGeneratedChildJoins(true);
+    }
+
+    private static void checkGeneratedChildJoins(boolean correlated) {
         JavaFileObject parent = source("shop.ParentEntity", """
                 package shop;
                 import jakarta.persistence.*;
@@ -510,9 +519,11 @@ class EntityJoinChecksTest {
                         import java.util.List;
                         @QueryModel(root = ParentEntity.class)
                         public record Parent(@PrimaryKey Long id,
-                                @Child(foreignKey = "id") List<ChildRow> children,
-                                @Child(through = "children") List<ChildRow> linked) {}
-                        """));
+                                %s) {}
+                        """.formatted(correlated
+                                ? "@Child(correlated = true) List<ChildRow> correlated"
+                                : "@Child(foreignKey = \"id\") List<ChildRow> children, "
+                                        + "@Child(through = \"children\") List<ChildRow> linked")));
         assertThat(compilation).succeededWithoutWarnings();
         org.assertj.core.api.Assertions.assertThat(generatedFlat(compilation, "shop.QChildRow"))
                 .contains("EntityJoin.on(ID, \"id\"))).when(ID, 1L)")
@@ -524,6 +535,11 @@ class EntityJoinChecksTest {
                 .contains("detail.get(QDetail.ID) == null ? Optional.empty() "
                         + ": Optional.of(QDetail.MAPPER.map(detail))");
         String parentSource = generatedFlat(compilation, "shop.QParent");
+        if (correlated) {
+            org.assertj.core.api.Assertions.assertThat(parentSource)
+                    .contains("CorrelatedChildField<Parent, ChildRow> CORRELATED", "QChildRow.query()");
+            return;
+        }
         for (String field : java.util.List.of("CHILDREN", "LINKED")) {
             String declaration = "ChildField<Parent, ChildRow> " + field + " = new ChildField<Parent, ChildRow>";
             org.assertj.core.api.Assertions.assertThat(parentSource).contains(declaration);
@@ -817,17 +833,14 @@ class EntityJoinChecksTest {
     }
 
     @Test
-    void ac_proc_52_correlated_children_refuse_nested_entity_joins() {
-        String message = "MQ3039: Parent.children: NestedWithEntityJoin joins 'manager', an entity join; a ";
-        assertThat(nestedEntityChild("correlated = true")).hadErrorContaining(
-                message + "correlated child cannot load entity joins");
+    void ac_proc_52_correlated_children_accept_nested_entity_joins() {
+        assertThat(nestedEntityChild("correlated = true")).succeededWithoutWarnings();
     }
 
     @Test
-    void ac_proc_52_correlated_children_refuse_direct_entity_joins() {
-        String message = "MQ3039: Parent.children: NestedWithEntityJoin joins 'manager', an entity join; a ";
-        assertThat(entityChild("correlated = true", "NestedWithEntityJoin")).hadErrorContaining(
-                message + "correlated child cannot load entity joins");
+    void ac_proc_52_correlated_children_accept_direct_entity_joins() {
+        assertThat(entityChild("correlated = true", "NestedWithEntityJoin"))
+                .succeededWithoutWarnings();
     }
 
     private static Compilation nestedEntityChild(String child) {
@@ -921,6 +934,12 @@ class EntityJoinChecksTest {
         Compilation compilation = compile(
                 parentEntity, childEntity, edgeEntity, sourceModel, NODE_STUB,
                 nestedWithSourceJoin, childRow,
+                source("shop.SourceRow", """
+                        package shop;
+                        import com.rey.modelquery.annotations.*;
+                        @QueryModel(root = ManagerEdge.class)
+                        public record SourceRow(@PrimaryKey Long id) {}
+                        """),
                 source("shop.Parent", """
                         package shop;
                         import com.rey.modelquery.annotations.*;
@@ -929,6 +948,8 @@ class EntityJoinChecksTest {
                         public record Parent(@PrimaryKey Long id,
                                 @Child(foreignKey = "id") List<ChildRow> children,
                                 @Child(through = "children") List<ChildRow> linked,
+                                @Child(correlated = true) List<NestedWithSourceJoin> direct,
+                                @Child(correlated = true) List<SourceRow> rooted,
                                 @Child(correlated = true) List<ChildRow> correlated) {}
                         """));
         assertThat(compilation).failed();
@@ -937,6 +958,9 @@ class EntityJoinChecksTest {
         assertThat(compilation).hadErrorContaining("MQ3039: Parent.children" + join + "keyed child" + reason);
         assertThat(compilation).hadErrorContaining("MQ3039: Parent.linked" + join + "through child" + reason);
         assertThat(compilation).hadErrorContaining("MQ3039: Parent.correlated" + join + "correlated child" + reason);
+        assertThat(compilation).hadErrorContaining("MQ3039: Parent.direct" + join + "correlated child" + reason);
+        assertThat(compilation).hadErrorContaining("MQ3039: Parent.rooted: SourceRow.root is "
+                + "ManagerEdge, a @SourceModel; a correlated child" + reason);
     }
 
     @Test

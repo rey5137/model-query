@@ -208,8 +208,8 @@ defaults (D-255).
 - **Seams.** `ChildStatements.run`, portability dry runs, treat checks and model-property walks include the load.
   Its models pass through the select-audit hand-off as other child models do, counting getter reads.
 
-Keyed and `through` children may carry direct and nested entity joins. A generated correlated child with entity
-joins is `MQ3039`. Hand-written correlated loads retain their entity joins (D-356, D-358).
+Generated and hand-written keyed, `through` and correlated children retain direct and nested entity joins
+in plain and ranked loads (D-356, D-358, D-366).
 
 **R-FCH-25** *(D-283, D-284; RFC 0032 Part B)* **Correlated children.** `@Child(correlated = true)` on a `List<C>` or
 `Optional<C>` field names no `key`, `foreignKey` or `through` (`MQ3409`, processor/32); the processor generates a
