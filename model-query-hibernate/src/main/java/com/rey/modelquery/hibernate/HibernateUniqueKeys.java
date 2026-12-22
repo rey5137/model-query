@@ -39,6 +39,8 @@ import org.hibernate.service.spi.SessionFactoryServiceRegistry;
 public final class HibernateUniqueKeys implements Integrator {
 
     @Incubating
+    private static final System.Logger LOG = System.getLogger(HibernateUniqueKeys.class.getName());
+    @Incubating
     private static final Map<SessionFactoryImplementor, Map<Class<?>, List<UniqueKey>>> TABLE_KEYS =
             Collections.synchronizedMap(new WeakHashMap<>());
     @Incubating
@@ -60,8 +62,10 @@ public final class HibernateUniqueKeys implements Integrator {
         }
         try {
             TABLE_KEYS.put(factory, capture(metadata));
-        } catch (IllegalAccessException unavailable) {
-            return;
+        } catch (IllegalAccessException | RuntimeException | LinkageError failed) {
+            // Optional evidence never stops a boot: with no snapshot, core reads the keys from the annotations.
+            LOG.log(System.Logger.Level.WARNING,
+                    "model-query could not read the unique keys from Hibernate''s boot model ({0})", failed.toString());
         }
     }
 
@@ -164,8 +168,12 @@ public final class HibernateUniqueKeys implements Integrator {
                 var key = (org.hibernate.mapping.UniqueKey) value;
                 addKey(key.getColumns(), Origin.CONSTRAINT, columns, seen, keys);
             }
+            // getColumns() throws on a functional index; one with an expression is no key on its plain columns.
             table.getIndexes().values().stream().filter(index -> index.isUnique())
-                    .forEach(index -> addKey(index.getColumns(), Origin.CONSTRAINT, columns, seen, keys));
+                    .map(index -> index.getSelectables())
+                    .filter(selectables -> selectables.stream().allMatch(Column.class::isInstance))
+                    .forEach(selectables -> addKey(selectables.stream().map(Column.class::cast).toList(),
+                            Origin.CONSTRAINT, columns, seen, keys));
         }
         // The runtime descriptor supplies natural-id paths after boot.
         return naturalId || !keys.isEmpty() ? Optional.of(List.copyOf(keys)) : Optional.empty();

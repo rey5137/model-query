@@ -236,7 +236,8 @@ public interface ProviderSupport {
 
     /**
      * Runs a probe on the read transaction's connection under a savepoint (R-VND-34).
-     * Empty means the provider cannot run the probe. On probe failure, roll back to the savepoint and propagate it.
+     * Empty means only that the probe did not run, so the caller caches nothing and asks again on a later read; a probe
+     * therefore returns no {@code null}. On probe failure, roll back to the savepoint and propagate it.
      */
     @Incubating
     default <T> Optional<T> withReadSavepoint(EntityManager em, ReadProbe<T> probe) throws SQLException {

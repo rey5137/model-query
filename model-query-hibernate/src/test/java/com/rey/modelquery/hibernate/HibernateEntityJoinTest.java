@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.rey.modelquery.annotations.JoinKind;
+import com.rey.modelquery.annotations.Uniqueness;
+import com.rey.modelquery.annotations.KeyJoinValidation;
 import com.rey.modelquery.core.Agg;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.CountMode;
@@ -54,6 +56,7 @@ import java.util.function.Function;
 import org.hibernate.SessionFactory;
 import org.hibernate.cfg.AvailableSettings;
 import org.hibernate.cfg.Configuration;
+import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.query.criteria.JpaFrom;
 import org.hibernate.query.criteria.JpaRoot;
 import org.hibernate.query.sqm.tree.SqmJoinType;
@@ -264,6 +267,34 @@ class HibernateEntityJoinTest {
                     new View(1L, "ten", null), new View(2L, null, null), new View(3L, null, null));
             assertThat(executor.count(query)).isEqualTo(3);
         });
+    }
+
+    @Test
+    void ac_src_82_a_moved_statement_member_is_mq4014_before_any_statement() {
+        var fact = EntityJoin.ofKey("fact", Fact.class, JoinKind.LEFT, Uniqueness.ASSERTED, KeyJoinValidation.CHECK,
+                List.of(EntityJoin.onKey(A, "a")));
+        var query = ModelQuery.builder(ROOT, row -> new View(row.get(ID), null, null))
+                .joinSource(KEYS, SOURCE).joinEntity(fact).select(SelectSet.of(ID))
+                .primaryKey(PrimaryKey.of(ID)).orderBy(ID.asc()).build();
+        var statements = new ArrayList<String>();
+        // Its own factory, so the unserved line can't reach the other tests.
+        try (SessionFactory own = new Configuration().addAnnotatedClass(RootRow.class).addAnnotatedClass(Fact.class)
+                .setProperty(AvailableSettings.JAKARTA_JDBC_URL, "jdbc:h2:mem:entity-join-moved")
+                .setProperty(AvailableSettings.HBM2DDL_AUTO, "create-drop")
+                .setStatementInspector(sql -> { statements.add(sql); return sql; }).buildSessionFactory()) {
+            Consumer<ModelQueryExecutor<RootRow>> list = executor -> executor.list(query, Limit.unlimited());
+            own.inTransaction(em -> list.accept(
+                    ModelQueryExecutor.create(em, RootRow.class, ModelQueryConfig.defaults())));
+            assertThat(statements).anySatisfy(sql -> assertThat(sql).contains("mq_payload_present"));
+
+            HibernateKeyJoinStatement.unserved(own.unwrap(SessionFactoryImplementor.class));
+            statements.clear();
+            own.inTransaction(em -> assertThatThrownBy(() -> list.accept(
+                    ModelQueryExecutor.create(em, RootRow.class, ModelQueryConfig.defaults())))
+                    .isInstanceOfSatisfying(ModelQueryConfigurationException.class,
+                            refused -> assertThat(refused.code()).isEqualTo(MqCode.MQ4014)));
+            assertThat(statements).isEmpty();
+        }
     }
 
     @Test

@@ -66,6 +66,11 @@ Hibernate considers the dialect's ordering
 and the configured default when the request uses `DEFAULT`. Without a renderer, ranked rounds conservatively
 charge the extra operands for explicit precedence or a provider-reported default (R-FCH-27, D-348).
 
+Three Hibernate answers are measured on 6.6.x and 7.4.x only: the IN-list padding charged to a statement budget
+(R-SRC-27), `emulates` and whether a conflict clause renders (`InsertSupport#doNothingRendered`). Other 6.x and 7.x
+lines use the same arithmetic unmeasured, and an undercount of binds then fails in the driver. None of the three is
+gated by version.
+
 **R-VND-01** Every vendor-specific behaviour the engine needs is a method here. No vendor name and no
 `if (vendor == …)` exists anywhere else (INV-6). A new behaviour is a new method with a default, never a cast to a
 concrete profile.
@@ -729,6 +734,11 @@ natural id. Boot unique-key access is pinned and tested on 6.6 and 7.4. The pin 
 signature before reading and leaves boot metadata untouched. If the pin is unavailable, the provider declines to
 answer.
 
+A unique index with an expression among its entries, such as `(lower(email))` alone or beside a plain column, is no
+key on any of its columns and is left out; the entity's other keys are still answered. Reading the mapping never stops
+the boot: a capture that fails with a `RuntimeException`, a `LinkageError` or an `IllegalAccessException` logs one
+`WARNING` naming it and stores no snapshot, so the provider declines to answer.
+
 **R-VND-34** *(D-276, `@Incubating`)* `VendorProfile#keyCatalog()` resolves the target relation and reads
 its unique indexes using the checked read's connection. PostgreSQL and MySQL provide the hook. Other profiles
 default to empty. MySQL looks up permanent-table indexes in `information_schema.STATISTICS`, using `DATABASE()`
@@ -740,6 +750,8 @@ attributes to ordinary columns of one physical table, excluding formulas, read t
 mismatches without a converter. `ProviderSupport#withReadSavepoint` runs the probe on the active read transaction's
 connection under a savepoint and rolls back to it on failure. Both provider hooks default to empty. Hibernate
 supplies them on 6.6 and 7.4. An unavailable or failed probe keeps runtime validation (R-SRC-27).
+An empty `withReadSavepoint` means only that the probe did not run, so nothing is cached for it; a probe therefore
+returns no `null`.
 
 ## 2. Detection
 
@@ -755,6 +767,9 @@ supplies them on 6.6 and 7.4. An unavailable or failed probe keeps runtime valid
    vendor, any other name is `OTHER`. A factory without that property, or whose `DataSource` fails, resolves to
    `OTHER` and logs a `WARN`. A factory whose metadata read fails stays `OTHER` for the factory's lifetime: the
    result is cached, not retried.
+
+Both the dialect and the product name assume a genuine PostgreSQL, MySQL, MariaDB or H2 server. A wire-compatible
+server that answers as one of them, such as CockroachDB, needs `ModelQueryConfig.vendor(DatabaseVendor.OTHER)`.
 
 The result is cached weakly per factory and configured vendor, so detection runs once per factory and an explicit
 vendor always wins over an earlier detection.
@@ -829,6 +844,8 @@ explicitly (`likeIgnoreCase`, `nullsFirst`), and the library renders it the same
 | AC-VND-22 | An `EntityJoinRenderer` that never calls `on`, calls it twice, returns a join other than the one it passed to `on` (a wrapper or proxy), or returns a join with no `ON`, or one whose `getOn` throws or cannot be invoked (no `getOn` on a public type: unverified), is `MQ4014` naming the renderer class, before any statement (R-VND-32). Tests: `ac_vnd_22_*`. |
 | AC-VND-25 | Hibernate discovers mapped keys from annotations and XML on 6.6 and 7.4 (R-VND-33). |
 | AC-VND-26 | PostgreSQL and MySQL expose a catalog probe. Other built-in profiles keep the runtime check. Hibernate 6.6 and 7.4 supply ordinary columns on one physical table and isolate a failed probe on the read connection with a savepoint (R-VND-34). |
+| AC-VND-27 | A unit whose unique index holds an expression, alone or beside a plain column, boots on 6.6 and 7.4 and keeps its other keys; a failing capture logs one `WARNING` and leaves the provider without an answer (R-VND-33). Tests: `ac_vnd_27_*`. |
+| AC-VND-28 | With padding on and a dialect whose IN limit is 3, the padding charged for a key guard equals the binds Hibernate renders beyond the list's size, within the limit, padded up to it and split into chunks, on 6.6 and 7.4 (R-SRC-27). Tests: `ac_vnd_28_*`. |
 
 Run `UniqueKeysTest.ac_vnd_25_reads_natural_ids_basic_columns_and_whole_constraints_from_the_mapping`,
 `UniqueKeysTest.ac_vnd_25_xml_metadata_is_authoritative`,

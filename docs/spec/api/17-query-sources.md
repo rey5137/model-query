@@ -890,7 +890,8 @@ the generated CTE keys. Subtype restrictions declared on the read apply to its p
 preflight. Hidden aliases account for customizer selections and inline totals. The executor reads
 the flag before mapping, deduplication or delivery and raises `MQ2213`
 naming the join and the key attributes if it is set. A missing provider rendering is `MQ4014` and an unsupported
-vendor is `MQ4015`, before SQL and reported by `PortabilityCheck`. Grouped child preflight uses the child load's key
+vendor is `MQ4015`, before SQL and reported by `PortabilityCheck`. A Hibernate whose members used to build the
+statement moved is a missing rendering. Grouped child preflight uses the child load's key
 parameter mode before the parent statement. Export preflights its statement shapes before the first page
 (R-PAG-26). `KeyJoinValidation.TRUST` renders the key `ON` without either check.
 
@@ -899,6 +900,9 @@ inside a transaction probes once per factory, entity and set of mapped key attri
 under a savepoint and outside any lock. Structural paging refusals precede the probe (R-PAG-13). Both positive
 and negative answers are cached for the factory's lifetime, so a cached answer adds no JDBC call. A failed probe
 caches a negative answer and logs once for the key.
+A probe that did not run, where the provider could open no savepoint (an autocommit connection, say), keeps the check
+for that read and caches nothing, so a later read probes again. An unmapped key and a missing catalog target are
+answers, and are cached.
 Reads outside a transaction keep the check and cache nothing. A reference switch keeps the unproven checks.
 
 **`CHECK` contracts.** The caller ensures the following, with no introspection:
@@ -1024,6 +1028,7 @@ Duplicate trusted keys can duplicate or skip rows.
 | AC-SRC-79 | Fetch children, join and enrich both chain parents below. Streams refuse the plan with `MQ2605`. |
 | AC-SRC-80 | Traverse grouped and discriminated source keys and check NULL handling below (D-298, D-300..D-302). |
 | AC-SRC-81 | Keyed reads follow uniqueness and projection equivalence (R-SRC-05/06/09/16/21, D-309). |
+| AC-SRC-82 | A probe that did not run is not cached; a moved member of the statement check is `MQ4014` with no statement (R-SRC-27). |
 
 - **AC-SRC-07** Each operator renders the SQL written, pinned per vendor. For equal rows with a NULL non-key
   column, `union` keeps one, `unionAll` both, `intersect` one and `except` neither. Direct `count` equals the list
@@ -1040,6 +1045,10 @@ Duplicate trusted keys can duplicate or skip rows.
   `MQ4015`). PostgreSQL and MySQL read it. Check each target and MySQL's `maxDepth` 999 ceiling with
   `PortabilityCheck`. A joined grouped source over a `recursive(...)` walk aggregates levels 0 to `maxDepth`
   with its filter in the grouped body and raises `MQ2701` and `MQ2702`. A second walk raises `MQ1910`.
+
+- AC-SRC-82 drives a provider whose first savepoint probe answers empty and whose second proves, then reads a third
+  time without probing; a "no" and a failed probe stay cached. A checked join on a factory whose statement-check line
+  is unserved runs no statement. Tests: `ac_src_82_*`.
 
 Compare AC-SRC-77..80 with independently ordered SQL on both Hibernate lines and each Tier-1 vendor. Exercise
 each admitted R-SRC-12 read, including offset pages with and without counts, the inline request, streams, every

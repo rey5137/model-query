@@ -9,10 +9,14 @@ import jakarta.persistence.criteria.Selection;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
+import java.util.WeakHashMap;
+import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.query.SortDirection;
 import org.hibernate.query.sqm.NodeBuilder;
 import org.hibernate.query.sqm.SqmQuerySource;
@@ -39,17 +43,35 @@ import org.hibernate.sql.ast.tree.select.SelectStatement;
 final class HibernateKeyJoinStatement {
 
     private static final String PRESENT = "mq_payload_present";
-    private static final Method NULL_PRECEDENCE = nullPrecedenceAccessor();
-    private static final Constructor<SqmSortSpecification> SORT = sortConstructor();
+    private static final Set<SessionFactoryImplementor> UNSERVED =
+            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 
     private HibernateKeyJoinStatement() {}
 
+    /**
+     * Makes {@code sf} fail as a line whose translation members moved, so the refusal can be exercised on the running
+     * Hibernate. A test seam, as {@link HibernateMutations#unserved} is.
+     */
+    static void unserved(SessionFactoryImplementor sf) {
+        UNSERVED.add(sf);
+    }
+
+    /** Empty when this Hibernate cannot supply the statement; a moved member throws {@link LinkageError}. */
     static Optional<CriteriaQuery<Tuple>> wrap(CriteriaQuery<Tuple> payload, CriteriaQuery<Tuple> checks,
             OptionalInt offset, int maxRows) {
         if (!(payload instanceof SqmSelectStatement<Tuple> original)
                 || !(checks instanceof SqmSelectStatement<Tuple> flags)) {
             return Optional.empty();
         }
+        if (!UNSERVED.isEmpty()
+                && UNSERVED.contains(original.nodeBuilder().getTypeConfiguration().getSessionFactory())) {
+            throw new NoSuchMethodError("unserved");
+        }
+        return Sorting.ACCESSORS.flatMap(accessors -> copied(accessors, original, flags, offset, maxRows));
+    }
+
+    private static Optional<CriteriaQuery<Tuple>> copied(Accessors accessors, SqmSelectStatement<Tuple> original,
+            SqmSelectStatement<Tuple> flags, OptionalInt offset, int maxRows) {
         var top = original.copy(SqmCopyContext.noParamCopyContext());
         var spec = top.getQuerySpec();
         if (spec.containsCollectionFetches()) {
@@ -122,7 +144,8 @@ final class HibernateKeyJoinStatement {
             selected.add(oneRow.get(flag.getAlias()));
         }
         top.multiselect(selected);
-        top.orderBy(orders.stream().<Order>map(sort -> sort.on((SqmExpression<?>) rows.get(column(sort.slot()))))
+        top.orderBy(orders.stream()
+                .<Order>map(sort -> sort.on(accessors, (SqmExpression<?>) rows.get(column(sort.slot()))))
                 .toList());
         return Optional.of(top);
     }
@@ -177,31 +200,31 @@ final class HibernateKeyJoinStatement {
     }
 
     private record Sort(int slot, SqmSortSpecification order) {
-        Order on(SqmExpression<?> expression) {
+        Order on(Accessors accessors, SqmExpression<?> expression) {
             try {
-                return SORT.newInstance(expression, order.getSortDirection(), NULL_PRECEDENCE.invoke(order),
-                        order.isIgnoreCase());
+                return accessors.sort().newInstance(expression, order.getSortDirection(),
+                        accessors.nullPrecedence().invoke(order), order.isIgnoreCase());
             } catch (ReflectiveOperationException e) {
                 throw new IllegalStateException("Cannot copy the Hibernate sort's null precedence", e);
             }
         }
     }
 
-    private static Method nullPrecedenceAccessor() {
-        try {
-            return SqmSortSpecification.class.getMethod("getNullPrecedence");
-        } catch (NoSuchMethodException e) {
-            throw new ExceptionInInitializerError(e);
-        }
-    }
+    private record Accessors(Method nullPrecedence, Constructor<SqmSortSpecification> sort) {}
 
-    // Hibernate 6.6 uses its own NullPrecedence enum. Hibernate 7.4 uses the JPA Nulls enum.
-    private static Constructor<SqmSortSpecification> sortConstructor() {
-        try {
-            return SqmSortSpecification.class.getConstructor(SqmExpression.class, SortDirection.class,
-                    NULL_PRECEDENCE.getReturnType(), boolean.class);
-        } catch (NoSuchMethodException e) {
-            throw new ExceptionInInitializerError(e);
+    /** Looked up on first use, so {@link #payloadSpec}, which treat preflight calls, needs no sort accessor. */
+    private static final class Sorting {
+        private static final Optional<Accessors> ACCESSORS = accessors();
+
+        // Hibernate 6.6 uses its own NullPrecedence enum. Hibernate 7.4 uses the JPA Nulls enum.
+        private static Optional<Accessors> accessors() {
+            try {
+                Method nullPrecedence = SqmSortSpecification.class.getMethod("getNullPrecedence");
+                return Optional.of(new Accessors(nullPrecedence, SqmSortSpecification.class.getConstructor(
+                        SqmExpression.class, SortDirection.class, nullPrecedence.getReturnType(), boolean.class)));
+            } catch (NoSuchMethodException | LinkageError moved) {
+                return Optional.empty();
+            }
         }
     }
 }

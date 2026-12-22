@@ -51,6 +51,9 @@ vendor.
 3. Otherwise `DatabaseMetaData#getDatabaseProductName()`, read once per factory from the factory's
    `jakarta.persistence.nonJtaDataSource` property.
 
+Both ways assume a genuine PostgreSQL, MySQL, MariaDB or H2 server. A wire-compatible one, such as CockroachDB, is
+detected as the database it imitates: set `ModelQueryConfig.vendor(DatabaseVendor.OTHER)` for it.
+
 An unrecognised database, or a recognised one without a profile (MariaDB, Oracle, SQL Server), resolves to the
 `OTHER` profile. It is deliberately conservative: fetch size 500, `IN` lists of 1 000, 2 000 bind parameters, unknown
 null ordering and no target table in sub-queries. Under `OTHER`, keyset paging over a nullable column without explicit
@@ -110,6 +113,7 @@ access enabled: otherwise Hibernate reports its H2 dialect minimum and may refus
 
 ## PostgreSQL
 
+- **Driver version.** The limit of 65 535 bind parameters needs pgjdbc 42.4.0 or later; older drivers stop at 32 767.
 - **Custom operators.** The Hibernate catalogue serves `ilike`, `regexMatch`, `arrayContains`, `arrayOverlaps`,
   `jsonbContains` and `fullTextMatch` (R-VND-23). The array operators take boxed
   arrays (`Integer[]`, not `int[]`, D-172). See [Custom operators](custom-operators.md) for index advice

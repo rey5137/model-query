@@ -62,6 +62,12 @@ database, and reads under `engine/21` R-PAG-07 share it. The clamp is the larges
 provider that pads IN lists to the next power of two stays within them, and the same count refuses a query's own
 statement over `maxBindParameters()` with `MQ1307` (`api/12` R-FLT-09, D-80).
 
+The PostgreSQL bind limit of 65 535 needs pgjdbc 42.4.0 or later; older drivers stop at 32 767. It is not checked at
+runtime.
+
+The values apply to a genuine server of the vendor detected; a wire-compatible one needs `OTHER` (`vendor/40`
+R-VND-04).
+
 **R-PRF-03** `checkStreamingPreconditions` on PostgreSQL fails fast outside a transaction with `MQ2101`
 (`engine/20` R-EXE-08). The Spring module opens a read-only transaction automatically, so this is mainly a plain-JPA
 guard.

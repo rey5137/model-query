@@ -52,6 +52,10 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Fixed
 
+- A persistence unit with a functional unique index, such as `@Index(columnList = "(lower(email))", unique = true)`,
+  now starts. Such an index is not treated as a key, and a failure to read the keys at boot logs a warning.
+- A Hibernate version whose internals for the key-join statement check moved is refused with `MQ4014` before any SQL.
+- A key-join catalog probe that could not run is no longer cached as "not proved".
 - An arbiter predicate (`onConflict(...).where(...)`) whose text value holds a backslash now matches its partial
   index when PostgreSQL runs with `standard_conforming_strings` off.
 - The record of checked returning and arbiter statements is bounded per `EntityManagerFactory`. It previously grew

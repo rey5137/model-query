@@ -44,7 +44,12 @@ final class HibernateEntityJoinRenderer implements EntityJoinRenderer {
     @Incubating
     public Optional<CriteriaQuery<Tuple>> checkedKeyStatement(CriteriaQuery<Tuple> payload,
             CriteriaQuery<Tuple> checks, OptionalInt offset, int maxRows) {
-        return HibernateKeyJoinStatement.wrap(payload, checks, offset, maxRows);
+        try {
+            return HibernateKeyJoinStatement.wrap(payload, checks, offset, maxRows);
+        } catch (LinkageError moved) {
+            // Around the call, as a relocated Hibernate class fails while the statement class links.
+            return Optional.empty();
+        }
     }
 
     @Override
