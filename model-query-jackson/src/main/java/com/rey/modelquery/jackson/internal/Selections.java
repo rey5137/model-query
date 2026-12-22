@@ -50,10 +50,10 @@ public final class Selections {
         return model != null && model.root ? model : null;
     }
 
-    /** A serializer for a supertype can also receive a registered model (D-363). */
-    public boolean needsTripwire(Class<?> type) {
+    /** A supertype can serve a model, but adding its first writer would change empty-bean handling. */
+    public boolean needsTripwire(Class<?> type, boolean hasWriters) {
         for (var model : models.keySet()) {
-            if (model.isAssignableFrom(type) || type.isAssignableFrom(model)) {
+            if (model.isAssignableFrom(type) || (hasWriters && type.isAssignableFrom(model))) {
                 return true;
             }
         }

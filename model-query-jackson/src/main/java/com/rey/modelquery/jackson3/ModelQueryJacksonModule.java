@@ -147,7 +147,7 @@ public final class ModelQueryJacksonModule extends JacksonModule {
         @Override
         public void findAndAddVirtualProperties(MapperConfig<?> config, AnnotatedClass type,
                 List<BeanPropertyWriter> writers) {
-            if (registry.needsTripwire(type.getRawType())) {
+            if (registry.needsTripwire(type.getRawType(), !writers.isEmpty())) {
                 writers.add(0, Tripwire.of(config, type, registry));
             }
         }

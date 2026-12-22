@@ -44,6 +44,9 @@ Import `com.rey.modelquery.jackson.ModelQueryJacksonModule` and `com.fasterxml.j
 
 ### Jackson 3 and Spring Boot 4
 
+If `build()` throws, discard the builder and start with a fresh one. Retrying on the same builder can skip
+module setup and expose unselected fields.
+
 Import `com.rey.modelquery.jackson3.ModelQueryJacksonModule` and `tools.jackson.databind.json.JsonMapper`.
 
 === "Plain JPA"
@@ -126,6 +129,8 @@ can include unselected fields.
   assign one in `updateBuilder` or `orderProperties`, or hide one inside a custom container serializer.
 - A later annotation introspector can supply a bean serializer. Replacing the module's introspector with
   `setAnnotationIntrospector` or `setConfig` also removes the dropped-guard check.
+- Disabling `MapperFeature.USE_ANNOTATIONS` removes the dropped-guard check. If you also replace the
+  serializer factory, Jackson can write the full model.
 - A writer created before registration retains the old factory.
 
 For a raw container or an edge declared as `Object`, every value can belong to the edge. The guard
