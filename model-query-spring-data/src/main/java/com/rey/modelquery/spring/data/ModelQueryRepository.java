@@ -64,7 +64,8 @@ public interface ModelQueryRepository<E> {
      *     {@code primaryKeyFirst(...)} query whose customizer narrows the phases differently, {@code MQ2210} for a
      *     key column no codec carries, {@code MQ2209} for a cursor of another order, {@code MQ2208} for a decoded
      *     value of the wrong type or a NULL in a refusing or primary-key column, all before any query runs; after
-     *     reading, {@code MQ2202} for a NULL in a refusing keyset column and {@code MQ2205} for the cursor's own key
+     *     reading, {@code MQ2202} for a NULL in a refusing keyset column, {@code MQ2205} for the cursor's own key and
+     *     {@code MQ2210} for a cursor that would be too long or hold a number over the bounds (R-PAG-18)
      */
     @Incubating
     <M> KeysetSlice<M> findKeysetPage(ModelQuery<E, ?, M> q, KeysetSpec keyset, Sort sort);

@@ -39,6 +39,10 @@ public final class RequestFilters<M> {
     private static final int INPUT_LIMIT = 64;
     private static final int MAX_DEPTH = 8;
     private static final int MAX_TERMS = 64;
+    // The number bounds of R-FLT-31, the same as KeysetCursorCodec's: digits, scale either way and input text.
+    private static final int MAX_DIGITS = 1_000;
+    private static final int MAX_DIGIT_BITS = 3_322;
+    private static final int MAX_NUMBER_TEXT = 2_100;
     private final FieldIndex<M> allowed;
     private final ValueConverter converter;
     private final Set<String> reserved;
@@ -71,17 +75,28 @@ public final class RequestFilters<M> {
      * Converts parameters eagerly for {@link Filters#apply}. Commas always separate values.
      *
      * @throws ModelQueryDefinitionException MQ1318 for unknown or excluded names, MQ1319 for malformed input,
-     *         MQ1320 for failed conversion or MQ1321 for an incompatible operator
+     *         MQ1320 for failed conversion, MQ1321 for an incompatible operator or MQ1324, whatever the parameters,
+     *         when an allowed filter has a reserved name
      * @implSpec R-FLT-30, R-FLT-31
      */
     @Incubating
     public UnaryOperator<Filters<M>> bind(Map<String, ? extends List<String>> params) {
+        refuseReservedNames();
         var terms = new ArrayList<UnaryOperator<Filters<M>>>();
         Objects.requireNonNull(params, "params").forEach((key, values) -> {
             if (key == null) throw error(MqCode.MQ1319, "null");
             if (!reserved.contains(key)) terms.add(parse(key, values));
         });
         return conjunction(terms);
+    }
+
+    // Checked on bind, not construction, because reserving(...) is chained after over(...).
+    private void refuseReservedNames() {
+        reserved.stream().sorted().filter(name -> allowed.filter(name).isPresent()).findFirst().ifPresent(name -> {
+            throw new ModelQueryDefinitionException(MqCode.MQ1324, MqCode.MQ1324.defaultMessage() + " '" + name
+                    + "'; reserve other keys with RequestFilters.reserving(...) or drop the filter with "
+                    + "FieldIndex.only(...)");
+        });
     }
 
     /**
@@ -251,11 +266,14 @@ public final class RequestFilters<M> {
     }
 
     private Object typedValue(Object raw, Class<?> type, String key) {
+        if (oversized(raw)) throw error(MqCode.MQ1320, key);
         if (type.isInstance(raw)) return raw;
         if (raw instanceof String text) return convert(text, type);
         if (raw instanceof Number number && Number.class.isAssignableFrom(type)) {
             try {
-                return exact(number, type);
+                Number value = exact(number, type);
+                if (oversized(value)) throw error(MqCode.MQ1320, key);
+                return value;
             } catch (ArithmeticException | NumberFormatException invalid) {
                 throw error(MqCode.MQ1320, key);
             }
@@ -284,7 +302,23 @@ public final class RequestFilters<M> {
         throw new ArithmeticException();
     }
 
+    // Whether the value is a BigDecimal or BigInteger outside the bounds; toString() would be quadratic in the digits.
+    private static boolean oversized(Object value) {
+        if (value instanceof BigInteger integer) {
+            return integer.bitLength() > MAX_DIGIT_BITS || new BigDecimal(integer).precision() > MAX_DIGITS;
+        }
+        if (value instanceof BigDecimal decimal) {
+            return Math.abs((long) decimal.scale()) > MAX_DIGITS
+                    || decimal.unscaledValue().bitLength() > MAX_DIGIT_BITS || decimal.precision() > MAX_DIGITS;
+        }
+        return false;
+    }
+
     private Object convert(String raw, Class<?> type) {
+        // Parsing a number is quadratic in its digits, so a long text is refused before the converter sees it.
+        if ((type == BigDecimal.class || type == BigInteger.class) && raw.length() > MAX_NUMBER_TEXT) {
+            throw error(MqCode.MQ1320, raw);
+        }
         Object value;
         try {
             value = converter.convert(raw, type);
@@ -292,7 +326,7 @@ public final class RequestFilters<M> {
             // Converter exceptions may echo unbounded client input.
             throw error(MqCode.MQ1320, raw);
         }
-        if (!type.isInstance(value)) throw error(MqCode.MQ1320, raw);
+        if (!type.isInstance(value) || oversized(value)) throw error(MqCode.MQ1320, raw);
         return value;
     }
 

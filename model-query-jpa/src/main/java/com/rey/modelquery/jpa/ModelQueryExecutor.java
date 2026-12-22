@@ -97,7 +97,8 @@ public interface ModelQueryExecutor<E> {
      *     key column no codec carries, {@code MQ2209} for a cursor of another order and {@code MQ2208} for a decoded
      *     value of the wrong type or a NULL in a refusing or primary-key column, all before any query runs; after
      *     reading, {@code MQ2202} for a NULL in a refusing keyset column, {@code MQ2205} for the cursor's own key
-     *     and {@code MQ2213} for adjacent duplicate primary keys without a filter-only to-many join (R-PAG-26)
+     *     and {@code MQ2213} for adjacent duplicate primary keys without a filter-only to-many join (R-PAG-26); also
+     *     {@code MQ2210} for a cursor that would be too long or hold a number over the bounds (R-PAG-18)
      * @implSpec R-PAG-16, R-PAG-17, R-PAG-18, R-PAG-19, R-PAG-20, R-PAG-21, R-PAG-22, R-PAG-23, R-PAG-24
      */
     @Incubating

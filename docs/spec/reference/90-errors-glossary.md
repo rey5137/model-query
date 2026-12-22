@@ -73,10 +73,11 @@ aggregates, `MQ15xx` expressions (D-115), `MQ16xx` bulk writes, `MQ17xx` fetch p
 | `MQ1317` | A wrapped filter fetched an association in its sub-query. | `integration/50` R-SPR-20, `api/12` R-FLT-32, D-322 |
 | `MQ1318` | Unknown or excluded request filter name. | `api/12` R-FLT-30, R-FLT-31, D-321 |
 | `MQ1319` | Malformed request filter key or value. | `api/12` R-FLT-30, R-FLT-31, D-321 |
-| `MQ1320` | Request value cannot convert to the attribute type. | `api/12` R-FLT-30, R-FLT-31, D-321 |
+| `MQ1320` | Request value cannot convert to the attribute type, or is a `BigDecimal` or `BigInteger` over 1,000 digits or a scale beyond ±1,000 (also a text over 2,100 characters for such a column). | `api/12` R-FLT-30, R-FLT-31, D-321, D-380 |
 | `MQ1321` | Request operator incompatible with the column type. | `api/12` R-FLT-30, R-FLT-31, D-321 |
 | `MQ1322` | Invalid GraphQL connection arguments. | `integration/51` R-GQL-04, D-331 |
 | `MQ1323` | GraphQL selection cannot be mapped. | `integration/51` R-GQL-02, D-329 |
+| `MQ1324` | A filter on a binder's allow-list has a reserved name (`page`, `size`, `sort` or the `reserving` keys); raised by `bind` on every call. An application error, not a request error. | `api/12` R-FLT-30, D-374 |
 | `MQ1401` | A selected non-aggregate column or expression does not fit the group-by | `api/13` R-AGG-08, R-AGG-14 |
 | `MQ1402` | Keyset paging or primary-key-first on a grouped query | `api/13` R-AGG-10 |
 | `MQ1403` | `Agg.sum` or `Agg.sumAsLong` over a column whose SQL sum type differs from the declared result type | `api/13` R-AGG-03 |
@@ -178,9 +179,9 @@ a complete matching key and processor evidence exists, the message names both vi
 | `MQ2205` | Repeated key (details below). | `engine/21` R-PAG-14, R-PAG-24, `api/14` R-WRT-17 |
 | `MQ2206` | A customizer narrows the phases of a query with `primaryKeyFirst(...)` differently | `engine/21` R-PAG-15 |
 | `MQ2207` | A keyset page on a query without `keyset()`: `<Model>: page(query, KeysetSpec) needs a keyset() query; add keyset() or page by PageSpec` | `api/11` R-QRY-03, `engine/21` R-PAG-16 |
-| `MQ2208` | A malformed or edited cursor (null or blank, not base64, unknown version, bad checksum, truncated, a value that fails to decode, a NULL in a refusing or primary-key column, over 8192 characters): `<Model>: the keyset cursor is not one this library issued: <reason>; start again with KeysetSpec.first`; the whole cursor is never echoed | `engine/21` R-PAG-18 |
+| `MQ2208` | A malformed or edited cursor (null or blank, not base64, unknown version, bad checksum, truncated, a value that fails to decode, a number over 1,000 digits or a scale beyond ±1,000, a NULL in a refusing or primary-key column, over 8192 characters): `<Model>: the keyset cursor is not one this library issued: <reason>; start again with KeysetSpec.first`; the whole cursor is never echoed | `engine/21` R-PAG-18, D-380 |
 | `MQ2209` | A cursor's fingerprint names another order; message below | `engine/21` R-PAG-19 |
-| `MQ2210` | A key column cannot be carried in a cursor, or makes it longer than 8192 characters: `<Model>: keyset column <col> of type <T> cannot be carried in a cursor` or `... makes the cursor longer than 8192 characters` | `engine/21` R-PAG-17, R-PAG-18 |
+| `MQ2210` | A key column cannot be carried in a cursor (its type, or a number over 1,000 digits or a scale beyond ±1,000), or makes it longer than 8192 characters: `<Model>: keyset column <col> of type <T> cannot be carried in a cursor` or `... makes the cursor longer than 8192 characters` | `engine/21` R-PAG-17, R-PAG-18 |
 | `MQ2211` | A lock on a read that refuses one, or on a query whose built statement has a join: `page`, keyset `page`, `count`, `stream` and `export` refuse any lock; `one(q)` refuses `SKIP_LOCKED`; `list`, `list(q, Limit)`, `first`, `one(q)`, `one(q, key)` and `byKeys` refuse a joined query, whose message suggests `Filters.exists(...)`; at method entry, before any statement | `engine/20` R-EXE-14, `engine/21`, `api/11` R-QRY-17 |
 | `MQ2212` | A read that identifies a row by its key on a query over a non-unique source: `export`, `byKeys`, `one(q, key)` and a fetch plan with a child, join plan or enricher; or an offset `page` over one whose selected column cannot be ordered, where the message names the column; at the executor call, before any statement. For a recursive source, the message suggests `tree(...)` for a checked recursive walk | `api/17` R-SRC-09, R-SRC-13, `engine/21` |
 | `MQ2213` | Duplicate identity key or joined target key (details below). | `engine/21` R-PAG-26, `api/17` |

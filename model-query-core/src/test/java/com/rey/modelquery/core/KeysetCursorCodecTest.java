@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -99,6 +100,50 @@ class KeysetCursorCodecTest {
         assertMq2208(() -> KeysetSpec.after(withVersion(valid, (byte) 2), 5));
         // Trailing bytes after a valid frame: the checksum is recomputed so only the shape is wrong.
         assertMq2208(() -> KeysetSpec.after(withTrailingByte(valid), 5));
+    }
+
+    @Test
+    void ac_pag_38_a_number_over_the_bounds_is_refused_on_decode_and_on_encode() {
+        String widest = "9".repeat(1000);
+        for (Object value : new Object[] {new BigDecimal(widest), new BigDecimal("1e1000"), new BigDecimal("1e-1000"),
+                new BigInteger(widest), new BigInteger("-" + widest)}) {
+            String cursor = KeysetCursorCodec.encode(FINGERPRINT, new Object[] {value});
+            assertThat(KeysetSpec.after(cursor, 5).values()).containsExactly(value);
+        }
+        String text = "1e1001";
+        for (Object value : new Object[] {new BigDecimal("1" + widest), new BigDecimal(text),
+                new BigDecimal("1e-1001"), new BigDecimal("1e1000000000"), new BigDecimal("1e-1000000000"),
+                new BigInteger("1" + widest), new BigInteger("-1" + widest)}) {
+            assertThatThrownBy(() -> KeysetCursorCodec.encode(FINGERPRINT, new Object[] {value}))
+                    .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                            e -> assertThat(e.code()).isEqualTo(MqCode.MQ2210))
+                    .hasMessageContaining("cannot be carried in a cursor");
+        }
+        // Forged cursors: a number's frame is rewritten and the checksum recomputed.
+        for (String forged : new String[] {"1" + widest, "1e1001", "1e-1001", "1e1000000000", "1e-1000000000",
+                "0".repeat(2101)}) {
+            assertMq2208(() -> KeysetSpec.after(forge((byte) 9, forged.getBytes(StandardCharsets.UTF_8)), 5));
+        }
+        for (String forged : new String[] {"1" + widest, "-1" + widest}) {
+            assertMq2208(() -> KeysetSpec.after(forge((byte) 8, new BigInteger(forged).toByteArray()), 5));
+        }
+    }
+
+    /** A cursor holding one value of kind {@code tag} with these payload bytes and a valid checksum. */
+    private static String forge(byte tag, byte[] payload) {
+        var bytes = new java.io.ByteArrayOutputStream();
+        try (var out = new java.io.DataOutputStream(bytes)) {
+            out.writeByte(1);
+            out.write(FINGERPRINT);
+            out.writeShort(1);
+            out.writeByte(tag);
+            out.writeInt(payload.length);
+            out.write(payload);
+            out.writeInt(0);
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+        return reencode(bytes.toByteArray());
     }
 
     @Test

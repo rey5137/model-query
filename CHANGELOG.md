@@ -27,6 +27,9 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Changed
 
+- **Breaking change** — `RequestFilters.bind` now fails with `MQ1324` on every call when an allowed filter has a
+  reserved name (`page`, `size`, `sort` or a `reserving` key); it was silently ignored. Reserve other keys with
+  `reserving(...)` or drop the field with `FieldIndex.only(...)`.
 - **Breaking change** — Hibernate refuses `deleteReturning` with `MQ4011` before flushing if any entity in
   the hierarchy uses `@SoftDelete` or a separate collection table. Read the rows first, then call `delete`.
 - **Breaking change** — An ungrouped export now fails with `MQ2213` when a source repeats a primary key
@@ -38,6 +41,10 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 - **Breaking change** — A primitive field whose column can be `NULL` no longer compiles (`MQ3009`, on class models
   too); use the boxed type, or declare `nullable = false` or `optional = false` on the entity. A `NULL` the processor
   can't see now throws `MQ2216` instead of a `NullPointerException`.
+
+- A `BigDecimal` or `BigInteger` from a request filter or a cursor is bounded to 1,000 digits and a scale from -1,000
+  to 1,000 (`MQ1320`, `MQ2208`, and `MQ2210` when a page would issue such a cursor), and a longer text than 2,100
+  characters is not parsed.
 
 ### Fixed
 

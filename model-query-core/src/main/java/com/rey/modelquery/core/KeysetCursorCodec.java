@@ -42,6 +42,11 @@ public final class KeysetCursorCodec {
     /** The most characters a cursor may hold; a longer input is {@code MQ2208} (R-PAG-18). */
     public static final int MAX_CURSOR_LENGTH = 8192;
 
+    // The number bounds of R-PAG-18, the same as RequestFilters': digits, scale either way and decimal text.
+    private static final int MAX_DIGITS = 1_000;
+    private static final int MAX_DIGIT_BITS = 3_322;
+    private static final int MAX_NUMBER_TEXT = 2_100;
+
     /** The only version this release writes. */
     private static final byte VERSION = 1;
     /** The fingerprint's length. */
@@ -208,6 +213,39 @@ public final class KeysetCursorCodec {
         return new Decoded(fingerprint, values);
     }
 
+    // Refused on encode too, so no cursor is issued that decode would refuse (R-PAG-18).
+    private static <N extends Number> N carried(N value) {
+        if (oversized(value)) {
+            throw new ModelQueryExecutionException(MqCode.MQ2210, "a keyset value of type " + value.getClass().getName()
+                    + " with more than 1,000 digits or a scale beyond 1,000 either way cannot be carried in a cursor");
+        }
+        return value;
+    }
+
+    private static <N extends Number> N bounded(N value) {
+        if (oversized(value)) {
+            throw new IllegalArgumentException("number out of bounds");
+        }
+        return value;
+    }
+
+    // Parsing is quadratic in the digits, so a long text is refused first.
+    private static BigDecimal parseDecimal(byte[] payload) {
+        if (payload.length > MAX_NUMBER_TEXT) {
+            throw new IllegalArgumentException("number out of bounds");
+        }
+        return new BigDecimal(new String(payload, StandardCharsets.UTF_8));
+    }
+
+    private static boolean oversized(Number value) {
+        if (value instanceof BigInteger integer) {
+            return integer.bitLength() > MAX_DIGIT_BITS || new BigDecimal(integer).precision() > MAX_DIGITS;
+        }
+        BigDecimal decimal = (BigDecimal) value;
+        return Math.abs((long) decimal.scale()) > MAX_DIGITS
+                || decimal.unscaledValue().bitLength() > MAX_DIGIT_BITS || decimal.precision() > MAX_DIGITS;
+    }
+
     private static ModelQueryExecutionException malformed(String reason) {
         return new ModelQueryExecutionException(MqCode.MQ2208, "the keyset cursor is not one this library issued: "
                 + reason + "; start again with KeysetSpec.first");
@@ -281,8 +319,9 @@ public final class KeysetCursorCodec {
                     case SHORT -> out.writeShort((Short) value);
                     case INTEGER -> out.writeInt((Integer) value);
                     case LONG -> out.writeLong((Long) value);
-                    case BIG_INTEGER -> out.write(((BigInteger) value).toByteArray());
-                    case BIG_DECIMAL -> out.write(((BigDecimal) value).toString().getBytes(StandardCharsets.UTF_8));
+                    case BIG_INTEGER -> out.write(carried((BigInteger) value).toByteArray());
+                    case BIG_DECIMAL -> out.write(carried((BigDecimal) value).toString()
+                            .getBytes(StandardCharsets.UTF_8));
                     case UUID -> {
                         UUID uuid = (UUID) value;
                         out.writeLong(uuid.getMostSignificantBits());
@@ -349,8 +388,8 @@ public final class KeysetCursorCodec {
                     case SHORT -> in.readShort();
                     case INTEGER -> in.readInt();
                     case LONG -> in.readLong();
-                    case BIG_INTEGER -> new BigInteger(payload);
-                    case BIG_DECIMAL -> new BigDecimal(new String(payload, StandardCharsets.UTF_8));
+                    case BIG_INTEGER -> bounded(new BigInteger(payload));
+                    case BIG_DECIMAL -> bounded(parseDecimal(payload));
                     case UUID -> new UUID(in.readLong(), in.readLong());
                     case ENUM -> new String(payload, StandardCharsets.UTF_8);
                     case LOCAL_DATE -> LocalDate.ofEpochDay(in.readLong());

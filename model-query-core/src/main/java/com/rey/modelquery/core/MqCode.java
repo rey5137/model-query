@@ -170,6 +170,10 @@ public enum MqCode {
     @Incubating
     MQ1323("The GraphQL selection cannot be mapped"),
 
+    /** An allow-listed request filter has a reserved name (R-FLT-30). */
+    @Incubating
+    MQ1324("A request filter has a reserved name"),
+
     /** A selected non-aggregate column or expression does not fit the group-by (R-AGG-08, R-AGG-14). */
     MQ1401("A selected non-aggregate column or expression does not fit the group-by"),
 

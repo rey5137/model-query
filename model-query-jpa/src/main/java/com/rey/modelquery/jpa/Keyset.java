@@ -22,6 +22,8 @@ import jakarta.persistence.criteria.Order;
 import jakarta.persistence.criteria.ParameterExpression;
 import jakarta.persistence.criteria.Predicate;
 import java.lang.invoke.MethodType;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -310,10 +312,18 @@ final class Keyset<M> {
         return keyValues.length == 1 ? keyValues[0] : List.of(keyValues);
     }
 
-    /** The cursor naming {@code row}'s position, or {@code MQ2210} when it exceeds the cap (R-PAG-18). */
+    /**
+     * The cursor naming {@code row}'s position, or {@code MQ2210} when it exceeds the cap or holds a number over the
+     * bounds (R-PAG-18).
+     */
     String encode(Object resolver, Row row) {
         Object[] values = cursor(row);
-        String cursor = KeysetCursorCodec.encode(fingerprint(), values);
+        String cursor;
+        try {
+            cursor = KeysetCursorCodec.encode(fingerprint(), values);
+        } catch (ModelQueryExecutionException e) {
+            throw namingNumber(resolver, values, e);
+        }
         if (cursor.length() > KeysetCursorCodec.MAX_CURSOR_LENGTH) {
             // Named after the key whose value takes the most bytes, the one that pushed the cursor over the cap.
             int longest = 0;
@@ -327,6 +337,24 @@ final class Keyset<M> {
                     + " makes the cursor longer than " + KeysetCursorCodec.MAX_CURSOR_LENGTH + " characters");
         }
         return cursor;
+    }
+
+    // The codec's refusal knows no column: the first number it refuses on its own names the key.
+    private ModelQueryExecutionException namingNumber(Object resolver, Object[] values,
+            ModelQueryExecutionException refusal) {
+        for (int i = 0; i < values.length; i++) {
+            if (values[i] instanceof BigDecimal || values[i] instanceof BigInteger) {
+                try {
+                    KeysetCursorCodec.encodedLength(values[i]);
+                } catch (ModelQueryExecutionException e) {
+                    ColumnField<M, ?, ?> column = column(keys.get(i));
+                    return new ModelQueryExecutionException(MqCode.MQ2210, resolver + ": keyset column "
+                            + column.path() + " of type " + column.attributeType().getName() + " cannot be carried in "
+                            + "a cursor: its value has more than 1,000 digits or a scale beyond 1,000 either way");
+                }
+            }
+        }
+        return refusal;
     }
 
     private static ModelQueryExecutionException malformed(Object resolver, String reason) {

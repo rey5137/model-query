@@ -175,7 +175,11 @@ Use it for root-local predicates when the extra `EXISTS` hurts plan quality. As 
 
 **R-SPR-23** *(D-320, D-321)* `SpringFilters.request` adapts the supplied `ConversionService` (in Boot,
 `mvcConversionService`) and reserves `page`, `size` and `sort`. Apps that rename or prefix Spring's `Pageable`
-parameters pass the resulting names to `reserving(...)` or receive `MQ1318` for unknown keys.
+parameters pass the resulting names to `reserving(...)` or receive `MQ1318` for unknown keys. *Amended by D-374:*
+`request` does not raise `MQ1324`; `bind` does when the allow-list holds a filter named like a reserved key
+(`api/12` R-FLT-30). *Amended by D-392:* clients send ISO text for `java.time` values; other text is read by the
+service, so by the request's locale unless the application configures formats, and a configured format may refuse ISO
+text.
 
 ## 2. `Pageable` and `Sort`
 
@@ -328,3 +332,4 @@ configurer that sets either keeps the shared entries only by passing them along.
 | AC-SPR-30 | On MySQL, a bulk update and a bulk delete with a wrapped term run key-first and change exactly the rows `list` returns (R-WRT-11, mirroring AC-FLT-16). |
 | AC-SPR-31 | A wrapped term in a `SubSelect`'s and a source query's `where` filters that statement's own root. |
 | AC-SPR-32 | `SpringFilters.request` binds with the `ConversionService`, including a registered converter for a JPA-converted column's Java type, and ignores `page`, `size`, `sort` next to a resolved `Pageable`. |
+| AC-SPR-33 | ISO text for each `java.time` type `standard()` reads binds alike under every available locale with Spring's formatting conversion service (R-SPR-23). |

@@ -438,7 +438,10 @@ Each render builds fresh Criteria nodes (INV-9, D-24, R-SPR-19).
 `@Incubating RequestFilters.over(allowed, converter)` binds names from `allowed.filterNames()` (R-COL-24).
 `bind(Map<String, ? extends List<String>>)` returns a fragment for `Filters.apply` that ANDs all terms.
 It skips `page`, `size` and `sort` by default. `reserving(String... keys)` returns a new binder replacing those
-keys. Every other key must bind. Unknown and excluded names get the same message without a list of allowed names.
+keys. *Amended by D-374:* when the allow-list holds a filter named like a reserved key, `bind` raises `MQ1324` on
+every call, an empty map included, naming the filter and both fixes, `reserving(...)` and `FieldIndex.only(...)`.
+`over` and `reserving` do not raise it. It is an application error, not in `requestErrors()`. `bindValues` reserves
+nothing. Every other key must bind. Unknown and excluded names get the same message without a list of allowed names.
 
 A key is `name` or `name[op]`. Only a final bracketed operator qualifies the name, so `total.gte` is a name and
 `total[gte]` a comparison. Clients can percent-encode brackets as `%5B` and `%5D` where raw brackets are rejected.
@@ -456,6 +459,10 @@ UUID, BigDecimal and ISO values for `LocalDate`, `LocalDateTime`, `LocalTime`, `
 `OffsetTime` and `ZonedDateTime`. Other non-enum `java.time` types (such as `Duration` or `YearMonth`) raise
 `MQ1320` with the standard converter; `java.time` enums such as `DayOfWeek` and `Month` convert by name.
 A lambda can supply application conversions.
+
+*Amended by D-380:* a `BigDecimal` or `BigInteger` with more than 1,000 digits, or a scale outside -1,000..1,000, is
+`MQ1320`, whether a converter returns it, `bindValues` receives it or an exact conversion makes it. For a column of
+either type, a text longer than 2,100 characters is `MQ1320` before the converter is called.
 
 `bind` raises `ModelQueryDefinitionException` before execution. `RequestFilters.requestErrors()` contains exactly
 the following codes. Messages quote at most 64 characters of client input and escape control characters.
@@ -607,6 +614,8 @@ collection means "none"; negation includes NULLs; `like` input is escaped; long 
 | AC-FLT-40 | Every operator over String, enum, `int`, Integer, Long, BigDecimal, Boolean, UUID, LocalDate, LocalDateTime, Instant and OffsetDateTime matches its hand-written filter. |
 | AC-FLT-41 | `customer.name[like]=ann%_` matches only the literal; `total[gte]=10` stays a range next to a field named `total.gte`. |
 | AC-FLT-42 | `MQ1318` for unknown and excluded names alike; `MQ1319`, `MQ1320`, `MQ1321` for each listed malformed case; every code in `requestErrors()`. |
+| AC-FLT-44 | A filter named like a reserved key makes `bind` raise `MQ1324` for every map, an empty one included, after `reserving(...)` too; `over`, `reserving`, `only(...)` without it and `bindValues` do not; `MQ1324` is not in `requestErrors()`. |
+| AC-FLT-45 | A `BigDecimal` or `BigInteger` of exactly 1,000 digits, or scale ±1,000, binds; one past either bound is `MQ1320` from `standard()`, a custom converter, a typed `bindValues` value of the column's type or another, and `1e1000000000` and `1e-1000000000` as well; a text over 2,100 characters never reaches the converter (R-FLT-31). |
 | AC-FLT-43 | `RequestFilters` with `ValueConverter.standard()` and with a lambda converter, no Spring on the class path (INV-8). |
 
 AC-FLT-15 includes compile-failure cases for a mismatched `C` and another model's lifted column, and cases for

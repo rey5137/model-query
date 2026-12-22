@@ -147,7 +147,10 @@ bytes][CRC32C 4 bytes over all preceding bytes]`. Its length is capped at 8192 c
 change keeps the previous version decodable for one minor release. The format is not API; only the round trip is.
 `MQ2208` also covers a null or blank cursor, one that is not base64, an unknown version, a bad checksum, a truncated
 one, a value that fails to decode, and a NULL in a refusing or primary-key column; the message names the reason, never
-echoes the whole cursor, and sends the caller back to `KeysetSpec.first`.
+echoes the whole cursor, and sends the caller back to `KeysetSpec.first`. *Amended by D-380:* a `BigDecimal` or
+`BigInteger` with more than 1,000 digits, or a scale outside -1,000..1,000, is `MQ2208` in a cursor being decoded
+(a decimal text over 2,100 bytes without being parsed) and `MQ2210` when one would be encoded, so no cursor is issued
+that decoding would refuse.
 
 **R-PAG-19 — A cursor's fingerprint.** The fingerprint is the first 8 bytes of SHA-256 over a canonical UTF-8 form of
 the root entity class name and, per keyset key in order, its attribute path qualified by its treat chain (the subtype
@@ -371,6 +374,7 @@ that could overlap pages, and R-PAG-11 makes it unreachable.
 | AC-PAG-35 | The write key loop reaches and refuses a nullable primary key as detailed below. |
 | AC-PAG-36 | `last(n)` matches the forward tail for single, composite and hidden keys. Cursors resume both ways. |
 | AC-PAG-37 | Mutating returned bytes or dates leaves both specs at the same boundary, with timestamp nanos intact. |
+| AC-PAG-38 | A `BigDecimal` or `BigInteger` at 1,000 digits or scale ±1,000 round-trips; past either bound, `1e1000000000` and `1e-1000000000` included, encoding is `MQ2210` and a forged cursor with a valid checksum is `MQ2208` (R-PAG-18). |
 
 **AC-PAG-10.** Grouped offset export over 20 000 rows with duplicated order keys visits every group exactly once.
 A shifted group, including one with a binary key, is delivered once. Two groups whose stored codes decode to one

@@ -2,7 +2,9 @@ package com.rey.modelquery.jpa;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.FieldIndex;
@@ -11,11 +13,13 @@ import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.jpa.RequestFilters.ValueConverter;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class RequestFiltersTest {
@@ -50,6 +54,85 @@ class RequestFiltersTest {
         assertEquals(MqCode.MQ1318, failure.code());
         binder.bind(page);
         fails(MqCode.MQ1318, "trace", "1");
+    }
+
+    @Test
+    void ac_flt_44_an_exposed_reserved_name_fails_every_bind_but_not_bind_values() {
+        var index = FieldIndex.builder(Order.class).select(
+                ColumnField.of(Order.class, ROOT, "total", int.class).named("page")).build();
+        var reserved = RequestFilters.over(index, ValueConverter.standard());
+        for (var params : List.of(Map.<String, List<String>>of(), Map.of("page", List.of("1")),
+                Map.of("unknown", List.of("1")))) {
+            var failure = assertThrows(ModelQueryDefinitionException.class, () -> reserved.bind(params));
+            assertEquals(MqCode.MQ1324, failure.code());
+            assertAll(() -> assertTrue(failure.getMessage().contains("'page'")),
+                    () -> assertTrue(failure.getMessage().contains("reserving(...)")),
+                    () -> assertTrue(failure.getMessage().contains("FieldIndex.only(...)")));
+        }
+        var replaced = assertThrows(ModelQueryDefinitionException.class,
+                () -> reserved.reserving("trace", "page").bind(Map.of()));
+        assertEquals(MqCode.MQ1324, replaced.code());
+        reserved.reserving("trace").bind(Map.of("page", List.of("1")));
+        RequestFilters.over(index.only(List.of()), ValueConverter.standard()).bind(Map.of("page", List.of("1")));
+        reserved.bindValues(Map.of("page", Map.of("eq", 1)));
+        assertFalse(RequestFilters.requestErrors().contains(MqCode.MQ1324));
+    }
+
+    @Test
+    void ac_flt_45_numbers_over_the_bounds_are_mq1320_on_every_path() {
+        var numbers = FieldIndex.builder(Order.class).select(
+                ColumnField.of(Order.class, ROOT, "decimal", BigDecimal.class).named("decimal"),
+                ColumnField.of(Order.class, ROOT, "integer", BigInteger.class).named("integer"),
+                ColumnField.of(Order.class, ROOT, "total", Long.class).named("total")).build();
+        var standard = RequestFilters.over(numbers, ValueConverter.standard());
+        String widest = "9".repeat(1000);
+        standard.bind(Map.of("decimal", List.of(widest), "integer", List.of(widest)));
+        standard.bind(Map.of("decimal", List.of("1e1000")));
+        standard.bind(Map.of("decimal", List.of("1e-1000")));
+        standard.bind(Map.of("decimal", List.of("-0." + widest)));
+        standard.bindValues(Map.of("decimal", Map.of("eq", new BigDecimal(widest)),
+                "integer", Map.of("eq", new BigInteger(widest))));
+        for (String text : List.of("1" + widest, "1e1001", "1e-1001", "1e1000000000", "1e-1000000000")) {
+            refused(standard, "decimal", text);
+            refusedValue(standard, "decimal", text);
+        }
+        refused(standard, "integer", "1" + widest);
+        refusedValue(standard, "integer", "1" + widest);
+        for (Object value : List.of(new BigDecimal("1e1000000000"), new BigDecimal("1e-1000000000"),
+                new BigDecimal("1" + widest), new BigInteger("1" + widest))) {
+            refusedValue(standard, "decimal", value);
+            refusedValue(standard, "integer", value);
+            refusedValue(standard, "total", value);
+        }
+        // A double's exact decimal value has a scale of up to 1,074, so the exact conversion is bounded too.
+        refusedValue(standard, "decimal", Double.MIN_VALUE);
+        var listed = assertThrows(ModelQueryDefinitionException.class, () -> standard.bindValues(
+                Map.of("decimal", Map.of("in", List.of(BigDecimal.ONE, new BigDecimal("1e1001"))))));
+        assertEquals(MqCode.MQ1320, listed.code());
+        // Long text is refused before the converter parses it; a converter's own huge result is refused too.
+        var calls = new AtomicInteger();
+        var counting = RequestFilters.over(numbers, (raw, type) -> {
+            calls.incrementAndGet();
+            return type == BigInteger.class ? BigInteger.TEN.pow(1000) : new BigDecimal("1e1001");
+        });
+        refused(counting, "decimal", "0".repeat(2101));
+        refused(counting, "integer", "0".repeat(2101));
+        assertEquals(0, calls.get());
+        refused(counting, "decimal", "1");
+        refused(counting, "integer", "1");
+        standard.bind(Map.of("decimal", List.of("0".repeat(2099) + "1")));
+    }
+
+    private static void refused(RequestFilters<Order> binder, String key, String text) {
+        var failure = assertThrows(ModelQueryDefinitionException.class,
+                () -> binder.bind(Map.of(key, List.of(text))), () -> key + " " + text.length());
+        assertEquals(MqCode.MQ1320, failure.code());
+    }
+
+    private static void refusedValue(RequestFilters<Order> binder, String key, Object value) {
+        var failure = assertThrows(ModelQueryDefinitionException.class,
+                () -> binder.bindValues(Map.of(key, Map.of("eq", value))), key);
+        assertEquals(MqCode.MQ1320, failure.code());
     }
 
     @Test

@@ -4776,6 +4776,7 @@ conversion service. From Spring's documented behaviour, Boot's service otherwise
 so one URL can filter different rows; the slice's test confirms that first. Rejected: only documenting
 `spring.mvc.format.*=iso`. Breaks: only an application whose own converter gives ISO text another meaning.
 → `integration/50` R-SPR-23.
+*Amended by D-392:* the test found no locale that misreads ISO text, so nothing changes.
 
 **D-389 — The smaller hardening changes (2026-12-22, user decision, amends D-21, D-64, D-107, D-122, D-138, D-140,
 D-223 and D-277).**
@@ -4830,6 +4831,13 @@ D-378 asks for a coded error at read time. `Row` gains the `@EngineFacing @Incub
 and the message live in `core` rather than in every generated mapper. A `ColumnConverter` is never called for `NULL`, so
 it can't supply a value and a converted column is refused at compile time like any other.
 → `processor/31` R-GEN-09, `processor/30` R-PROC-50, AC-GEN-56.
+
+**D-392 — ISO dates in Spring request filters need no change (M52.4, 2026-12-22, amends D-388).**
+The test D-388 asked for found that every available locale reads ISO text for the seven `java.time` types as
+`standard()` does, on Spring 6.2 and 7.0 and on Boot 3.4's service with no configured formats. So `SpringFilters`
+keeps passing the text to the `ConversionService` only. Non-ISO text still follows the request's locale, which trying
+ISO first wouldn't change. Rejected: adding the ISO attempt anyway.
+→ `integration/50` R-SPR-23, AC-SPR-33.
 
 ## 2. Open questions
 

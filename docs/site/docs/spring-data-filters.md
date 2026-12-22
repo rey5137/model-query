@@ -100,6 +100,14 @@ Both binders skip `page`, `size` and `sort`. If the application renames or prefi
 use the binder returned by `binder.reserving("p", "size", "sort")` for a page key named `p`.
 This replaces the entire reserved set. Every other key must bind. The binder combines terms with AND.
 
+A field that shares a reserved name, such as a column called `size`, cannot be filtered by that key, so `bind`
+refuses it with `MQ1324` on every call, even with no parameters. Fix it either way:
+
+- reserve other keys with `binder.reserving(...)`, matching the paging parameters your application uses, or
+- leave the field out of the allow-list with `FieldIndex.only(...)`.
+
+`MQ1324` is a mistake in the application, so it is not among `requestErrors()`. `bindValues` reserves no name.
+
 ### Names and operators
 
 Use `name=value` for equality or `name[op]=value` for an explicit operator. A dot belongs to the field name,
@@ -123,6 +131,11 @@ a custom spelling. JPA then handles the database representation.
 `RequestFilters.ValueConverter.standard()` parses ISO values for `LocalDate`, `LocalDateTime`, `LocalTime`,
 `Instant`, `OffsetDateTime`, `OffsetTime` and `ZonedDateTime`. Other non-enum `java.time` types raise `MQ1320` with
 this converter; `java.time` enums such as `DayOfWeek` convert by name. `SpringFilters.request` uses the supplied Spring `ConversionService` instead.
+Send ISO text for dates and times. The service reads other text by the request's locale unless the application
+configures formats, and a configured format may refuse ISO text.
+
+A `BigDecimal` or `BigInteger` may have at most 1,000 digits and a scale from -1,000 to 1,000; anything past that is
+`MQ1320`, as is a text longer than 2,100 characters for such a column.
 
 ## Return HTTP 400 for binding errors
 

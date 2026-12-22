@@ -123,6 +123,11 @@ class GqlErrorsTest {
     }
 
     @Test
+    void ac_flt_44_a_reserved_filter_name_is_not_a_client_error() {
+        check(new ModelQueryDefinitionException(MqCode.MQ1324, "private filter name"), "INTERNAL_ERROR", "");
+    }
+
+    @Test
     void ac_gql_13_execution_exception_from_future_get_hides_the_internal_message() {
         var failure = new ModelQueryExecutionException(MqCode.MQ2210, "private column name");
         assertHidden(execute(env -> CompletableFuture.failedFuture(failure).get()));

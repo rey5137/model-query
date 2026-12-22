@@ -116,6 +116,7 @@ from 1 through that maximum, capped at `Integer.MAX_VALUE - 1`. Invalid combinat
 | `last: 10, before: $start` | Ten rows immediately preceding `startCursor` |
 
 Treat cursors as opaque. A malformed cursor gives `MQ2208` and a cursor for another order gives `MQ2209`.
+A number in a request filter or a cursor may have at most 1,000 digits and a scale from -1,000 to 1,000.
 The adapter encodes row cursors only when you select `edges { cursor }`, `pageInfo { startCursor }` or
 `pageInfo { endCursor }`. Selecting only nodes and page flags skips that work. Both ends are null for an
 empty page. Selecting `totalCount` runs a separate count over the filtered query.

@@ -30,6 +30,7 @@ import jakarta.persistence.Tuple;
 import jakarta.persistence.TypedQuery;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Order;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -451,6 +452,20 @@ class KeysetCursorTest {
                 .isInstanceOfSatisfying(ModelQueryExecutionException.class,
                         e -> assertThat(e.code()).isEqualTo(MqCode.MQ2210))
                 .hasMessageContaining("keyset column s2");
+    }
+
+    @Test
+    void ac_pag_38_encode_names_the_model_and_column_of_an_oversized_number() {
+        var first = ColumnField.of(Row3.class, ROOT, "d1", BigDecimal.class);
+        var second = ColumnField.of(Row3.class, ROOT, "d2", BigDecimal.class);
+        Keyset<Row3> keyset = keyset(readQuery(first.asc(), second.asc()), NullOrdering.NULLS_LAST,
+                KeysetNullKeys.HONOUR_NULL_PRECEDENCE);
+        assertThatThrownBy(() -> keyset.encode("query", rowOf(new SelectField<?, ?>[] {first, second, ID},
+                new Object[] {BigDecimal.ONE, new BigDecimal("1e1001"), 1L})))
+                .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ2210))
+                .hasMessageContaining("query: keyset column d2 of type java.math.BigDecimal cannot be carried")
+                .hasMessageContaining("more than 1,000 digits or a scale beyond 1,000 either way");
     }
 
     @Test

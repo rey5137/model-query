@@ -18,6 +18,7 @@ import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.SortSpec;
 import com.rey.modelquery.core.TableField;
+import com.rey.modelquery.jpa.RequestFilters;
 import com.rey.modelquery.spring.data.SpringFilters;
 import com.rey.modelquery.tck.col.ConstantRowEntity;
 import com.rey.modelquery.tck.col.ConstantStatus;
@@ -25,14 +26,24 @@ import com.rey.modelquery.tck.col.JoinTestSupport;
 import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckTest;
 import com.rey.modelquery.tck.sql.SqlSnapshots;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.OffsetTime;
+import java.time.ZonedDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.core.convert.support.DefaultConversionService;
+import org.springframework.format.support.DefaultFormattingConversionService;
 
 class SpringRequestFiltersTest {
     private static final TableField<ConstantRowEntity, ConstantRowEntity> ROWS =
@@ -101,6 +112,43 @@ class SpringRequestFiltersTest {
                 () -> binder.bind(Map.of("state", List.of("unknown")))).code()).isEqualTo(MqCode.MQ1320);
         var bound = binder.bind(params);
         sql(db, f -> bound.apply(f.gte(ID, 2L)));
+    }
+
+    @Test
+    void ac_spr_33_iso_dates_bind_alike_under_every_locale() {
+        var conversion = new DefaultFormattingConversionService();
+        var standard = RequestFilters.ValueConverter.standard();
+        var cases = Map.of(
+                LocalDate.class, List.of("2026-03-04", "2026-12-11", "2026-01-13"),
+                LocalDateTime.class, List.of("2026-03-04T05:06:07", "2026-03-04T05:06"),
+                LocalTime.class, List.of("05:06:07", "13:06"),
+                Instant.class, List.of("2026-03-04T05:06:07Z"),
+                OffsetDateTime.class, List.of("2026-03-04T05:06:07+01:00"),
+                OffsetTime.class, List.of("05:06:07+01:00"),
+                ZonedDateTime.class, List.of("2026-03-04T05:06:07+01:00[Europe/Paris]"));
+        try {
+            // The control: the request's locale reaches the service, so a locale's own format reads by it.
+            LocaleContextHolder.setLocale(Locale.US);
+            assertThat(conversion.convert("3/4/26", LocalDate.class)).isEqualTo(LocalDate.of(2026, 3, 4));
+            for (var locale : Locale.getAvailableLocales()) {
+                LocaleContextHolder.setLocale(locale);
+                cases.forEach((type, texts) -> texts.forEach(text -> assertThat((Object) conversion.convert(text, type))
+                        .as("%s %s %s", locale.toLanguageTag(), type.getSimpleName(), text)
+                        .isEqualTo(standard.convert(text, type))));
+            }
+        } finally {
+            LocaleContextHolder.resetLocaleContext();
+        }
+    }
+
+    @Test
+    void ac_flt_44_request_does_not_refuse_a_reserved_name_until_bind() {
+        var index = FieldIndex.builder(Key.class)
+                .select(ColumnField.of(Key.class, ROWS, "label", String.class).named("size")).build();
+        var binder = SpringFilters.request(index, new DefaultConversionService());
+        assertThat(assertThrows(ModelQueryDefinitionException.class, () -> binder.bind(Map.of())).code())
+                .isEqualTo(MqCode.MQ1324);
+        binder.reserving("page", "limit", "sort").bind(Map.of("size", List.of("a")));
     }
 
     @Test
