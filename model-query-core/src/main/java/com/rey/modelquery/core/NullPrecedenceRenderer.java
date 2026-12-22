@@ -26,7 +26,9 @@ public interface NullPrecedenceRenderer {
     /**
      * Whether a null test repeats the operand, including for a configured default (R-FCH-27). The default charges
      * explicit precedence because {@code order} may decline and trigger the portable CASE. Override to account for
-     * configured defaults or to omit the charge when native rendering is certain.
+     * configured defaults or to omit the charge when native rendering is certain. {@code true} also makes a
+     * {@code firstPerParent} child across a collection refuse an expression order with that precedence
+     * ({@code MQ1715}, D-396), so a renderer that writes the precedence natively overrides it to return {@code false}.
      */
     @Incubating
     default boolean emulates(CriteriaQuery<?> query, boolean ascending, NullPrecedence precedence) {

@@ -20,6 +20,7 @@ import com.rey.modelquery.graphql.GraphQlModel;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
 import com.rey.modelquery.tck.col.JoinTestSupport;
+import com.rey.modelquery.tck.col.LabelEntity;
 import com.rey.modelquery.tck.col.OrderEntity;
 import com.rey.modelquery.tck.col.OrderItemEntity;
 import com.rey.modelquery.tck.fch.OrderTwins;
@@ -513,6 +514,41 @@ class GqlSelectionTest {
             var defaults = schema(SDL.replace("first: Int", "first: Int = 1"), fetcher(session, 2, false));
             var rows = execute(defaults, new Probe("default", "lines { id }", "", ""));
             assertThat((Object) rows.getData()).isEqualTo(Map.of("orders", one));
+        }
+    }
+
+    @TckTest
+    void ac_fch_63_first_across_a_collection_orders_by_columns_the_client_did_not_select(TckDatabase db) {
+        var model = GraphQlModel.<LabelEntity, Long, GqlLabel>of("Label", QGqlLabel.fields())
+                .child(QGqlLabel.ORDERS, GraphQlModel.of("Order", QGqlOrder.fields()));
+        var application = QGqlLabel.query().orderBy(QGqlLabel.ID.asc())
+                .fetch(FetchPlan.of(QGqlLabel.ALL).child(QGqlLabel.ORDERS, FetchPlan.of(QGqlOrder.ALL),
+                        q -> q.orderBy(QGqlOrder.CUSTOMER_NAME.desc(), QGqlOrder.STATUS.asc()).unbounded())).build();
+        var sdl = """
+                type Query { labels: [Label!]! }
+                type Label { id: ID!, orders(first: Int): [Order!]! }
+                type Order { id: ID!, status: String! }
+                """;
+        try (var factory = JoinTestSupport.sessionFactory(db); var session = factory.openSession()) {
+            var orders = new HashMap<Long, List<Map<String, String>>>();
+            for (var row : session.createQuery("select l.id, o.id from LabelEntity l join l.orders o "
+                    + "left join o.referrer r order by l.id, r.name desc, o.status, o.id", Object[].class)
+                    .getResultList()) {
+                orders.computeIfAbsent((Long) row[0], ignored -> new ArrayList<>())
+                        .add(Map.of("id", row[1].toString()));
+            }
+            assertThat(orders.values()).anySatisfy(rows -> assertThat(rows).hasSizeGreaterThan(2));
+            var expected = session.createQuery("select l.id from LabelEntity l order by l.id", Long.class)
+                    .getResultList().stream().map(id -> Map.of("orders",
+                            orders.getOrDefault(id, List.of()).stream().limit(2).toList())).toList();
+            var executor = ModelQueryExecutor.create(session, LabelEntity.class, ModelQueryConfig.defaults());
+            var wiring = RuntimeWiring.newRuntimeWiring().type("Query", type -> type.dataFetcher("labels",
+                    env -> executor.list(model.select(env, application), Limit.unlimited())));
+            var schema = new SchemaGenerator().makeExecutableSchema(new SchemaParser().parse(sdl), wiring.build());
+            model.check(schema);
+            var result = GraphQL.newGraphQL(schema).build().execute("{ labels { orders(first: 2) { id } } }");
+            assertThat(result.getErrors()).isEmpty();
+            assertThat((Object) result.getData()).isEqualTo(Map.of("labels", expected));
         }
     }
 

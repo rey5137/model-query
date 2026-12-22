@@ -88,6 +88,10 @@ public final class ChildQuery<C> {
 
     /**
      * Keeps the first {@code n} distinct children per parent in child order, replacing any earlier bound (R-FCH-11).
+     * The parent key's attribute must be an integer type, {@code Boolean} or {@code UUID}. Another type is
+     * {@code MQ1715} before the parent's statement, since the database can treat distinct keys as equal (R-FCH-27).
+     * Across a collection, an order whose emulated null precedence renders a separate null test that
+     * {@code SELECT DISTINCT} can reject is {@code MQ1715} too, such as an expression with {@code nullsLast()}.
      *
      * @throws ModelQueryExecutionException {@code MQ2001} if {@code n} is below one
      */

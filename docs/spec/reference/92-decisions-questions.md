@@ -4381,7 +4381,8 @@ window sources; no in-memory fallback.
 
 *Amended by D-347:* The partition key refusals also cover decimal and floating-point keys.
 
-*Amended by D-376:* a capped child also refuses an order term outside its selection across a collection.
+*Amended by D-396:* across a collection a capped child also refuses a separate null test that `DISTINCT` can reject. An
+order term outside its selection is allowed.
 
 **D-344 — GraphQL `first` on a child list field (RFC 0039, 2026-12-20, user decision; amends D-329).**
 `first: Int` or `Int!` on a child list field is the cap. A stricter application cap wins; a `first` over an
@@ -4686,6 +4687,8 @@ outside the child's selection is refused. Both are `MQ1715` before any SQL. Reje
 key's database type, which keeps typed ids over integer columns but adds SPI. Breaks: ranked children keyed by a
 converted id class, an enum, `Character` or a date type, which shipped in 0.21.0; today a text-backed key can lose
 child rows silently.
+*Amended by D-396:* an order term outside the child's selection is not refused. What `SELECT DISTINCT` can reject is
+a separate null test.
 → `api/15` R-FCH-27.
 
 **D-377 — "First" values over a source without a unique key are refused (2026-12-22, user decision, amends
@@ -4885,6 +4888,23 @@ Known difference: over an entity root or a unique source, `first` keeps `nullsLa
 and an offset page keeps plain ascending, so where the key holds a NULL and the vendor sorts NULLs first the two can
 choose different rows. Aligning them would change the SQL of one.
 → `engine/20` R-EXE-05, R-EXE-12, AC-EXE-32, AC-EXE-33.
+
+**D-396 — Across a collection `firstPerParent` refuses a null test, not an unselected order term (M52.8, 2026-12-23,
+amends D-376).**
+Every order term is already selected and ordered by position, so a term outside the `SelectSet` ranks and is not
+refused. `SELECT DISTINCT` can reject the separate null test of an emulated null precedence. So when the outer ranked
+statement is `DISTINCT`, these are `MQ1715` before any SQL:
+- an expression term whose explicit or configured default null precedence the provider emulates;
+- without a provider renderer, any term whose null test is an order item of its own, and an expression term with an
+  explicit or configured default null precedence.
+
+The renderer that writes the order says whether it emits the test; no vendor is compared. The message names the term
+and the fix. Accepted cost: a few MySQL forms that worked are refused, such as an expression whose column is also
+selected. Known limit: a column the provider maps to a SQL formula (Hibernate `@Formula`) with an emulated null
+precedence passes the check and fails in the database on MySQL (error 3065), with no wrong rows. JPA metadata does not
+mark a formula, and asking the provider adds SPI. Rejected: selecting the null test as a hidden column, which changes
+rendering, direct-mapping slots and bind counts.
+→ `api/15` R-FCH-27, AC-FCH-63.
 
 ## 2. Open questions
 

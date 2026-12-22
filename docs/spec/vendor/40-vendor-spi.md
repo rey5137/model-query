@@ -62,6 +62,8 @@ streaming fetches and which tables an entity reads are provider mechanics too (D
 `boolean emulates(CriteriaQuery<?> query, boolean ascending, NullPrecedence precedence)` reports whether a
 null test repeats the operand. It defaults to true for explicit precedence because a renderer may decline
 and trigger the portable CASE. Override it for known native rendering and configured defaults.
+`true` also makes a `firstPerParent` child across a collection refuse an expression order with that precedence
+(`MQ1715`, D-396), so a renderer that writes the precedence natively overrides it to return `false`.
 Hibernate considers the dialect's ordering
 and the configured default when the request uses `DEFAULT`. Without a renderer, ranked rounds conservatively
 charge the extra operands for explicit precedence or a provider-reported default (R-FCH-27, D-348).

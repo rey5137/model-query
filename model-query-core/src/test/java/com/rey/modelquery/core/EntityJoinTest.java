@@ -33,6 +33,7 @@ class EntityJoinTest {
     static class Profile {}
     static final class Manager extends Profile {}
     static final class View {}
+    static final class Nested {}
 
     private static final TableField<Day, Day> DAY = TableField.root(Day.class);
     private static final OrderedColumnField<Sales, Day, Long> S_ID =
@@ -552,6 +553,82 @@ class EntityJoinTest {
         assertThat(DAY.key().describe()).isEqualTo("root Day");
         assertThat(boss.key().describe()).isEqualTo("join 'boss' (LEFT)");
         assertThat(boss.treat(Manager.class).key().describe()).isEqualTo("join 'boss' (LEFT).treat(Manager)");
+    }
+
+    @Test
+    void ac_src_83_the_fetch_check_passes_columns_read_through_a_bound_entity_join() {
+        var toOne = ColumnField.of(View.class, TableField.join(MANAGER.root(), "manager", JoinType.LEFT), "id",
+                Long.class);
+        var plan = FetchPlan.of(SelectSet.of(V_ID));
+        var nested = FetchPlan.of(SelectSet.<Nested>of()).enrich(Enricher.of(UnaryOperator.identity(),
+                ColumnField.of(Nested.class, TableField.root(Profile.class), "name", String.class)));
+        for (var needing : List.of(plan.enrich(Enricher.of(UnaryOperator.identity(), NAME)),
+                plan.enrich(Enricher.of(UnaryOperator.identity(), toOne)),
+                plan.child(children(NAME, String.class), plan), plan.child(children(toOne, Long.class), plan),
+                plan.join(FetchPlanTest.<View, Nested>joinField("manager", View.class, MANAGER.root()), nested))) {
+            var query = managed().fetch(needing).build();
+
+            assertThatCode(() -> query.checkFetch(SourceJoinTest.criteria())).doesNotThrowAnyException();
+        }
+    }
+
+    @Test
+    void ac_src_83_the_fetch_check_refuses_a_column_of_an_unbound_entity_join() {
+        var name = ColumnField.of(View.class, entity("other", MANAGER_ID).root(), "name", String.class);
+        var plan = FetchPlan.of(SelectSet.of(V_ID));
+        for (var needing : List.of(plan.enrich(Enricher.of(UnaryOperator.identity(), name)),
+                plan.child(children(name, String.class), plan))) {
+            var query = managed().fetch(needing).build();
+
+            assertThatThrownBy(() -> query.checkFetch(SourceJoinTest.criteria()))
+                    .hasMessageContaining("joined as 'other'")
+                    .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                            e -> assertThat(e.code()).isEqualTo(MqCode.MQ1003));
+        }
+    }
+
+    private static <V> ChildField<View, View> children(ColumnField<View, ?, V> key, Class<V> type) {
+        return new ChildField<>() {
+            @Override
+            public String name() {
+                return "children";
+            }
+
+            @Override
+            public ColumnField<View, ?, ?> key() {
+                return key;
+            }
+
+            @Override
+            public Optional<ColumnField<View, ?, ?>> foreignKey() {
+                return Optional.of(ColumnField.of(View.class, DAY, "parentKey", type));
+            }
+
+            @Override
+            public Optional<TableField<?, ?>> through() {
+                return Optional.empty();
+            }
+
+            @Override
+            public boolean isToMany() {
+                return true;
+            }
+
+            @Override
+            public ModelQuery.Builder<?, ?, View> query() {
+                return ModelQuery.builder(DAY, row -> new View()).primaryKey(PrimaryKey.of(V_ID));
+            }
+
+            @Override
+            public View with(View parent, List<View> rows) {
+                return parent;
+            }
+        };
+    }
+
+    private static ModelQuery.Builder<Day, Long, View> managed() {
+        return ModelQuery.builder(DAY, row -> new View()).primaryKey(PrimaryKey.of(V_ID))
+                .joinSource(SOURCE, SALES).joinEntity(MANAGER);
     }
 
     private static void mq1911(Runnable action, String detail) {

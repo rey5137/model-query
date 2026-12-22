@@ -124,6 +124,7 @@ import jakarta.persistence.metamodel.PluralAttribute;
 import jakarta.persistence.metamodel.SingularAttribute;
 import java.lang.reflect.AnnotatedElement;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.sql.SQLException;
 import java.sql.SQLTimeoutException;
 import java.sql.Time;
@@ -151,6 +152,7 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.Spliterator;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
@@ -244,6 +246,13 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     /** The mapped entity classes of each factory, read from its metamodel once; weak, so a closed factory is freed. */
     private static final Map<EntityManagerFactory, Set<Class<?>>> MAPPED_ENTITIES =
             Collections.synchronizedMap(new WeakHashMap<>());
+
+    /**
+     * Parent key types whose SQL equality is Java equality, so a ranked partition holds one key (D-376). A column
+     * boxes a primitive attribute type.
+     */
+    private static final List<Class<?>> RANKED_KEY_TYPES = List.of(Long.class, Integer.class, Short.class, Byte.class,
+            BigInteger.class, Boolean.class, UUID.class);
 
     @Incubating
     private static final Map<EntityManagerFactory, Map<Class<?>, Optional<List<UniqueKey>>>> UNIQUE_KEYS =
@@ -3861,16 +3870,10 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         if (!load.field().isToMany()) {
             throw cannotRank(load, "an Optional child");
         }
-        // A SQL partition can merge keys that are distinct in the parent map (D-347).
+        // A SQL partition can merge keys that are distinct in the parent map (D-347, D-376).
         Class<?> keyType = load.field().key().attributeType();
-        if (keyType == String.class) {
-            throw cannotRank(load, "a String parent key");
-        }
-        if (keyType == BigDecimal.class) {
-            throw cannotRank(load, "a BigDecimal parent key");
-        }
-        if (keyType == Float.class || keyType == Double.class || keyType == float.class || keyType == double.class) {
-            throw cannotRank(load, "a floating-point parent key");
+        if (!RANKED_KEY_TYPES.contains(keyType)) {
+            throw cannotRank(load, unsafeRankedKey(keyType));
         }
         if (child.source().isPresent() || child.joinsSource()) {
             throw cannotRank(load, "a source model or a source join");
@@ -3897,6 +3900,16 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 throw cannotRank(load, "a to-many join outside the key path: " + joinName(join));
             });
         }
+        if (ranksDistinct(built)) {
+            for (var order : child.orderBy()) {
+                if (order.nullTestOutsideDistinct(built, cb, configuredNulls())) {
+                    throw cannotRank(load, "an order by " + order.column() + " across a collection: its "
+                            + (order.nulls() == NullPrecedence.DEFAULT ? "configured default" : "explicit")
+                            + " null precedence renders as a separate null test, which SELECT DISTINCT can reject; "
+                            + "drop that null precedence, or match the list by a key that crosses no collection");
+                }
+            }
+        }
         if (renderOptions.sourceRenderer().isEmpty()) {
             throw new ModelQueryConfigurationException(MqCode.MQ4014,
                     load + ": firstPerParent needs a provider SourceRenderer");
@@ -3911,6 +3924,16 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     + "support (VendorProfile#sources(SourceFeature.WINDOW)) on " + vendor.detectedVendor());
         }
         return built;
+    }
+
+    private static String unsafeRankedKey(Class<?> type) {
+        if (type == String.class || type == BigDecimal.class) {
+            return "a " + type.getSimpleName() + " parent key";
+        }
+        if (type == Float.class || type == Double.class) {
+            return "a floating-point parent key";
+        }
+        return "a parent key of type " + type.getSimpleName();
     }
 
     private static ModelQueryDefinitionException cannotRank(ChildLoad<?, ?> load, String reason) {
@@ -5843,10 +5866,10 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         selected.add(renderer.window(cb, rank).alias("childRank"));
         body.query().orderBy(List.of()).multiselect(selected);
         outer.joins().addRankedBinds(body, load.query().orderBy(), reference ? 0 : keys.size(),
-                providerNulls.orElse(NullPrecedence.DEFAULT) != NullPrecedence.DEFAULT);
+                configuredNulls());
 
-        // Repeated pairs share one rank. DISTINCT keeps their copies out of the round limit (R-FCH-27).
-        if (outer.query().getRoots().stream().anyMatch(DefaultModelQueryExecutor::hasToManyJoin)) {
+        // checkedChild refused each order whose null test DISTINCT can reject (D-396).
+        if (ranksDistinct(outer)) {
             outer.query().distinct(true);
         }
         Root<Tuple> ranked = renderer.from(outer.query(), renderer.register(outer.query(), body.query()));
@@ -6249,6 +6272,15 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             var copy = support.flatMap(p -> p.countQuery(query));
             return new GroupCount(chained ? null : copy.orElse(null), copy.isPresent());
         }
+    }
+
+    /** Repeated pairs share one rank. DISTINCT keeps their copies out of the round limit (R-FCH-27). */
+    private static boolean ranksDistinct(BuiltQuery<?> outer) {
+        return outer.query().getRoots().stream().anyMatch(DefaultModelQueryExecutor::hasToManyJoin);
+    }
+
+    private boolean configuredNulls() {
+        return providerNulls.orElse(NullPrecedence.DEFAULT) != NullPrecedence.DEFAULT;
     }
 
     private static boolean hasToManyJoin(From<?, ?> from) {

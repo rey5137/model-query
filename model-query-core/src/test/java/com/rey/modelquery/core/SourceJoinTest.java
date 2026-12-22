@@ -392,7 +392,7 @@ class SourceJoinTest {
 
     /** A builder whose statements only root themselves: the checks above fail before anything else is rendered. */
     @SuppressWarnings("unchecked")
-    private static CriteriaBuilder criteria() {
+    static CriteriaBuilder criteria() {
         Root<Day> root = (Root<Day>) Proxy.newProxyInstance(Root.class.getClassLoader(), new Class<?>[] {Root.class},
                 (proxy, method, args) -> switch (method.getName()) {
                     case "getJavaType" -> Day.class;

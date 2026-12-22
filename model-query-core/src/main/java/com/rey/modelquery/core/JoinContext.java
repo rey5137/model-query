@@ -646,9 +646,7 @@ public final class JoinContext {
                 if (seen.add(expression)) {
                     extra -= expression.binds();
                 }
-                if (renderOptions.nullPrecedenceRenderer()
-                        .map(renderer -> renderer.emulates(body.query(), order.ascending(), order.nulls()))
-                        .orElse(configuredNulls || order.nulls() != NullPrecedence.DEFAULT)) {
+                if (order.repeatsOperand(renderOptions, body.query(), configuredNulls)) {
                     extra += 2 * expression.binds();
                 }
             }

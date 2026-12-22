@@ -337,10 +337,19 @@ order, the child primary key determines which rows survive. Use a positive limit
 This incubating feature requires `model-query-hibernate` for the source renderer (`MQ4014`) and a database
 profile with window functions (`MQ4015`). Both checks run even for an empty parent page.
 
-[`MQ1715`](diagnostics.md) means the plan cannot rank this child. Use a keyed list with a non-string parent
-key. Grouped queries, treated nodes, source models and source joins are unsupported. Key groups are allowed.
+[`MQ1715`](diagnostics.md) means the plan cannot rank this child. Use a keyed list whose parent key is `Long`,
+`Integer`, `Short`, `Byte`, `BigInteger`, `Boolean` or `UUID`. For a text, enum, `Character`, date, decimal or
+converted id key, use `maxPerParent` or read the children as their own list. The plan cannot see that a converter
+stores a `UUID` or integer key as text, so such a column must compare stored values exactly.
+Grouped queries, treated nodes, source models and source joins are unsupported. Key groups are allowed.
 A `foreignKey` or `through` match can cross collections. Any other to-many join left after filter rewriting,
 including a read through the same collection, is refused. A customizer cannot add a to-many join or another root.
+
+Across a collection you can order by a column the child does not select. An explicit or configured null precedence is
+refused where it needs a separate null test that `SELECT DISTINCT` can reject: on an expression when the database
+emulates it, and without the Hibernate renderer also on a plain column. Drop that null precedence, or match the list
+by a key that crosses no collection. One case is not caught: a Hibernate `@Formula` column with an emulated precedence
+fails in MySQL (error 3065) and returns no wrong rows.
 
 ## What to know
 

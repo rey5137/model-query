@@ -1652,6 +1652,9 @@ public final class ModelQuery<E, K, M> {
             if (column.table().isJoinedSource()) {
                 continue; // a joined source's column is its CTE's element, read through no join (R-SRC-21)
             }
+            if (startsAtBoundEntityJoin(column.table())) {
+                continue; // the scratch query registers no entity join; a path below one is to-one (R-SRC-23)
+            }
             for (Path<?> path = column.path(joins); path != null; path = path.getParentPath()) {
                 if (path instanceof Join<?, ?> join && join.getAttribute() instanceof PluralAttribute<?, ?, ?> many) {
                     throw new ModelQueryDefinitionException(MqCode.MQ1702, column + ": the fetch plan needs it, but "
@@ -1661,6 +1664,16 @@ public final class ModelQuery<E, K, M> {
                 }
             }
         }
+    }
+
+    /** Whether {@code table}'s path starts at an entity join this query binds; an unbound one stays {@code MQ1003}. */
+    private boolean startsAtBoundEntityJoin(TableField<?, ?> table) {
+        TableField<?, ?> start = table;
+        while (start.parent() != null) {
+            start = start.parent();
+        }
+        JoinKey key = start.key();
+        return entityJoins.stream().anyMatch(join -> join.root().key().equals(key));
     }
 
     /**

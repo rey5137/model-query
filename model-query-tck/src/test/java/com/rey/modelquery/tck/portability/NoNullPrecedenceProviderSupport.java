@@ -30,6 +30,19 @@ public class NoNullPrecedenceProviderSupport extends NoSourceProviderSupport {
         }
     }
 
+    /** Hibernate's orders, each explicit precedence reported as emulated, as a dialect without the clause does. */
+    public static final class Emulating extends NoNullPrecedenceProviderSupport {
+        @Override
+        public Optional<NullPrecedenceRenderer> nullPrecedence() {
+            var hibernate = new HibernateProviderSupport().nullPrecedence().orElseThrow();
+            return Optional.of(hibernate::order); // keeps the default emulates(...)
+        }
+    }
+
+    public static void emulating(Runnable work) {
+        serving(Emulating.class, work);
+    }
+
     public static void declining(Runnable work) {
         serving(Declining.class, work);
     }

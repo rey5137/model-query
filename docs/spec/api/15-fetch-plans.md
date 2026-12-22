@@ -57,6 +57,8 @@ enricher's declared columns, recursively through joins (R-FCH-07). Those columns
 presence keys (R-QRY-04, `MQ1409`), phase consistency (R-QRY-09), to-many joins (R-PAG-13), grouping (R-AGG-08,
 `MQ1401`) and counting (R-EXE-04). One that is read through a to-many join throws `MQ1702` on first execution, checked
 once per definition as the phases are (D-21, D-201), since `build()` has no metamodel to tell a to-many join from a to-one.
+A column read from a bound entity join, or from a path below it, passes this check: such a path is to-one, and the
+statement's own build refuses one that is not (`MQ1911`, R-SRC-23).
 `count`, which loads no children and runs no enricher, logs that check's failure as a `WARNING` and counts; the failure
 is not remembered, so the next call that returns models throws `MQ1702`. Every call that returns models (`list`,
 `one`, `first`, `one(query, key)`, `byKeys`, `page`, `export`) also builds each child statement of the plan, through its
@@ -109,6 +111,17 @@ before the parent statement even on an empty page (D-138), refuse with `MQ1715` 
 - A `String` parent key, since a collation can put distinct keys in the same partition.
 - *Amended by D-347:* A `BigDecimal`, `Float`, `Double`, `float` or `double` parent key. A partition can merge
   Java keys that differ in decimal scale or the sign of zero.
+- *Amended by D-376:* Any other parent key whose attribute type is not `Long`, `Integer`, `Short`, `Byte`, one of
+  their primitives, `BigInteger`, `Boolean`, `boolean` or `UUID`: an enum, `Character`, a `java.time` type or a value
+  class with an `AttributeConverter`. The database can hold such a key as text. The check reads the attribute's Java
+  type, before any model column converter. JPA metadata does not tell how an allowed type is stored, so a `UUID` or
+  `Long` that an `AttributeConverter` writes as text passes: its database collation must keep distinct keys distinct.
+- *Amended by D-396:* Across a collection, where the outer statement is `SELECT DISTINCT`, an order term whose null
+  precedence, explicit or configured, renders as a separate null test that `DISTINCT` can reject: an expression term
+  whose precedence is emulated, and without a provider renderer also any term whose null test is an order item of its
+  own. An order term outside the child's selection is not refused. Known limit: a column the provider maps to a SQL
+  formula (Hibernate `@Formula`) with an emulated precedence passes, and MySQL rejects the statement (error 3065)
+  with no wrong rows.
 
 The round requires `SourceFeature.WINDOW` (`MQ4015`) and a provider `SourceRenderer` (`MQ4014`), checked at the
 same point as for window sources (R-SRC-11). There is no in-memory fallback.
@@ -352,9 +365,12 @@ Check that an extra root added by a child customizer raises `MQ1715` on a keyed 
 with `correlatedChildRounds` on and off. Check the renderer requirement on direct, nested and key-grouped loads.
 Correlated rounds reject decimal and floating-point parent keys before SQL. A source renderer without a
 padding bound fails even for an unfiltered child. The dry run also reports the decimal and missing-bound cases.
+Check that a `Character`, enum, date or converted value-class parent key raises `MQ1715` naming the type from a page,
+a direct child statement and the dry run, and on an element child's key. Each allowed type loads its rows (D-376).
 
 Run `FetchPlanTest.ac_fch_61_*`, `CorrelatedChildStatementTest.ac_fch_61_*`, `FirstPerParentLoadTest.ac_fch_61_*`,
-`FirstPerParentKeyTest`, `FirstPerParentRefusalTest.ac_fch_61_*` and `ChildStatementPortabilityTest.ac_ins_17_capped_*`.
+`FirstPerParentKeyTest`, `ElementChildTest.ac_fch_61_*`, `FirstPerParentRefusalTest.ac_fch_61_*` and
+`ChildStatementPortabilityTest.ac_ins_17_capped_*`.
 
 **AC-FCH-62.** Compare capped loads with one ranked statement per parent in rows, child order, membership
 and failures. Check a keyed load against a source with `ROW_NUMBER` partitioned by parent and filtered by rank.
@@ -365,6 +381,13 @@ Detect each planted fault independently.
 Omit the child key on ties, drop the parent partition, take one extra rank, use `ROW_NUMBER` on a repeated
 pair or reuse the first round's keys in the CTE.
 Run `FirstPerParentDifferentialTest`.
+
+**AC-FCH-63.** Over `through` and `foreignKey` across a collection, order terms outside the child's selection, a
+joined column and an expression among them, and a plain column with either null precedence under a provider renderer,
+load the rows of the uncapped child cut to the limit. Each form D-396 refuses raises `MQ1715` naming the term, with no
+statement, on an empty page, from a direct child statement and in the dry run. Without a collection on the key path the
+same orders are accepted. A GraphQL child across a collection ordered by a term the client did not select loads.
+Run `FirstPerParentOrderTest` and `GqlSelectionTest.ac_fch_63_*`.
 
 **AC-FCH-02.** Generated and hand-written keyed and `through` children fail before child mapping and
 deduplication on a duplicate checked key (D-358).

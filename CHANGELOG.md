@@ -57,6 +57,12 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 - **Breaking change** — `first` over a non-unique source, or a `tree(...)` query without a primary key, orders by
   every selected column after the key, as an offset page does, and fails with `MQ2212` when one can't be ordered, such
   as a LOB or JSON column. Deselect it or make the source unique.
+- **Breaking change** — `firstPerParent` fails with `MQ1715`, before any SQL, unless the parent key is an integer type,
+  `Boolean` or `UUID`. A key held as text could silently lose child rows. For a parent keyed by a converted id class,
+  an enum, `Character` or a date type, use `maxPerParent` or read the children as a keyed list instead.
+  Across a collection it also fails for an order whose emulated null precedence `SELECT DISTINCT` can reject: on an
+  expression with a provider renderer, and on a column too without one. A few such forms ran on MySQL before. Drop the
+  null precedence there. Ordering by a column the child does not select still works.
 
 ### Fixed
 
@@ -66,6 +72,8 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
   now starts. Such an index is not treated as a key, and a failure to read the keys at boot logs a warning.
 - A Hibernate version whose internals for the key-join statement check moved is refused with `MQ4014` before any SQL.
 - A key-join catalog probe that could not run is no longer cached as "not proved".
+- A fetch plan whose child key or enricher reads a column of an entity join the query binds now runs. It failed with
+  `MQ1003`, which said that the join was not bound.
 - An arbiter predicate (`onConflict(...).where(...)`) whose text value holds a backslash now matches its partial
   index when PostgreSQL runs with `standard_conforming_strings` off.
 - The record of checked returning and arbiter statements is bounded per `EntityManagerFactory`. It previously grew

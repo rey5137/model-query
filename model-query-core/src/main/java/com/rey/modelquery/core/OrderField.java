@@ -2,6 +2,7 @@ package com.rey.modelquery.core;
 
 import com.rey.modelquery.annotations.Incubating;
 import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Order;
 import java.util.List;
@@ -94,6 +95,33 @@ public record OrderField<M, C>(SelectField<M, C> column, boolean ascending, Null
         }
         Order first = nulls == NullPrecedence.FIRST ? cb.asc(nullKey) : cb.desc(nullKey);
         return List.of(first, own);
+    }
+
+    /**
+     * Whether a null test repeats the operand in this order of {@code query}, for an explicit precedence or for the
+     * default the provider is configured with, {@code configuredNulls} (R-FCH-27, D-348).
+     */
+    boolean repeatsOperand(RenderOptions options, CriteriaQuery<?> query, boolean configuredNulls) {
+        return options.nullPrecedenceRenderer()
+                .map(renderer -> renderer.emulates(query, ascending, nulls))
+                .orElse(configuredNulls || nulls != NullPrecedence.DEFAULT);
+    }
+
+    /**
+     * Whether this order of {@code built} holds a null test that {@code SELECT DISTINCT} can reject: the portable
+     * form, an order item of its own, or a provider's test over an expression, which no selected column matches. A
+     * provider's test over a plain column reads a selected one (R-FCH-27, D-396).
+     */
+    @EngineFacing
+    public boolean nullTestOutsideDistinct(BuiltQuery<?> built, CriteriaBuilder cb, boolean configuredNulls) {
+        JoinContext joins = built.joins();
+        if (!(column instanceof ColumnField<?, ?, ?>)
+                && repeatsOperand(joins.renderOptions(), built.query(), configuredNulls)) {
+            return true;
+        }
+        // Limit (D-396): a Hibernate @Formula column passes here, and MySQL rejects its emulated null test (3065).
+        // Rendered again only to count its items, so it charges no bind.
+        return joins.uncharged(() -> toOrders(joins, cb), new int[1]).size() > 1;
     }
 
     /** The ungrouped rendering of {@link #toOrders(JoinContext, CriteriaBuilder, boolean)} (R-COL-12). */

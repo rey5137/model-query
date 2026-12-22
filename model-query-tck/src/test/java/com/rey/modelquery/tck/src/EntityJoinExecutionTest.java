@@ -9,6 +9,7 @@ import com.rey.modelquery.core.ChildField;
 import com.rey.modelquery.core.ColumnConverter;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.CountMode;
+import com.rey.modelquery.core.Enricher;
 import com.rey.modelquery.core.EntityJoin;
 import com.rey.modelquery.core.ExportOptions;
 import com.rey.modelquery.core.FetchPlan;
@@ -50,8 +51,16 @@ import jakarta.persistence.criteria.JoinType;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import java.util.logging.SimpleFormatter;
+import java.util.stream.Collectors;
 import javax.sql.DataSource;
 import org.hibernate.SessionFactory;
 import org.hibernate.cfg.AvailableSettings;
@@ -67,6 +76,10 @@ class EntityJoinExecutionTest {
     record Counted(Long id, Long count) {}
 
     record Parent(Long id, List<Detail> orders) {}
+
+    record Linked(Long id, Long customer, Long copyCustomer, String label, List<Long> orders) {}
+
+    record Ref(Long id) {}
 
     private static final TableField<OrderEntity, OrderEntity> ORDERS = TableField.root(OrderEntity.class);
     private static final ColumnField<Keys, OrderEntity, Long> S_ID =
@@ -98,6 +111,101 @@ class EntityJoinExecutionTest {
     private static final SourceQuery<Keys> KEYS = SourceQuery.builder(Keys.class, ORDERS,
             SelectSet.of(S_ID, S_CUSTOMER, S_VERSION), PrimaryKey.of(S_ID))
             .where(f -> f.gte(S_ID, 990L).lte(S_ID, 1020L)).build();
+
+    private static final OrderedColumnField<Linked, OrderEntity, Long> L_ID =
+            ColumnField.of(Linked.class, ORDERS, "id", Long.class);
+    private static final SourceJoin<Linked, Keys> L_SOURCE = SourceJoin.of("keys", Keys.class, JoinKind.LEFT,
+            List.of(SourceJoin.on(L_ID, S_ID)));
+    private static final ColumnField<Linked, Keys, Long> L_ANCHOR =
+            ColumnField.over(Linked.class, L_SOURCE.root(), S_ID);
+    private static final EntityJoin<Linked, CustomerEntity> L_CUSTOMER_JOIN = EntityJoin.of("customer",
+            CustomerEntity.class, JoinKind.LEFT,
+            List.of(EntityJoin.on(ColumnField.over(Linked.class, L_SOURCE.root(), S_CUSTOMER), "id")));
+    private static final EntityJoin<Linked, OrderEntity> L_COPY = EntityJoin.of("copy", OrderEntity.class,
+            JoinKind.LEFT, List.of(EntityJoin.on(L_ANCHOR, "id")));
+    private static final ColumnField<Linked, CustomerEntity, Long> L_CUSTOMER =
+            ColumnField.of(Linked.class, L_CUSTOMER_JOIN.root(), "id", Long.class);
+    private static final ColumnField<Linked, CustomerEntity, Long> L_COPY_CUSTOMER = ColumnField.of(Linked.class,
+            TableField.join(L_COPY.root(), "customer", JoinType.LEFT), "id", Long.class);
+    private static final OrderedColumnField<Ref, OrderEntity, Long> R_ID =
+            ColumnField.of(Ref.class, ORDERS, "id", Long.class);
+    private static final FetchPlan<Ref> REFS = FetchPlan.of(SelectSet.of(R_ID));
+
+    private static ModelQuery.Builder<OrderEntity, Long, Linked> linked() {
+        return ModelQuery.builder(ORDERS, row -> new Linked(row.get(L_ID), row.get(L_CUSTOMER),
+                        row.get(L_COPY_CUSTOMER), null, List.of()))
+                .joinSource(L_SOURCE, KEYS).joinEntity(L_CUSTOMER_JOIN).joinEntity(L_COPY)
+                .primaryKey(PrimaryKey.of(L_ID)).where(f -> f.in(L_ID, List.of(990L, 1030L))).orderBy(L_ID.asc());
+    }
+
+    private static ChildField<Linked, Ref> orders(ColumnField<Linked, ?, ?> key) {
+        return new ChildField<>() {
+            @Override
+            public String name() {
+                return "orders";
+            }
+
+            @Override
+            public ColumnField<Linked, ?, ?> key() {
+                return key;
+            }
+
+            @Override
+            public Optional<ColumnField<Ref, ?, ?>> foreignKey() {
+                return Optional.of(ColumnField.of(Ref.class, TableField.join(ORDERS, "customer", JoinType.INNER),
+                        "id", Long.class));
+            }
+
+            @Override
+            public Optional<TableField<?, ?>> through() {
+                return Optional.empty();
+            }
+
+            @Override
+            public boolean isToMany() {
+                return true;
+            }
+
+            @Override
+            public ModelQuery.Builder<?, ?, Ref> query() {
+                return ModelQuery.builder(ORDERS, row -> new Ref(row.get(R_ID))).primaryKey(PrimaryKey.of(R_ID))
+                        .orderBy(R_ID.asc());
+            }
+
+            @Override
+            public Linked with(Linked parent, List<Ref> rows) {
+                return new Linked(parent.id(), parent.customer(), parent.copyCustomer(), parent.label(),
+                        rows.stream().map(Ref::id).toList());
+            }
+        };
+    }
+
+    /** The executor's warnings while {@code work} runs, each formatted. */
+    private static List<String> warnings(Runnable work) {
+        List<String> warnings = new ArrayList<>();
+        Logger logger = Logger.getLogger("com.rey.modelquery.jpa.DefaultModelQueryExecutor");
+        Handler handler = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                if (record.getLevel().intValue() >= Level.WARNING.intValue()) {
+                    warnings.add(new SimpleFormatter().formatMessage(record));
+                }
+            }
+
+            @Override
+            public void flush() {}
+
+            @Override
+            public void close() {}
+        };
+        logger.addHandler(handler);
+        try {
+            work.run();
+        } finally {
+            logger.removeHandler(handler);
+        }
+        return warnings;
+    }
 
     static ModelQuery.Builder<OrderEntity, Long, Detail> details() {
         return ModelQuery.builder(ORDERS, row -> new Detail(row.get(ID), row.get(NAME), row.get(CUSTOMER_NAME),
@@ -235,6 +343,57 @@ class EntityJoinExecutionTest {
                             new Detail(3990L, null, null, null), new Detail(4990L, null, null, null));
                 })));
         assertThat(sql).hasSize(2).allSatisfy(statement -> assertThat(statement).contains("left join customers"));
+    }
+
+    @TckTest
+    void ac_src_83_a_plan_keyed_on_an_entity_join_column_lists_and_counts(TckDatabase db) {
+        // The to-one below the entity join keys the children, the joined entity's own id the enricher.
+        var plan = FetchPlan.of(SelectSet.of(L_ID)).child(orders(L_COPY_CUSTOMER), REFS)
+                .enrich(Enricher.<Linked, Long, String>byKey(Linked::customer,
+                        keys -> keys.stream().collect(Collectors.toMap(key -> key, key -> "c" + key)),
+                        (row, label) -> new Linked(row.id(), row.customer(), row.copyCustomer(), label, row.orders()),
+                        L_CUSTOMER));
+        var query = linked().fetch(plan).build();
+        List<Long> counted = new ArrayList<>();
+        List<Linked> listed = new ArrayList<>();
+        List<String> warnings = warnings(() -> SqlSnapshots.capture(db, ds -> withExecutor(ds, x -> {
+            counted.add(x.count(query));
+            listed.addAll(x.list(query, Limit.unlimited()));
+            assertThat(x.page(query, PageSpec.of(0, 5), CountMode.COUNT).content()).isEqualTo(listed);
+        })));
+        assertThat(counted).containsExactly(2L);
+        // Order 1030 is outside the source, so both LEFT joins are unmatched for it.
+        assertThat(listed).containsExactly(
+                new Linked(990L, 631L, 631L, "c631", List.of(990L, 1990L, 2990L, 3990L, 4990L)),
+                new Linked(1030L, null, null, null, List.of()));
+        assertThat(warnings).noneMatch(message -> message.contains("fetch plan of the query is invalid"));
+    }
+
+    @TckTest
+    void ac_src_83_a_needed_to_many_or_unbound_entity_join_column_fails_before_sql(TckDatabase db) {
+        var manyId = ColumnField.of(Linked.class, TableField.join(L_CUSTOMER_JOIN.root(), "orders", JoinType.LEFT),
+                "id", Long.class);
+        var unbound = ColumnField.of(Linked.class, EntityJoin.of("unbound", CustomerEntity.class, JoinKind.LEFT,
+                List.of(EntityJoin.on(L_ANCHOR, "id"))).root(), "id", Long.class);
+        List<String> sql = SqlSnapshots.capture(db, ds -> withExecutor(ds, x -> {
+            for (var entry : List.of(Map.entry(manyId, MqCode.MQ1911), Map.entry(unbound, MqCode.MQ1003))) {
+                var base = FetchPlan.of(SelectSet.of(L_ID));
+                for (var plan : List.of(base.child(orders(entry.getKey()), REFS),
+                        base.enrich(Enricher.of(UnaryOperator.identity(), entry.getKey())))) {
+                    for (var query : List.of(linked().fetch(plan).build(),
+                            linked().where(f -> f.eq(L_ID, -1L)).fetch(plan).build())) {
+                        for (Runnable call : List.<Runnable>of(() -> x.list(query, Limit.unlimited()),
+                                () -> x.page(query, PageSpec.of(0, 5), CountMode.COUNT),
+                                () -> x.page(query, PageSpec.of(0, 5), CountMode.INLINE_COUNT),
+                                () -> x.export(query, ExportOptions.of(5), rows -> rows, row -> {}))) {
+                            assertThatThrownBy(call::run).isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                                    e -> assertThat(e.code()).isEqualTo(entry.getValue()));
+                        }
+                    }
+                }
+            }
+        }));
+        assertThat(sql).isEmpty();
     }
 
     @TckTest

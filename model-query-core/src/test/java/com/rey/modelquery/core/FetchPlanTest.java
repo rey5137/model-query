@@ -734,7 +734,7 @@ class FetchPlanTest {
 
     // ---- support
 
-    private static <M, N> JoinField<M, N> joinField(String name, Class<M> model, TableField<?, ?> table) {
+    static <M, N> JoinField<M, N> joinField(String name, Class<M> model, TableField<?, ?> table) {
         return new JoinField<>() {
             @Override
             public String name() {
