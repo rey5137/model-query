@@ -614,10 +614,12 @@ does (R-COL-20). Within one kind, a key given twice with an equal field keeps on
 entry; with a different field, `FieldIndex.Builder.build()` throws `IllegalStateException`. The filter names (select
 columns and expressions, then filter-only columns) are one kind for this rule.
 
-**R-COL-24** *(D-121)* **`FieldIndex.only(names)`.** Returns an index holding just those keys, for a public API that
+**R-COL-24** *(D-121, D-367)* **`FieldIndex.only(names)`.** Returns an index holding just those keys, for an API that
 exposes part of a model. A kept set holds only the select fields the narrowed index keeps, so `only(List.of("ALL",
-"id"))` can't select more than `id`. A name that is not a key (of `names()` or `filterNames()`), or a kept set left
-empty, throws `MQ1105` naming it and the index's `names()` and `filterNames()`.
+"id"))` can't select more than `id`. Naming a correlated child keeps it and its nested index. Omitting it drops both.
+The incubating `correlatedNames()` lists those names in declaration order and is unmodifiable. They stay outside
+`names()` and remain unknown to `resolve`. A name absent from all three groups, or a kept set left
+empty, throws `MQ1105` naming it and listing `names()`, `filterNames()` and `correlatedNames()`, in that order.
 
 `@Incubating Optional<SelectSet<M>> presenceKey(String joinPath)` (D-335) returns the re-rooted key in component
 order for an exact, case-sensitive model join path exposed through a selectable column or explicit join set, including
@@ -846,7 +848,7 @@ the planner must see as a literal (a partial index's predicate, a selective enum
 | AC-COL-21 | `contains` is exact: a field equal by value is found, a column with another converter or table is not. Sets with the same fields in another order are equal and hash alike; `toString` reads `[OrderView.id, OrderView.status]` (R-COL-21). |
 | AC-COL-22 | `selectedIn` returns the selected subset in set order, empty when none, and `this` for a full unmarked set on an unmarked row. It works on scoped rows (including an unnamed join table) and sets over 64 fields. Repeated rows with the same source set and mask share a plan's result, including a marked full selection. Retaining the last result of successive marked selections leaves earlier source sets collectible. Eight threads with different selections and concurrent plans get correct results (R-COL-22, INV-9). |
 | AC-COL-23 | `resolve` returns known names' fields in input order with a set expanded in place and a repeated field once, children, value children and map children once each in input order, and unknown names distinct in input order; a filter-only name and `""` are unknown, a `null` element throws `NullPointerException`, an empty input gives an empty `select`, and the `Resolution` lists are copies. `select`, `filter`, `set`, `child`, `names()` and `filterNames()` agree with it (R-COL-23). |
-| AC-COL-24 | `only` narrows a kept set to the kept select fields and keeps filter-only columns and children by name; an unknown name, or a set left empty, throws `MQ1105` naming the name and the index's names (R-COL-24). |
+| AC-COL-24 | `only` narrows a kept set to the kept select fields and keeps filter-only columns and children by name. An unknown name, or a set left empty, throws `MQ1105` naming it and listing the index's `names()`, `filterNames()` and `correlatedNames()` (R-COL-24). |
 | AC-COL-25 | The builder derives each key as R-COL-23 says (property path, else attribute path; a filter-only column by its attribute path; a join set by its join's property path), keeps an equal field given twice once, and throws `IllegalStateException` for a different field under one key. |
 | AC-COL-26 | `AggregateField.named` is outside `equals` and `hashCode`, is kept by `as`, and is the aggregate's index key; a sort property equal to the `named` property or to the name selects the aggregate (R-COL-23, R-QRY-14). |
 | AC-COL-27 | Names from a `?fields=`-style list resolved through the generated `fields()` narrowed by `only(...)` and put into a query: the executed statement joins only the tables the selected fields need, a `@Selected` field holds exactly the selected columns and the unselected fields stay unfilled, an unknown name is reported in `unknown` and not thrown, and with only a child name `select` is empty and the application's fallback to `DEFAULT` runs (R-COL-23, R-COL-24, R-GEN-32). |
@@ -896,6 +898,7 @@ the planner must see as a literal (a partial index's predicate, a selective enum
 | AC-COL-73 | Two equal expressions, or two correlated values with their own sub-query contexts, that read joins of one key and different `on(...)` instances throw `MQ1101` even when the second reuses the first's cached rendering (R-COL-04, R-COL-19). |
 | AC-COL-74 | An unchecked bare param of a different boxed attribute type raises `MQ1514` at each tied factory in R-COL-40, including sub-select `in` and `notIn`, arithmetic, CASE branches and field-form `op` with and without `valueType()`. A user converter to bindable `F` accepts an unchecked `QueryParam<F>` in comparisons. `MQ1001` retains priority. Untyped positions build unchecked and AC-COL-59..63 still build unchanged. Core `ParamTypeCheckTest#ac_col_74_*`. |
 | AC-COL-75 | Flat roots inherit presence. Conflicting enclosing joins or independent keys still fail (D-338). |
+| AC-COL-76 | `only` keeps named correlated children with nested indexes. `correlatedNames()` preserves order (D-367). |
 
 AC-COL-36..39, 41 and 42 run on every Tier-1 vendor and both Hibernate lines. Each scalar terminal selects,
 filters and orders. AC-COL-41 covers all R-COL-33 refusals, including generated annotations and

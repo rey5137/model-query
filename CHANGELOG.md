@@ -12,6 +12,10 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Added (incubating)
 
+- Generated correlated children support direct and nested entity joins, including checked key validation
+  and `firstPerParent`.
+- `FieldIndex.only` accepts correlated child names and keeps their nested indexes. `correlatedNames()` lists
+  them in declaration order and `MQ1105` includes them among the accepted names.
 - Generated `FieldIndex` metadata exposes the selection reader and nested model indexes.
 - The optional `model-query-jackson` adapter follows mapped selections and child loads when writing JSON
   with Jackson 2 (2.18 or later) or Jackson 3. Register the module before using the mapper. See

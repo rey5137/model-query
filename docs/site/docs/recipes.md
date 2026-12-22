@@ -906,9 +906,10 @@ without a hand-kept map from strings to constants (D-121, RFC 0006). The generat
 `FieldIndex<Model>` keyed by the names a sort already uses. The index resolves names and nothing else; the whitelist,
 the response shape and the parsing of values stay in your application. The API is `@Incubating`.
 
-Narrow the index once with `only`, so the endpoint exposes part of the model and keeps the rest private. A name that
-isn't in the index, or a column set left empty, throws `MQ1105` at startup, because it is your own definition
-(R-COL-24):
+Narrow the index once with `only` so the endpoint exposes part of the model. Include a correlated child's name
+to keep the child and its nested index. Omit it to drop both. `correlatedNames()` lists these names in declaration
+order. They stay outside `names()` and appear in `resolve(...).unknown()`. An unknown name or a kept column set
+left empty throws `MQ1105` at startup (R-COL-24).
 
 ```java
 private static final FieldIndex<SelOrder> API_FIELDS =

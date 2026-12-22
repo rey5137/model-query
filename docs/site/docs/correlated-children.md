@@ -69,6 +69,59 @@ A broad predicate can match every child to every parent.
     List<OrderPeers> orders = orderRepository.findAll(query, Limit.of(10));
     ```
 
+## Entity joins on child models
+
+A generated correlated child can use `@JoinEntity` directly and through a nested `@Join`. Here the inner join
+keeps only lines with a matching detail. The previous line has its own entity join. These models show the
+`checkedMatched` part of the order.
+
+```java
+@QueryModel(root = OrderLine.class)
+@FilterColumn(name = "ORDER_ID", path = "orderId")
+@JoinEntity(name = "detail", entity = Detail.class, keyValidation = KeyJoinValidation.TRUST,
+        on = @JoinEntity.On(column = "id", attribute = "lineId"))
+public record TrustedLine(@PrimaryKey Long id,
+        @Column(entityJoin = "detail", attribute = "id") Long detailId) {}
+
+@QueryModel(root = OrderLine.class)
+@FilterColumn(name = "ORDER_ID", path = "orderId")
+@JoinEntity(name = "checked", entity = CheckedDetail.class, type = JoinKind.INNER,
+        uniqueness = Uniqueness.ASSERTED, keyValidation = KeyJoinValidation.CHECK,
+        on = @JoinEntity.On(column = "id", attribute = "lineId"))
+public record CheckedLine(@PrimaryKey Long id,
+        @Column(entityJoin = "checked", attribute = "id") Long detailId,
+        @Join Optional<TrustedLine> previous) {}
+
+@QueryModel(root = Order.class)
+public record JoinedOrder(@PrimaryKey Long id,
+        @Child(correlated = true) List<CheckedLine> checkedMatched) {}
+```
+
+Set `ranked` to `false` to load every matching line or `true` to keep the highest line ID per order.
+An order without a match gets an empty list. With checked validation, a duplicate match on a loaded line
+fails with `MQ2213`. A ranked load doesn't check lines below the limit. Child key groups fail with `MQ1711`.
+
+```java
+boolean ranked = false;
+var plan = FetchPlan.of(SelectSet.of(QJoinedOrder.ID))
+        .child(QJoinedOrder.CHECKED_MATCHED, FetchPlan.of(QCheckedLine.ALL.with(QCheckedLine.PREVIOUS)),
+                (f, outer) -> f.compare(QCheckedLine.ORDER_ID, Op.EQ, outer.column(QJoinedOrder.ID)),
+                q -> ranked ? q.orderBy(QCheckedLine.ID.desc()).firstPerParent(1) : q.unbounded());
+var query = QJoinedOrder.query().fetch(plan).orderBy(QJoinedOrder.ID.asc()).build();
+```
+
+=== "Plain JPA"
+
+    ```java
+    List<JoinedOrder> orders = executor.list(query, Limit.unlimited());
+    ```
+
+=== "Spring repository"
+
+    ```java
+    List<JoinedOrder> orders = orderRepository.findAll(query, Limit.unlimited());
+    ```
+
 ## What the second statement sees
 
 The parent query finishes its own statements first, including any primary-key-first selection or inline

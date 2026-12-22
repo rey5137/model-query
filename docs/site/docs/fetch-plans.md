@@ -303,8 +303,8 @@ and has a null `detailId`. An inner join would exclude that line before ranking.
     var orders = orderRepository.findAll(query, Limit.of(100));
     ```
 
-A `@Child(through = "lines")` can use the same element model. A generated correlated child with an
-entity join still fails with [`MQ3039`](diagnostics.md).
+A `@Child(through = "lines")` or a [correlated child](correlated-children.md#entity-joins-on-child-models)
+can use the same element model. A child with a source root or source join fails with [`MQ3039`](diagnostics.md).
 
 ### First n children per parent
 

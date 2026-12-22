@@ -433,6 +433,47 @@ class FieldIndexTest {
         assertThat(narrow.only(List.of("total")).names()).containsExactly("total");
     }
 
+    private record Peer(String name) implements CorrelatedChildField<OrderView, OrderView> {
+        public ColumnField<OrderView, ?, ?> key() { return ID; }
+        public boolean isToMany() { return true; }
+        public ModelQuery.Builder<?, ?, OrderView> query() { throw new AssertionError(); }
+        public OrderView with(OrderView view, List<OrderView> peers) { throw new AssertionError(); }
+    }
+
+    @Test
+    void ac_col_76_only_keeps_named_correlated_children_outside_resolution() {
+        var peers = new Peer("peers");
+        var nested = index();
+        var index = FieldIndex.builder(OrderView.class).select(ID).correlatedChild(peers, new Peer("others"))
+                .nestedIndex("peers", () -> nested).build();
+        var both = index.only(List.of("others", "id", "peers"));
+        assertThat(index.correlatedNames()).containsExactly("peers", "others");
+        assertThat(both.correlatedNames()).containsExactly("peers", "others");
+        assertThatThrownBy(() -> both.correlatedNames().remove("peers"))
+                .isInstanceOf(UnsupportedOperationException.class);
+        var alone = both.only(List.of("peers"));
+        assertThat(alone.correlatedNames()).containsExactly("peers");
+        assertThat(alone.correlatedChild("peers").orElseThrow()).isSameAs(peers);
+        assertThat(alone.nestedIndex("peers").orElseThrow()).isSameAs(nested);
+        assertThat(alone.names()).isEmpty();
+        assertThat(alone.resolve(List.of("peers")).unknown()).containsExactly("peers");
+
+        var dropped = both.only(List.of("id"));
+        assertThat(dropped.correlatedNames()).isEmpty();
+        assertThat(dropped.correlatedChild("peers")).isEmpty();
+        assertThat(dropped.nestedIndex("peers")).isEmpty();
+    }
+
+    @Test
+    void ac_col_76_unknown_name_lists_all_three_groups() {
+        var index = FieldIndex.builder(OrderView.class).select(ID).correlatedChild(new Peer("peers")).build();
+        assertThatThrownBy(() -> index.only(List.of("missing")))
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ1105))
+                .hasMessage("MQ1105: OrderView: only(...) names no key: [missing]; names() are [id], "
+                        + "filterNames() are [id], correlatedNames() are [peers]");
+    }
+
     @Test
     void ac_col_24_only_with_an_unknown_name_throws_mq1105_naming_it_and_the_index_names() {
         assertThatThrownBy(() -> index().only(List.of("id", "zip", "Status", "customer.country", "orders")))
@@ -440,7 +481,8 @@ class FieldIndexTest {
                         e -> assertThat(e.code()).isEqualTo(MqCode.MQ1105))
                 .hasMessageStartingWith("MQ1105: OrderView: only(...) names no key: [zip, Status]; names() are [id, "
                         + "status, total, customer.name, idPlus, orders, ALL, DEFAULT, customer, items, notes], "
-                        + "filterNames() are [id, status, total, customer.name, idPlus, customer.country]");
+                        + "filterNames() are [id, status, total, customer.name, idPlus, customer.country], "
+                        + "correlatedNames() are []");
     }
 
     @Test
