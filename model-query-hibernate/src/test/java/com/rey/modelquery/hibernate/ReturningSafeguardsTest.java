@@ -10,12 +10,16 @@ import com.rey.modelquery.jpa.spi.ReturningShape;
 import com.rey.modelquery.jpa.spi.WriteStatement;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
+import java.lang.reflect.Proxy;
 import java.util.List;
+import java.util.Map;
+import java.util.function.BiFunction;
 import org.hibernate.boot.registry.StandardServiceRegistryBuilder;
 import org.hibernate.cfg.AvailableSettings;
 import org.hibernate.cfg.Configuration;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.engine.spi.SharedSessionContractImplementor;
+import org.hibernate.metamodel.spi.MappingMetamodelImplementor;
 import org.hibernate.query.spi.DomainQueryExecutionContext;
 import org.hibernate.query.spi.QueryOptions;
 import org.hibernate.query.sqm.tree.SqmDmlStatement;
@@ -63,6 +67,35 @@ class ReturningSafeguardsTest {
             assertThat(HibernateMutations.warned(sf, outside)).as("not again for the same factory").isFalse();
             assertThat(HibernateMutations.warned(other, outside)).as("its own WARN").isTrue();
         }
+    }
+
+    // ---- a metamodel type that moved
+
+    @Test
+    void ac_vnd_14_a_metamodel_type_that_moved_refuses_a_returning_delete_rather_than_raising_a_linkage_error() {
+        try (SessionFactoryImplementor sf = factory()) {
+            SessionFactoryImplementor moved = answering(SessionFactoryImplementor.class, sf, Map.of(
+                    "unwrap", (proxy, args) -> proxy,
+                    "getMappingMetamodel", (proxy, args) -> answering(MappingMetamodelImplementor.class,
+                            (MappingMetamodelImplementor) sf.getMappingMetamodel(),
+                            Map.of("getEntityDescriptor", (metamodel, type) -> {
+                                throw new NoSuchMethodError("getEntityDescriptor");
+                            }))));
+            for (SessionFactoryImplementor factory : List.of(sf, moved)) {
+                assertThat(HibernateMutations.INSTANCE.rendered(factory, Probe.class, ReturningShape.SUFFIX,
+                        WriteStatement.UPDATE)).isTrue();
+                assertThat(HibernateMutations.INSTANCE.rendered(factory, Probe.class, ReturningShape.SUFFIX,
+                        WriteStatement.DELETE)).isEqualTo(factory == sf);
+            }
+        }
+    }
+
+    /** {@code target} behind a proxy that answers the methods named in {@code answers} itself. */
+    private static <T> T answering(Class<T> type, T target, Map<String, BiFunction<Object, Object[], Object>> answers) {
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, (proxy, method, args) -> {
+            BiFunction<Object, Object[], Object> answer = answers.get(method.getName());
+            return answer == null ? method.invoke(target, args) : answer.apply(proxy, args);
+        }));
     }
 
     // ---- the first-use SQL check
@@ -124,6 +157,38 @@ class ReturningSafeguardsTest {
         String quoted = "update Item i1_0 set name=' returning ''x'' ' where i1_0.id=?";
         assertThatCode(() -> HibernateMutations.checkSql(quoted, quoted + " returning name", 1, WriteStatement.UPDATE))
                 .doesNotThrowAnyException();
+    }
+
+    @Test
+    void ac_wrt_42_first_use_checks_keep_only_the_most_recent_sql_per_factory_including_arbiters() {
+        try (SessionFactoryImplementor sf = factory()) {
+            for (int id = 0; id < HibernateMutations.CHECKED_LIMIT; id++) {
+                checkLiteral(sf, id, 1);
+            }
+            checkLiteral(sf, 0, 2); // touch the oldest entry without rechecking it
+            checkLiteral(sf, HibernateMutations.CHECKED_LIMIT, 1);
+            assertThat(HibernateMutations.checkedCount(sf)).isEqualTo(HibernateMutations.CHECKED_LIMIT);
+
+            String upsert = "insert into Item(id) values (?) on conflict(id) do nothing";
+            HibernateMutations.checkArbiter(sf, WriteStatement.INSERT, null, upsert, upsert, upsert, 1);
+            assertThat(HibernateMutations.checkedCount(sf)).isEqualTo(HibernateMutations.CHECKED_LIMIT);
+            checkLiteral(sf, 0, 2);
+            for (int use = 1; use <= 2; use++) {
+                for (int evicted : new int[] {1, 2}) {
+                    assertThatThrownBy(() -> checkLiteral(sf, evicted, 2))
+                            .as("evicted id %d, use %d", evicted, use)
+                            .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                    e -> assertThat(e.code()).isEqualTo(MqCode.MQ4011))
+                            .hasMessageContaining("placeholders with 2 binders");
+                }
+            }
+        }
+    }
+
+    private static void checkLiteral(SessionFactoryImplementor sf, int id, int binders) {
+        String rendered = "update Item set name=? where id=" + id;
+        HibernateMutations.check(sf, WriteStatement.UPDATE, ReturningShape.SUFFIX, rendered,
+                rendered + " returning name", binders);
     }
 
     /** A statement that failed its first-use check is not recorded as checked, so its next use refuses again. */

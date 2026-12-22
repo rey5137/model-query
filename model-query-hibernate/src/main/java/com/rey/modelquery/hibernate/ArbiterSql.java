@@ -82,13 +82,23 @@ final class ArbiterSql {
                 .orElseThrow(() -> new ModelQueryDefinitionException(MqCode.MQ1508, attribute + ": the arbiter "
                         + "predicate's value " + value + " has no literal rendering through the attribute's mapping"));
         if (stored instanceof String text) {
-            return "'" + text.replace("'", "''") + "'";
+            return text(text);
         }
         if (stored instanceof Boolean || stored instanceof Number number && finite(number)) {
             return stored.toString();
         }
         throw new ModelQueryDefinitionException(MqCode.MQ1508, attribute + ": the arbiter predicate's value " + value
                 + " stores as " + stored.getClass().getName() + ", which is no SQL literal");
+    }
+
+    /**
+     * {@code text} as a string literal. One holding a backslash is an escape string with its backslashes doubled, which
+     * PostgreSQL, the only built-in vendor with an arbiter, reads the same whatever {@code standard_conforming_strings}
+     * is; a plain literal's backslash is an escape where that setting is off.
+     */
+    private static String text(String text) {
+        String quoted = "'" + text.replace("'", "''") + "'";
+        return text.indexOf('\\') < 0 ? quoted : "E" + quoted.replace("\\", "\\\\");
     }
 
     /** Whether {@code number} has an unquoted SQL literal: NaN and infinity have none. */

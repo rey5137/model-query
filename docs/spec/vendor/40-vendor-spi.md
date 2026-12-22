@@ -238,6 +238,8 @@ default Optional<ReturningSupport> returning();                        // empty:
 // spi
 interface ReturningSupport {
     boolean rendered(EntityManagerFactory emf, Class<?> entity, ReturningShape shape);
+    @Incubating
+    default boolean rendered(EntityManagerFactory emf, Class<?> entity, ReturningShape shape, WriteStatement kind);
     List<Object[]> rows(Query statement, Class<?> entity, List<String> attributes, ReturningShape shape);
     default void check(EntityManagerFactory emf, Class<?> entity, List<String> attributes);   // D-132: no-op
 }
@@ -248,7 +250,10 @@ enum WriteStatement { UPDATE, DELETE, INSERT }      // the statement kind a fact
 
 `ReturningShape` and `WriteStatement` name facts only. `rendered(emf, entity, shape)` reports whether this factory,
 entity and shape can return rows at all: false for a shape the provider cannot render, a root entity mapped to more
-than one table (`tablesOf`, as R-VND-15 refuses a lock), and a provider line whose calls moved. `rows(statement, entity,
+than one table (`tablesOf`, as R-VND-15 refuses a lock), and a provider line whose calls moved. The executor calls
+`rendered(emf, entity, shape, kind)` before the flush. Its default delegates to the three-argument method. Hibernate
+also answers false for `DELETE` when any mapping in the hierarchy has soft delete or a separate collection table,
+including an embedded collection or either side of a many-to-many (D-371). `rows(statement, entity,
 attributes, shape)` runs a write statement the executor already built — its parameters bound, its timeout set, its
 assignments and version handling in it — and returns one `Object[]` per changed row, each holding the values of
 `attributes`' columns in that order, as the entity holds them and before the column's converter, exactly as a tuple of a
@@ -261,7 +266,8 @@ column through its attribute's JDBC mapping, calls the `StatementInspector` and 
 own bulk path does. The `org.hibernate..internal..` types that takes live in one small adapter per Hibernate line behind
 a package-private interface, chosen by probing rather than by a version string, with one `WARN` outside an adapter's
 tested range and a first-use check of each translated statement, so a moved internal refuses with `MQ4011` rather than
-running SQL that may be wrong (R-WRT-50, INV-5).
+running SQL that may be wrong (R-WRT-50, INV-5). A factory remembers the 1000 most recently used statements that passed
+and checks any other again.
 
 **R-VND-18** A sequence's next value is a database fact and a provider rendering, as a constant is (D-129).
 `VendorProfile` gains `default boolean sequences()`, whether the database has sequences, `false` by default so a
@@ -812,7 +818,7 @@ explicitly (`likeIgnoreCase`, `nullsFirst`), and the library renders it the same
 | AC-VND-11 | `model-query-hibernate`'s `InsertSupport` reports each D-116 probe root's generator (assigned, `IDENTITY`, a sequence with its increment and whether a database sequence backs it, table, UUID, an `@IdClass` with no generated part as assigned) and its unsupported mappings (`JOINED`, `@SecondaryTable`, `@MapsId`, a generated composite part); draws distinct keys from a pooled sequence, a table and a UUID generator and refuses `IDENTITY`; reports `doNothingRendered` true on Hibernate 7 and on 6.x except on H2; and counts the version seed as one bind per row, on every Tier-1 vendor (R-VND-14). |
 | AC-VND-12 | `maxValuesRows()` defaults to 1,000, `conflictTargetHonoured()` to false and `conflictWhereSeesEarlierAssignments()` to true, `ProviderSupport#inserts()` to empty; the built-in profiles carry `vendor/41` §2's values (R-VND-14). |
 | AC-VND-13 | `LockSupport.rendered` is per dialect on both Hibernate lines (H2's `NO_WAIT`/`SKIP_LOCKED` refused on 6.6, allowed only for `exclusive()` on 7.x); a lock with no `locks()`, an unrendered wait, or a multi-table root is `MQ4010`; `apply` sets the lock mode, the Hibernate timeout hint and `followOnLocking=false` (R-VND-15, `engine/20` R-EXE-14). |
-| AC-VND-14 | `ProviderSupport#returning()` and `VendorProfile#returning(WriteStatement)` default to empty, so a write whose factory has neither is `MQ4011` at method entry; the built-in H2 profile reports `DELTA_TABLE` and PostgreSQL `SUFFIX` for update and delete, MySQL nothing; `model-query-hibernate`'s `ReturningSupport.rendered` is true on both Hibernate lines for a single-table entity and false for a `@SecondaryTable` root, and `rows` returns the columns of a changed row as a read tuple holds them; the translated SQL per line and dialect is `vendor/41` §7's (R-VND-17, R-WRT-50). |
+| AC-VND-14 | `ProviderSupport#returning()` and `VendorProfile#returning(WriteStatement)` default to empty, so a write whose factory has neither is `MQ4011` at method entry; the built-in H2 profile reports `DELTA_TABLE` and PostgreSQL `SUFFIX` for update and delete, MySQL nothing; `model-query-hibernate`'s `ReturningSupport.rendered` is true on both Hibernate lines for a single-table entity and false for a `@SecondaryTable` root, the statement-aware overload delegates by default and Hibernate refuses deletes for soft delete or a separate collection table anywhere in the hierarchy but allows a plain `mappedBy` one-to-many, and `rows` returns the columns of a changed row as a read tuple holds them; the translated SQL per line and dialect is `vendor/41` §7's (R-VND-17, R-WRT-50). |
 | AC-VND-15 | Target vendors are undeclared by default and kept by the other setters; the three forms declare the same set in enum order; an empty `Collection` or `String...` list is `MQ4003` and an unknown name `MQ4001`; each factory is checked against its own vendor (an H2 factory detected from `DatabaseMetaData` passes `[H2]`, an undetected one is `OTHER` and passes only when `OTHER` is listed); an explicit `vendor(...)` outside the list is refused; an explicit `MARIADB` passes `[MARIADB]` though its profile is `OTHER`'s; `ModelQueryExecutor.create` refuses a factory off the list; and the `MQ4012` message names the factory (quoting `ProviderSupport#factoryName`'s answer, default empty, else its class and identity; Hibernate answers a named session factory's name and nothing for an unnamed, blank-named or non-Hibernate factory), the vendor, how it was found and the list (R-VND-19). |
 | AC-VND-16 | No renderer, a Hibernate minor outside 6.6 and 7.4, or compliance mode: every treated node, `typeOf` and `ofType` is `MQ4014` before any statement in content, count, export and writes; `model-query-hibernate` serves the renderer on the 6.6.x and 7.4.x lines only and logs one WARN naming the reason, once per factory, and builds one renderer per factory (R-VND-26, D-154, D-155). |
 | AC-VND-17 | A site outside the table is `MQ4016` before any statement, an export's later page shapes and its count included; a treated node in a `CHILD` statement is `MQ4016`; the table's answer is per site, keyed by shape, anchoring, use set, strategy and shared column, on both Hibernate lines; `PortabilityCheck` reports the same sites offline, from the table alone (M28.8) (R-VND-26, D-154). |

@@ -15,6 +15,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -22,18 +23,19 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.WeakHashMap;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 import org.hibernate.Version;
 import org.hibernate.engine.jdbc.spi.JdbcCoordinator;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.engine.spi.SharedSessionContractImplementor;
 import org.hibernate.metamodel.mapping.AttributeMapping;
+import org.hibernate.metamodel.mapping.EmbeddableValuedModelPart;
 import org.hibernate.metamodel.mapping.EntityAssociationMapping;
 import org.hibernate.metamodel.mapping.EntityMappingType;
 import org.hibernate.metamodel.mapping.JdbcMapping;
 import org.hibernate.metamodel.mapping.ManagedMappingType;
 import org.hibernate.metamodel.mapping.MappingModelExpressible;
+import org.hibernate.metamodel.mapping.PluralAttributeMapping;
 import org.hibernate.metamodel.mapping.SelectableMapping;
 import org.hibernate.metamodel.mapping.SqlTypedMapping;
 import org.hibernate.query.spi.DomainQueryExecutionContext;
@@ -88,14 +90,35 @@ final class HibernateMutations implements ReturningSupport {
     private static final Map<SessionFactoryImplementor, Optional<Mutations>> PROBED =
             Collections.synchronizedMap(new WeakHashMap<>());
 
+    /** The most statements {@link #CHECKED} holds for one factory. */
+    static final int CHECKED_LIMIT = 1_000;
+
     /**
      * The statements that passed the first-use check on a factory, so the first use of each statement is checked and
      * the rest are not; a statement that failed is not recorded and is refused again on every use (R-WRT-50). Keyed by
      * the checked SQL, an arbiter upsert's as it was before its predicate's literals were spliced in, so one statement
-     * shape is one entry whatever its values (R-WRT-52, D-132).
+     * shape is one entry whatever its arbiter's values (R-WRT-52, D-132). Any other inlined literal is part of the SQL
+     * and makes its own entry, so a factory keeps at most {@link #CHECKED_LIMIT}, dropping the least recently used; a
+     * dropped statement is checked again on its next use.
      */
-    private static final Map<SessionFactoryImplementor, Set<Checked>> CHECKED =
+    private static final Map<SessionFactoryImplementor, Map<Checked, Boolean>> CHECKED =
             Collections.synchronizedMap(new WeakHashMap<>());
+
+    /** The statements recorded as checked on {@code sf}, in a map that is thread-safe and bounded. */
+    private static Map<Checked, Boolean> passed(SessionFactoryImplementor sf) {
+        return CHECKED.computeIfAbsent(sf, factory -> Collections.synchronizedMap(
+                new LinkedHashMap<>(16, 0.75f, true) {
+                    @Override
+                    protected boolean removeEldestEntry(Map.Entry<Checked, Boolean> eldest) {
+                        return size() > CHECKED_LIMIT;
+                    }
+                }));
+    }
+
+    /** How many statements are recorded as checked on {@code sf}. A test seam. */
+    static int checkedCount(SessionFactoryImplementor sf) {
+        return passed(sf).size();
+    }
 
     /** A statement the first-use check passed: its kind, its returning shape or {@code null}, and its SQL. */
     private record Checked(WriteStatement kind, ReturningShape shape, String sql) {}
@@ -122,9 +145,56 @@ final class HibernateMutations implements ReturningSupport {
     }
 
     /**
+     * A translated delete skips the bulk plan's soft-delete rewrite and collection cleanup (R-WRT-50, D-371).
+     * Check the whole hierarchy even when the requested type declares no collections itself.
+     */
+    @Override
+    public boolean rendered(EntityManagerFactory emf, Class<?> entity, ReturningShape shape, WriteStatement kind) {
+        if (kind != WriteStatement.DELETE) {
+            return rendered(emf, entity, shape);
+        }
+        return rendered(emf, entity, shape) && HibernateProviderSupport.sessionFactory(emf)
+                .map(sf -> singleDelete(sf, entity))
+                .orElse(false);
+    }
+
+    /**
+     * Whether Hibernate's own bulk delete of {@code entity} is one statement: false, not a {@link LinkageError}, where
+     * a metamodel type moved, as {@link #served} answers (D-132).
+     */
+    private static boolean singleDelete(SessionFactoryImplementor sf, Class<?> entity) {
+        try {
+            EntityMappingType root = sf.getMappingMetamodel().getEntityDescriptor(entity);
+            while (root.getSuperMappingType() != null) {
+                root = root.getSuperMappingType();
+            }
+            return !needsDeletePlan(root) && root.getSubMappingTypes().stream()
+                    .noneMatch(HibernateMutations::needsDeletePlan);
+        } catch (LinkageError moved) {
+            return false;
+        }
+    }
+
+    private static boolean needsDeletePlan(EntityMappingType entity) {
+        return entity.getSoftDeleteMapping() != null || hasCollectionTable(entity);
+    }
+
+    private static boolean hasCollectionTable(ManagedMappingType owner) {
+        for (int i = 0; i < owner.getNumberOfAttributeMappings(); i++) {
+            AttributeMapping attribute = owner.getAttributeMapping(i);
+            if (attribute instanceof PluralAttributeMapping plural && plural.getSeparateCollectionTable() != null
+                    || attribute instanceof EmbeddableValuedModelPart embedded
+                    && hasCollectionTable(embedded.getEmbeddableTypeDescriptor())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Resolves each of {@code attributes} on {@code entity}'s mapping against the table its write statement writes,
      * the root's, as {@link #rows} resolves it against the translated statement's target table, so a column off it is
-     * {@code MQ1809} before the flush (R-WRT-50, D-132). Called once {@link #rendered} is true: a single-table entity.
+     * {@code MQ1809} before the flush (R-WRT-50, D-132). Called once {@code rendered} is true: a single-table entity.
      */
     @Override
     public void check(EntityManagerFactory emf, Class<?> entity, List<String> attributes) {
@@ -318,13 +388,13 @@ final class HibernateMutations implements ReturningSupport {
      */
     static void check(SessionFactoryImplementor sf, WriteStatement kind, ReturningShape shape, String rendered,
             String sql, int binders) {
-        Set<Checked> passed = CHECKED.computeIfAbsent(sf, factory -> ConcurrentHashMap.newKeySet());
+        Map<Checked, Boolean> passed = passed(sf);
         Checked key = new Checked(kind, shape, sql);
-        if (passed.contains(key)) {
+        if (passed.get(key) != null) { // get, not containsKey: it marks the entry as used
             return;
         }
         checkSql(rendered, sql, binders, kind);
-        passed.add(key);
+        passed.put(key, Boolean.TRUE);
     }
 
     /**
@@ -335,13 +405,13 @@ final class HibernateMutations implements ReturningSupport {
      */
     static void checkArbiter(SessionFactoryImplementor sf, WriteStatement kind, ReturningShape shape,
             String translated, String rendered, String sql, int binders) {
-        Set<Checked> passed = CHECKED.computeIfAbsent(sf, factory -> ConcurrentHashMap.newKeySet());
+        Map<Checked, Boolean> passed = passed(sf);
         Checked key = new Checked(kind, shape, translated);
-        if (passed.contains(key)) {
+        if (passed.get(key) != null) {
             return;
         }
         checkArbiterSql(rendered, sql, binders, kind, shape != null);
-        passed.add(key);
+        passed.put(key, Boolean.TRUE);
     }
 
     /**
@@ -460,7 +530,10 @@ final class HibernateMutations implements ReturningSupport {
         }
     }
 
-    /** {@code sql} with every single-quoted literal emptied, its doubled quotes included. */
+    /**
+     * {@code sql} with every single-quoted literal emptied, its doubled quotes included. An escape string is read the
+     * same way, since {@link ArbiterSql} doubles its backslashes and quotes.
+     */
     private static String unquoted(String sql) {
         return sql.replaceAll("'(?:[^']|'')*'", "''");
     }

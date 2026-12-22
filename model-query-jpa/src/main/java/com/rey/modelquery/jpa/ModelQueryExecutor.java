@@ -357,6 +357,14 @@ public interface ModelQueryExecutor<E> {
     /**
      * {@link #updateReturning}, for {@code d}: the rows a returning delete changed, and {@code MQ4011} for a delete
      * (R-WRT-50).
+     *
+     * <p>A delete the provider runs as more than one statement is refused too: when any entity in the root's hierarchy
+     * has a soft-delete mapping, or a collection or join table the provider's delete cleans up (D-371). Read the rows,
+     * then {@link #delete}.
+     *
+     * @throws com.rey.modelquery.core.ModelQueryExecutionException {@code MQ4011}, at method entry and before the flush
+     *     and any statement, where {@link #updateReturning} throws it, or for a soft-delete mapping or a collection or
+     *     join table in the root's hierarchy (R-VND-17)
      */
     @Incubating
     <R> List<R> deleteReturning(ModelDelete<E, ?> d, ModelQuery<E, ?, R> returning);

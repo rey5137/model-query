@@ -12,6 +12,8 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Added (incubating)
 
+- `ReturningSupport.rendered` now accepts a `WriteStatement` kind in a default overload that delegates to
+  the existing three-argument method.
 - Generated correlated children support direct and nested entity joins, including checked key validation
   and `firstPerParent`.
 - `FieldIndex.only` accepts correlated child names and keeps their nested indexes. `correlatedNames()` lists
@@ -23,12 +25,18 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Changed
 
+- **Breaking change** — Hibernate refuses `deleteReturning` with `MQ4011` before flushing if any entity in
+  the hierarchy uses `@SoftDelete` or a separate collection table. Read the rows first, then call `delete`.
 - **Breaking change** — An ungrouped export now fails with `MQ2213` when a source repeats a primary key
   within one page, even if other rows separate the duplicates. Repeats from filter-only to-many joins still
   export once.
 
 ### Fixed
 
+- An arbiter predicate (`onConflict(...).where(...)`) whose text value holds a backslash now matches its partial
+  index when PostgreSQL runs with `standard_conforming_strings` off.
+- The record of checked returning and arbiter statements is bounded per `EntityManagerFactory`. It previously grew
+  with every distinct inlined literal.
 - First-run checks run once per query definition and `EntityManagerFactory`. A failed check runs again on retry.
 - Grouped export compares array keys by content, so a group shifted across a page boundary is delivered once.
 - Grouped export keeps distinct groups on one page even when a converter decodes their keys to the same value.

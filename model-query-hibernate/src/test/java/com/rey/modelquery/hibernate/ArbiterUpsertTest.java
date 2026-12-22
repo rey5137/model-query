@@ -98,6 +98,18 @@ class ArbiterUpsertTest {
     }
 
     @Test
+    void ac_wrt_45_backslashes_use_escape_strings_and_literal_anchors_and_binders_are_ignored() {
+        List<Condition> arbiter = arbiter(f -> f.in(SKU, List.of("a\\'b", "\\' ? on conflict(x) returning ")));
+        try (SessionFactoryImplementor sf = factory("arbiter-escapes", new PostgreSQLDialect());
+                Session session = sf.openSession()) {
+            String sql = HibernateMutations.translated(insert(session, arbiter), Stock.class, List.of("id"),
+                    ReturningShape.SUFFIX);
+            assertThat(sql).contains("where sku in (E'a\\\\''b', E'\\\\'' ? on conflict(x) returning ') ")
+                    .endsWith("do update set qty=excluded.qty returning id");
+        }
+    }
+
+    @Test
     void ac_wrt_45_the_wrapped_statement_keeps_its_arbiter_through_fluent_calls_and_unwrap() {
         try (SessionFactoryImplementor sf = factory("arbiter-proxy", new PostgreSQLDialect());
                 Session session = sf.openSession()) {

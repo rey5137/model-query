@@ -26,6 +26,7 @@ import com.rey.modelquery.jpa.spi.DatabaseVendor;
 import com.rey.modelquery.jpa.spi.ProviderSupport;
 import com.rey.modelquery.jpa.spi.ReturningShape;
 import com.rey.modelquery.jpa.spi.ReturningSupport;
+import com.rey.modelquery.jpa.spi.WriteStatement;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Query;
@@ -157,6 +158,18 @@ class ReturningWriteExecutionTest {
     // ---- which factories refuse a returning write
 
     @Test
+    void ac_vnd_14_the_statement_overload_asks_a_provider_implementing_only_the_original_rendered() {
+        ReturningSupport support = new Returning().returning().orElseThrow();
+        try (SessionFactory multi = factory("legacy", MULTI_TABLE)) {
+            var shape = ReturningShape.DELTA_TABLE;
+            for (WriteStatement kind : WriteStatement.values()) {
+                assertThat(support.rendered(sessions, KeysetRowEntity.class, shape, kind)).isTrue();
+                assertThat(support.rendered(multi, KeysetRowEntity.class, shape, kind)).isFalse();
+            }
+        }
+    }
+
+    @Test
     void ac_wrt_42_43_a_factory_that_cannot_return_rows_throws_mq4011_before_any_statement() {
         withTransaction(sessions, em -> assertMq4011(ModelQueryExecutor.create(em, KeysetRowEntity.class, MYSQL),
                 "the vendor profile reports no returning shape for it (VendorProfile#returning)"));
@@ -165,8 +178,16 @@ class ReturningWriteExecutionTest {
                     "has no ReturningSupport (ProviderSupport#returning())"));
         }
         try (SessionFactory multi = factory("multi", MULTI_TABLE)) {
-            withTransaction(multi, em -> assertMq4011(ModelQueryExecutor.create(em, KeysetRowEntity.class, H2),
-                    "cannot return rows for KeysetRowEntity (ReturningSupport#rendered)"));
+            withTransaction(multi, em -> {
+                ModelQueryExecutor<KeysetRowEntity> executor =
+                        ModelQueryExecutor.create(em, KeysetRowEntity.class, H2);
+                assertMq4011(executor, "cannot return rows for KeysetRowEntity (ReturningSupport#rendered)");
+                assertThatThrownBy(() -> executor.deleteReturning(delete(), RETURNING.build()))
+                        .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                e -> assertThat(e.code()).isEqualTo(MqCode.MQ4011))
+                        .hasMessageContainingAll("mapped to more than one table", "soft delete", "collection table",
+                                "read the rows, then delete");
+            });
         }
         assertThat(SQL).isEmpty();
         assertThat(Returning.CALLS).isEmpty();

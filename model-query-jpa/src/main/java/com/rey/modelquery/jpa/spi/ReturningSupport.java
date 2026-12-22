@@ -27,9 +27,18 @@ public interface ReturningSupport {
     boolean rendered(EntityManagerFactory emf, Class<?> entity, ReturningShape shape);
 
     /**
+     * Whether the provider can return rows for this statement kind before the executor flushes (R-VND-17, D-371).
+     * The default keeps the provider's answer for the entity and shape, independent of the kind.
+     */
+    @Incubating
+    default boolean rendered(EntityManagerFactory emf, Class<?> entity, ReturningShape shape, WriteStatement kind) {
+        return rendered(emf, entity, shape);
+    }
+
+    /**
      * Checks {@code attributes}, the returning query's columns, against the table {@code entity}'s write statement
      * writes on {@code emf}'s provider, before the flush and any statement (R-WRT-50, INV-5, D-132): the engine calls
-     * it once {@link #rendered} has answered true. An implementation refuses here what {@link #rows} would refuse.
+     * it once {@code rendered} has answered true. An implementation refuses here what {@link #rows} would refuse.
      *
      * <p>The default checks nothing, leaving the refusal to {@link #rows}.
      *

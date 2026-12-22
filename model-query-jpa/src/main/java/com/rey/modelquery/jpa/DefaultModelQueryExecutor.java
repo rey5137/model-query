@@ -2607,9 +2607,13 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         if (support == null) {
             throw cannotReturn(kind, returningSupportAbsence());
         }
-        if (!support.rendered(em.getEntityManagerFactory(), rootEntity, shape)) {
+        if (!support.rendered(em.getEntityManagerFactory(), rootEntity, shape, kind)) {
+            String advice = kind == WriteStatement.DELETE
+                    ? ". For a root mapped to more than one table, or soft delete or a separate collection table in "
+                            + "the hierarchy, read the rows, then delete."
+                    : "";
             throw cannotReturn(kind, "provider " + support.getClass().getName() + " cannot return rows for "
-                    + rootEntity.getSimpleName() + " (ReturningSupport#rendered)");
+                    + rootEntity.getSimpleName() + " (ReturningSupport#rendered)" + advice);
         }
         List<String> asked = returning.returningPaths();
         List<String> paths = throughIds(asked);

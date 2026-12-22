@@ -165,7 +165,9 @@ public interface ModelQueryRepository<E> {
 
     /**
      * {@link ModelQueryExecutor#deleteReturning(ModelDelete, ModelQuery)}, in a transaction as
-     * {@link #updateReturning} runs (R-SPR-10, R-WRT-50).
+     * {@link #updateReturning} runs (R-SPR-10, R-WRT-50). It is {@code MQ4011} for an entity with a soft-delete
+     * mapping, or a collection or join table the provider's delete cleans up, in its hierarchy: read the rows, then
+     * {@link #delete}.
      */
     @Incubating
     <R> List<R> deleteReturning(ModelDelete<E, ?> d, ModelQuery<E, ?, R> returning);

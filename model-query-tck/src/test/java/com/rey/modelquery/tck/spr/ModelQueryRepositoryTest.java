@@ -138,6 +138,18 @@ class ModelQueryRepositoryTest {
     private static final ModelDelete<CustomerEntity, Long> DELETE_TEMPORARY_CUSTOMERS = ModelDelete.builder(CUSTOMERS)
             .primaryKey(PrimaryKey.of(CUSTOMER_ID)).where(f -> f.gt(CUSTOMER_ID, TEMPORARY)).build();
 
+    /** What {@code deleteReturning} returns of a customer, a root without a collection table (D-371). */
+    record CustomerRow(Long id, String name) {}
+
+    private static final ColumnField<CustomerRow, CustomerEntity, Long> CUSTOMER_ROW_ID =
+            ColumnField.of(CustomerRow.class, CUSTOMERS, "id", Long.class);
+    private static final ColumnField<CustomerRow, CustomerEntity, String> CUSTOMER_ROW_NAME =
+            ColumnField.of(CustomerRow.class, CUSTOMERS, "name", String.class);
+    private static final ModelQuery<CustomerEntity, ?, CustomerRow> CUSTOMER_ROWS = ModelQuery
+            .builder(CUSTOMERS, row -> new CustomerRow(row.get(CUSTOMER_ROW_ID), row.get(CUSTOMER_ROW_NAME)))
+            .select(SelectSet.of(CUSTOMER_ROW_ID, CUSTOMER_ROW_NAME))
+            .build();
+
     /** A probe row of the UUID-generated root and of the {@code persist} root. */
     record Coded(String code, String name) {}
 
@@ -324,13 +336,26 @@ class ModelQueryRepositoryTest {
             // Committed: read over a connection of its own.
             assertThat(statuses(jdbc)).containsExactly("PAID", "PAID", "PAID");
 
-            List<OrderRow> deleted = withRepository(dataSource, DefaultTransactions.class,
-                    (repository, context) -> repository.deleteReturning(delete, ORDER_ROWS.build()));
-            assertThat(deleted).extracting(OrderRow::id).containsExactlyInAnyOrder(TEMPORARY + 1, TEMPORARY + 2,
-                    TEMPORARY + 3);
-            assertThat(statuses(jdbc)).isEmpty();
+            // An order's tags are in a table of their own: refused, and every row stays (D-371).
+            withRepository(dataSource, DefaultTransactions.class, (repository, context) -> {
+                assertThatThrownBy(() -> repository.deleteReturning(delete, ORDER_ROWS.build()))
+                        .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                e -> assertThat(e.code()).isEqualTo(MqCode.MQ4011));
+                return null;
+            });
+            assertThat(statuses(jdbc)).containsExactly("PAID", "PAID", "PAID");
+
+            StarterTest.insertTemporaryCustomers(jdbc, 2);
+            List<CustomerRow> deleted = withRepository(dataSource, DefaultTransactions.class,
+                    (repository, context) -> context.getBean(CustomerRepository.class)
+                            .deleteReturning(DELETE_TEMPORARY_CUSTOMERS, CUSTOMER_ROWS));
+            assertThat(deleted).containsExactlyInAnyOrder(new CustomerRow(TEMPORARY + 1, "Temporary " + (TEMPORARY + 1)),
+                    new CustomerRow(TEMPORARY + 2, "Temporary " + (TEMPORARY + 2)));
+            // Committed: read over a connection of its own.
+            assertThat(StarterTest.temporaryCustomers(jdbc)).isEmpty();
         } finally {
             jdbc.update("delete from orders where id > " + TEMPORARY);
+            jdbc.update("delete from customers where id > " + TEMPORARY);
         }
     }
 

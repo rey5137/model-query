@@ -19,6 +19,7 @@ import com.rey.modelquery.core.ModelDelete;
 import com.rey.modelquery.core.ModelInsert;
 import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.ModelQueryConfigurationException;
+import com.rey.modelquery.core.ModelQueryExecutionException;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.ModelUpdate;
 import com.rey.modelquery.core.MqCode;
@@ -511,7 +512,8 @@ class IsolatedFilterTest {
     @TckTest
     void ac_vnd_20_wrapped_treat_refuses_update_and_delete_before_any_statement(TckDatabase db) {
         assertThat(SqlSnapshots.capture(db, ds -> transaction(ds, em ->
-                refusedWrites(em, Purchase.class, PURCHASE, PURCHASE_ID, PURCHASE_VERSION, 42, PAID_LINES)))).isEmpty();
+                refusedWrites(em, Purchase.class, PURCHASE, PURCHASE_ID, PURCHASE_VERSION, 42, PAID_LINES,
+                        IsolatedFilterTest::refusedTreat)))).isEmpty();
     }
 
     @TckTest
@@ -539,7 +541,8 @@ class IsolatedFilterTest {
         assertThat(SqlSnapshots.capture(db, ds -> {
             try (var factory = TreatTestSupport.factory(ds)) {
                 factory.inTransaction(em -> {
-                    refusedWrites(em, TreatTestSupport.Holder.class, holders, id, label, "changed", where);
+                    refusedWrites(em, TreatTestSupport.Holder.class, holders, id, label, "changed", where,
+                            IsolatedFilterTest::refusedCollectionTable);
                     var keys = List.of(1L);
                     var update = ModelUpdate.builder(holders).primaryKey(PrimaryKey.of(id))
                             .set(label, "changed").whereKeys(keys).where(where).build();
@@ -551,8 +554,10 @@ class IsolatedFilterTest {
         })).isEmpty();
     }
 
+    /** Every write is the treat's refusal, except {@code deleteReturning}, whose refusal depends on the root. */
     private static <E, C> void refusedWrites(EntityManager em, Class<E> type, TableField<E, E> root,
-            ColumnField<Key, E, Long> id, ColumnField<Key, E, C> column, C value, UnaryOperator<Filters<Key>> term) {
+            ColumnField<Key, E, Long> id, ColumnField<Key, E, C> column, C value, UnaryOperator<Filters<Key>> term,
+            Consumer<Runnable> refusedDeleteReturning) {
         var sub = SubSelect.of(id).where(term);
         UnaryOperator<Filters<Key>> nested = f -> f.in(id, sub);
         var executor = executor(em, type);
@@ -571,7 +576,7 @@ class IsolatedFilterTest {
                 refusedTreat(() -> executor.updateReturning(update.build(), returning));
             }
             if (profile.returning(WriteStatement.DELETE).isPresent()) {
-                refusedTreat(() -> executor.deleteReturning(delete.build(), returning));
+                refusedDeleteReturning.accept(() -> executor.deleteReturning(delete.build(), returning));
             }
             refusedTreat(() -> executor.update(update.chunked(ChunkOptions.size(2)).build()));
             refusedTreat(() -> executor.delete(delete.chunked(ChunkOptions.size(2)).build()));
@@ -621,6 +626,12 @@ class IsolatedFilterTest {
     private static void refusedTreat(Runnable render) {
         assertThatThrownBy(render::run).isInstanceOfSatisfying(ModelQueryConfigurationException.class,
                 e -> assertThat(e.code()).isEqualTo(MqCode.MQ4016)).hasMessageContaining(LABEL);
+    }
+
+    /** {@code Holder.payments} is a join table, so {@code deleteReturning} stops before the treat check (D-371). */
+    private static void refusedCollectionTable(Runnable write) {
+        assertThatThrownBy(write::run).isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                e -> assertThat(e.code()).isEqualTo(MqCode.MQ4011)).hasMessageContaining("collection table");
     }
 
     @TckTest

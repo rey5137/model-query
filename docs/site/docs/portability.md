@@ -266,7 +266,8 @@ Checks that depend on the persistence provider or entity mapping rather than the
 alike: `MQ4012` when a target or factory vendor is outside `targetVendors`, `MQ4010` and `MQ4011` on a root entity
 mapped to multiple tables, `MQ4009` and `MQ4014` when a required `ProviderSupport` renderer is absent (or disabled by
 `hibernate.jpa.compliance.query=true`), and `MQ4016` on an unsupported [inheritance `treat`](inheritance-roots.md)
-site. See [Diagnostics](diagnostics.md) for every code.
+site. Hibernate also refuses `deleteReturning` with `MQ4011` when any entity in the hierarchy uses `@SoftDelete`
+or a separate collection table. See [Diagnostics](diagnostics.md) for every code.
 
 ## A fast net, not a database
 

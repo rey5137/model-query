@@ -213,6 +213,10 @@ changed as models, in one statement (R-WRT-50, `@Incubating`). `returning` is a 
 supplies the selection and the mapper, exactly as for
 [`persist(persist, returning)`](inserts.md#returning-a-model); its columns are read after the write, so an
 update returns the new values and a delete the deleted rows.
+If any entity in the hierarchy uses Hibernate's `@SoftDelete` or a separate collection table, `deleteReturning`
+fails with `MQ4011` before flushing, so read the rows first and then call `delete`.
+Bulk inserts into `@SoftDelete` entities follow the provider: Hibernate 6.6 and 7.4 leave the indicator column out,
+so it needs a database default, with `insertReturning` as with `insert`.
 
 ```java
 var update = ModelUpdate.builder(ITEM_ROWS).primaryKey(PrimaryKey.of(ITEM_ROW_ID))

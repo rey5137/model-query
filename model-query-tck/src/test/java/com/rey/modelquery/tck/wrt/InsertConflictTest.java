@@ -746,6 +746,37 @@ class InsertConflictTest {
         }
     }
 
+    @TckTest
+    void ac_wrt_45_a_backslash_in_the_partial_index_predicate_matches_in_both_string_modes(TckDatabase db) {
+        try (InsertProbes p = InsertProbes.withArbiterRoot(db)) {
+            Assumptions.assumeTrue(arbiterHonoured(p.factory()), "the vendor takes no conflict arbiter (MQ1804)");
+            p.jdbc("create unique index ins_arbiter_path on ins_arbiter (sku) where status = $$a\\b$$");
+            for (String mode : List.of("on", "off")) {
+                p.jdbc("delete from ins_arbiter");
+                p.jdbc("insert into ins_arbiter (id, code, sku, status, name) values (1, 'k1', 's1', $$a\\b$$, 'N1')");
+                var insert = ValuesInsert.builder(ARBITER_COLUMNS, Long.class,
+                                List.of(new ArbiterRow(2L, "k2", "s1", "a\\b", "X1")))
+                        .onConflict(ARBITER_SKU).where(f -> f.eq(ARBITER_STATUS, "a\\b"))
+                        .doUpdate(u -> u.setFromRow(ARBITER_NAME)).build();
+                p.factory().inTransaction(session -> {
+                    session.doWork(connection -> {
+                        try (var statement = connection.createStatement()) {
+                            statement.execute("set local standard_conforming_strings = " + mode);
+                            try (var result = statement.executeQuery("show standard_conforming_strings")) {
+                                assertThat(result.next()).isTrue();
+                                assertThat(result.getString(1)).isEqualTo(mode);
+                            }
+                        }
+                    });
+                    var executor =
+                            ModelQueryExecutor.create(session, InsArbiterEntity.class, ModelQueryConfig.defaults());
+                    assertThat(executor.insert(insert)).isOne();
+                });
+                assertThat(p.rows(ARBITER_ROWS)).as(mode).containsExactly("1|k1|s1|a\\b|X1");
+            }
+        }
+    }
+
     // ---- helpers
 
     /** Seeds {@code ins_arbiter} and, where {@code partialIndex}, creates the index the arbiter infers (R-WRT-52). */
