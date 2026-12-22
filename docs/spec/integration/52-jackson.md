@@ -21,8 +21,9 @@ cannot be detected. It keeps the earlier factory and fills the mapper's shared c
 If Jackson 2 setup throws, discard the mapper and configure a fresh one before first use (D-365). The module
 keeps its type id for Spring deduplication. By default Jackson has already recorded it and skips setup on a
 retry with the same instance, so the mapper can still write unselected fields. Reuse the module on the fresh
-mapper. Jackson 2 support starts at 2.18, the compile line. Both that line and the current Jackson 2 release
-run in verification (D-361).
+mapper. If Jackson 3 build fails, discard the builder. A second build can skip module setup and write
+unselected fields (D-365). Jackson 2 support starts at 2.18, the compile line. Both that line and the current
+Jackson 2 release run in verification (D-361).
 
 **R-JSN-02 Registration.** `builder().model(FieldIndex<M>)` registers one model. A duplicate model class fails at
 `model` and a root without `@Selected` fails at `build`, both with `IllegalArgumentException`. The generated `fields()`
@@ -87,9 +88,11 @@ reads the value. With `s` the selection in scope:
 **Supported boundary** (D-360). Gate the final bean serializer after all modifiers, in either registration
 order, and every other bean-family serializer that can receive a value: one named by `@JsonSerialize`
 (`using`, `contentUsing`) on a class or property, and one a modifier assigns to a property. Jackson 2 setup
-requires a serializer factory that exposes the modifier order (`BasicSerializerFactory`). The module's annotation
-introspector adds a first virtual property to every bean serializer Jackson builds for a registered model,
-a subtype or a supertype, including an implemented interface. The module's modifier removes only its own
+requires a serializer factory that exposes the modifier order (`BasicSerializerFactory`). The dropped-guard check needs
+`MapperFeature.USE_ANNOTATIONS` enabled. The module's annotation introspector adds a first virtual property
+to serializers for registered models and their subtypes. For other supertypes, including interfaces, it adds
+the property only if there is already a writer. Empty supertypes keep Jackson's empty-bean behaviour.
+The module's modifier removes only its own
 synthetic writer by a registration marker that survives writer copies. An application property named
 `@modelQueryGuard` follows the usual selection rules. When the modifier is no longer active (for example,
 `setSerializerFactory(...)` after registration), the virtual property checks the runtime value (D-363).
@@ -152,6 +155,7 @@ output, like `@JsonValue` and custom serializers (D-363). Known cases the guard 
 - an annotation introspector registered after the module that supplies a bean serializer;
 - `setAnnotationIntrospector` or `setConfig` replacing the module's introspector, which also removes the
   dropped-guard check (R-JSN-03);
+- disabling `MapperFeature.USE_ANNOTATIONS` and replacing the factory, which leaves no dropped-guard check;
 - after factory replacement loses the guard, a property filter or `@JsonIncludeProperties` excluding the
   synthetic property, or another modifier moving or dropping it. The application owns that output (D-364);
 - an `ObjectWriter` created before registration (R-JSN-01).

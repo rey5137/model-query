@@ -19,6 +19,7 @@ import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.JsonSerializer;
 import com.fasterxml.jackson.databind.MapperFeature;
+import com.fasterxml.jackson.databind.exc.InvalidDefinitionException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationConfig;
 import com.fasterxml.jackson.databind.SerializerProvider;
@@ -64,7 +65,9 @@ public class GuardJsonTest {
         String getName();
     }
 
-    public static class Base {
+    public static class EmptyBase {}
+
+    public static class Base extends EmptyBase {
         int reads;
         public Long getId() { reads++; return 7L; }
         public String getName() { reads++; return "secret"; }
@@ -454,6 +457,32 @@ public class GuardJsonTest {
         assertThatThrownBy(() -> json.writeValueAsString(person)).isInstanceOf(JsonMappingException.class)
                 .hasMessageContaining("guard is not active").hasMessageContaining(Person.class.getName());
         assertThat(person.reads).isZero();
+    }
+
+    @Test
+    void ac_jsn_07_unrelated_empty_supertype_keeps_failure() throws Exception {
+        var replaced = JsonMapper.builder().addModule(module(QPerson.fields()))
+                .build().setSerializerFactory(BeanSerializerFactory.instance);
+        for (var json : List.of(JsonMapper.builder().build(), mapper(QPerson.fields()), replaced)) {
+            for (var value : List.of(new Object(), new EmptyBase())) {
+                assertThatThrownBy(() -> json.writeValueAsString(value)).isInstanceOf(InvalidDefinitionException.class);
+            }
+        }
+        var person = new Person();
+        var writer = replaced.writerFor(EmptyBase.class);
+        assertThatThrownBy(() -> writer.writeValueAsString(person)).isInstanceOf(InvalidDefinitionException.class);
+        assertThat(person.reads).isZero();
+    }
+
+    @Test
+    void ac_jsn_08_disabled_annotations_lose_the_dropped_guard_check() throws Exception {
+        var json = JsonMapper.builder().disable(MapperFeature.USE_ANNOTATIONS)
+                .addModule(module(QPerson.fields()))
+                .build().setSerializerFactory(BeanSerializerFactory.instance);
+        var tree = json.readTree(json.writeValueAsString(new Person()));
+        assertThat(tree.get("id").asLong()).isEqualTo(7);
+        assertThat(tree.get("name").asText()).isEqualTo("secret");
+        assertThat(tree.get("secret").asText()).isEqualTo("secret");
     }
 
     @Test

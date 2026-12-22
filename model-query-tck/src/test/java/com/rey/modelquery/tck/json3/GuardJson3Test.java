@@ -42,6 +42,8 @@ import tools.jackson.databind.ser.Serializers;
 import tools.jackson.databind.DatabindException;
 import tools.jackson.databind.JavaType;
 import tools.jackson.databind.MapperFeature;
+import tools.jackson.databind.SerializationFeature;
+import tools.jackson.databind.exc.InvalidDefinitionException;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.SerializationConfig;
 import tools.jackson.databind.SerializationContext;
@@ -65,7 +67,9 @@ public class GuardJson3Test {
         String getName();
     }
 
-    public static class Base {
+    public static class EmptyBase {}
+
+    public static class Base extends EmptyBase {
         int reads;
         public Long getId() { reads++; return 7L; }
         public String getName() { reads++; return "secret"; }
@@ -391,6 +395,52 @@ public class GuardJson3Test {
         assertThatThrownBy(() -> json.writeValueAsString(person)).isInstanceOf(DatabindException.class)
                 .hasMessageContaining("guard is not active").hasMessageContaining(Person.class.getName());
         assertThat(person.reads).isZero();
+    }
+
+    @Test
+    void ac_jsn_07_unrelated_empty_supertype_keeps_plain_output() throws Exception {
+        var replaced = JsonMapper.builder().addModule(module(QPerson.fields()))
+                .addModule(new Replacement()).build();
+        for (var json : List.of(JsonMapper.builder().build(), mapper(QPerson.fields()), replaced)) {
+            var strict = json.writer().with(SerializationFeature.FAIL_ON_EMPTY_BEANS);
+            for (var value : List.of(new Object(), new EmptyBase())) {
+                assertThat(json.writeValueAsString(value)).isEqualTo("{}");
+                assertThatThrownBy(() -> strict.writeValueAsString(value))
+                        .isInstanceOf(InvalidDefinitionException.class);
+            }
+        }
+        var person = new Person();
+        var writer = replaced.writerFor(EmptyBase.class);
+        assertThat(writer.writeValueAsString(person)).isEqualTo("{}");
+        assertThatThrownBy(() -> writer.with(SerializationFeature.FAIL_ON_EMPTY_BEANS).writeValueAsString(person))
+                .isInstanceOf(InvalidDefinitionException.class);
+        assertThat(person.reads).isZero();
+    }
+
+    @Test
+    void ac_jsn_08_disabled_annotations_lose_the_dropped_guard_check() throws Exception {
+        var json = JsonMapper.builder().disable(MapperFeature.USE_ANNOTATIONS)
+                .addModule(module(QPerson.fields()))
+                .addModule(new Replacement()).build();
+        var tree = json.readTree(json.writeValueAsString(new Person()));
+        assertThat(tree.get("id").asLong()).isEqualTo(7);
+        assertThat(tree.get("name").asString()).isEqualTo("secret");
+        assertThat(tree.get("secret").asString()).isEqualTo("secret");
+    }
+
+    @Test
+    void ac_jsn_08_failed_build_requires_a_fresh_builder() {
+        var authors = module(QAuthor.fields());
+        var builder = JsonMapper.builder().addModule(module(QPerson.fields())).addModule(authors);
+        assertThatThrownBy(builder::build)
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("one builder");
+
+        var retry = builder.build();
+        assertThat(retry.writeValueAsString(new Person())).isEqualTo("{\"id\":7}");
+        assertThat(retry.writeValueAsString(empty()))
+                .isEqualTo(JsonMapper.builder().build().writeValueAsString(empty()));
+        var fresh = JsonMapper.builder().addModule(authors).build();
+        assertThat(fresh.writeValueAsString(empty())).isEqualTo("{}");
     }
 
     @Test
