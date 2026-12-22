@@ -4486,12 +4486,16 @@ a source. A hand-written correlated load returned the matched and unmatched line
 (AC-PROC-73). Keep that behavior and add no runtime refusal for either kind.
 → `api/15`, `api/17` R-SRC-24/25/27, `processor/30` R-PROC-39/44, `processor/32` AC-PROC-52/71–73.
 
+*Amended by D-366:* Generated correlated children also accept entity joins.
+
 **D-359 — RFC 0040 is M50 in 0.22.0; the freeze moves to M51 (2026-12-21, user decision).**
 RFC 0040 (D-352..D-355) is accepted and placed as M50 in 0.22.0, three slices at the default tier; its gate runs a
 code review and an `architect-review` of the new `@Incubating` surface (the `FieldIndex` additions and the module
 API). The queued milestone for generated correlated children over entity-joined models follows it in 0.22.0 and takes
 its number at its kickoff. The freeze moves to M51.
 → `docs/plan/mvp-plan.md` §50 and §51, `delivery/62`; amends D-357.
+
+*Amended by D-366:* the queued milestone is M51 and the freeze moves to M52.
 
 **D-360 — The JSON guard is bounded by serializer identity, not by Jackson features (amends D-353's boundary and
 D-354, 2026-12-21, user decision).** In a selection scope (an exactly registered root, a `@Join` of a guarded
@@ -4551,6 +4555,25 @@ instance can be reused on the fresh mapper. Jackson 3 saves builder state before
 `build()`, another build on the same builder can skip setup and leave models unguarded. Discard the builder
 and start with a fresh one.
 → `integration/52` R-JSN-01; AC-JSN-08.
+
+**D-366 — Entity joins on generated correlated children are M51 in 0.22.0; the freeze moves to M52 (2026-12-22, user
+decision, amends D-356, D-358 and D-359).** A hand-written correlated load already keeps its entity joins (D-358,
+AC-PROC-73), so only the processor check stops the generated form. `MQ3039` no longer refuses a correlated child whose
+child model declares `@JoinEntity`, directly or in a nested `@Join` model; it still refuses every child rooted at or
+joining a source. A generated correlated load keeps the root-query rules of its entity joins: key validation
+(a duplicate joined row fails, never multiplies children), `firstPerParent` and the portability dry run. Child key
+groups stay `MQ1711` on a correlated child. M51 ships in 0.22.0 with M50; both slices run at the default tier and the
+gate runs a code review only.
+→ `processor/30` R-PROC-39/44, `processor/32` `MQ3039`, AC-PROC-52, `api/17`, `api/18`; `docs/plan/mvp-plan.md` §51 and
+§52, `delivery/62`.
+
+**D-367 — `FieldIndex.only` keeps a named correlated child (2026-12-22, user decision, amends D-121 and D-353).**
+`only(names)` refused a correlated child's name with `MQ1105`, because `names()` lists what `resolve` accepts and a
+correlated child is not in it, so D-353's "filters nested and correlated names" could never keep one. `only` now accepts
+such a name and keeps the child and its nested index; leaving it out still drops both. An `@Incubating`
+`correlatedNames()` lists them, and the `MQ1105` message prints it beside `names()` and `filterNames()`. `names()` and
+`resolve` are unchanged: a correlated name stays unknown to `resolve`.
+→ `api/10` R-COL-24, `processor/31` R-GEN-32.
 
 ## 2. Open questions
 
