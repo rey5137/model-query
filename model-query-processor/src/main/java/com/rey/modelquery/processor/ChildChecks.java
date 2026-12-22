@@ -202,7 +202,7 @@ final class ChildChecks {
      * (R-FCH-25): {@code MQ3409} for {@code key}, {@code foreignKey} or {@code through} beside {@code correlated}, a
      * child model without a {@code @PrimaryKey} or grouped, or a parent rooted at a {@code @SourceModel} or without one
      * plain {@code @Id}; {@code MQ3401} for a field that is not a {@code List} or {@code Optional} of a query model;
-     * {@code MQ3039} for a child that reads a source; {@code MQ3026} for an unbound child of a bound model.
+     * {@code MQ3039} for a child rooted at or joining a source; {@code MQ3026} for an unbound child of a bound model.
      */
     private void checkCorrelated(ModelDefinition model, ModelField field, ModelDefinition child, String where,
             Diagnostics diagnostics) {
@@ -448,13 +448,6 @@ final class ChildChecks {
                             .collect(Collectors.joining(", "))
                     + ", a @SourceModel; a "
                     + childKind(field.child()) + " has no source to pass it");
-            return true;
-        }
-        if (!current.entityJoins().isEmpty() && field.child().correlated()) {
-            diagnostics.error(field.element(), DiagnosticCode.MQ3039, where + current.name() + " joins "
-                    + current.entityJoins().stream().map(join -> "'" + join.name() + "'")
-                            .collect(Collectors.joining(", "))
-                    + ", an entity join; a " + childKind(field.child()) + " cannot load entity joins");
             return true;
         }
         for (ModelField join : current.joins()) {

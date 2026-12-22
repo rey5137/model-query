@@ -92,6 +92,7 @@ public class GeneratedChildEntityJoinTest {
 
     @QueryModel(root = OrderLine.class)
     @FilterColumn(name = "STATUS", path = "status")
+    @FilterColumn(name = "ORDER_ID", path = "orderId")
     @JoinEntity(name = "detail", entity = Detail.class, keyValidation = KeyJoinValidation.TRUST,
             when = @JoinEntity.When(column = "STATUS", value = "OPEN"),
             on = @JoinEntity.On(column = "id", attribute = "lineId"))
@@ -99,6 +100,7 @@ public class GeneratedChildEntityJoinTest {
             @Column(entityJoin = "detail", attribute = "id") Long detailId) {}
 
     @QueryModel(root = OrderLine.class)
+    @FilterColumn(name = "ORDER_ID", path = "orderId")
     @JoinEntity(name = "checked", entity = CheckedDetail.class, type = JoinKind.INNER,
             uniqueness = Uniqueness.ASSERTED, keyValidation = KeyJoinValidation.CHECK,
             on = @JoinEntity.On(column = "id", attribute = "lineId"))
@@ -120,7 +122,9 @@ public class GeneratedChildEntityJoinTest {
             @Child(foreignKey = "orderId") List<TrustedLine> lines,
             @Child(foreignKey = "orderId") List<CheckedLine> checkedLines,
             @Child(through = "lines") List<TrustedLine> linked,
-            @Child(through = "lines") List<CheckedLine> checkedLinked) {}
+            @Child(through = "lines") List<CheckedLine> checkedLinked,
+            @Child(correlated = true) List<TrustedLine> matched,
+            @Child(correlated = true) List<CheckedLine> checkedMatched) {}
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("com.rey.modelquery.tck.src.KeyJoinFixture#targets")
@@ -204,7 +208,8 @@ public class GeneratedChildEntityJoinTest {
     @QueryModel(root = Order.class)
     public record OpenOrder(@PrimaryKey Long id,
             @Child(foreignKey = "orderId") List<OpenLine> lines,
-            @Child(through = "lines") List<OpenLine> linked) {}
+            @Child(through = "lines") List<OpenLine> linked,
+            @Child(correlated = true) List<OpenLine> matched) {}
 
     public static org.hibernate.SessionFactory orderFactory(TckDatabase database) {
         return KeyJoinFixture.factory(database, Order.class, OrderLine.class, Detail.class, CheckedDetail.class);
@@ -233,6 +238,95 @@ public class GeneratedChildEntityJoinTest {
                 }
             }
         });
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("com.rey.modelquery.tck.src.KeyJoinFixture#targets")
+    void ac_proc_77_correlated_children_keep_nested_joins_and_validation(TckTarget target) throws SQLException {
+        checkCorrelated(target, false);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("com.rey.modelquery.tck.src.KeyJoinFixture#targets")
+    void ac_proc_78_correlated_children_rank_joined_rows_and_check_duplicates(TckTarget target) throws SQLException {
+        checkCorrelated(target, true);
+    }
+
+    private static void checkCorrelated(TckTarget target, boolean ranked) throws SQLException {
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = orderFactory(scratch.database())) {
+            seedOrders(factory);
+            factory.inTransaction(session -> {
+                var empty = new Order();
+                empty.id = 3L;
+                session.persist(empty);
+                for (long id : List.of(1L, 2L)) {
+                    long base = id * 10;
+                    session.find(OrderLine.class, base + 1).previous = session.find(OrderLine.class, base);
+                    var tied = new OrderLine();
+                    tied.id = base + 3;
+                    tied.orderId = id;
+                    session.persist(tied);
+                }
+            });
+            var plan = FetchPlan.of(SelectSet.of(QJoinedOrder.ID))
+                    .child(QJoinedOrder.MATCHED, FetchPlan.of(QTrustedLine.ALL),
+                            (f, outer) -> f.compare(QTrustedLine.ORDER_ID, Op.EQ, outer.column(QJoinedOrder.ID)),
+                            q -> ranked ? q.orderBy(QTrustedLine.DETAIL_ID.desc().nullsFirst()).firstPerParent(3)
+                                    : q.unbounded())
+                    .child(QJoinedOrder.CHECKED_MATCHED, FetchPlan.of(QCheckedLine.ALL.with(QCheckedLine.PREVIOUS)),
+                            (f, outer) -> f.compare(QCheckedLine.ORDER_ID, Op.EQ, outer.column(QJoinedOrder.ID)),
+                            q -> ranked ? q.orderBy(QCheckedLine.ID.desc()).firstPerParent(1) : q.unbounded());
+            var query = QJoinedOrder.query().fetch(plan).orderBy(QJoinedOrder.ID.asc()).build();
+            factory.inTransaction(session -> {
+                var executor = ModelQueryExecutor.create(session, Order.class, ModelQueryConfig.defaults());
+                var orders = executor.list(query, Limit.unlimited());
+                assertThat(orders).extracting(JoinedOrder::id).containsExactly(1L, 2L, 3L);
+                assertThat(orders.get(2).matched()).isEmpty();
+                assertThat(orders.get(2).checkedMatched()).isEmpty();
+                for (var order : orders.subList(0, 2)) {
+                    long base = order.id() * 10;
+                    var first = new TrustedLine(base, base + 100);
+                    var second = new TrustedLine(base + 1, base + 101);
+                    var third = new TrustedLine(base + 2, null);
+                    var fourth = new TrustedLine(base + 3, null);
+                    var match = new CheckedLine(base + 1, base + 201, Optional.of(first));
+                    if (ranked) {
+                        assertThat(order.matched()).containsExactly(third, fourth, second);
+                        assertThat(order.checkedMatched()).containsExactly(match);
+                    } else {
+                        assertThat(order.matched()).containsExactlyInAnyOrder(first, second, third, fourth);
+                        assertThat(order.checkedMatched()).containsExactlyInAnyOrder(
+                                new CheckedLine(base, base + 200, Optional.empty()), match);
+                    }
+                }
+            });
+            factory.inTransaction(session -> session.persist(checkedDetail(31L)));
+            factory.inSession(session -> {
+                var executor = ModelQueryExecutor.create(session, Order.class, ModelQueryConfig.defaults());
+                CheckedLine.constructions.set(0);
+                try {
+                    assertThatThrownBy(() -> executor.list(query, Limit.unlimited()))
+                            .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                    failure -> assertThat(failure.code()).isEqualTo(MqCode.MQ2213))
+                            .hasMessageContaining("EntityJoin[checked:")
+                            .hasMessageContaining("anchor values [11]");
+                    assertThat(CheckedLine.constructions.get()).isZero();
+                } finally {
+                    CheckedLine.constructions.remove();
+                }
+            });
+        }
+    }
+
+    @org.junit.jupiter.api.Test
+    void ac_proc_78_correlated_entity_join_still_refuses_key_groups() {
+        assertThatThrownBy(() -> FetchPlan.of(QJoinedOrder.ALL).child(QJoinedOrder.MATCHED,
+                FetchPlan.of(QTrustedLine.ALL),
+                (f, outer) -> f.compare(QTrustedLine.ORDER_ID, Op.EQ, outer.column(QJoinedOrder.ID)),
+                q -> q.firstPerParent(1).keyGroups(KeyGroups.by(Long.class, key -> key).assumeInRange())))
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        failure -> assertThat(failure.code()).isEqualTo(MqCode.MQ1711));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -291,6 +385,16 @@ public class GeneratedChildEntityJoinTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("com.rey.modelquery.tck.src.KeyJoinFixture#targets")
     void ac_proc_74_charge_both_ranked_join_conditions(TckTarget target) throws SQLException {
+        checkJoinBinds(target, false);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("com.rey.modelquery.tck.src.KeyJoinFixture#targets")
+    void ac_proc_78_charge_both_correlated_join_conditions(TckTarget target) throws SQLException {
+        checkJoinBinds(target, true);
+    }
+
+    private static void checkJoinBinds(TckTarget target, boolean correlated) throws SQLException {
         var statements = new ArrayList<String>();
         try (var scratch = DifferentialDatabases.open(target);
                 var factory = KeyJoinFixture.factory(scratch.database(), sql -> {
@@ -310,9 +414,16 @@ public class GeneratedChildEntityJoinTest {
                 session.persist(detail);
             });
             var checks = new SoftAssertions();
-            for (var field : List.of(QOpenOrder.LINES, QOpenOrder.LINKED)) {
-                var plan = FetchPlan.of(SelectSet.of(QOpenOrder.ID)).child(field, FetchPlan.of(QOpenLine.ALL),
-                        q -> q.firstPerParent(2));
+            var parent = FetchPlan.of(SelectSet.of(QOpenOrder.ID));
+            var lines = FetchPlan.of(QOpenLine.ALL);
+            var fields = correlated ? List.of("matched") : List.of("lines", "linked");
+            for (var field : fields) {
+                var plan = correlated
+                        ? parent.child(QOpenOrder.MATCHED, lines,
+                                (f, outer) -> f.compare(QOpenLine.ORDER_ID, Op.EQ, outer.column(QOpenOrder.ID)),
+                                q -> q.firstPerParent(2))
+                        : parent.child(field.equals("lines") ? QOpenOrder.LINES : QOpenOrder.LINKED, lines,
+                                q -> q.firstPerParent(2));
                 var query = QOpenOrder.query().fetch(plan).orderBy(QOpenOrder.ID.asc()).build();
                 // Each round binds one key twice, two OPEN conditions, rank and limit.
                 var exact = ModelQueryConfig.defaults().vendorProfiles(
@@ -324,9 +435,10 @@ public class GeneratedChildEntityJoinTest {
                     statements.clear();
                     var orders = executor.list(query, Limit.unlimited());
                     var binds = statements.stream().skip(1).map(sql -> sql.chars().filter(c -> c == '?').count());
-                    checks.assertThat(binds.toList()).as("%s child binds", field.name()).containsExactly(6L, 6L);
-                    checks.assertThat(orders).as("%s joined rows", field.name())
-                            .extracting(order -> field == QOpenOrder.LINES ? order.lines() : order.linked())
+                    checks.assertThat(binds.toList()).as("%s child binds", field).containsExactly(6L, 6L);
+                    checks.assertThat(orders).as("%s joined rows", field)
+                            .extracting(order -> correlated ? order.matched()
+                                    : field.equals("lines") ? order.lines() : order.linked())
                             .containsExactly(List.of(new OpenLine(9L, null), new OpenLine(10L, 110L)),
                                     List.of(new OpenLine(20L, 120L), new OpenLine(21L, 121L)));
                     var refused = ModelQueryExecutor.create(session, Order.class, shortByOne);

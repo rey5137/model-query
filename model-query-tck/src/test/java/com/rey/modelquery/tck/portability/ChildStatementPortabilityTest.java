@@ -96,13 +96,16 @@ class ChildStatementPortabilityTest {
         var unit = OfflineUnit.ofClasses(List.of(Order.class, OrderLine.class, Detail.class, CheckedDetail.class),
                 List.of(), Map.of());
         var lines = FetchPlan.of(QTrustedLine.ALL);
-        var plan = FetchPlan.of(QJoinedOrder.ALL).child(QJoinedOrder.LINES, lines).child(QJoinedOrder.LINKED, lines);
+        var plan = FetchPlan.of(QJoinedOrder.ALL).child(QJoinedOrder.LINES, lines).child(QJoinedOrder.LINKED, lines)
+                .child(QJoinedOrder.MATCHED, lines,
+                        (f, outer) -> f.compare(QTrustedLine.ORDER_ID, Op.EQ, outer.column(QJoinedOrder.ID)),
+                        ChildQuery::unbounded);
         var results = run(unit, list("JOINED", Order.class, QJoinedOrder.query().fetch(plan).build()));
         for (Target target : TARGETS) {
             var rows = on(results, target);
-            assertThat(rows).extracting(CallResult::child).containsExactly("", "lines", "linked");
+            assertThat(rows).extracting(CallResult::child).containsExactly("", "lines", "linked", "matched");
             assertThat(rows).allSatisfy(row -> assertThat(row.outcome()).isEqualTo(Outcome.REACHED));
-            assertThat(rows.subList(1, 3)).allSatisfy(row ->
+            assertThat(rows.subList(1, 4)).allSatisfy(row ->
                     assertThat(row.detail()).contains("in (?,?)", "join mq_details"));
         }
     }
