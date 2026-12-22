@@ -193,7 +193,7 @@ the generated class.
 | AC-PROC-75 | Keyed and `through` children keep entity joins in each key group round (D-356, D-358). |
 | AC-PROC-76 | Correlated children generate column-anchored, conditional and chained entity joins with a `@Join(entityJoin)` field (D-366). |
 | AC-PROC-77 | Generated correlated loads retain `LEFT`/`TRUST`, `INNER`/`CHECK` and nested entity joins. Duplicate checked matches raise `MQ2213` with join and anchor values before mapping (D-366). |
-| AC-PROC-78 | Correlated children rank after joins, order by joined columns, break ties by key and cap per parent. Both join conditions count toward binds. Duplicates raise `MQ2213` and key groups raise `MQ1711` (D-366). |
+| AC-PROC-78 | Correlated children rank after joins, order by joined columns, break ties by key and cap per parent. Both join conditions count toward binds. Duplicates on a kept child raise `MQ2213` and key groups raise `MQ1711` (D-366). |
 | AC-DIAG-13 | `MQ3506` (no `generateInserts`, an `@UpdateModel`, an `@InsertModel`, and a field R-PROC-26 already leaves out), `MQ3501`'s message for an excluded assigned id, `MQ3505` alone when every column is excluded or on a grouped model, and `MQ3021` on a `@Selected` field carrying `@ExcludeFromInserts` each have a compile-testing case (R-PROC-27, D-125). |
 
 **Window cases (R-PROC-36)** cover unresolved and ungrouped terms, missing and forbidden arguments, wrong result types,

@@ -423,6 +423,7 @@ models generate no `fields()`.
 direct join and model child indexes by lazy references to their resolved generated classes (including bindings
 and cycles), and correlated children separately from keyed resolution. The builder accepts `selected`,
 `nestedIndex` and `correlatedChild`. Narrowing retains the reader and filters nested and correlated names.
+It keeps a named correlated child and its nested index and drops both when omitted (D-367).
 `selectedIn` returns the original set, empty without a reader, and fails on a null set. Use an instance lambda
 for records and an accessible getter for classes. Otherwise cache a `VarHandle` via `privateLookupIn` on first
 read. Access failure throws `IllegalStateException` naming model and member. Building the index performs no lookup.

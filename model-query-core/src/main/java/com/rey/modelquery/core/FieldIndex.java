@@ -61,7 +61,7 @@ public final class FieldIndex<M> {
         this.model = model;
         this.selection = selection;
         this.nested = nested;
-        this.correlated = correlated;
+        this.correlated = Collections.unmodifiableMap(new LinkedHashMap<>(correlated));
         this.selects = selects;
         this.filterOnly = filterOnly;
         this.sets = sets;
@@ -120,6 +120,12 @@ public final class FieldIndex<M> {
     public Optional<FieldIndex<?>> nestedIndex(String name) {
         Supplier<FieldIndex<?>> supplier = nested.get(Objects.requireNonNull(name, "name"));
         return supplier == null ? Optional.empty() : Optional.of(supplier.get());
+    }
+
+    /** Unmodifiable correlated child names in declaration order, accepted by {@code only} but not by resolution. */
+    @Incubating
+    public Set<String> correlatedNames() {
+        return correlated.keySet();
     }
 
     /** A correlated child for checking loads outside the keyed child index (R-FCH-25). */
@@ -205,8 +211,8 @@ public final class FieldIndex<M> {
      * An index holding just {@code names}, for a public API that exposes part of a model. A kept set holds only the
      * select fields the narrowed index keeps (R-COL-24).
      *
-     * @throws ModelQueryDefinitionException {@code MQ1105} when a name is neither in {@link #names()} nor in
-     *     {@link #filterNames()}, or a kept set is left empty
+     * @throws ModelQueryDefinitionException {@code MQ1105} when a name is absent from {@link #names()},
+     *     {@link #filterNames()} and {@link #correlatedNames()}, or a kept set is left empty
      * @throws NullPointerException when {@code names} or an element is {@code null}
      */
     public FieldIndex<M> only(Collection<String> names) {
@@ -216,7 +222,7 @@ public final class FieldIndex<M> {
         for (String name : names) {
             Objects.requireNonNull(name, "names element");
             keep.add(name);
-            if (!this.names.contains(name) && !filters.containsKey(name)) {
+            if (!this.names.contains(name) && !filters.containsKey(name) && !correlated.containsKey(name)) {
                 missing.add(name);
             }
         }
@@ -237,7 +243,8 @@ public final class FieldIndex<M> {
             throw new ModelQueryDefinitionException(MqCode.MQ1105, model.getSimpleName() + ": only(...) "
                     + (missing.isEmpty() ? "" : "names no key: " + missing + (emptied.isEmpty() ? "" : "; "))
                     + (emptied.isEmpty() ? "" : "leaves the set empty: " + emptied)
-                    + "; names() are " + this.names + ", filterNames() are " + filters.keySet());
+                    + "; names() are " + this.names + ", filterNames() are " + filters.keySet()
+                    + ", correlatedNames() are " + correlatedNames());
         }
         var retained = exposures.stream().filter(e -> keep.contains(e.name())).toList();
         var keptChildren = kept(children, keep);
@@ -526,7 +533,7 @@ public final class FieldIndex<M> {
                     onlyFilters.remove(key);
                 }
             });
-            return new FieldIndex<>(model, selection, Map.copyOf(nested), Map.copyOf(correlated),
+            return new FieldIndex<>(model, selection, Map.copyOf(nested), correlated,
                     Collections.unmodifiableMap(new LinkedHashMap<>(selects)),
                     Collections.unmodifiableMap(onlyFilters), Collections.unmodifiableMap(new LinkedHashMap<>(sets)),
                     Collections.unmodifiableMap(new LinkedHashMap<>(children)),

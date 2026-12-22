@@ -827,9 +827,9 @@ var query = ModelQuery.builder(ORDERS, row -> new Row(row.get(ID), row.get(name)
 - **Basic columns and to-one paths.** Joined columns can follow to-one paths, as `customer.name` does above, with
   their declared join kind (`@FilterColumn#joinType` applies to the associations on the path; the entity join's own kind is `@JoinEntity#type`). A to-one column below an entity join resolves by its model field name (`viaOrder` here).
   To-many paths, a joined-column `@PrimaryKey`, `@JoinEntity` on `@SourceModel`, and `treat` combined
-  with `entityJoin` are refused. Keyed and `through` children may declare entity joins directly or in a nested
-  `@Join` model at any depth. The processor reports `MQ3039` for either form on a generated correlated child
-  (`@Child(correlated = true)`). A nested `@Join` model's own joins are
+  with `entityJoin` are refused. Keyed, `through` and correlated children may declare entity joins directly or in
+  a nested `@Join` model at any depth. A source root or source join on a child still fails with `MQ3039`.
+  A nested `@Join` model's own joins are
   registered under the `@Join` prefix ([nested models with their own joins](models.md#nested-models-with-their-own-joins)),
   also under a `@Join(entityJoin)` naming a column-anchored join; one naming a source-anchored join is `MQ3044`.
   Generated declarations fail with [`MQ3046`](diagnostics.md); invalid hand-written

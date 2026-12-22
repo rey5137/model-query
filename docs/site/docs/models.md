@@ -453,9 +453,8 @@ every statement creates after it whatever order `query(...)` binds them in. Both
 anchored on a joined source. An `INNER` nested join below a `LEFT` `@Join` or entity join is `MQ3044` too (make it
 `LEFT`, or the `@Join` `INNER`).
 A nested entity join must be anchored on a column of the model, not a `@FilterColumn`, and an `@Column(entityJoin)`
-may not reach through an association or a `treat`. Keyed and `through` children can use models with
-entity joins, including joins in a nested model. The processor rejects a `@Child(correlated = true)` over
-such a model with `MQ3039`.
+may not reach through an association or a `treat`. Keyed, `through` and correlated children can use entity joins
+directly or in a nested model. A child model with a source root or source join fails with `MQ3039`.
 
 !!! note "A dangling foreign key"
     A re-rooted anchor renders as the foreign key column. If a foreign key points at no row, filters, sorts and groups

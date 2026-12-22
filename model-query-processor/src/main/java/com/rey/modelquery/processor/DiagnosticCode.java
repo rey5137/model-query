@@ -138,8 +138,8 @@ enum DiagnosticCode {
     /** A model's {@code root} is neither an {@code @Entity} nor a {@code @SourceModel}, or both. */
     MQ3038("Root is neither an @Entity nor a @SourceModel, or both"),
 
-    /** A {@code @Child} whose child model is rooted at a source, which no fetch plan can pass a source to. */
-    MQ3039("@Child whose child model is rooted at a source"),
+    /** A {@code @Child} whose child model has a source root or a source join. */
+    MQ3039("@Child whose child model has a source root or a source join"),
 
     /** {@code @QueryModel(generateChanges)} on a model rooted at a source: a write needs an entity root (R-GEN-37,
      * R-PROC-39). */

@@ -49,7 +49,7 @@ throws when it affects no rows (see [Bulk writes](bulk-writes.md)).
 | `MQ1102` | `on(...)` used without `as(...)`. |
 | `MQ1103` | Two `Agg.of` fields share a name with different expressions. |
 | `MQ1104` | `as(...)` or `on(...)` on a root TableField, which is not a join; `presentBy(...)` on a root that is not a joined entity (the query's root, a source root, a joined source's root, a treated root). |
-| `MQ1105` | `FieldIndex.only` names a key the index doesn't hold, or leaves a kept set empty. |
+| `MQ1105` | `FieldIndex.only` leaves a kept set empty or names a key absent from `names()`, `filterNames()` and `correlatedNames()`. The last group lists accepted correlated children. |
 | `MQ1106` | `treat(...)` misused: not a strict mapped subtype, a treat of a treat or of a source root, `as(...)` or `on(...)` on a treated join, or an `ofType`/`notOfType` type the entity hierarchy doesn't map. |
 | `MQ1107` | A nested model's join is mapped wrongly, or not at all, to the outer join it stands for under a `@Join`: a `JoinScope` pair of another entity, source or kind, mapped twice or not registered `within` the field's own table, or a scoped row asked for a column on a joined root its scope does not map. |
 | `MQ1201` | `keyset()` or `primaryKeyFirst(...)` without a primary key. |
@@ -299,7 +299,7 @@ The processor reports these as compiler errors (a few as warnings) pointing at t
 | `MQ3036` | An outer model's `@PrimaryKey` is not exactly its source's key. |
 | `MQ3037` | A recursive source is not well written: a `@Depth` that is not one `Integer`, a second one, a `@Depth` outside a `@SourceModel`, or `@Window`, `@Aggregate` or `@GroupBy` beside it. |
 | `MQ3038` | A model's `root` is neither an `@Entity` nor a `@SourceModel`, or both. |
-| `MQ3039` | A `@Child` uses a source, or a correlated child has a direct or nested entity join. |
+| `MQ3039` | A `@Child` model has a source root or a source join. |
 | `MQ3040` | `generateChanges` on a model rooted at a source. A write needs an entity root; read the source through an outer model instead ([Source models](source-models.md)). |
 | `MQ3044` | `@JoinSource` or `@SourceColumn` written wrongly: `on` misses or exceeds the source's key, pairs a key twice or mismatches a type, an unknown root attribute, source field or join, a class that is no `@SourceModel`, a repeated join name, a key field with a converter, a `@SourceColumn` beside `@PrimaryKey` or an annotation that makes the field no column, a model that is not a `@QueryModel` rooted at an entity, or a nested `@Join` model's own joins that sit below a `@Join(entityJoin)` naming a join anchored on a joined source, are `INNER` below a `LEFT` `@Join`, anchored on a `@FilterColumn`, read an entity join through an association or `treat`, or clash with a declared join's constant or name. |
 | `MQ3045` | `@Aggregate` with `orderBy` but not `FIRST_BY` (or `FIRST_BY` without one), an unknown or malformed `orderBy` key, a `filter` class that is no public `FilterDefinition` of the model with an `INSTANCE` or no-arg constructor, a `scale` outside 0 to 30 or on a field that is not a `BigDecimal`, or an `AVG` field typed `BigDecimal` over a `Double` or `Float` attribute. |

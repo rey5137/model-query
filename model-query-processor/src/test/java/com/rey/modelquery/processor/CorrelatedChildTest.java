@@ -106,6 +106,9 @@ class CorrelatedChildTest {
         assertThat(index.correlatedChild("promotions").orElseThrow()).isSameAs(promotions);
         assertThat(index.correlatedChild("best").orElseThrow()).isSameAs(generated.getField("BEST").get(null));
         assertThat(index.nestedIndex("best")).isPresent();
+        var narrowed = index.only(List.of("best"));
+        assertThat(narrowed.correlatedChild("best").orElseThrow()).isSameAs(generated.getField("BEST").get(null));
+        assertThat(narrowed.nestedIndex("best")).isPresent();
         assertThat(index.names()).doesNotContain("promotions", "best");
         assertThat(index.only(List.of("id")).correlatedChild("best")).isEmpty();
     }
