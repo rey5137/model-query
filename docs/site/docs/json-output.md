@@ -27,6 +27,9 @@ Import `com.rey.modelquery.jackson.ModelQueryJacksonModule` and `com.fasterxml.j
     var mapper = new ObjectMapper().registerModule(module);
     ```
 
+    If setup throws, discard the mapper. Jackson 2 can skip setup when you register the same module again,
+    leaving unselected fields visible. Register the module on a fresh mapper before first use.
+
 === "Spring repository"
 
     ```java
@@ -35,6 +38,9 @@ Import `com.rey.modelquery.jackson.ModelQueryJacksonModule` and `com.fasterxml.j
         return ModelQueryJacksonModule.builder().model(QBook.fields()).build();
     }
     ```
+
+    If module setup throws, discard that mapper. Retrying the same bean on it can silently skip setup and
+    expose unselected fields. Let Boot configure a fresh mapper with the bean before first use.
 
 ### Jackson 3 and Spring Boot 4
 
@@ -107,8 +113,9 @@ other properties. The module adds no deserializer and makes no promise about sel
 
 The guard checks standard object-shaped bean serializers. It rejects incompatible subtypes, array shapes,
 unwrapped properties, mapped any-getters or type IDs, and property-based object identity. If the factory
-loses the guard, a virtual property normally fails the write before a getter runs. Filtering that property
-out or moving it can defeat this check.
+loses the guard, a virtual property normally fails the write before a getter runs. If a property filter or
+`@JsonIncludeProperties` also excludes that property, or another modifier moves or drops it, the response
+can include unselected fields.
 
 ### Outside the guarantee
 

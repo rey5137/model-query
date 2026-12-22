@@ -9,6 +9,7 @@ import com.fasterxml.jackson.annotation.JsonIdentityInfo;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonIncludeProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.fasterxml.jackson.annotation.JsonValue;
@@ -423,6 +424,61 @@ public class GuardJsonTest {
     }
 
     @Test
+    void ac_jsn_08_failed_setup_requires_a_fresh_mapper() throws Exception {
+        var first = module(QPerson.fields());
+        var used = new ObjectMapper();
+        assertThat(used.writeValueAsString(new Person())).contains("\"name\":\"secret\"");
+        assertThatThrownBy(() -> used.registerModule(first)).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("serializer cache is not empty");
+
+        // Jackson recorded the module id before setup failed, so a retry skips setup (D-365).
+        assertThat(used.registerModule(first)).isSameAs(used);
+        assertThat(used.writeValueAsString(new Person())).contains("\"name\":\"secret\"");
+        var fresh = new ObjectMapper().registerModule(first);
+        assertThat(fresh.writeValueAsString(new Person())).isEqualTo("{\"id\":7}");
+    }
+
+    @Test
+    void ac_jsn_08_replaced_factory_preserves_registration() {
+        var factory = BeanSerializerFactory.instance;
+        var json = mapper(QPerson.fields()).setSerializerFactory(factory);
+        var chain = json.getSerializationConfig().getAnnotationIntrospector();
+        assertThat(factory.getFactoryConfig().serializerModifiers()).isEmpty();
+        assertThatThrownBy(() -> json.registerModule(module(QAuthor.fields())))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("one builder");
+        assertThat(json.getSerializerFactory()).isSameAs(factory);
+        assertThat(factory.getFactoryConfig().serializerModifiers()).isEmpty();
+        assertThat(json.getSerializationConfig().getAnnotationIntrospector()).isSameAs(chain);
+
+        var person = new Person();
+        assertThatThrownBy(() -> json.writeValueAsString(person)).isInstanceOf(JsonMappingException.class)
+                .hasMessageContaining("guard is not active").hasMessageContaining(Person.class.getName());
+        assertThat(person.reads).isZero();
+    }
+
+    @Test
+    void ac_jsn_08_disabled_annotations_do_not_hide_a_registration() {
+        var json = JsonMapper.builder().disable(MapperFeature.USE_ANNOTATIONS)
+                .addModule(module(QPerson.fields())).build().setSerializerFactory(BeanSerializerFactory.instance);
+        assertThatThrownBy(() -> json.registerModule(module(QAuthor.fields())))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("one builder");
+        assertThat(json.isEnabled(MapperFeature.USE_ANNOTATIONS)).isFalse();
+    }
+
+    @JsonIncludeProperties({"id", "name"})
+    interface IdAndName {}
+
+    @Test
+    void ac_jsn_08_include_properties_can_hide_the_dropped_guard_check() throws Exception {
+        var json = mapper(QPerson.fields()).addMixIn(Person.class, IdAndName.class);
+        assertThat(json.copy().writeValueAsString(new Person())).isEqualTo("{\"id\":7}");
+        json.setSerializerFactory(BeanSerializerFactory.instance);
+        var person = new Person();
+        assertThat(json.writeValueAsString(person)).isEqualTo("{\"id\":7,\"name\":\"secret\"}");
+        assertThat(person.reads).isEqualTo(2);
+    }
+
+    @Test
     void ac_jsn_08_replaced_factory_fails_closed() {
         var json = mapper(QDirectory.fields()).setSerializerFactory(BeanSerializerFactory.instance);
         var person = new Person();
@@ -515,11 +571,25 @@ public class GuardJsonTest {
     }
 
     @Test
-    void ac_jsn_08_two_modules() {
+    void ac_jsn_08_two_modules() throws Exception {
         var first = module(QPerson.fields());
         var json = new ObjectMapper().registerModule(first).registerModule(first);
+        assertThat(json.writeValueAsString(new Person())).isEqualTo("{\"id\":7}");
         assertThatThrownBy(() -> json.registerModule(module(QAuthor.fields())))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("one builder");
+    }
+
+    @Test
+    void ac_jsn_08_copy_and_rebuild_keep_registration() throws Exception {
+        var first = module(QPerson.fields());
+        var json = JsonMapper.builder().addModule(first).build();
+        var mapper = new ObjectMapper().registerModule(first);
+        for (var copy : List.of(mapper.copy(), json.rebuild().build())) {
+            assertThat(copy.writeValueAsString(new Person())).isEqualTo("{\"id\":7}");
+            assertThat(copy.registerModule(first)).isSameAs(copy);
+            assertThatThrownBy(() -> copy.registerModule(module(QAuthor.fields())))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("one builder");
+        }
     }
 
     @Test

@@ -106,7 +106,9 @@ public final class ModelQueryJacksonModule extends JacksonModule {
     @Override
     public void setupModule(SetupContext context) {
         var builder = (MapperBuilder<?, ?>) context.getOwner();
-        if (builder.serializerFactory() instanceof GuardedFactory) {
+        // An intervening module can replace the factory without removing the registration (D-362).
+        if (builder.annotationIntrospector().allIntrospectors().stream().anyMatch(Annotations.class::isInstance)
+                || builder.serializerFactory() instanceof GuardedFactory) {
             throw new IllegalArgumentException("Merge Model Query registrations into one builder");
         }
         context.addSerializerModifier(new Guard(registrations));

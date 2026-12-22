@@ -1,6 +1,6 @@
 # 52 — Selection-aware JSON
 
-**Covers:** Opt-in Jackson serialization of query results (RFC 0040, D-353..D-355, D-360..D-363).
+**Covers:** Opt-in Jackson serialization of query results (RFC 0040, D-353..D-355, D-360..D-365).
 **Read when:** changing registration, property resolution, selection scopes or access requirements.
 **Owns:** `R-JSN-*`, `AC-JSN-*`. See also `processor/31` R-GEN-32 and `api/10` R-COL-24.
 
@@ -12,11 +12,17 @@ dependencies; no class shared by both references either line in a signature. The
 (INV-7) and has no Spring dependency. Spring Boot 3 and 4 install a `Module` / `JacksonModule` bean on the mappers
 their Jackson auto-configuration manages; an application building its own mapper or HTTP provider registers the
 module on it (Jackson 3 through the builder, before the mapper is built). A second module instance on the same
-mapper fails setup. Combine the registrations in one builder (D-362). Register the module before the mapper
-serialises or creates an `ObjectWriter`: Jackson 2 setup refuses a mapper whose serializer cache is not empty with
-`IllegalStateException`. An `ObjectWriter` created earlier but not used yet cannot be detected; it keeps the earlier
-factory and fills the mapper's shared cache unguarded (D-363). Jackson 2 support starts at 2.18, the
-compile line. Both that line and the current Jackson 2 release run in verification (D-361).
+mapper fails setup with `IllegalArgumentException`, even after factory replacement. Refuse it before changing
+the factory, its modifiers or the introspector chain. Combine registrations in one builder (D-362).
+Register the module before the mapper serialises or creates an `ObjectWriter`. Jackson 2 setup throws
+`IllegalStateException` if the serializer cache is not empty. An `ObjectWriter` created earlier but not used yet
+cannot be detected. It keeps the earlier factory and fills the mapper's shared cache unguarded (D-363).
+
+If Jackson 2 setup throws, discard the mapper and configure a fresh one before first use (D-365). The module
+keeps its type id for Spring deduplication. By default Jackson has already recorded it and skips setup on a
+retry with the same instance, so the mapper can still write unselected fields. Reuse the module on the fresh
+mapper. Jackson 2 support starts at 2.18, the compile line. Both that line and the current Jackson 2 release
+run in verification (D-361).
 
 **R-JSN-02 Registration.** `builder().model(FieldIndex<M>)` registers one model. A duplicate model class fails at
 `model` and a root without `@Selected` fails at `build`, both with `IllegalArgumentException`. The generated `fields()`
@@ -88,8 +94,9 @@ synthetic writer by a registration marker that survives writer copies. An applic
 `@modelQueryGuard` follows the usual selection rules. When the modifier is no longer active (for example,
 `setSerializerFactory(...)` after registration), the virtual property checks the runtime value (D-363).
 It refuses a registered model or its subtype with a mapping exception before any read. For an unrelated
-instance of the supertype it writes no field or array element. A property filter or `@JsonIncludeProperties`
-that drops it, or a modifier that moves it, weakens only this dropped-guard check.
+instance of the supertype it writes no field or array element. Once the guard is lost, refusal before any read
+depends on the virtual property remaining first and active. If the application also excludes, drops or moves it,
+unselected fields can be written (D-364, R-JSN-07).
 Decide control at the value using the registered root or the enclosing edge, even for an interface view
 introduced only by a subtype. An edge keeps every value its declared Java type, or element type, admits: a value
 of another class is refused, not released. Only a value outside that type, which a non-bean serializer produced,
@@ -145,6 +152,8 @@ output, like `@JsonValue` and custom serializers (D-363). Known cases the guard 
 - an annotation introspector registered after the module that supplies a bean serializer;
 - `setAnnotationIntrospector` or `setConfig` replacing the module's introspector, which also removes the
   dropped-guard check (R-JSN-03);
+- after factory replacement loses the guard, a property filter or `@JsonIncludeProperties` excluding the
+  synthetic property, or another modifier moving or dropping it. The application owns that output (D-364);
 - an `ObjectWriter` created before registration (R-JSN-01).
 
 An edge declared `Object` or as a raw container keeps every value, so a pass-through serializer's bean output there
@@ -171,4 +180,4 @@ the configured mapper (a `ContextResolver<ObjectMapper>`) registers the module t
 | AC-JSN-05 | Generated and application copies, `null`, empty and rebuilt sets, finishers and enrichers |
 | AC-JSN-06 | Counters prove no skipped read. Real audit agent retains derived getter read behaviour. |
 | AC-JSN-07 | M50.3. Jackson 2 and 3 alone and together, Boot 3.4 and 4 HTTP responses, unregistered types unchanged |
-| AC-JSN-08 | Concurrent reuse, changing rows, nested recovery, repeat refusals, late registration, replaced factory |
+| AC-JSN-08 | Concurrent reuse, changing rows, nested recovery, repeat refusals, late setup, retry, replaced factory |
