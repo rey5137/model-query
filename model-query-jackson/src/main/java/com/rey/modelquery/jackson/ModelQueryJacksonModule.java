@@ -160,47 +160,66 @@ public final class ModelQueryJacksonModule extends Module {
             return BeanSerializerBase.class.isAssignableFrom(type) ? new Claimed(registry, annotated, type) : null;
         }
 
-        // Claim a model's factory-built bean serializer: the Guard removes this property, so it survives only
+        // Claim every related bean serializer: the Guard removes this property, so it survives only
         // when the Guard was dropped after registration, e.g. by a replaced serializer factory (D-363).
         @Override
         public void findAndAddVirtualProperties(MapperConfig<?> config, AnnotatedClass type,
                 List<BeanPropertyWriter> writers) {
-            if (registry.claims(type.getRawType())) {
-                writers.add(0, Tripwire.of(config, type));
+            if (registry.needsTripwire(type.getRawType())) {
+                writers.add(0, Tripwire.of(config, type, registry));
             }
         }
     }
 
-    // First property of an unguarded model serializer: refuses before any other property is read (D-363).
+    // A supertype serializer can also serve unrelated values. Never emit a field or an array slot.
     private static final class Tripwire extends VirtualBeanPropertyWriter {
         private static final long serialVersionUID = 1L;
-        static final String NAME = "@modelQueryGuard";
-        private final Class<?> model;
+        private static final String NAME = "@modelQueryGuard";
+        private final transient Selections registry;
 
-        private Tripwire(BeanPropertyDefinition definition, AnnotatedClass type, JavaType declared) {
+        private Tripwire(BeanPropertyDefinition definition, AnnotatedClass type, JavaType declared,
+                Selections registry) {
             // Included in every view, so an active view cannot filter it out.
             super(definition, type.getAnnotations(), declared, null, null, null, definition.findInclusion(),
                     new Class<?>[] {Object.class});
-            model = type.getRawType();
+            this.registry = registry;
+            // Jackson copies internal settings even when a modifier copies this into a plain writer.
+            setInternalSetting(Tripwire.class, registry);
         }
 
-        static Tripwire of(MapperConfig<?> config, AnnotatedClass type) {
+        static Tripwire of(MapperConfig<?> config, AnnotatedClass type, Selections registry) {
             JavaType declared = config.constructType(Object.class);
             var member = new VirtualAnnotatedMember(type, type.getRawType(), NAME, declared);
-            return new Tripwire(SimpleBeanPropertyDefinition.construct(config, member), type, declared);
+            return new Tripwire(SimpleBeanPropertyDefinition.construct(config, member), type, declared, registry);
         }
 
         @Override
         public VirtualBeanPropertyWriter withConfig(MapperConfig<?> config, AnnotatedClass type,
                 BeanPropertyDefinition definition, JavaType declared) {
-            return new Tripwire(definition, type, declared);
+            return new Tripwire(definition, type, declared, registry);
         }
 
         @Override
         protected Object value(Object bean, JsonGenerator output, SerializerProvider provider)
                 throws JsonMappingException {
-            throw JsonMappingException.from(provider, "Model Query's guard is not active for " + model.getName()
-                    + ": the serializer factory changed after the module was registered");
+            Class<?> runtime = bean.getClass();
+            if (registry.claims(runtime)) {
+                throw JsonMappingException.from(provider, "Model Query's guard is not active for "
+                        + runtime.getName() + ": the serializer factory changed after the module was registered");
+            }
+            return null;
+        }
+
+        @Override
+        public void serializeAsField(Object bean, JsonGenerator output, SerializerProvider provider)
+                throws Exception {
+            value(bean, output, provider);
+        }
+
+        @Override
+        public void serializeAsElement(Object bean, JsonGenerator output, SerializerProvider provider)
+                throws Exception {
+            value(bean, output, provider);
         }
 
         @Override
@@ -337,10 +356,9 @@ public final class ModelQueryJacksonModule extends Module {
         public List<BeanPropertyWriter> changeProperties(SerializationConfig config, BeanDescription bean,
                 List<BeanPropertyWriter> writers) {
             List<BeanPropertyWriter> result = writers;
-            // Matched by name: a modifier that copies writers keeps the name, not the class.
-            if (writers.stream().anyMatch(writer -> Tripwire.NAME.equals(writer.getName()))) {
+            if (writers.stream().anyMatch(writer -> writer.getInternalSetting(Tripwire.class) == registry)) {
                 result = new ArrayList<>(writers);
-                result.removeIf(writer -> Tripwire.NAME.equals(writer.getName()));
+                result.removeIf(writer -> writer.getInternalSetting(Tripwire.class) == registry);
             }
             for (int i = 0; i < result.size(); i++) {
                 var writer = result.get(i);

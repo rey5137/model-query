@@ -82,10 +82,14 @@ reads the value. With `s` the selection in scope:
 order, and every other bean-family serializer that can receive a value: one named by `@JsonSerialize`
 (`using`, `contentUsing`) on a class or property, and one a modifier assigns to a property. Jackson 2 setup
 requires a serializer factory that exposes the modifier order (`BasicSerializerFactory`). The module's annotation
-introspector adds a first virtual property to every bean serializer Jackson builds for a registered model or its
-subtype, and the module's modifier removes it. When that modifier is no longer active (`setSerializerFactory(...)`
-after registration), the property refuses the value with a mapping exception before any read (D-363). A property
-filter or `@JsonIncludeProperties` that drops it, or a modifier that moves it, weakens only this dropped-guard check.
+introspector adds a first virtual property to every bean serializer Jackson builds for a registered model,
+a subtype or a supertype, including an implemented interface. The module's modifier removes only its own
+synthetic writer by a registration marker that survives writer copies. An application property named
+`@modelQueryGuard` follows the usual selection rules. When the modifier is no longer active (for example,
+`setSerializerFactory(...)` after registration), the virtual property checks the runtime value (D-363).
+It refuses a registered model or its subtype with a mapping exception before any read. For an unrelated
+instance of the supertype it writes no field or array element. A property filter or `@JsonIncludeProperties`
+that drops it, or a modifier that moves it, weakens only this dropped-guard check.
 Decide control at the value using the registered root or the enclosing edge, even for an interface view
 introduced only by a subtype. An edge keeps every value its declared Java type, or element type, admits: a value
 of another class is refused, not released. Only a value outside that type, which a non-bean serializer produced,

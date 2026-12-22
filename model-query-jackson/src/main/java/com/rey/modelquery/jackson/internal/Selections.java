@@ -50,6 +50,16 @@ public final class Selections {
         return model != null && model.root ? model : null;
     }
 
+    /** A serializer for a supertype can also receive a registered model (D-363). */
+    public boolean needsTripwire(Class<?> type) {
+        for (var model : models.keySet()) {
+            if (model.isAssignableFrom(type) || type.isAssignableFrom(model)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** A registered model or its subtype, whose serializer must pass through the guard (D-363). */
     public boolean claims(Class<?> type) {
         for (var model : models.keySet()) {
