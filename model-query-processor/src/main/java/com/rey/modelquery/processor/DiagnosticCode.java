@@ -225,6 +225,9 @@ enum DiagnosticCode {
 
     /** A field whose change-set members clash with those of {@code Changes<M>}. */
     MQ3307("Update-model field generates a change-set member that clashes with Changes"),
+
+    /** A validation group on a written field's constraint that the generated change set cannot name. */
+    MQ3308("Constraint on an update-model field names a validation group the change set cannot name"),
     /**
      * {@code @Child} on a field that is not a {@code List} or {@code Optional} of a {@code @QueryModel}, beside
      * {@code @Join}, {@code @Transient}, {@code @Aggregate} or {@code @GroupBy}, or on an update model.

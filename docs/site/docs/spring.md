@@ -109,6 +109,16 @@ whose total is a primitive that cannot be unknown. Because the totals are `null`
 your own rather than the page. A counted page runs its count and its content as separate statements, so they are one
 snapshot only when you hold a transaction.
 
+## Validating change sets
+
+The starter gives `@ValidChanges` the context's `jakarta.validation.Validator`, so a model's field constraints use your
+constraint validators, with their injected beans, and your messages. Each context uses its own, and a parent context's
+`Validator` counts only when the context has none of its own. Without a `Validator` bean the default `ValidatorFactory`
+is used; so it is when there are several and none is `@Primary`, and one warning names them. A `Validator` that does not create its constraint validators through Spring, such as a plain
+`Validation.buildDefaultValidatorFactory()` bean, is not reached. Without Spring, pass a validator to
+`ValidChangesValidator.validator(...)` from your own `ConstraintValidatorFactory`. See
+[Validation](bulk-writes.md#validation).
+
 ## Properties
 
 Every property has a plain-JPA equivalent on `ModelQueryConfig`; the starter only reads properties into it. The

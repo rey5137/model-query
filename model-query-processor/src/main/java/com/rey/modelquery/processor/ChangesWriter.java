@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Objects;
 import javax.annotation.processing.Generated;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
@@ -28,9 +29,10 @@ import javax.lang.model.util.Types;
  * writable column records that its setter was called, so NULL and "not set" stay apart (api/14 R-WRT-02).
  *
  * <p>When Bean Validation and {@code @ValidChanges} both resolve, the change set is annotated {@code @ValidChanges}
- * naming its model; the model's own constraint annotations are never copied onto it (R-GEN-23).
+ * naming its model, plus once more for each set of validation groups those constraints declare; the model's own
+ * constraint annotations are never copied onto it (R-GEN-23).
  *
- * @implSpec R-GEN-19, R-GEN-20, R-GEN-21, R-GEN-23, R-WRT-02, R-WRT-03, R-WRT-04
+ * @implSpec R-GEN-19, R-GEN-20, R-GEN-21, R-GEN-23, R-WRT-02, R-WRT-03, R-WRT-04, D-401
  */
 final class ChangesWriter {
 
@@ -98,9 +100,12 @@ final class ChangesWriter {
         }
         nullness.marked(type);
         if (validChanges) {
-            type.addAnnotation(AnnotationSpec.builder(ClassName.bestGuess(VALID_CHANGES))
-                    .addMember("value", "$T.class", modelName)
-                    .build());
+            type.addAnnotation(validChangesOf(modelName).build());
+            for (List<TypeElement> groups : ConstraintGroups.of(model, writable).sets()) {
+                AnnotationSpec.Builder grouped = validChangesOf(modelName);
+                groups.forEach(group -> grouped.addMember("groups", "$T.class", ClassName.get(group)));
+                type.addAnnotation(grouped.build());
+            }
         }
         for (ModelField field : writable) {
             type.addField(nullness.nullable(boxed(field.type())), field.name(), Modifier.PRIVATE);
@@ -174,6 +179,35 @@ final class ChangesWriter {
                 .indent("    ")
                 .skipJavaLangImports(true)
                 .build();
+    }
+
+    private static AnnotationSpec.Builder validChangesOf(ClassName model) {
+        return AnnotationSpec.builder(ClassName.bestGuess(VALID_CHANGES)).addMember("value", "$T.class", model);
+    }
+
+    /**
+     * {@code MQ3308} for a validation group of a written field's constraint that the change set, generated in the
+     * model's package, cannot name. Nothing is checked when the change set carries no annotation.
+     */
+    void checkGroups(ModelDefinition model, Diagnostics diagnostics) {
+        if (!validChanges) {
+            return;
+        }
+        for (ConstraintGroups.Use use : ConstraintGroups.of(model, ChangedColumns.of(model, metamodel).written())
+                .uses()) {
+            if (!TypeVisibility.isVisibleTo(use.group(), model.packageName())) {
+                diagnostics.error(use.field().element(), DiagnosticCode.MQ3308, model.name() + "."
+                        + use.field().name() + ": @" + use.constraint().getSimpleName() + " names the validation group "
+                        + use.group().getQualifiedName() + ", which " + model.changesName()
+                        + " cannot name; make the group visible to package " + model.packageName());
+            }
+        }
+    }
+
+    /** Whether a written field's constraint names a group that no round has generated yet. */
+    boolean awaitsGroup(ModelDefinition model) {
+        return validChanges
+                && ConstraintGroups.of(model, ChangedColumns.of(model, metamodel).written()).unresolved();
     }
 
     /**

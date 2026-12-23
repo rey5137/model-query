@@ -250,7 +250,7 @@ missing required written order (`api/17` R-SRC-04).
 Provider-only fallback conversion failures are `MQ1508`.
 The remaining families are
 `MQ3201`–`MQ3208` for aggregate models,
-`MQ3301`–`MQ3307` for update models,
+`MQ3301`–`MQ3308` for update models,
 `MQ3401`–`MQ3409` for `@Child` (`api/15`; `MQ3407` for value children and element-model misuse, `MQ3408` for map
 children, D-248, D-251, `MQ3409` for a correlated child's declaration, R-FCH-25), `MQ3501`–`MQ3506` for insert
 models and `generateInserts` (D-116, D-117, D-123). Codes are not repeated here to keep one owner.

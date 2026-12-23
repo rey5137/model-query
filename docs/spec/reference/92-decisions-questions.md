@@ -4752,6 +4752,7 @@ context's `Validator` in through a bean post-processor, since Spring creates con
 process-wide validator is kept. Rejected: documenting both limits. Breaks: requests that passed unchecked can now be
 rejected, and messages may change to the application's own.
 → `api/14` R-WRT-21, `processor/31` R-GEN-23, `integration/50`.
+*Amended by D-401:* one annotation per distinct set of groups, not per group.
 
 **D-384 — Annotation pairs with no effect are compile errors (2026-12-22, user decision).**
 Every pair of annotations where one is silently ignored is refused: `MQ3204` for `@Join` with `@Column` or
@@ -5020,6 +5021,32 @@ What a user sees break: a `SUM` window over a `Float` or `BigInteger`, or a wind
 hand-built source with a wrong key or an ungrouped field over a to-many; a source that filters or ranks by its own
 discriminator or depth; and a longer first audit, since it reads the whole target.
 → `api/13` R-AGG-16, `api/17` R-SRC-02, R-SRC-04, R-SRC-06, R-SRC-07, R-SRC-09, R-SRC-28, AC-AGG-33, AC-SRC-88..92.
+
+**D-401 — One `@ValidChanges` per set of groups, and how each constraint is reported once (M52.13, 2026-12-23, amends
+D-383).**
+`@ValidChanges` is emitted plain, plus once for each distinct set of groups the written fields' constraints declare.
+Rejected: once per group, which reports a constraint of `{A, B}` twice when both are asked for. An instance with groups
+reports only constraints declaring exactly its set, or `interface Strict extends Default` would report every `Default`
+constraint twice. Three choices inside that:
+- *A single set is not filtered.* The exact-set filter applies only where a change set carries two or more distinct
+  sets. A hand-written change set with one `@ValidChanges(groups = Strict.class)` would otherwise stop checking the
+  `Default` constraints it inherits.
+- *The plain instance leaves a set out only when another instance covers it.* It skips `{Default, A}` only when an
+  instance for that set exists, so a hand-written change set, or a constraint the processor can't see (XML,
+  programmatic mapping), keeps being checked.
+- *Declared groups are the annotation's `groups` attribute.* `ConstraintDescriptor.getGroups()` adds an interface's
+  implicit group to its `Default` constraints. The provider adds that group to a composing constraint's attribute too,
+  so with no exact match a violation goes to the largest named set holding `Default` that differs only by the model's
+  interfaces.
+
+A model whose `@GroupSequence` redefines `Default` reports a sequence constraint twice when both groups are asked for;
+this is documented, not handled. A group the change set cannot name is `MQ3308`. The starter gives each context's
+`Validator` to the validator instances Spring creates, looked up on first validation; with several and no primary, or
+none, the default factory is used, and only the former is logged. The context's own beans decide first: a parent counts
+only when the context has none of its own, at each level, so several without a primary never fall through to a parent's.
+The lookup holds no lock of the starter's own, which could deadlock with Spring's singleton lock.
+→ `api/14` R-WRT-21, `processor/31` R-GEN-23, `processor/32`, `integration/50` R-SPR-24, AC-WRT-50, AC-GEN-58,
+AC-SPR-34, AC-PROC-81.
 
 ## 2. Open questions
 

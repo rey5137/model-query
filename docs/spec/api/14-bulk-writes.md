@@ -291,6 +291,16 @@ property node (`addPropertyNode(property)`), so Spring maps it to a field error.
 escaped (`\`, `{`, `}`, `$`) before `buildConstraintViolationWithTemplate`, so a rejected value that appears in a
 message is never evaluated as an expression.
 
+*(D-401)* A constraint in validation groups is checked in those groups. `@ValidChanges` is repeatable: the plain
+instance, and one with `groups` for each distinct set the constraints declare (`processor/31` R-GEN-23). **Where a
+change set carries two or more distinct sets**, an instance with groups reports only the constraints declaring exactly
+its set, and the plain one leaves out a constraint whose set holds `Default` and has its own instance, so one call
+reports a constraint once. **Where it carries a single set, every violation of its groups is reported.** A hand-written
+change set that repeats the annotation names every set. A model whose `@GroupSequence` redefines `Default` reports a
+constraint of its sequence twice when `Default` and that constraint's group are both asked for. The field constraints
+are checked by the `Validator` given to `ValidChangesValidator.validator(Supplier)` (`integration/50` R-SPR-24), or
+else by the default factory's.
+
 **R-WRT-22** `@ValidChanges` and its validator live in `model-query-jpa` behind an optional `jakarta.validation`
 dependency (`delivery/61` R-REL-03). The processor emits `@ValidChanges` only when both it and
 `jakarta.validation.Constraint` resolve on the model module's compile classpath, so a model module without either
@@ -362,6 +372,7 @@ public interface ModelQueryExecutor<E> {
 | AC-WRT-47 | Two workers, each in its own transaction, run the claim of R-WRT-50 at once: each reads the next two pending rows' keys with `RowLock.exclusive(SKIP_LOCKED)`, an order and a limit, the second passing the first's locked rows over, then claims them by `whereKeys` and reads them back, by `updateReturning` on PostgreSQL and on H2 with Hibernate 7.x, by `update` then `byKeys` on MySQL; the two claims are disjoint, both commit, and an unclaimed row stays pending. The same claim runs through `ModelQueryRepository` (`findAll`, `updateReturning` or `update` then `findAllByKeys`) in one Spring transaction. On H2 with Hibernate 6.6, which drops `SKIP_LOCKED`, the locked read is `MQ4010` before any statement (`vendor/41` §6) (R-WRT-50, R-WRT-08, R-EXE-14, D-131). |
 | AC-WRT-48 | `setExpression(COL, Correlated.sum(..))` is `MQ1613` at the call, before any statement (R-WRT-13, D-153). |
 | AC-WRT-49 | A `map` between columns that do not store their values alike is `MQ1801` at `build()`, with no statement run: `ORDINAL` against `STRING` both ways, different `@Convert` classes or one against none, different model converters, and `DATE` against `TIMESTAMP`. Each case R-COL-14 lists as unseen builds. On every Tier-1 vendor and both lines, a `map` between two attributes of one `@Convert` class and one between two `STRING` enums copy the stored values and read back equal (R-WRT-27, D-373, D-397). |
+| AC-WRT-50 | A change set whose model puts constraints in validation groups reports each violation once in its group and in no other: `Default`, one group, two at once, a group extending `Default` or another group, a `@GroupSequence`, a constraint in two groups, an unset field and a NULL assignment (R-WRT-21, D-401). Tested by `ChangeSetGroupsTest` and `ValidChangesValidatorTest`. |
 
 ## 10. Inserts
 

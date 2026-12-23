@@ -3,6 +3,7 @@ package com.rey.modelquery.processor;
 import static com.google.testing.compile.CompilationSubject.assertThat;
 import static com.google.testing.compile.Compiler.javac;
 import static com.rey.modelquery.processor.ProcessorHarness.errors;
+import static com.rey.modelquery.processor.ProcessorHarness.generated;
 import static com.rey.modelquery.processor.ProcessorHarness.source;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
@@ -372,6 +373,67 @@ class RoundDeferralTest {
                 private String carrier;
             }
             """);
+
+    @Test
+    void ac_gen_58_a_group_another_processor_generates_still_gets_its_instance() {
+        JavaFileObject patch = source("patch.LatePatch", """
+                package patch;
+
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import com.rey.modelquery.annotations.UpdateModel;
+                import jakarta.validation.constraints.NotBlank;
+
+                @UpdateModel(root = OrderEntity.class)
+                public record LatePatch(
+                        @PrimaryKey Long id,
+                        @NotBlank(groups = gen.Late.class) String note) {}
+                """);
+        Compilation compilation = javac()
+                .withProcessors(new ModelQueryProcessor(), new SourceGenerator("gen.Late", """
+                        package gen;
+
+                        public interface Late {}
+                        """))
+                .compile(UpdateModelSources.ADDRESS, UpdateModelSources.CUSTOMER_ENTITY,
+                        UpdateModelSources.ORDER_ENTITY, patch);
+
+        assertThat(compilation).succeededWithoutWarnings();
+        assertThat(generated(compilation, "patch.LatePatchChanges")).contains("groups = Late.class");
+    }
+
+    @Test
+    void ac_gen_58_a_bound_model_waits_for_a_group_another_processor_generates() {
+        JavaFileObject patch = source("patch.BoundPatch", """
+                package patch;
+
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import jakarta.validation.constraints.NotBlank;
+
+                public record BoundPatch(
+                        @PrimaryKey Long id,
+                        @NotBlank(groups = gen.Late.class) String note) {}
+                """);
+        JavaFileObject binding = source("persistence.Models", """
+                package persistence;
+
+                import com.rey.modelquery.annotations.BindUpdateModel;
+                import patch.OrderEntity;
+
+                @BindUpdateModel(model = patch.BoundPatch.class, root = OrderEntity.class)
+                final class Models {}
+                """);
+        Compilation compilation = javac()
+                .withProcessors(new ModelQueryProcessor(), new SourceGenerator("gen.Late", """
+                        package gen;
+
+                        public interface Late {}
+                        """))
+                .compile(UpdateModelSources.ADDRESS, UpdateModelSources.CUSTOMER_ENTITY,
+                        UpdateModelSources.ORDER_ENTITY, patch, binding);
+
+        assertThat(compilation).succeededWithoutWarnings();
+        assertThat(generated(compilation, "persistence.BoundPatchChanges")).contains("groups = Late.class");
+    }
 
     @Test
     void ac_proc_79_a_base_another_processor_generates_is_checked_in_a_later_round() {

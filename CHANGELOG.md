@@ -27,6 +27,10 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Changed
 
+- **Breaking:** a change set now checks constraints in validation groups, and the Spring Boot starter checks field
+  constraints with the context's `Validator`, so a request that passed unchecked can now be rejected and its messages
+  may become your application's own. A model whose constraint names a group the generated change set cannot name is a
+  new compile error, `MQ3308`; make the group visible to the model's package.
 - The select audit counts field reads inside a model's accessors, so an audited test may newly fail because a computed
   getter (such as `getDisplayName()`) read an unselected column. Select the column or ignore the reader.
 - The select audit report gives no unread columns for a model it did not observe, names why each was not observed, and
@@ -118,6 +122,10 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Fixed
 
+- A constraint in a validation group was never checked on a change set. `@ValidChanges` is now repeatable and generated
+  once per distinct set of groups.
+- `@ValidChanges` ignored the application's `Validator`, so constraint validators got no injected beans. The Spring
+  Boot starter now passes each context's own.
 - The `FIRST_USE` audit of trusted keys no longer scans once per filter value: a target without duplicates is scanned
   once per join definition and `EntityManagerFactory`. The results it keeps for a target with duplicates are bounded.
 - A query that reads a subtype's column may now also join an untreated `TABLE_PER_CLASS` association or entity, and test

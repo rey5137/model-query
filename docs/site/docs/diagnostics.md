@@ -328,6 +328,7 @@ The processor reports these as compiler errors (a few as warnings) pointing at t
 | `MQ3305` | Update model: to-one attribute written by id with the wrong id type. |
 | `MQ3306` | Update model: `@PrimaryKey` is not the root entity's id. |
 | `MQ3307` | Update model: field generates a change-set member that clashes with `Changes<M>`. |
+| `MQ3308` | Update model: a field's constraint names a validation group the generated change set cannot name. |
 | `MQ3401` | `@Child` field is not a `List` or `Optional` of a `@QueryModel` or bound model, carries `@Join`, `@Transient`, `@Aggregate` or `@GroupBy`, is on an update model, or sets both `through` and `foreignKey`. |
 | `MQ3402` | `@Child` `key` or `foreignKey` names no attribute of its root, names an association rather than one of its attributes, or crosses a collection in `key`. A `foreignKey` may cross one, for a many-to-many child. |
 | `MQ3403` | `@Child` `key` and `foreignKey` attributes have different types. |

@@ -81,6 +81,27 @@ is not checked. So `@NotNull` means "may not be cleared", not "must be sent". Th
 on its own property. This needs `jakarta.validation` on the model module's classpath. The engine itself never
 validates: `update` writes what it is given.
 
+A constraint in a validation group, such as `@NotBlank(groups = Strict.class)`, is checked when that group is asked
+for, for example by Spring's `@Validated(Strict.class)`. The change set carries `@ValidChanges` once more for each
+distinct set of groups the model's constraints declare, and each violation is reported once. The generated class must be able
+to name each group, or compilation fails with `MQ3308`: it is in the model's package, or in the binding's package for a
+[bound model](models.md#models-in-an-api-module).
+
+- A model whose `@GroupSequence` redefines `Default` already checks the sequence's groups under `Default`, so asking
+  for `Default` and one of those groups reports that constraint twice.
+- Constraints declared in XML or through a provider's programmatic API are not seen, so their groups get no instance.
+- Seen on JDK 21: a group on a type argument, such as `List<@NotBlank(groups = Strict.class) String>`, is not visible
+  to the annotation processor on a class **compiled separately** (from another module or a jar), so it is not checked
+  in that group. This covers the members a model inherits from such a superclass or interface, and every member of a
+  bound model compiled in another module. For an inherited member, declare the constraint on the model itself, or
+  compile the base type in the same module. For a bound model, declare a constraint naming the same groups on a written
+  field itself (not on a type argument), or compile the model in the same module as the binding.
+- A hand-written change set repeats `@ValidChanges` with `groups` for every set its model declares. With a single
+  `@ValidChanges`, every violation of its groups is reported.
+
+The field constraints are checked by your own `Validator` with the
+[Spring Boot starter](spring.md#validating-change-sets), and otherwise by one of the default `ValidatorFactory`.
+
 ## Update definitions
 
 `QBookPatch.update(changes)` starts a `ModelUpdate` builder. Each stage returns a new immutable builder, in the order

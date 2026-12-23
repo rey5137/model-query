@@ -43,6 +43,7 @@ import org.springframework.boot.context.properties.source.ConfigurationPropertyS
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.boot.context.properties.source.IterableConfigurationPropertySource;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.core.ResolvableType;
 import org.springframework.core.env.Environment;
 import org.springframework.core.type.MethodMetadata;
@@ -58,7 +59,7 @@ import org.springframework.util.ClassUtils;
  * defines its own, and makes the default Spring Data JPA repositories use {@link ModelQueryRepositoryFactoryBean}. It
  * adds no behaviour of its own (INV-8).
  *
- * @implSpec R-SPR-02, R-SPR-08, R-SPR-09, R-SPR-11, R-SPR-13, R-SPR-17, R-VND-03, R-WRT-49
+ * @implSpec R-SPR-02, R-SPR-08, R-SPR-09, R-SPR-11, R-SPR-13, R-SPR-17, R-SPR-24, R-VND-03, R-WRT-49
  */
 @Incubating
 @AutoConfiguration
@@ -298,6 +299,21 @@ public class ModelQueryAutoConfiguration {
     static BeanPostProcessor modelQueryTargetVendorCheck(ConfigurableListableBeanFactory beanFactory,
             Environment environment) {
         return new TargetVendorCheck(beanFactory, environment);
+    }
+
+    /**
+     * Gives {@code @ValidChanges} the context's {@code Validator}. Apart, and conditional by name, so an application
+     * without Bean Validation loads nothing that names it (R-SPR-24, D-401).
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "jakarta.validation.Validator")
+    static class ValidChangesConfiguration {
+
+        /** Static, so registering it creates nothing early. */
+        @Bean
+        static BeanPostProcessor modelQueryValidChangesValidator(ConfigurableListableBeanFactory beanFactory) {
+            return new ValidChangesContextValidator(beanFactory);
+        }
     }
 
     /**

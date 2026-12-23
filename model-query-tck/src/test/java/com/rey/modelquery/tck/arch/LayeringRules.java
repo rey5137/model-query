@@ -164,20 +164,21 @@ final class LayeringRules {
     }
 
     /**
-     * {@code jakarta.validation} is used only by {@code jpa}'s {@code @ValidChanges} and its validator, so the rest of
-     * the engine runs without it (api/14 R-WRT-22).
+     * {@code jakarta.validation} is used only by {@code jpa}'s {@code @ValidChanges} and its validator, and by the
+     * starter class that gives them the context's validator, so the rest runs without it (api/14 R-WRT-22).
      */
     ArchRule onlyValidChangesImportsJakartaValidation() {
         String validChanges = root + ".jpa.ValidChanges";
+        String starter = root + ".spring.boot.ValidChangesContextValidator";
         return noClasses()
                 .that()
                 .resideInAPackage(root + "..")
-                .and(describe("are not @ValidChanges or its validator",
-                        c -> !c.getFullName().startsWith(validChanges)))
+                .and(describe("are not @ValidChanges, its validator or the starter's supplier of one",
+                        c -> !c.getFullName().startsWith(validChanges) && !c.getFullName().equals(starter)))
                 .should()
                 .dependOnClassesThat()
                 .resideInAPackage("jakarta.validation..")
-                .as("only @ValidChanges and its validator import jakarta.validation")
+                .as("only @ValidChanges, its validator and the starter's supplier import jakarta.validation")
                 .allowEmptyShould(allowEmptyShould);
     }
 

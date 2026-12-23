@@ -330,6 +330,19 @@ compile classpath; otherwise it carries no annotation (`api/14` R-WRT-22). Const
 are never copied to the change set. A field whose generated members would clash with `Changes<M>`'s own (`isEmpty`,
 `isSet`, `unset`, `assignments`) is `MQ3307`.
 
+*(D-401)* Beside the plain annotation, the processor emits `@ValidChanges(value = M.class, groups = …)` once for each
+distinct **set** of groups the written fields' constraints declare, other than `Default` alone, in field then
+declaration order; without grouped constraints the source is unchanged. It reads what `validateValue` checks: fields
+(and record components) and `get`/`is`/`has` getters of the property anywhere in the class hierarchy (`is` and `has`
+only for a `boolean`), the type arguments of their declared types, `X.List`, repeated and composed constraints. An
+array's component and a wildcard's bound are not checked by the provider and not read. Constraints declared in XML or
+programmatically are not seen. **javac limit, seen on JDK 21:** a group on a type argument
+(`List<@NotBlank(groups = A.class) String>`) of a class compiled separately and read from the class path is not visible to the processor, so no instance is emitted
+for it and the constraint is not checked in that group. It covers inherited members and every member of a bound model
+compiled in another module; compiling that class with the model or binding, or a constraint naming the same groups on a
+written field itself, restores the instance. A group the change set, in the model's package (the binding's for a bound
+model), cannot name is `MQ3308`.
+
 ## 7. Generated insert models
 
 For `@InsertModel NewOrder` (`api/14` §10.2, `processor/30` R-PROC-23) the processor generates one file in the model's
@@ -656,3 +669,4 @@ no mapper or write method (R-GEN-37); the two vocabularies are checked at `build
 | AC-GEN-55 | Nested indexes resolve lazily. Correlated children stay outside keyed resolution (D-353). |
 | AC-GEN-56 | `NULL` read into a primitive field of a class model is `MQ2216`, as itself, from `list`, `page`, `one` and `export` (R-GEN-09, D-378, D-391). Tested by `PrimitiveReadTest.ac_gen_56_*` on H2. |
 | AC-GEN-57 | A composite key has `key(...)` in `KEY`'s order and a single key has none; it reads the row with `one`, and a `null` component is refused as `KEY` refuses it (R-GEN-24). Tested by `CompositeKeyMethodTest.ac_gen_57_*` and `FirstPerParentLoadTest.ac_gen_57_*`. |
+| AC-GEN-58 | A change set carries the plain `@ValidChanges` and one per distinct set of declared groups, read from fields, getters, superclass and interface members, type arguments, `X.List`, repeated and composed constraints, including a group another processor generates (R-GEN-23). Tested by `ChangeSetGroupsTest` and `RoundDeferralTest`. |

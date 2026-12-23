@@ -259,6 +259,16 @@ over a background build, so checking it would wait for that build; the processor
 `SmartInitializingSingleton` checks every recorded factory after the singletons are instantiated, with one `MQ4012`
 naming every failing recorded factory; an eager factory's `MQ4012` ends startup first, without them (D-139).
 
+**R-SPR-24** *(D-383, D-401)* Where `jakarta.validation.Validator` is on the class path, a static `BeanPostProcessor`
+gives each `ValidChangesValidator` that Spring creates in the context that context's `Validator`, so field constraints
+use the application's constraint validators and messages. The bean is looked up on the first validation, so registering
+creates nothing early, and nothing is kept process-wide: two contexts stay apart. No lock of the starter's own is held
+during the lookup. The context's own beans decide first: a parent's count only when the context has none, and the same
+holds at each level above. With no `Validator` bean anywhere the default factory is used; with several and no primary at
+the deciding level it is used too, never a parent's, and one warning names them.
+A `Validator` bean that does not create its constraint validators through Spring, such as a plain
+`Validation.buildDefaultValidatorFactory()`, is not reached. Without Bean Validation the application starts as before.
+
 ## 3. Properties
 
 | Property | Default | Meaning |
@@ -333,3 +343,4 @@ configurer that sets either keeps the shared entries only by passing them along.
 | AC-SPR-31 | A wrapped term in a `SubSelect`'s and a source query's `where` filters that statement's own root. |
 | AC-SPR-32 | `SpringFilters.request` binds with the `ConversionService`, including a registered converter for a JPA-converted column's Java type, and ignores `page`, `size`, `sort` next to a resolved `Pageable`. |
 | AC-SPR-33 | ISO text for each `java.time` type `standard()` reads binds alike under every available locale with Spring's formatting conversion service (R-SPR-23). |
+| AC-SPR-34 | A change set validated by the context's `Validator` runs a constraint validator with an injected bean and the context's interpolator; two open contexts with different validators stay apart, validated interleaved; a parent's validator counts, but not where the context has several of its own; the first lookup doesn't deadlock with a thread holding Spring's singleton lock; the validator bean is not created at startup; with none the default factory is used silently, with two and no primary it is used and one warning names them; without `jakarta.validation` on the class path the context starts (R-SPR-24). Tested by `ValidChangesStarterTest`. |

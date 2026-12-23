@@ -334,6 +334,12 @@ public final class ModelQueryProcessor extends AbstractProcessor {
             }
             return;
         }
+        // As for an annotated model: in the last round javac reports the group itself.
+        if (!round.last() && model.changes() && round.changesWriter().awaitsGroup(model)) {
+            deferredBindings.add(new DeferredBinding(Origin.of(binding.origin()), binding.kind(),
+                    binding.model().toString()));
+            return;
+        }
         String generator = "@" + ModelBindings.annotation(binding.kind()).getSimpleName() + " of "
                 + type.getQualifiedName() + " on " + ModelBindings.name(binding.origin());
         files(model).forEach(file -> boundFiles.put(file, generator));
@@ -405,6 +411,11 @@ public final class ModelQueryProcessor extends AbstractProcessor {
             }
             return;
         }
+        // In the last round javac reports the group itself.
+        if (!round.last() && model.changes() && round.changesWriter().awaitsGroup(model)) {
+            deferred.add(new Deferred(type.getQualifiedName().toString(), kind));
+            return;
+        }
         validateAndWrite(model, new Diagnostics(processingEnv.getMessager()), round);
     }
 
@@ -417,6 +428,9 @@ public final class ModelQueryProcessor extends AbstractProcessor {
         if (!diagnostics.hasErrors() && model.origin() != model.type()) {
             ModelBindings.checkAccess(model, model.origin(), processingEnv.getElementUtils(), round.metamodel(),
                     diagnostics);
+        }
+        if (!diagnostics.hasErrors() && model.changes()) {
+            round.changesWriter().checkGroups(model, diagnostics);
         }
         if (diagnostics.hasErrors()) {
             return;
