@@ -274,6 +274,28 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
         return result;
     }
 
+    /**
+     * The column or expression whose mapping the provider infers for a value compared with this aggregate's result, or
+     * {@code null}: the argument of {@code min}, {@code max}, {@code firstBy}, a {@code sum} of the argument's own type
+     * and a {@code round} of these; a count and an average convert nothing (measured on 6.6 and 7.4, D-402).
+     */
+    ScalarField<?, ?> inferredArgument() {
+        return switch (kind) {
+            case ROUND -> inner.inferredArgument();
+            case MIN, MAX, FIRST_BY -> converted != null ? converted : sourceExpression;
+            case SUM -> {
+                ScalarField<?, ?> read = operand != null ? operand : sourceExpression;
+                yield read != null && ColumnField.boxed(read.type()) == type ? read : null;
+            }
+            case COUNT, COUNT_DISTINCT, SUM_AS_LONG, AVG, AVG_EXACT, OF -> null;
+        };
+    }
+
+    /** Whether this aggregate is an {@code Agg.round} over another. */
+    boolean rounds() {
+        return kind == Kind.ROUND;
+    }
+
     /** The function over its argument, filtered by the provider's renderer or by the engine's CASE form. */
     @SuppressWarnings("unchecked")
     private Expression<C> apply(JoinContext ctx) {

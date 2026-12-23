@@ -637,7 +637,9 @@ basic type `parameter` binds by, behind the same `typesBy` check and the same 6.
 what it binds: `true` exactly when that type's value converter is a `JpaAttributeConverter`. An enum's built-in
 conversion (`@Enumerated`, `@EnumeratedValue`), a converter Hibernate applies that isn't a JPA `AttributeConverter` (on
 7.4 an `AttributeConverterInstance`, which `@Convert` and auto-applied mappings don't produce), and a node type the line
-doesn't expect answer `false` rather than throw, so the column renders as with no conversion.
+doesn't expect answer `false` rather than throw, so the column renders as with no conversion. Under inline value
+handling the engine also asks it of the columns an expression holding a `CASE` reads in its results (`api/12` R-FLT-08).
+A throw from it is `MQ1502` with the cause kept (D-402).
 
 **R-VND-27** *(D-177, D-182, `@Incubating`)* `ProviderSupport#inlineCounts(EntityManagerFactory emf)` is an `@Incubating` default method
 returning `false`: whether the factory's database renders a window function over the page statement (`engine/20`

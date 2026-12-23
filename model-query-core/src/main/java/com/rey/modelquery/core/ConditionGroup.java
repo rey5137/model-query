@@ -466,7 +466,8 @@ abstract class ConditionGroup<M, G> {
             return Optional.of(convertedOperand(column, "likeIgnoreCase", ctx, expression, pattern)
                     .map(operand -> like(cb, folded, operand, mode))
                     .orElseGet(() -> inlines(ctx)
-                            ? like(cb, folded, parameter(column, "likeIgnoreCase", ctx, expression, lowered), mode)
+                            ? like(cb, folded, loweredParameter(column, "likeIgnoreCase", ctx, expression, lowered),
+                                    mode)
                             : like(cb, folded, lowered, mode)));
         });
     }
@@ -486,7 +487,7 @@ abstract class ConditionGroup<M, G> {
             return Optional.of(convertedOperand(column, "eqIgnoreCase", ctx, expression, v)
                     .map(operand -> cb.equal(folded, operand))
                     .orElseGet(() -> inlines(ctx)
-                            ? cb.equal(folded, parameter(column, "eqIgnoreCase", ctx, expression, lowered))
+                            ? cb.equal(folded, loweredParameter(column, "eqIgnoreCase", ctx, expression, lowered))
                             : cb.equal(folded, lowered)));
         });
     }
@@ -500,7 +501,8 @@ abstract class ConditionGroup<M, G> {
     private static Optional<Expression<String>> convertedOperand(SelectField<?, ?> column, String operation,
             JoinContext ctx, Expression<String> expression, String value) {
         Optional<OperandBinder> binder = ctx.renderOptions().operandBinder()
-                .filter(b -> b.typesBy(expression) && b.converts(expression));
+                .filter(b -> b.typesBy(expression)
+                        && ValueOperands.ask(column + ": " + operation, () -> b.converts(expression)));
         return binder.map(b -> ctx.cb().lower(ValueOperands.typedParameter(b, column + ": " + operation, ctx.cb(),
                 expression, String.class, value, ctx.sink())));
     }
@@ -518,16 +520,31 @@ abstract class ConditionGroup<M, G> {
     }
 
     /**
-     * {@code value} as an explicit statement parameter on the right of {@code column}'s {@code operation}, by the
-     * operator rule: the binder's parameter typed by {@code typedBy}'s mapping, else one only a mapping-independent
-     * value takes, the rest {@code MQ1502} naming the filter and the column (R-FLT-08, R-FLT-21).
+     * {@code value} as an explicit statement parameter on the right of {@code column}'s {@code operation}: typed by
+     * {@code typedBy}'s mapping, or by the column a {@code coalesce}, {@code nullIf}, {@code round} or aggregate over
+     * it takes over; else one only a mapping-independent value takes, the rest {@code MQ1502} naming the filter and
+     * the column (R-FLT-08, R-FLT-21, D-402).
      */
     @SuppressWarnings("unchecked")
     private static <C> Expression<C> parameter(SelectField<?, ?> column, String operation, JoinContext ctx,
             Expression<?> typedBy, C value) {
+        return (Expression<C>) ExpressionField.inferredOperand(ctx, column, typedBy,
+                ColumnField.boxed(attributeType(column)), value, parameterLabel(column, operation));
+    }
+
+    /**
+     * {@link #parameter} for the right of an ignore-case filter, compared with {@code lower(typedBy)}: a function's
+     * result, which converts nothing, so no column is inferred (R-FLT-07).
+     */
+    @SuppressWarnings("unchecked")
+    private static <C> Expression<C> loweredParameter(SelectField<?, ?> column, String operation, JoinContext ctx,
+            Expression<?> typedBy, C value) {
         return (Expression<C>) ValueOperands.valueOperand(ctx.renderOptions(), ctx.cb(), typedBy,
-                ColumnField.boxed(attributeType(column)), value,
-                column + ": " + operation + "(...) under inline value handling", ctx.sink());
+                ColumnField.boxed(attributeType(column)), value, parameterLabel(column, operation), ctx.sink());
+    }
+
+    private static String parameterLabel(SelectField<?, ?> column, String operation) {
+        return column + ": " + operation + "(...) under inline value handling";
     }
 
     // ---- null-safe equality (R-FLT-29)
@@ -562,10 +579,14 @@ abstract class ConditionGroup<M, G> {
         return record(Condition.of(kind, column, List.of(value)).withBoundValues(List.of(v)), ctx -> {
             CriteriaBuilder cb = ctx.cb();
             Expression<C> expression = column.expression(ctx);
-            Object operand = inlines(ctx) ? parameter(column, operator, ctx, expression, v) : v;
-            return Optional.of(negated
-                    ? cb.or(cb.notEqual(expression, operand), cb.isNull(expression))
-                    : cb.and(cb.equal(expression, operand), cb.isNotNull(expression)));
+            // Branched as eq and ne are: an Object operand would pick the value overload for a parameter too.
+            Expression<C> operand = inlines(ctx) ? parameter(column, operator, ctx, expression, v) : null;
+            if (negated) {
+                Predicate differs = operand == null ? cb.notEqual(expression, v) : cb.notEqual(expression, operand);
+                return Optional.of(cb.or(differs, cb.isNull(expression)));
+            }
+            Predicate equal = operand == null ? cb.equal(expression, v) : cb.equal(expression, operand);
+            return Optional.of(cb.and(equal, cb.isNotNull(expression)));
         });
     }
 

@@ -1427,7 +1427,7 @@ public final class ModelQuery<E, K, M> {
         CriteriaBuilder cb = joins.cb();
         Subquery<Integer> scratch = cb.createQuery().subquery(Integer.class);
         JoinContext probe = JoinContext.readOf(scratch.from(root.rootEntity()), cb, scratch, joins.renderOptions());
-        probe.adoptJoinedSources(joins);
+        probe.adoptForProbe(joins, scratch::from);
         render.accept(scratch, probe);
         return probe;
     }

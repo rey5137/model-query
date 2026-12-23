@@ -221,6 +221,28 @@ class SubSelectTest {
     }
 
     @Test
+    void ac_flt_48_named_on_a_lifted_column_keeps_the_lift() {
+        ColumnField<OrderView, Order, Long> lift = Outer.reference(ID);
+
+        assertThat(Outer.referenced(lift.named("orderId"))).contains(ID);
+        assertThat(lift.named("orderId")).isEqualTo(lift).hasToString(lift.toString());
+        assertThat(lift.named("orderId").property()).contains("orderId");
+    }
+
+    @Test
+    void ac_flt_48_with_table_on_a_lifted_column_throws_mq1310() {
+        ColumnField<OrderView, Order, Long> lift = Outer.reference(ID);
+
+        assertThatThrownBy(() -> lift.withTable(OrderView.class, ROOT))
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ1310))
+                .hasMessageContaining("before lifting");
+        assertThatThrownBy(() -> lift.under(OrderView.class, ITEMS))
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ1310));
+    }
+
+    @Test
     void ac_flt_28_reference_accepts_a_joined_column_before_cardinality_is_known() {
         assertThat(Outer.referenced(Outer.reference(SKU))).contains(SKU);
     }

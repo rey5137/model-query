@@ -1345,6 +1345,7 @@ A finding keeps the id given here, with its meaning in brackets.
 | M52.12 Source keys and windows (`opus` / `high`) | 11-M1 (`firstBy` over a non-unique source), 10-L2 (hand-built source keys trusted), 10-L3 (discriminator filter resolves an entity attribute), 10-L4 (audit scans once per filter value), 11-L1 (hand-written window result type unchecked) | `firstBy` and order-sensitive windows over a non-unique source are refused; 1,000 filter values cause one audit scan |
 | M52.13 Change-set validation | 5-M1 (grouped constraints never checked), 5-M2 (the application's `Validator` unused) | A grouped constraint is reported in its group; a starter test sees the context's `Validator`; two contexts stay separate |
 | M52.14 Bound values and scratch builds | 8-M1 (raw operands inlined as literals), 8-L1 (always-true `or` leaves parameters), 8-L2 (`java.time` enums pass the value rule), 8-L3 (renamed lifted column loses the lift), 8-L4 (untested null-safe bind), 7-L1 (scratch probe adds real joins) | No marker value reaches SQL text in inline mode; no extra join below an entity join; default-mode SQL changes only for 7-L1 |
+| M52.24 To-one below an entity join in a semi-join (`opus` / `high`) | A filter-only to-many `where` moved into `EXISTS` (R-EXE-16) renders a `LEFT` to-one below an entity join as an inner join, so a row whose to-one is null is lost without an error | The rows equal the plain join's on both Hibernate lines and every vendor, for `list`, count, paging, export, update and delete; other semi-joins keep their SQL |
 | M52.15 Write guards (`opus` / `high`) | 5-L1 (conflict keys compared before conversion), 5-L2 (one foreign key set twice), 5-L3 (NULL `@Version` stays NULL), 9-L3 (`Date` assignment refused) | Converted duplicate keys are `MQ1808`; one foreign key set twice is refused; `Date` assignments run through every write path |
 | M52.16 Annotation pairs and model shape | 4-M3 (`@Discriminator` outside a source model), 13-M2 (annotation pairs silently ignored), 13-L2 (generated class name unchecked), 13-L3 (model type kinds only javac refuses), 4-L3 (two models generate one name) | One matrix row per pair and per shape, class and record; no uncoded processor failure |
 | M52.17 GraphQL and Jackson | 3-M1 (connection `nodes` returns key-only rows), 3-M2 (error handler drops internal failures), 3-M3 (`graphql` uses engine members unlisted), 3-L1 (enum check compares names only), 6-L4 (null selection on a join-scoped model) | `nodes` is `MQ1323` with no SQL; an internal failure is logged once with its cause; the ArchUnit allowlist has a bad fixture |
@@ -1365,6 +1366,7 @@ One commit per slice, in table order (R-REL-04).
 
 - Executor file: M52.1, then M52.7, then M52.8. Core: M52.9 before M52.14 (`ConditionGroup`); M52.8, M52.11, M52.14
   in that order (`ModelQuery`); M52.9 before M52.12 (`WindowMapping`).
+- M52.24 was found while building M52.14 and follows it directly, before M52.15 (`ModelQuery.semiJoin`, `JoinContext`).
 - Processor: M52.3, M52.10, M52.16, M52.21 in that order. M52.10 also needs M52.9's rule text (D-373).
 - M52.15 follows M52.9 (`InsertMetamodel`) and M52.7 (executor). M52.19 follows every slice that adds or removes a
   throw (M52.1 to M52.18).
@@ -1471,6 +1473,13 @@ R-WRT-21, `processor/31` R-GEN-23, `integration/50`.
 `core/ValueOperands.java:101`; `core/ColumnField.java:738`, `:758`; `core/ModelQuery.java:1426`;
 `core/JoinContext.java:965`; `DMQE:1641`, `:1654`, `:1661`. Tests: `InlineValueFiltersTest`, `ValueOperandsTest`,
 `EntityJoinExecutionTest`. Spec: `api/10` R-COL-18, `api/12` R-FLT-08, R-FLT-21, AC-FLT-35, `engine/20` R-EXE-16.
+
+**M52.24** `core/ModelQuery.java` (`semiJoin`, `canSplitWhere`), `core/JoinContext.java` (`adoptJoinedSources`). Tests:
+`EntityJoinExecutionTest`, the semi-join tests. Spec: `engine/20` R-EXE-16, D-403.
+- Failing case: `joinEntity(copy)` with `or(eq(<to-many column>), isNull(<column on a LEFT to-one below copy>))`; only the rows
+  matching the to-many branch come back, on 6.6 and 7.4 and all three databases.
+- Two fixes to weigh: correlate the entity-join root into the sub-query and join below it, or keep such a statement off
+  the semi-join, as treated nodes are. The second brings back duplicate rows, so paging and export must stay correct.
 
 **M52.15** `core/InsertDraft.java:259`, `:274`; `core/WriteRendering.java:44`; `core/ModelUpdate.java:131`, `:586`,
 `:746`; `core/ModelInsert.java:204`, `:506`; `jpa/WriteAssignments.java:91`. Tests: `InsertDefinitionTest`, both

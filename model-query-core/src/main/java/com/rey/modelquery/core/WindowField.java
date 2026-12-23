@@ -247,7 +247,9 @@ public final class WindowField<M, C> implements SelectField<M, C> {
 
     private static boolean converts(JoinContext ctx, Expression<?> expression) {
         return expression != null && ctx.renderOptions().operandBinder()
-                .filter(binder -> binder.typesBy(expression) && binder.converts(expression)).isPresent();
+                .filter(binder -> binder.typesBy(expression)
+                        && ValueOperands.ask("a window function", () -> binder.converts(expression)))
+                .isPresent();
     }
 
     /**

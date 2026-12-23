@@ -965,6 +965,22 @@ public final class JoinContext {
     }
 
     /**
+     * As {@link #adoptJoinedSources}, for a throwaway statement that only renders filters: each entity join gets the
+     * stand-in {@code standIn} makes of its entity, under the join's key, so a to-one path below it is not joined on
+     * the statement's own node (R-EXE-16). A joined CTE source stays the statement's, since nothing joins below it.
+     */
+    void adoptForProbe(JoinContext statement, Function<Class<?>, From<?, ?>> standIn) {
+        statement.joinedSources.forEach((key, joined) -> joinedSources.put(key,
+                joined.entity() ? standInFor(joined, standIn.apply(joined.join().getJavaType())) : joined));
+    }
+
+    private JoinedSource standInFor(JoinedSource joined, From<?, ?> entity) {
+        var ids = EntityJoin.idAttributes(((Root<?>) entity).getModel());
+        return new JoinedSource(entity, root(), joined.inner(),
+                ModelQuery.entityId(entity, ids.keySet().iterator().next()), true);
+    }
+
+    /**
      * Adds the statement parameters {@code rendered} recorded, the context of a body this statement registers, such
      * as a source's CTE body, to bind on this statement (R-COL-26, R-FLT-08).
      */

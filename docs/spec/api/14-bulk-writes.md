@@ -373,6 +373,7 @@ public interface ModelQueryExecutor<E> {
 | AC-WRT-48 | `setExpression(COL, Correlated.sum(..))` is `MQ1613` at the call, before any statement (R-WRT-13, D-153). |
 | AC-WRT-49 | A `map` between columns that do not store their values alike is `MQ1801` at `build()`, with no statement run: `ORDINAL` against `STRING` both ways, different `@Convert` classes or one against none, different model converters, and `DATE` against `TIMESTAMP`. Each case R-COL-14 lists as unseen builds. On every Tier-1 vendor and both lines, a `map` between two attributes of one `@Convert` class and one between two `STRING` enums copy the stored values and read back equal (R-WRT-27, D-373, D-397). |
 | AC-WRT-50 | A change set whose model puts constraints in validation groups reports each violation once in its group and in no other: `Default`, one group, two at once, a group extending `Default` or another group, a `@GroupSequence`, a constraint in two groups, an unset field and a NULL assignment (R-WRT-21, D-401). Tested by `ChangeSetGroupsTest` and `ValidChangesValidatorTest`. |
+| AC-WRT-51 | An update, a delete and a key-first write whose `or` holds for every row after a branch bound a value run, in default mode and under inline value handling, and bind only the parameters their statement holds (R-COL-26, D-403). |
 
 ## 10. Inserts
 

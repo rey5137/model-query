@@ -738,8 +738,13 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
      * {@link #equals}.
      */
     public ColumnField<M, T, C> named(String property) {
-        return copy(model, table, attribute, type, attributeType, converter,
-                Objects.requireNonNull(property, "property"), sourceMapping);
+        Objects.requireNonNull(property, "property");
+        if (liftedFrom != null) {
+            // copy(...) makes a plain column: the lift and its child correlation must survive the rename (R-FLT-17).
+            return new ColumnField<>(model, table, attribute, type, attributeType, converter, property, liftedFrom,
+                    childCorrelation, sourceMapping);
+        }
+        return copy(model, table, attribute, type, attributeType, converter, property, sourceMapping);
     }
 
     /**
@@ -756,8 +761,15 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
     /**
      * The same attribute, type, converter and property as a column of {@code model} on {@code table}, for
      * re-rooting under a join.
+     *
+     * @throws ModelQueryDefinitionException {@code MQ1310} when this column is an {@link Outer} lift, which has no
+     *     table of its own to replace
      */
     public <M2> ColumnField<M2, T, C> withTable(Class<M2> model, TableField<?, T> table) {
+        if (liftedFrom != null) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1310, this + " is an Outer.column lift and reads the "
+                    + "outer query's own table: call withTable on the outer column, before lifting it");
+        }
         return copy(Objects.requireNonNull(model, "model"), Objects.requireNonNull(table, "table"),
                 attribute, type, attributeType, converter, property, sourceMapping);
     }

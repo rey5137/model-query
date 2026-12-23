@@ -1,0 +1,1 @@
+select oe1_0.id from orders oe1_0 left join orders oe2_0 on oe2_0.id=oe1_0.id join customers c1_0 on c1_0.id=oe2_0.customer_id left join customers ce1_0 on ce1_0.id=oe2_0.customer_id where oe1_0.id>=? and oe1_0.id<=? and c1_0.name is not null and ce1_0.name is not null order by 1

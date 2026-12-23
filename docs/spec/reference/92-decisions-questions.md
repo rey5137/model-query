@@ -5048,6 +5048,38 @@ The lookup holds no lock of the starter's own, which could deadlock with Spring'
 → `api/14` R-WRT-21, `processor/31` R-GEN-23, `processor/32`, `integration/50` R-SPR-24, AC-WRT-50, AC-GEN-58,
 AC-SPR-34, AC-PROC-81.
 
+**D-402 — Values that reached SQL text or bound by the wrong type (M52.14, 2026-12-23).**
+- A raw operand of `coalesce`, `nullIf`, an arithmetic node or `concat` renders, under inline value handling only, as an
+  explicit parameter through `ValueOperands#valueOperand`, typed by the node's type and by the column the provider
+  infers from, so it binds as under the default setting. Under the default setting it renders as before, the provider
+  typing its own parameter, so no SQL changes. Grouping by such an expression keeps working: Hibernate renders the group
+  key by position, so the second parameter is never compared.
+- Which column, measured on 6.6 and 7.4: beside `coalesce`, `nullIf` and `concat`, and compared by a filter or a
+  `having` comparison, the first operand's, at any depth of `coalesce`, `nullIf` and `round`; arithmetic, `negate` and
+  `concat` as a nested sibling take none over, and beside arithmetic only the sibling itself types. An aggregate
+  compared takes its argument's for `min`, `max`, `firstBy`, a `sum` of the argument's own type and a `round` of these;
+  `count`, `avg` and `sumAsLong` over a narrower type convert nothing. An ignore-case filter infers none: it compares
+  with `lower(...)`. That column's path is rendered again, which adds no join and no bind.
+- With no such column (a function, a sub-query, a value or a parameter first, a `CASE`) the value binds by its class
+  where R-FLT-21 allows, else `MQ1502`.
+- One structural rule covers `CASE`, the same on every line: a value beside, or compared with, an expression that is or
+  holds a `CASE` (reachable through `coalesce`, `nullIf`, `round`, `CASE` or an aggregate) is `MQ1502` where any column
+  the expression reads in a result or a fallback converts. A `when` condition's columns don't count. The rule lives in
+  the engine and asks `OperandBinder#converts` about column paths only. So a `CASE` over plain columns binds by class,
+  and 6.6 refuses some comparisons that bound before: compare the columns, or put the condition in the filter.
+- Rejected: mirroring the provider's type inference through a `CASE` in the binder. Which `CASE`s convert differs by
+  line, by the order of the results, by nesting and by the functions between, and each attempt left shapes that bound
+  unconverted and returned other rows. A refusal is safe where that guess is not.
+- With no operand binder (a Hibernate line other than 6.6 and 7.4) nothing types a parameter by a column, so a value
+  beside, or compared with, a `coalesce`, `nullIf`, `round` or `CASE` that reads a column, or an aggregate of one, is
+  `MQ1502` naming the missing binder, whether or not the column converts. A direct column and a function's result,
+  which the default setting does not convert, keep binding by class (AC-FLT-36). A `concat` of a converted column and
+  a raw value is such a direct column: by class, the value is not converted there as the default setting converts it.
+- A binder that throws from `converts` is `MQ1502`, the cause kept.
+- `DayOfWeek` and `Month` are enums in `java.time`, so the enum rule is checked before the package: `MQ1502`, not an
+  ordinal bound.
+→ `api/10` R-COL-18, `api/12` R-FLT-08, R-FLT-21, `vendor/40` R-VND-24, AC-FLT-35, AC-FLT-47, AC-FLT-49.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.
@@ -5225,3 +5257,16 @@ D-176, user 2026-10-21) proposes a correlated semi-join holding the whole predic
 | A change set bound from a request lets clients write fields they shouldn't (mass assignment) | An update model lists exactly the writable fields, so the user guide recommends one per endpoint. `generateChanges` on a query model is documented as for internal use (`processor/30` R-PROC-19). |
 | A timestamp `@Version` has the database's precision (one second on MySQL `DATETIME`), so two bulk updates in the same second leave the version unchanged and `expectVersion` misses the second | Documented; the user guide recommends a numeric `@Version` for rows that bulk updates touch. A TCK case pins the behaviour per vendor. |
 | The spec drifting from the code | Every rule has an `AC-*` with a test named after it; the AC audit fails CI on an uncovered criterion (`delivery/60` R-QA-11). |
+
+**D-403 — Writes, lifts and the where-split probe (M52.14, 2026-12-23).**
+- An update or delete binds only the `Expr.value` and operator parameters its statement holds, as a read does: an `or`
+  that holds for every row drops branches that already bound. Their criteria statements list no parameters and their
+  `Query` lists wrappers of its own, so the executor asks the `Query` for each recorded parameter's value and skips one
+  refused with `IllegalArgumentException`. A held parameter left unbound would still be refused at execution.
+- `named(...)` keeps a lifted column's lift and child correlation. `withTable(...)`, and the re-rooting of a nested
+  model's column, throw `MQ1310` on a lift rather than make it a column of the inner query.
+- The throwaway statement of R-EXE-16 renders each entity join as a stand-in root under the join's key. Joined sources
+  stay the statement's, since nothing joins below a CTE. A semi-join keeps the statement's own node: the join it makes
+  below an entity join is the one its terms read. A to-one there renders as an inner join, so a row whose to-one is null
+  is lost: a known defect, with its own fix to come.
+→ `api/12` R-FLT-17, `engine/20` R-EXE-16, `reference/90` §2, AC-FLT-48, AC-WRT-51, AC-EXE-34.

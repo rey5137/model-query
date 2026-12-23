@@ -1690,27 +1690,42 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     }
 
     /**
-     * Sets every {@code Expr.value} parameter {@code joins} recorded on {@code query}, so the statement binds the
-     * values the build rendered as parameters (R-COL-26). A {@code null} {@code joins} renders none. A write renders
-     * its clauses as recorded, so binds all of them.
-     */
-    private static void bindValues(Query query, JoinContext joins) {
-        bindValues(query, joins, null);
-    }
-
-    /**
-     * As above, only those of {@code kept}, the parameters the final {@code Criteria} query holds, when it is not
-     * {@code null}: a count clears the order and replaces the select, a {@code one(...)} clears the order, after
-     * the build rendered them, and a provider refuses a parameter its statement no longer holds (R-COL-26).
+     * Sets on {@code query} the {@code Expr.value} parameters {@code joins} recorded and {@code kept} holds, so the
+     * statement binds the values the build rendered as parameters (R-COL-26). {@code kept} is the parameters of the
+     * final statement: a count clears the order and replaces the select, a {@code one(...)} clears the order, an
+     * {@code or} that holds for every row leaves its branches out, each after the build rendered them, and a provider
+     * refuses a parameter its statement no longer holds. A {@code null} {@code joins} renders none.
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private static void bindValues(Query query, JoinContext joins, Set<ParameterExpression<?>> kept) {
+    private static void bindValues(Query query, JoinContext joins, Set<?> kept) {
         if (joins != null) {
             joins.statementParameters().forEach((parameter, value) -> {
-                if (kept == null || kept.contains(parameter)) {
+                if (kept.contains(parameter)) {
                     query.setParameter((Parameter) parameter, value);
                 }
             });
+        }
+    }
+
+    /**
+     * As {@link #bindValues}, for an update or delete, whose criteria statement lists no parameters and whose
+     * {@code Query} lists wrappers of its own: each recorded one is asked of {@code statement}, which refuses one it
+     * does not hold with {@code IllegalArgumentException} (JPA {@code getParameterValue}).
+     */
+    private static void bindHeldValues(Query statement, JoinContext joins) {
+        bindValues(statement, joins, joins.statementParameters().keySet().stream()
+                .filter(parameter -> holds(statement, parameter))
+                .collect(Collectors.toSet()));
+    }
+
+    private static boolean holds(Query statement, ParameterExpression<?> parameter) {
+        try {
+            statement.getParameterValue(parameter);
+            return true;
+        } catch (IllegalStateException unbound) {
+            return true;
+        } catch (IllegalArgumentException absent) {
+            return false;
         }
     }
 
@@ -1727,7 +1742,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         Map<ParameterExpression<?>, Object> assigned = new LinkedHashMap<>();
         Query statement = on.createQuery(assigning(rendered.update(), added, rendered.joins(),
                 on.getCriteriaBuilder(), assigned));
-        bindValues(statement, rendered.joins());
+        bindHeldValues(statement, rendered.joins());
         assigned.forEach((parameter, value) -> bind(statement, parameter, value));
         return statement;
     }
@@ -1740,14 +1755,14 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     /** {@code rendered}'s delete statement, its {@code Expr.value} parameters bound (R-COL-26). */
     private static Query deleteStatement(EntityManager on, ModelDelete.Rendered<?> rendered) {
         Query statement = on.createQuery(rendered.delete());
-        bindValues(statement, rendered.joins());
+        bindHeldValues(statement, rendered.joins());
         return statement;
     }
 
     /** {@code tree}'s key-select statement, its {@code Expr.value} parameters bound (R-COL-26). */
     private static Query keySelectStatement(EntityManager on, BuiltQuery<?> tree) {
         Query statement = on.createQuery(tree.query());
-        bindValues(statement, tree.joins());
+        bindValues(statement, tree.joins(), tree.query().getParameters());
         return statement;
     }
 

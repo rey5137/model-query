@@ -9,7 +9,9 @@ import jakarta.persistence.criteria.ParameterExpression;
 import jakarta.persistence.metamodel.Metamodel;
 import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.Month;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -79,6 +81,40 @@ class ValueOperandsTest {
                     .hasMessageContaining("O.status: eq(...) under inline value handling")
                     .hasMessageContaining("without the provider's operand binder");
             assertThat(sink.bound).isEmpty();
+        }
+    }
+
+    @Test
+    void ac_flt_47_a_java_time_enum_is_mq1502_with_no_binder_and_with_a_declining_one_and_a_local_date_binds() {
+        OperandBinder declining = new OperandBinder() {
+            @Override
+            public <T> ParameterExpression<T> parameter(CriteriaBuilder cb, Expression<?> by, Class<T> type) {
+                throw new AssertionError("a declined value makes no parameter");
+            }
+
+            @Override
+            public boolean typesBy(Expression<?> typedBy) {
+                return false;
+            }
+        };
+        for (RenderOptions options : List.of(RenderOptions.portable(),
+                RenderOptions.portable().withOperandBinder(declining))) {
+            for (Object value : List.of(DayOfWeek.MONDAY, Month.MAY)) {
+                Sink sink = new Sink();
+                assertThatThrownBy(() -> ValueOperands.valueOperand(options, cb, column, Object.class, value,
+                        "O.day: op(sameDay)", sink))
+                        .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                                e -> assertThat(e.code()).isEqualTo(MqCode.MQ1502));
+                assertThat(sink.bound).isEmpty();
+                assertThatThrownBy(() -> ValueOperands.requireBindable(options, column, value.getClass(),
+                        "O.day: the keyset cursor"))
+                        .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                                e -> assertThat(e.code()).isEqualTo(MqCode.MQ1502));
+            }
+            Sink sink = new Sink();
+            ValueOperands.valueOperand(options, cb, column, Object.class, LocalDate.of(2020, 1, 1), "O.day: eq(...)",
+                    sink);
+            assertThat(sink.bound).hasSize(1);
         }
     }
 

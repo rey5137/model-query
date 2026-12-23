@@ -492,7 +492,13 @@ expression may span tables. `cases` takes the model class so the condition lambd
 **R-COL-18** *(D-115)* **Values bind, constants are text.**
 - A value given to a factory (a `coalesce` fallback, a `nullIf` sentinel, an arithmetic or `concat` operand, a CASE
   result) is a bind parameter typed by its operand (`api/12` R-FLT-08). So is `Expr.param(...)`, whose value each
-  built query binds (R-COL-40).
+  built query binds (R-COL-40). Under inline value handling a raw operand of `coalesce`, `nullIf`, an arithmetic node
+  or `concat` renders as an explicit parameter too, typed by the column the provider would infer from: beside
+  `coalesce`, `nullIf` or `concat` the first operand's column, at any depth of `coalesce`, `nullIf` and `round`; beside
+  arithmetic the sibling itself. With no such column it binds by its class (`api/12` R-FLT-21), and is `MQ1502` where
+  it cannot. It is `MQ1502` too where the sibling is, or holds below `coalesce`, `nullIf` or `round`, a `CASE`, and a
+  column the sibling reads in a result or a fallback (a `when` condition's aside) converts. With no operand binder, a
+  value beside a `coalesce`, `nullIf`, `round` or `CASE` that reads a column is `MQ1502` (D-402).
 - `null`, `Optional`, arrays, `Collection`, `Map`, `Date`, `Calendar`, enums and entities are `MQ1502`.
 - `Expr.constant(String|int|long|boolean)` is SQL text of the definition, rendered by the provider's literal formatter,
   for a function's mode argument or a key a functional index must match. It is never a request value.

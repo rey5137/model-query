@@ -159,7 +159,8 @@ select o.id, o.number from orders o
   element keeps the join, with R-EXE-04's count (D-249).
 - **Decision.** A filter is a lambda, so which joins the `where` makes is learnt by rendering each top-level term
   alone into a scratch sub-query over a second root with a fresh `JoinContext`, of a throwaway statement, so nothing
-  it binds reaches the statement (D-65); the eligibility is read off those sub-queries' joins by attribute, whatever
+  it binds reaches the statement (D-65); each entity join gets a stand-in root there under its key, so a to-one path
+  below it makes no join on the statement's own node (D-403). The eligibility is read off those sub-queries' joins by attribute, whatever
   the join type, since an `or` joins `LEFT` in the scratch where the statement would reuse an `INNER` join. The `having` is checked the same
   way. The decision is made in `core` before the `where` renders, since a Criteria join cannot be removed once made.
 - **Rendering.** The `where`'s top-level terms split as R-WRT-11 splits a key-first write's (D-181): a root term,
@@ -506,6 +507,7 @@ returning clause, compose into one statement.
 | AC-EXE-31 | The count of a query selecting a column through a to-one `LEFT` path renders no join to the target, the key step of a primary-key-first page renders none and its row step renders the `LEFT` join, and the count keeps an `INNER` to-one join, on every Tier-1 target; the test fails if a provider renders the unread join (R-EXE-05, R-QRY-09, D-315). Tested by `UnreadToOneJoinTest.ac_exe_31_*`. |
 | AC-EXE-32 | For a query a customizer made `DISTINCT`, on both lines and Tier 1, `count` equals `list`'s size, and each `CountMode`'s total and `hasNext` match it, past the end included: without a key, with NULL rows, with a key that can be NULL or that a `RIGHT` join nulls, with a second root, with a column read through a to-many join beside the key, by a window included, with a customizer's to-many join and no key, with a customizer's selection that drops the key or adds unnamed, repeated (in any place), embedded or entity values, over a source, a non-unique source and a joined source, beside a key-join check (a duplicate is `MQ2213`, on an empty result too), and on a treated root, preflighted as `CONTENT`; without a provider count it reads the rows with one `WARNING`; a query whose selected key makes every row distinct keeps its count statement (R-EXE-05, R-EXE-04, R-EXE-15, D-375, D-395). Tested by `DistinctCountTest`, `TreatStatementsTest`, `KeyJoinExecutionTest` and `CountPagePortabilityTest`, `ac_exe_32_*`. |
 | AC-EXE-33 | Over an overlapping union and a plain `recursive(...)` walk that meets a node twice, `first` returns the offset page's first row by the same `ORDER BY`, a NULL in the key or a closing column included; an unkeyed `tree(...)` query closes its `orderBy` the same way and without one is `MQ2203`; a column that can't be ordered is `MQ2212` naming `first(query)`, before any statement (R-EXE-12, R-SRC-09, D-389). Tested by `SetOperationExecutionTest` and `RecursiveSourceExecutionTest`, `ac_exe_33_*` and `ac_src_20_*`. |
+| AC-EXE-34 | A filter on a to-one path below an entity join, an entity join anchored on that path included, leaves the entity-join node with exactly that one join and the statement with no second join of it (R-EXE-16, D-403). |
 
 **AC-EXE-03.** A grouped count with a checked key join raises `MQ2213` even when `HAVING` erases the sole group
 (R-SRC-27). With a joined source, separate and inline-requested totals stream the checked groups (AC-SRC-52).

@@ -5,6 +5,7 @@ import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.ParameterExpression;
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
 
 /**
  * The value rule every path that binds an input value as an explicit parameter shares: a filter operator's value
@@ -62,6 +63,20 @@ public final class ValueOperands {
     }
 
     /**
+     * {@code answer}, an {@code OperandBinder}'s; {@code MQ1502} naming {@code label}, the cause kept, when it throws.
+     */
+    static boolean ask(String label, BooleanSupplier answer) {
+        try {
+            return answer.getAsBoolean();
+        } catch (ModelQueryException e) {
+            throw e; // an engine error keeps its own code
+        } catch (RuntimeException e) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1502, label
+                    + " cannot bind its value: the provider's operand binder threw " + e, e);
+        }
+    }
+
+    /**
      * {@code binder}'s parameter of {@code type} typed by {@code typedBy}'s mapping, recorded in {@code sink} to bind
      * {@code value}; {@code MQ1502} naming {@code label}, the column and its operation, when the binder throws, returns
      * no parameter or one this statement already binds (R-VND-24).
@@ -100,7 +115,8 @@ public final class ValueOperands {
      */
     private static void requireMappingIndependent(String label, Class<?> type, boolean declined) {
         // An array's package is its element's, so a LocalDate[] would pass the package check alone.
-        if (!(type == String.class
+        // DayOfWeek and Month are enums in java.time, so the enum check comes before the package's.
+        if (Enum.class.isAssignableFrom(type) || !(type == String.class
                 || Number.class.isAssignableFrom(type) && plainNumber(type)
                 || !type.isArray() && type.getPackageName().equals("java.time"))) {
             throw new ModelQueryDefinitionException(MqCode.MQ1502, label

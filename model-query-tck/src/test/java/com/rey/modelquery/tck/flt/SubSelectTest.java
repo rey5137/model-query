@@ -177,6 +177,17 @@ class SubSelectTest {
     }
 
     @TckTest
+    void ac_flt_48_a_renamed_lifted_column_still_correlates_a_self_correlated_exists(TckDatabase db) {
+        var found = new ArrayList<Long>();
+        withExecutor(db, OrderEntity.class, executor -> found.addAll(ids(executor, f -> f.exists(PAID_ORDERS,
+                (s, outer) -> s.compare(ID, Op.EQ, outer.column(ID).named("orderId"))))));
+
+        List<Long> paid = longs(db, "select o.id from OrderEntity o where o.status = 'PAID' order by o.id");
+        assertThat(paid).isNotEmpty().hasSizeLessThan(ids(db).size());
+        assertThat(found).containsExactlyElementsOf(paid);
+    }
+
+    @TckTest
     void ac_flt_14_a_through_child_query_correlates_to_its_join(TckDatabase db) {
         // The child's own query correlates the lifted column to its through join, not to the outer label root.
         // Label 5's orders have no P007 item, so its child list comes back empty and is left out of the map.

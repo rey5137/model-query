@@ -21,13 +21,16 @@ import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.OrderedColumnField;
 import com.rey.modelquery.core.PageSpec;
+import com.rey.modelquery.core.Phase;
 import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.PrimaryKeyFirst;
+import com.rey.modelquery.core.RenderOptions;
 import com.rey.modelquery.core.RowLock;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.SourceJoin;
 import com.rey.modelquery.core.SourceQuery;
 import com.rey.modelquery.core.TableField;
+import com.rey.modelquery.hibernate.HibernateProviderSupport;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
 import com.rey.modelquery.tck.col.CompositeNodeEntity;
@@ -65,6 +68,7 @@ import javax.sql.DataSource;
 import org.hibernate.SessionFactory;
 import org.hibernate.cfg.AvailableSettings;
 import org.hibernate.cfg.Configuration;
+import org.hibernate.query.sqm.tree.from.SqmRoot;
 
 /** Entity joins off joined sources on every Tier-1 target (R-SRC-23, R-SRC-24, AC-SRC-53 to AC-SRC-58). */
 class EntityJoinExecutionTest {
@@ -247,6 +251,41 @@ class EntityJoinExecutionTest {
             assertThat(r.manager()).isNull();
             assertThat(r.customer()).isNull();
         });
+    }
+
+    @TckTest
+    void ac_exe_34_a_filter_below_an_entity_join_adds_no_join_to_the_statement(TckDatabase db) {
+        // A copy of the root joined on its id, its to-one customer, and an entity join anchored on that customer.
+        var copy = EntityJoin.of("copy", OrderEntity.class, JoinKind.LEFT, List.of(EntityJoin.on(ID, "id")));
+        var below = TableField.join(copy.root(), "customer", JoinType.INNER);
+        var belowName = ColumnField.of(Detail.class, below, "name", String.class);
+        var again = customer("again", JoinKind.LEFT, ColumnField.of(Detail.class, below, "id", Long.class));
+        var againName = ColumnField.of(Detail.class, again.root(), "name", String.class);
+        var query = ModelQuery.builder(ORDERS, row -> new Detail(row.get(ID), null, null, null))
+                .joinEntity(copy).joinEntity(again)
+                .select(SelectSet.of(ID)).primaryKey(PrimaryKey.of(ID))
+                .where(f -> f.gte(ID, 990L).lte(ID, 1030L).isNotNull(belowName).isNotNull(againName))
+                .orderBy(ID.asc()).build();
+        var rows = new ArrayList<Detail>();
+
+        List<String> sql = SqlSnapshots.assertMatches(db, "exe-34-filter-below-entity-join",
+                ds -> withExecutor(ds, x -> rows.addAll(x.list(query, Limit.unlimited()))));
+        try (SessionFactory sf = JoinTestSupport.sessionFactory(db)) {
+            sf.inSession(em -> {
+                var options = RenderOptions.portable()
+                        .withEntityJoinRenderer(new HibernateProviderSupport().entityJoins().orElseThrow());
+                var built = query.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, options);
+                var root = (SqmRoot<?>) built.query().getRoots().iterator().next();
+                // The copy has one join, its customer; the probe of the where added none to it.
+                assertThat(root.getSqmJoins()).filteredOn(j -> j.getJavaType() == OrderEntity.class).singleElement()
+                        .satisfies(j -> assertThat(j.getJoins()).hasSize(1));
+            });
+        }
+
+        assertThat(rows).isNotEmpty();
+        // Once below the copy, once for the entity join itself, and none the probe of the where made.
+        assertThat(sql).singleElement()
+                .satisfies(s -> assertThat(s.split("join customers ", -1)).hasSize(3));
     }
 
     @TckTest

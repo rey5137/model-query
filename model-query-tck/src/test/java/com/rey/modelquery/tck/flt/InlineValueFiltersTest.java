@@ -3,9 +3,13 @@ package com.rey.modelquery.tck.flt;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.rey.modelquery.core.Agg;
+import com.rey.modelquery.core.AggregateField;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.Expr;
+import com.rey.modelquery.core.ExpressionField;
 import com.rey.modelquery.core.Filters;
+import com.rey.modelquery.core.Having;
 import com.rey.modelquery.core.LikeMode;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelQuery;
@@ -103,6 +107,8 @@ class InlineValueFiltersTest {
     static final List<Case<O>> ORDER_CASES = List.of(
             new Case<O>("comparison-eq", f -> f.eq(STATUS, "PAID"), List.of("PAID")),
             new Case<O>("comparison-ne", f -> f.ne(STATUS, "PAID"), List.of("PAID")),
+            new Case<O>("comparison-ne distinctFrom", f -> f.distinctFrom(STATUS, "PAID"), List.of("PAID")),
+            new Case<O>("comparison-eq notDistinctFrom", f -> f.notDistinctFrom(STATUS, "PAID"), List.of("PAID")),
             new Case<O>("comparison-gt", f -> f.gt(TOTAL, new BigDecimal("500.00")), List.of(500)),
             new Case<O>("comparison-ge", f -> f.gte(TOTAL, new BigDecimal("500.00")), List.of(500)),
             new Case<O>("comparison-lt", f -> f.lt(TOTAL, new BigDecimal("100.00")), List.of(100)),
@@ -162,6 +168,87 @@ class InlineValueFiltersTest {
                 assertBound(inline, c.path());
             }
         }
+    }
+
+    /** An expression over a raw operand, the input that must not reach the SQL text. */
+    record Operand(String form, ExpressionField<Row, ?> expression, Object input) {}
+
+    /** A row of the expression queries: an id and the expression's value, or a group's key and its count. */
+    record Row(Object first, Object second) {}
+
+    private static final ColumnField<Row, OrderEntity, Long> R_ID =
+            ColumnField.of(Row.class, ORDERS, "id", Long.class);
+    private static final ColumnField<Row, OrderEntity, String> R_STATUS =
+            ColumnField.of(Row.class, ORDERS, "status", String.class);
+    private static final ColumnField<Row, OrderEntity, BigDecimal> R_TOTAL =
+            ColumnField.of(Row.class, ORDERS, "total", BigDecimal.class);
+    private static final ColumnField<Row, CustomerEntity, String> R_NAME =
+            ColumnField.of(Row.class, CUSTOMER, "name", String.class);
+
+    // Expr.dividedBy takes no raw operand, so the quotient has no case here.
+    private static final List<Operand> OPERANDS = List.of(
+            new Operand("coalesce fallback", Expr.coalesce(R_NAME, "zzfallback"), "zzfallback"),
+            new Operand("nullIf sentinel", Expr.nullIf(R_STATUS, "PAID"), "PAID"),
+            new Operand("plus", Expr.plus(R_TOTAL, new BigDecimal("7001")), 7001),
+            new Operand("minus", Expr.minus(R_TOTAL, new BigDecimal("7002")), 7002),
+            new Operand("times", Expr.times(R_TOTAL, new BigDecimal("7003")), 7003),
+            new Operand("concat right", Expr.concat(R_STATUS, "zzsuffix"), "zzsuffix"),
+            new Operand("concat left", Expr.concat("zzprefix", R_STATUS), "zzprefix"),
+            new Operand("nested", Expr.coalesce(Expr.concat(R_STATUS, "zzinner"), "zzouter"), "zzinner"));
+
+    @TckTest
+    void ac_flt_35_an_expression_operand_binds_in_select_where_group_order_and_having(TckDatabase db) {
+        List<List<Row>> defaults = new ArrayList<>();
+        try (SessionFactory sf = JoinTestSupport.sessionFactory(db)) {
+            OPERANDS.forEach(o -> defaults.addAll(operandRows(sf, o.expression())));
+        }
+        assertThat(defaults).allSatisfy(rows -> assertThat(rows).isNotEmpty());
+        try (InlineValueHandling inline = InlineValueHandling.open(db)) {
+            List<List<Row>> actual = new ArrayList<>();
+            for (Operand o : OPERANDS) {
+                inline.watch(o.input());
+                actual.addAll(operandRows(inline.factory(), o.expression()));
+                assertBound(inline, o.form());
+            }
+            assertThat(actual).isEqualTo(defaults);
+        }
+    }
+
+    /**
+     * The rows {@code expression} returns: selected, filtered and ordered by; then grouped by, with a
+     * {@code having} over the count and, for a number, one over an aggregate of the expression itself.
+     */
+    private static <V> List<List<Row>> operandRows(SessionFactory sf, ExpressionField<Row, V> expression) {
+        AggregateField<Row, Long> count = Agg.count(R_ID);
+        UnaryOperator<Having<Row>> having = expression.type() == BigDecimal.class
+                ? sumOver(expression) : h -> h.gt(count, 0L);
+        ModelQuery<OrderEntity, Object, Row> rows = ModelQuery
+                .builder(ORDERS, row -> new Row(row.get(R_ID), row.get(expression)))
+                .select(SelectSet.of(R_ID, expression))
+                .where(f -> f.isNotNull(expression))
+                .orderBy(expression.asc(), R_ID.asc())
+                .build();
+        ModelQuery<OrderEntity, Object, Row> groups = ModelQuery
+                .builder(ORDERS, row -> new Row(row.get(expression), row.get(count)))
+                .select(SelectSet.of(expression, count))
+                .groupBy(expression)
+                .having(having)
+                .orderBy(expression.asc())
+                .build();
+        List<List<Row>> read = new ArrayList<>();
+        sf.inSession(em -> {
+            var executor = ModelQueryExecutor.create(em, OrderEntity.class, ModelQueryConfig.defaults());
+            read.add(executor.list(rows, Limit.unlimited()));
+            read.add(executor.list(groups, Limit.unlimited()));
+        });
+        return read;
+    }
+
+    /** A {@code having} on the sum of {@code expression}, which renders its operand again. */
+    @SuppressWarnings("unchecked")
+    private static UnaryOperator<Having<Row>> sumOver(ExpressionField<Row, ?> expression) {
+        AggregateField<Row, BigDecimal> sum = Agg.sum((ExpressionField<Row, BigDecimal>) expression);
+        return h -> h.gt(sum, new BigDecimal("-99999999"));
     }
 
     @TckTest

@@ -27,6 +27,18 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Changed
 
+- **Breaking:** a `DayOfWeek` or `Month` value compared with a column that no operand binder types is now `MQ1502`. It
+  bound by ordinal. Give the column a converter, or bind the number yourself.
+- **Breaking:** under inline value handling, a value other than a `String`, number or `java.time` one, such as a
+  `Boolean`, given to `coalesce`, `nullIf` or `concat` beside a `CASE`, a function, a sub-query or an `Expr.value` is
+  now `MQ1502`. It bound as inlined text. Put a column first, or use the default value handling.
+- **Breaking:** under inline value handling, a value compared with, or given beside, a `CASE` (or a `coalesce`,
+  `nullIf`, `round` or aggregate over one) that reads a converted column in a result or a fallback is now `MQ1502`, on
+  Hibernate 6.6 too, where some such comparisons returned the right rows. Compare the columns instead, or put the
+  `CASE`'s condition in the filter.
+- **Breaking:** under inline value handling on a Hibernate line with no operand binder (not 6.6 or 7.4), a value given
+  to, or compared with, a `coalesce`, `nullIf`, `round` or `CASE` that reads a column is now `MQ1502`.
+- A binder that throws from `OperandBinder#converts` (`@Incubating`) is now `MQ1502`, the cause kept.
 - **Breaking:** a change set now checks constraints in validation groups, and the Spring Boot starter checks field
   constraints with the context's `Validator`, so a request that passed unchecked can now be rejected and its messages
   may become your application's own. A model whose constraint names a group the generated change set cannot name is a
@@ -121,6 +133,15 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
   take longer. A clean result now also covers filters first used after later writes.
 
 ### Fixed
+
+- Under inline value handling, a raw value given to `coalesce`, `nullIf`, an arithmetic method or `concat` no longer
+  reaches the SQL text.
+- Under inline value handling on Hibernate 7.4, a filter or `having` comparing a `coalesce`, `nullIf`, `round` or
+  aggregate over a converted column binds the value through the converter. It bound unconverted.
+- An update or delete whose `or` holds for every row no longer fails on a parameter its statement does not hold.
+- `named` on an `Outer.column` keeps the lift. It returned a column of the inner query, which could match other rows.
+  `withTable` on a lift now throws `MQ1310`.
+- A filter on a to-one path below a `joinEntity` join no longer adds a second join of that path to the statement.
 
 - A constraint in a validation group was never checked on a change set. `@ValidChanges` is now repeatable and generated
   once per distinct set of groups.

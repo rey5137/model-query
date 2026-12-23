@@ -540,14 +540,183 @@ public final class ExpressionField<M, C> implements ScalarField<M, C> {
         }
     }
 
+    /**
+     * A raw operand as an explicit parameter typed by {@code typedBy}: under inline value handling a value given to the
+     * provider without one is inlined into the SQL text (R-FLT-08, R-COL-18).
+     */
+    private static Expression<?> boundOperand(JoinContext ctx, Expression<?> typedBy, Class<?> type, Object value,
+            String label) {
+        return ValueOperands.valueOperand(ctx.renderOptions(), ctx.cb(), typedBy, type, value, label, ctx.sink());
+    }
+
+    /** {@link #inferredOperand} beside {@code sibling} in a {@code coalesce}, {@code nullIf} or {@code concat}. */
+    private static Expression<?> besideOperand(JoinContext ctx, ScalarField<?, ?> sibling, Expression<?> rendered,
+            Class<?> type, Object value, String node) {
+        return inferredOperand(ctx, sibling, rendered, type, value, node + " under inline value handling");
+    }
+
+    /**
+     * A raw value beside, or compared with, {@code sibling}, already rendered as {@code rendered}, as an explicit
+     * parameter: typed by the column the provider's inference reads when the value is not explicit, {@link #carrier}'s
+     * of {@code sibling} or of the argument an aggregate takes its mapping from; where no column types it, it binds by
+     * its class (MQ1502 unless it can). MQ1502 too over a CASE that reads a converted column
+     * ({@link #requireNoConvertingCase}), and, with no binder to type by a column, over a {@code coalesce},
+     * {@code nullIf}, {@code round} or {@code CASE} that reads one (R-COL-18, R-FLT-08, D-402).
+     */
+    static Expression<?> inferredOperand(JoinContext ctx, SelectField<?, ?> sibling, Expression<?> rendered,
+            Class<?> type, Object value, String label) {
+        ScalarField<?, ?> argument = argument(sibling);
+        Optional<OperandBinder> served = ctx.renderOptions().operandBinder();
+        if (served.isEmpty()) {
+            if (sibling instanceof AggregateField<?, ?> aggregate && aggregate.rounds() || readsThrough(argument)) {
+                throw unbindable(label, "no operand binder serves this provider version, so nothing types the "
+                        + "parameter by the column " + sibling.name() + " reads");
+            }
+            return boundOperand(ctx, rendered, type, value, label);
+        }
+        OperandBinder binder = served.get();
+        requireNoConvertingCase(ctx, binder, sibling, label);
+        ScalarField<?, ?> carrier = argument == null ? null : carrier(argument);
+        // A column renders again as the same memoised path: no further join and no bind.
+        Expression<?> typedBy = carrier != sibling && carrier instanceof ColumnField<?, ?, ?> column
+                && (sibling instanceof ScalarField<?, ?> || !binder.typesBy(rendered))
+                        ? column.expression(ctx) : rendered;
+        return boundOperand(ctx, typedBy, type, value, label);
+    }
+
+    /** What a value beside {@code sibling} is inferred from: itself, or an aggregate's argument; else {@code null}. */
+    private static ScalarField<?, ?> argument(SelectField<?, ?> sibling) {
+        return sibling instanceof AggregateField<?, ?> aggregate ? aggregate.inferredArgument()
+                : sibling instanceof ScalarField<?, ?> field ? field : null;
+    }
+
+    /**
+     * MQ1502 for a raw value beside, or compared with, {@code sibling} when a CASE lies below it and a column it reads
+     * in a result or a fallback converts: whether the provider infers a converter through a CASE depends on the shape
+     * and the line, so the rule is structural and asks the binder about column paths only (D-402).
+     */
+    private static void requireNoConvertingCase(JoinContext ctx, OperandBinder binder, SelectField<?, ?> sibling,
+            String label) {
+        ScalarField<?, ?> argument = argument(sibling);
+        if (!holdsCase(argument)) {
+            return;
+        }
+        var read = new ArrayList<ColumnField<?, ?, ?>>();
+        addResultColumns(argument, read);
+        for (ColumnField<?, ?, ?> column : read) {
+            Expression<?> path = column.expression(ctx);
+            if (binder.typesBy(path) && ValueOperands.ask(label, () -> binder.converts(path))) {
+                throw unbindable(label, sibling.name() + " reads the converted column " + column
+                        + " beside or below a CASE, so no parameter can be typed for the value");
+            }
+        }
+    }
+
+    /** Whether {@code operand} is a CASE or holds one below {@code coalesce}, {@code nullIf} or {@code round}. */
+    private static boolean holdsCase(Object operand) {
+        if (!(operand instanceof ExpressionField<?, ?> expression)) {
+            return false;
+        }
+        Node node = expression.node;
+        if (node instanceof Coalesce coalesce) {
+            return holdsCase(coalesce.first()) || holdsCase(coalesce.second());
+        }
+        if (node instanceof NullIf nullIf) {
+            return holdsCase(nullIf.value());
+        }
+        if (node instanceof Round round) {
+            return holdsCase(round.value());
+        }
+        return node instanceof Case;
+    }
+
+    /** Adds the columns {@code operand}'s value comes from: as {@code columns()}, but no {@code when} condition's. */
+    private static void addResultColumns(Object operand, List<ColumnField<?, ?, ?>> into) {
+        if (operand instanceof ColumnField<?, ?, ?> column) {
+            into.add(column);
+            return;
+        }
+        if (!(operand instanceof ExpressionField<?, ?> expression)) {
+            return;
+        }
+        Node node = expression.node;
+        if (node instanceof Case cases) {
+            cases.branches().forEach(branch -> addResultColumns(branch.result(), into));
+            addResultColumns(cases.otherwise(), into);
+        } else if (node instanceof Coalesce coalesce) {
+            addResultColumns(coalesce.first(), into);
+            addResultColumns(coalesce.second(), into);
+        } else if (node instanceof NullIf nullIf) {
+            addResultColumns(nullIf.value(), into);
+        } else if (node instanceof Arith arith) {
+            addResultColumns(arith.first(), into);
+            addResultColumns(arith.second(), into);
+        } else if (node instanceof Negate negate) {
+            addResultColumns(negate.value(), into);
+        } else if (node instanceof Round round) {
+            addResultColumns(round.value(), into);
+        } else if (node instanceof Concat concat) {
+            addResultColumns(concat.first(), into);
+            addResultColumns(concat.second(), into);
+        } else {
+            into.addAll(node.columns());
+        }
+    }
+
+    private static ModelQueryDefinitionException unbindable(String label, String reason) {
+        return new ModelQueryDefinitionException(MqCode.MQ1502, label + " cannot bind its value: " + reason);
+    }
+
+    /**
+     * The operand whose mapping a {@code coalesce}, {@code nullIf} or {@code round} takes over: its first, at any
+     * depth. Arithmetic, {@code negate} and {@code concat} take none over (measured on 6.6 and 7.4).
+     */
+    private static ScalarField<?, ?> carrier(ScalarField<?, ?> field) {
+        if (field instanceof ExpressionField<?, ?> expression) {
+            if (expression.node instanceof Coalesce coalesce) {
+                return carrier(coalesce.first());
+            }
+            if (expression.node instanceof NullIf nullIf) {
+                return carrier(nullIf.value());
+            }
+            if (expression.node instanceof Round round) {
+                return carrier(round.value());
+            }
+        }
+        return field;
+    }
+
+    /**
+     * Whether {@code field} is a {@code coalesce}, {@code nullIf} or {@code round} over a column, or a {@code CASE}
+     * with a result that reads one: what a provider may infer a column's mapping from. A function's result is not.
+     */
+    private static boolean readsThrough(ScalarField<?, ?> field) {
+        if (!(field instanceof ExpressionField<?, ?> expression)) {
+            return false;
+        }
+        if (expression.node instanceof Case cases) {
+            return cases.branches().stream().anyMatch(branch -> reads(branch.result())) || reads(cases.otherwise());
+        }
+        return (expression.node instanceof Coalesce || expression.node instanceof NullIf
+                || expression.node instanceof Round) && !expression.node.columns().isEmpty();
+    }
+
+    private static boolean reads(Object result) {
+        return result instanceof ColumnField<?, ?, ?>
+                || result instanceof ExpressionField<?, ?> expression && !expression.node.columns().isEmpty();
+    }
+
     /** A bound value: {@code MQ1502} covers null, arrays, {@code Date}, {@code Calendar}, enums and entities. */
     record Coalesce(ScalarField<?, ?> first, Object second, Class<?> type) implements Node {
         @Override
         public Expression<?> render(JoinContext ctx) {
             CriteriaBuilder cb = ctx.cb();
             Expression<Object> a = raw(first.expression(ctx));
-            return second instanceof ScalarField<?, ?> field
-                    ? cb.coalesce(a, raw(field.expression(ctx)))
+            if (second instanceof ScalarField<?, ?> field) {
+                return cb.coalesce(a, raw(field.expression(ctx)));
+            }
+            return ctx.renderOptions().inlinesValues()
+                    ? cb.coalesce(a, raw(besideOperand(ctx, first, a, type, second, text())))
                     : cb.coalesce(a, second);
         }
 
@@ -570,6 +739,11 @@ public final class ExpressionField<M, C> implements ScalarField<M, C> {
     record NullIf(ScalarField<?, ?> value, Object sentinel, Class<?> type) implements Node {
         @Override
         public Expression<?> render(JoinContext ctx) {
+            if (ctx.renderOptions().inlinesValues()) {
+                // Number is a type no Expression is, so only nullif(Expression, Expression) can apply.
+                Expression<Number> a = raw(value.expression(ctx));
+                return ctx.cb().nullif(a, besideOperand(ctx, value, a, type, sentinel, text()));
+            }
             return ctx.cb().nullif(raw(value.expression(ctx)), sentinel);
         }
 
@@ -609,8 +783,16 @@ public final class ExpressionField<M, C> implements ScalarField<M, C> {
         public Expression<?> render(JoinContext ctx) {
             CriteriaBuilder cb = ctx.cb();
             Expression<Number> a = raw(first.expression(ctx));
-            if (second instanceof ScalarField<?, ?> field) {
-                Expression<Number> b = raw(field.expression(ctx));
+            if (second instanceof ScalarField<?, ?> || ctx.renderOptions().inlinesValues()) {
+                Expression<Number> b;
+                if (second instanceof ScalarField<?, ?> field) {
+                    b = raw(field.expression(ctx));
+                } else {
+                    String label = text() + " under inline value handling";
+                    ctx.renderOptions().operandBinder()
+                            .ifPresent(binder -> requireNoConvertingCase(ctx, binder, first, label));
+                    b = raw(boundOperand(ctx, a, type, second, label));
+                }
                 return switch (kind) {
                     case SUM -> cb.sum(a, b);
                     case DIFF -> cb.diff(a, b);
@@ -697,9 +879,17 @@ public final class ExpressionField<M, C> implements ScalarField<M, C> {
                 return cb.concat(raw(a.expression(ctx)), raw(b.expression(ctx)));
             }
             if (first instanceof ScalarField<?, ?> a) {
-                return cb.concat(raw(a.expression(ctx)), (String) second);
+                Expression<String> left = raw(a.expression(ctx));
+                return ctx.renderOptions().inlinesValues()
+                        ? cb.concat(left, raw(besideOperand(ctx, a, left, type, second, text())))
+                        : cb.concat(left, (String) second);
             }
-            return cb.concat((String) first, raw(((ScalarField<?, ?>) second).expression(ctx)));
+            Expression<String> right = raw(((ScalarField<?, ?>) second).expression(ctx));
+            if (!ctx.renderOptions().inlinesValues()) {
+                return cb.concat((String) first, right);
+            }
+            ScalarField<?, ?> field = (ScalarField<?, ?>) second;
+            return cb.concat(raw(besideOperand(ctx, field, right, type, first, text())), right);
         }
 
         @Override

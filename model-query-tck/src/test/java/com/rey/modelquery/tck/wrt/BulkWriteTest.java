@@ -14,6 +14,7 @@ import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.Filters;
 import com.rey.modelquery.core.InsertColumns;
 import com.rey.modelquery.core.Limit;
+import com.rey.modelquery.core.FilterOperator;
 import com.rey.modelquery.core.ModelDelete;
 import com.rey.modelquery.core.ModelInsert;
 import com.rey.modelquery.core.ModelQuery;
@@ -45,6 +46,7 @@ import com.rey.modelquery.tck.col.OrderEntity;
 import com.rey.modelquery.tck.col.OrderItemEntity;
 import com.rey.modelquery.tck.col.OrderStatus;
 import com.rey.modelquery.tck.col.StampedOrderEntity;
+import com.rey.modelquery.tck.harness.InlineValueHandling;
 import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckTest;
 import com.rey.modelquery.tck.sql.SqlSnapshots;
@@ -1293,6 +1295,50 @@ class BulkWriteTest {
                 Object[].class).setParameter("ids", ids).getResultList().forEach(row -> rows.put((Long) row[0],
                         new ItemRow((Long) row[0], (Integer) row[1], (Long) row[2]))));
         return rows;
+    }
+
+    @TckTest
+    void ac_wrt_51_a_write_binds_no_value_of_a_branch_its_or_that_holds_for_every_row_dropped(TckDatabase db) {
+        FilterOperator<Long, Long> same = FilterOperator.of("same", (ctx, left, right) -> ctx.cb().equal(left, right));
+        // The second branch holds for every row, so the whole or is left out after the first one bound its value.
+        var update = UPDATE.primaryKey(PrimaryKey.of(ID)).set(STATUS, "MARKED").where(f -> f.lte(ID, 5L)
+                .or(g -> g.op(same, ID, 2L), g -> g.notIn(STATUS, List.of()))).build();
+        var delete = ModelDelete.builder(ITEMS).primaryKey(PrimaryKey.of(ITEM_ID)).where(f -> f.lte(ITEM_ID, 3L)
+                .or(g -> g.op(same, ITEM_ID, 2L), g -> g.notIn(ITEM_ID, List.of()))).build();
+        long[] written = new long[2];
+        inRolledBackTransaction(JoinTestSupport.dataSource(db), em -> {
+            written[0] = orders(em).update(update);
+            written[1] = ModelQueryExecutor.create(em, OrderItemEntity.class, ModelQueryConfig.defaults())
+                    .delete(delete);
+        });
+        assertThat(written).containsExactly(5, 3);
+
+        // Key first, the key select leaves the branch out too.
+        UnaryOperator<Filters<OrderPatch>> joined = f -> f.lte(ID, 50L).eq(CUSTOMER_COUNTRY, "VN")
+                .or(g -> g.op(same, ID, 2L), g -> g.notIn(STATUS, List.of()));
+        var keyFirst = UPDATE.primaryKey(PrimaryKey.of(ID)).set(STATUS, "MARKED").where(joined).build();
+        long expected = readIds(db, joined).size();
+        assertThat(expected).isPositive();
+        inRolledBackTransaction(JoinTestSupport.dataSource(db), em -> assertThat(
+                ModelQueryExecutor.create(em, OrderEntity.class, SEVEN_KEYS).update(keyFirst)).isEqualTo(expected));
+
+        // Under inline value handling an eq value is a parameter of the statement too.
+        var inlineUpdate = UPDATE.primaryKey(PrimaryKey.of(ID)).set(STATUS, "MARKED").where(f -> f.lte(ID, 5L)
+                .or(g -> g.eq(ID, 2L), g -> g.notIn(STATUS, List.of()))).build();
+        var inlineDelete = ModelDelete.builder(ITEMS).primaryKey(PrimaryKey.of(ITEM_ID)).where(f -> f.lte(ITEM_ID, 3L)
+                .or(g -> g.eq(ITEM_ID, 2L), g -> g.notIn(ITEM_ID, List.of()))).build();
+        try (InlineValueHandling inline = InlineValueHandling.open(db);
+                EntityManager em = inline.factory().createEntityManager()) {
+            em.getTransaction().begin();
+            try {
+                assertThat(orders(em).update(inlineUpdate)).isEqualTo(5);
+                assertThat(ModelQueryExecutor.create(em, OrderItemEntity.class, ModelQueryConfig.defaults())
+                        .delete(inlineDelete)).isEqualTo(3);
+                assertThat(em.getTransaction().getRollbackOnly()).isFalse();
+            } finally {
+                em.getTransaction().rollback();
+            }
+        }
     }
 
     // ---- support

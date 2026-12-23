@@ -21,13 +21,13 @@ class InlineValuePathInventoryTest {
 
     /**
      * The audit's paths in its order: 22 confirmed input leaks, then the typed insert-values binding to retain; last,
-     * the semi-join's filter, a value path Part D added after the audit.
+     * the semi-join's filter, a value path Part D added after the audit, and an expression's raw operand (D-402).
      */
     private static final List<String> AUDITED_PATHS = List.of("comparison-eq", "comparison-ne", "comparison-gt",
             "comparison-ge", "comparison-lt", "comparison-le", "comparison-range", "filter-membership",
             "eq-ignore-case", "like", "ignore-case", "subquery-filter", "byKeys-chunk", "fetch-key", "keyset-UUID",
             "converted-enum", "converted-Boolean", "update-assignment", "delete-filter", "insert-select-filter",
-            "conflict-condition", "source-keyset", "typed-insert-binds", "semi-join-filter");
+            "conflict-condition", "source-keyset", "typed-insert-binds", "semi-join-filter", "expression-operand");
 
     private static final String FILTERS = "flt.InlineValueFiltersTest#"
             + "ac_flt_35_each_filter_path_binds_its_value_and_returns_the_default_settings_rows";
@@ -75,12 +75,14 @@ class InlineValuePathInventoryTest {
                 + "ac_flt_35_typed_insert_values_keep_binding_through_their_mapping"));
         paths.put("semi-join-filter", List.of("exe.SemiJoinTest#"
                 + "ac_exe_22_ac_flt_35_under_inline_value_handling_a_semi_join_binds_its_filter_values"));
+        paths.put("expression-operand", List.of("flt.InlineValueFiltersTest#"
+                + "ac_flt_35_an_expression_operand_binds_in_select_where_group_order_and_having"));
         return paths;
     }
 
     @Test
     void ac_flt_35_every_audited_path_names_a_covering_test() {
-        assertThat(AUDITED_PATHS).hasSize(24).doesNotHaveDuplicates();
+        assertThat(AUDITED_PATHS).hasSize(25).doesNotHaveDuplicates();
         assertThat(COVERED_BY.keySet()).containsExactlyInAnyOrderElementsOf(AUDITED_PATHS);
         COVERED_BY.forEach((path, tests) -> assertThat(tests).as(path).isNotEmpty()
                 .allSatisfy(test -> assertThat(tckTest(test)).as(path + ": " + test).isTrue()));
