@@ -1347,6 +1347,7 @@ A finding keeps the id given here, with its meaning in brackets.
 | M52.14 Bound values and scratch builds | 8-M1 (raw operands inlined as literals), 8-L1 (always-true `or` leaves parameters), 8-L2 (`java.time` enums pass the value rule), 8-L3 (renamed lifted column loses the lift), 8-L4 (untested null-safe bind), 7-L1 (scratch probe adds real joins) | No marker value reaches SQL text in inline mode; no extra join below an entity join; default-mode SQL changes only for 7-L1 |
 | M52.24 To-one below an entity join in a semi-join (`opus` / `high`) | A filter-only to-many `where` moved into `EXISTS` (R-EXE-16) renders a `LEFT` to-one below an entity join as an inner join, so a row whose to-one is null is lost without an error | The rows equal the plain join's on both Hibernate lines and every vendor, for `list`, count, paging, export, update and delete; other semi-joins keep their SQL |
 | M52.25 Sub-queries reading a to-one below an entity join (`opus` / `high`) | `exists(path)`/`notExists(path)` whose path starts below an entity join, and an `INNER` to-one below one that a nested sub-query reads, put an inner join on the statement, so rows are lost without an error, with and without a semi-join; the per-parent reference of a correlated child loses the same rows when its correlation joins no collection | The rows equal native SQL's on both Hibernate lines and every vendor, under `or`, `not` and `notExists` too, for reads, counts, paging and export; other sub-queries keep their SQL |
+| M52.26 Lifted columns and a repeated `exists` path (`opus` / `high`) | `outer.column(...)` on a column of the entity join itself throws `ClassCastException` on Hibernate 6.6 when the joined entity is the query's root type, and runs on 7.4 with rows nobody checked; a lifted path declared `RIGHT` from the query root loses rows without an error; an `exists` nested on exactly the enclosing path that filters on an embeddable's attribute is invalid SQL | The lift of an entity join's own column is `MQ1311` on both lines, by definition (R-FLT-17); a lifted `RIGHT` path is read as `LEFT` from every root; the nested `exists` returns native SQL's rows; both Hibernate lines and every vendor; other sub-queries keep their SQL |
 | M52.15 Write guards (`opus` / `high`) | 5-L1 (conflict keys compared before conversion), 5-L2 (one foreign key set twice), 5-L3 (NULL `@Version` stays NULL), 9-L3 (`Date` assignment refused) | Converted duplicate keys are `MQ1808`; one foreign key set twice is refused; `Date` assignments run through every write path |
 | M52.16 Annotation pairs and model shape | 4-M3 (`@Discriminator` outside a source model), 13-M2 (annotation pairs silently ignored), 13-L2 (generated class name unchecked), 13-L3 (model type kinds only javac refuses), 4-L3 (two models generate one name) | One matrix row per pair and per shape, class and record; no uncoded processor failure |
 | M52.17 GraphQL and Jackson | 3-M1 (connection `nodes` returns key-only rows), 3-M2 (error handler drops internal failures), 3-M3 (`graphql` uses engine members unlisted), 3-L1 (enum check compares names only), 6-L4 (null selection on a join-scoped model) | `nodes` is `MQ1323` with no SQL; an internal failure is logged once with its cause; the ArchUnit allowlist has a bad fixture |
@@ -1369,6 +1370,7 @@ One commit per slice, in table order (R-REL-04).
   in that order (`ModelQuery`); M52.9 before M52.12 (`WindowMapping`).
 - M52.24 was found while building M52.14 and follows it directly (`ModelQuery.semiJoin`, `JoinContext`).
 - M52.25 was found while building M52.24 and follows it directly, before M52.15 (`JoinContext`).
+- M52.26 was found while building M52.25 and follows it directly, before M52.15 (`JoinContext`).
 - Processor: M52.3, M52.10, M52.16, M52.21 in that order. M52.10 also needs M52.9's rule text (D-373).
 - M52.15 follows M52.9 (`InsertMetamodel`) and M52.7 (executor). M52.19 follows every slice that adds or removes a
   throw (M52.1 to M52.18).
@@ -1492,6 +1494,18 @@ R-WRT-21, `processor/31` R-GEN-23, `integration/50`.
   `or(gt(ID, 1025), exists(ITEMS, <same terms>))` gives 14, native 17 (orders 990 to 1030).
 - Fix to weigh first: make the join `LEFT` on the statement, correlate it, and test "target id is not null" in the
   sub-query. Hibernate 6.6 can't correlate an entity join itself (`SqmEntityJoin` is no JPA `Join`).
+
+**M52.26** `core/JoinContext.java` (`exists`, `liftedSubqueryColumn`, `resolvedType`, `joinOnStatement`), `core/Outer.java`.
+Tests: `EntityJoinSemiJoinTest`, the `SubSelect` and path `exists` classes. Spec: `api/12` R-FLT-11, R-FLT-17, D-405.
+- Entity join's own column: `exists(SubSelect.of(CUSTOMER_ID), (s, outer) -> s.compare(CUSTOMER_ID, EQ, outer.column(COPY_ID)))`,
+  `copy` an entity join of the query's own root type. Refuse with `MQ1311` where the lift is defined, if its table shows it;
+  check the to-one of an entity join read by id too, and that a to-one path below one still lifts.
+- Lifted `RIGHT` from the root: `notExists` over a lifted `RIGHT` `referrer` path gives 166 orders, native 3500 (whole table).
+  M52.25 reads it as `LEFT` only below an entity join (`liftingBelowEntityJoin`): make that the rule for every lift. A
+  `RIGHT` join the statement already has for its own reads stays shared.
+- Nested `exists` on the enclosing path: `exists(PATH, i -> i.exists(PATH, j -> j.eq(<embeddable attribute>, x)))` renders
+  `from  where`, since the sub-query holds only a correlation. Below an entity join M52.25 fixed it with a root equal to the
+  entity join. From the query root, weigh the same with the path's own entity, and what an enabled `@Filter` does to it.
 
 **M52.15** `core/InsertDraft.java:259`, `:274`; `core/WriteRendering.java:44`; `core/ModelUpdate.java:131`, `:586`,
 `:746`; `core/ModelInsert.java:204`, `:506`; `jpa/WriteAssignments.java:91`. Tests: `InsertDefinitionTest`, both
