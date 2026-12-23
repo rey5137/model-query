@@ -385,11 +385,12 @@ public sealed interface Filters<M> permits FilterGroup {
 
     /**
      * {@code EXISTS} a row of {@code path}, correlated to the query's root (inside another {@code exists}, to that
-     * one's path), for which every filter of {@code inner} holds (R-FLT-11). It joins nothing on the outer query, so
-     * it multiplies no row (R-FLT-12). Columns in {@code inner} must sit on {@code path} or below it, else
-     * {@code MQ1302}; an alias and an {@code on(...)} condition on {@code path} are kept. Skipped when every filter
-     * of {@code inner} was skipped (R-FLT-01); use {@link #exists(TableField)} for "has at least one". A nested
-     * {@code exists} on exactly the enclosing path tests the same child row, not another row of that path.
+     * one's path), for which every filter of {@code inner} holds (R-FLT-11). It joins nothing on the outer query,
+     * except a to-one path below an entity join as {@code LEFT}, so it multiplies no row (R-FLT-12). Columns in
+     * {@code inner} must sit on {@code path} or below it, else {@code MQ1302}; an alias and an {@code on(...)}
+     * condition on {@code path} are kept. Skipped when every filter of {@code inner} was skipped (R-FLT-01); use
+     * {@link #exists(TableField)} for "has at least one". A nested {@code exists} on
+     * exactly the enclosing path tests the same child row, not another row of that path.
      *
      * @throws ModelQueryDefinitionException {@code MQ1302} for a column of {@code inner} outside {@code path}
      * @throws ModelQueryDefinitionException {@code MQ1304} when {@code path} is a root rather than a join

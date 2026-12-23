@@ -244,7 +244,8 @@ found rather than asking for another row of that path. A nested `exists` under a
 correlates on a treated node and is `MQ4016` (D-164).
 A wrapped term inside `exists` is `MQ1316` (R-SPR-20). Put an independent parent condition outside `exists`.
 
-**R-FLT-12** Because `exists` and sub-selects join nothing on the outer query, `count` and export need no distinct or
+**R-FLT-12** `exists` and sub-selects join nothing on the outer query, except a to-one path below an entity join, which
+is a `LEFT` join there and repeats no row (`engine/20` R-EXE-16, D-405). So `count` and export need no distinct or
 dedupe work (`engine/20` R-EXE-04). `exists` is the preferred form for "has a child matching X".
 
 **R-FLT-15** *(D-112)* **A sub-select is one column of another root.** `SubSelect.of(column)` selects `column` from

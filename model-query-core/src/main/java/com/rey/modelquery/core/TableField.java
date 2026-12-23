@@ -332,16 +332,21 @@ public final class TableField<P, T> {
         From<?, P> parentFrom = parent.resolve(ctx, owner, false);
         From<?, T> joined = (From<?, T>) ctx.join(key, parentFrom, attribute, type, condition,
                 prefix(owner) + describe());
-        TableField<?, ?> origin = parent;
-        while (origin.parent != null) {
-            origin = origin.parent;
-        }
-        if (origin.isJoinedEntity() && joined instanceof jakarta.persistence.criteria.Join<?, ?> join
+        if (entityJoin() != null && joined instanceof jakarta.persistence.criteria.Join<?, ?> join
                 && join.getAttribute() instanceof jakarta.persistence.metamodel.PluralAttribute<?, ?, ?>) {
             throw new ModelQueryDefinitionException(MqCode.MQ1911, prefix(owner) + describe()
                     + ": a path below an entity join must be to-one");
         }
         return joined;
+    }
+
+    /** The root of the entity join this path starts at, or {@code null} for a path from any other root. */
+    TableField<?, ?> entityJoin() {
+        TableField<?, ?> origin = this;
+        while (origin.parent != null) {
+            origin = origin.parent;
+        }
+        return origin.isJoinedEntity() ? origin : null;
     }
 
     /** The entity of a root node, or {@code null} for a join. */

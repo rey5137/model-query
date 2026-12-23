@@ -160,3 +160,4 @@ RFC 0004 (rey5137/model-query#29) is mapped the same way, by its own sections, a
 | RFC 0037 | Part B request filters, AC-FLT-40 and AC-FLT-41 (TCK `RequestFiltersTest`, Tier 1 on both Hibernate lines), AC-FLT-42 and AC-FLT-43 (JPA) | `api/12` R-FLT-30, R-FLT-31 |
 | M52.14 (D-402, D-403) | Bound values and scratch builds, AC-FLT-47 to AC-FLT-49, AC-WRT-51, AC-EXE-34 | `api/10` R-COL-18, `api/12` R-FLT-08, R-FLT-17, R-FLT-21, `engine/20` R-EXE-16, `vendor/40` R-VND-24 |
 | M52.24 (D-404) | A to-one below an entity join in a semi-join, AC-EXE-35 (TCK `EntityJoinSemiJoinTest`, Tier 1 on both Hibernate lines) | `engine/20` R-EXE-16 |
+| M52.25 (D-405) | A to-one below an entity join in a sub-query of the filter's own, AC-EXE-36 (TCK `EntityJoinSemiJoinTest`, `EntityJoinTargetIdTest`, `JoinedTreatShapesTest`, Tier 1 on both Hibernate lines) | `engine/20` R-EXE-16, `api/12` R-FLT-11, R-FLT-12 |

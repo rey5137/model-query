@@ -779,7 +779,9 @@ public final class ModelQuery<E, K, M> {
         JoinContext child = JoinContext.readOf(childRoot, cb, query, bound(options, Map.of()));
         BiFunction<JoinContext, Boolean, List<Predicate>> reference = (joins, toMany) -> List.of(
                 joins.referenceChildExists(parentKey, key, lifts, scope, parentFilters, parent -> {
-                    if (toMany) {
+                    // A term cannot read a to-one below the child's entity join from here: a provider renders that
+                    // join as an inner table of this sub-query, so the correlation renders over a second root (D-405).
+                    if (toMany || child.joinsEntity()) {
                         return List.of(semiJoin(parent.statement(), joins,
                                 inner -> inner.referenceCorrelation(owner, parent, correlation)));
                     }

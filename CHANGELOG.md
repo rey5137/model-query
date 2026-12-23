@@ -145,6 +145,10 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 - A query filtering on both a to-many path and a to-one path below a `joinEntity` join no longer loses the rows whose
   to-one is null, or whose `LEFT` entity join found nothing. Lists, counts, pages, exports, grouped totals and correlated
   children were all affected.
+- An `exists` or `notExists` whose path starts below a `joinEntity` join, and a sub-query that reads an `INNER` or
+  `RIGHT` to-one path below one, no longer lose the rows whose to-one is null, or whose `LEFT` entity join found
+  nothing. They were dropped even under `or` and `notExists`. A sub-query that reads the path as `INNER` while a
+  `joinFilter` binds it as `LEFT` now fails with `MQ1912`; read the path as `LEFT`.
 
 - A constraint in a validation group was never checked on a change set. `@ValidChanges` is now repeatable and generated
   once per distinct set of groups.

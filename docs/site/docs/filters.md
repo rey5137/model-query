@@ -281,7 +281,8 @@ Tested by `SequenceNextvalTest` in the TCK (AC-COL-33).
 ## `exists`
 
 `exists(ITEMS_TABLE, inner)` renders a correlated sub-query. It joins nothing on the outer query, so `count` and
-export need no de-duplication, which makes it the preferred form for "has a child matching X". Columns inside
+export need no de-duplication, which makes it the preferred form for "has a child matching X". The one exception is a
+to-one path below a `joinEntity` join: that is a `LEFT` join on the outer query, which repeats no row. Columns inside
 `inner` must sit on the given path or below it.
 See [Sub-queries and expressions](subqueries-expressions.md#exists-and-notexists).
 

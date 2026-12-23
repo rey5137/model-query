@@ -131,6 +131,34 @@ class JoinedTreatShapesTest {
         });
     }
 
+    @TckTest
+    void ac_exe_36_an_exists_below_an_entity_join_beside_a_treated_joined_source_keeps_its_rows(TckDatabase db) {
+        STRATEGIES.forEach(strategy -> existsBelowEntityJoin(db, strategy));
+    }
+
+    private static <H, P, C extends P> void existsBelowEntityJoin(TckDatabase db, Strategy<H, P, C> s) {
+        // The holder again, whose main payment only holder 4 lacks.
+        EntityJoin<String, H> copy = EntityJoin.of("copy", s.type, JoinKind.LEFT, List.of(EntityJoin.on(s.id, "id")));
+        TableField<H, P> main = TableField.join(copy.root(), "main", JoinType.INNER);
+        s.run(db, reads -> {
+            reads.read("copy main", q -> q.joinEntity(copy), f -> f.exists(main), null,
+                    List.of("1:null", "2:1111", "3:null", "5:5555"));
+            reads.read("not copy main", q -> q.joinEntity(copy), f -> f.not(n -> n.exists(main)), null,
+                    List.of("4:null"));
+            reads.read("not copy main s1", q -> q.joinEntity(copy),
+                    f -> f.notExists(main, e -> e.eq(status(main), "s1")), null,
+                    List.of("1:null", "2:1111", "4:null", "5:5555"));
+            reads.read("copy main or root main", q -> q.joinEntity(copy),
+                    f -> f.or(a -> a.exists(main, e -> e.eq(status(main), "s4")), b -> b.gt(s.id, 3L)), null,
+                    List.of("1:null", "4:null", "5:5555"));
+            // A treat of the path is refused as it is anywhere in an exists (R-VND-26).
+            TableField<P, C> card = main.treat(s.card);
+            assertThatThrownBy(() -> reads.read("copy card", q -> q.joinEntity(copy), f -> f.exists(card), null,
+                    List.of())).isInstanceOfSatisfying(ModelQueryConfigurationException.class,
+                            e -> assertThat(e.code()).isEqualTo(MqCode.MQ4016));
+        });
+    }
+
     /** Notes 1 to 3 with status {@code n<id>} are entities without inheritance; places and visits are embeddables. */
     @TckTest
     void ac_vnd_29_an_exists_over_a_plain_entity_or_an_embeddable_beside_a_treated_joined_source_keeps_its_rows(

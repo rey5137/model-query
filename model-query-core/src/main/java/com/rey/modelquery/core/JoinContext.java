@@ -14,9 +14,11 @@ import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
 import jakarta.persistence.criteria.Subquery;
+import jakarta.persistence.metamodel.Attribute;
 import jakarta.persistence.metamodel.EntityType;
 import jakarta.persistence.metamodel.Metamodel;
 import jakarta.persistence.metamodel.PluralAttribute;
+import jakarta.persistence.metamodel.SingularAttribute;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -133,12 +135,23 @@ public final class JoinContext {
     private final Map<From<?, ?>, StatementJoin> correlated = new IdentityHashMap<>();
     /** The sub-query renders the statement's own {@code where} terms over a second root (R-EXE-16). */
     private boolean semiJoin;
-    /** In an {@code exists}, the {@code on(...)} conditions of its required joins, rendered in its WHERE instead. */
+    /** The joins of {@link #correlated} whose target this sub-query's WHERE already asks for (D-405). */
+    private final Set<From<?, ?>> restricting = Collections.newSetFromMap(new IdentityHashMap<>());
+    /**
+     * What a sub-query's joins require, rendered in its WHERE instead: the {@code on(...)} conditions of an
+     * {@code exists}'s required joins, and the targets of the joins below an entity join that restrict it. Read it
+     * once the sub-query's terms have rendered, since each may add to it.
+     */
     private final List<Predicate> requiredConditions = new ArrayList<>();
     /** In an {@code exists}, its path and the join it resolved to, for a nested {@code exists} to correlate with. */
     private TableField<?, ?> existsPath;
     private From<?, ?> existsFrom;
     private int leftJoining;
+    /**
+     * Whether a sub-query's lifted column resolves its path here and the path is below an entity join: a {@code RIGHT}
+     * join is then read as {@code LEFT}, since it would drop and add rows of this statement (R-FLT-17, D-405).
+     */
+    private boolean liftingBelowEntityJoin;
 
     /** The current {@code add(...)} predicate, whose reads no {@code TreatSite} records (D-156). */
     private Condition custom;
@@ -914,6 +927,11 @@ public final class JoinContext {
         return joined.join();
     }
 
+    /** Whether this statement has an entity join. */
+    boolean joinsEntity() {
+        return joinedSources.values().stream().anyMatch(JoinedSource::entity);
+    }
+
     /** Whether this statement registered the node as an entity join (R-AGG-19). */
     boolean isJoinedEntity(From<?, ?> node) {
         JoinedSource joined = joinedSourceNode(node);
@@ -1279,7 +1297,7 @@ public final class JoinContext {
      * {@code EXISTS (SELECT 1 ... WHERE <inner>)} over {@code path}, correlated to this context's root, or to its own
      * {@code exists} path when this context is itself an {@code exists}. The sub-query joins {@code path} from there,
      * as INNER, and {@code inner} renders against the sub-query's own context, so the outer query joins nothing
-     * (R-FLT-11, R-FLT-12).
+     * (R-FLT-11, R-FLT-12), except a to-one below an entity join, a {@code LEFT} join there (D-405).
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     Predicate exists(TableField<?, ?> path, Function<JoinContext, List<Predicate>> inner) {
@@ -1313,14 +1331,27 @@ public final class JoinContext {
             ctx.readsToOneLeft = readsToOneLeft;
             ctx.customized = customized;
         }
+        StatementJoin onStatement = this.correlated.get(existsFrom);
+        if (onStatement != null) {
+            ctx.correlated.put(ctx.root, onStatement); // a path below this exists' own joins on the statement too
+        }
         ctx.enclosingLeftJoining = enclosingLeftJoining || leftJoining > 0;
         ctx.childCorrelation = childCorrelation;
         ctx.referenceCorrelation = referenceCorrelation;
         ctx.existsPath = path;
         ctx.existsFrom = path.resolve(ctx);
         sub.select(cb.literal(1));
+        List<Predicate> terms = inner.apply(ctx);
         var where = new ArrayList<>(ctx.requiredConditions);
-        where.addAll(inner.apply(ctx));
+        TableField<?, ?> entityJoin = path.entityJoin();
+        if (entityJoin != null && !terms.isEmpty()) {
+            // Nothing but correlations is no FROM, which Hibernate renders empty once a term reads an embeddable, as a
+            // custom predicate may unseen. The entity join again, equal to itself, is one, and is there if the path is.
+            // Not the path's target: an enabled Hibernate filter hides a root's row, but no to-one's (D-405).
+            From<?, ?> joined = entityJoin.resolve(ctx);
+            where.add(cb.equal(sub.from((Class) joined.getJavaType()), joined));
+        }
+        where.addAll(terms);
         if (!where.isEmpty()) {
             sub.where(where.toArray(Predicate[]::new));
         }
@@ -1370,8 +1401,14 @@ public final class JoinContext {
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     private <T, C> Path<C> liftedSubqueryColumn(ColumnField<?, T, C> column, JoinContext origin, boolean left) {
-        From<?, ?> from = left
-                ? origin.leftJoining(() -> column.table().resolve(origin)) : column.table().resolve(origin);
+        From<?, ?> from;
+        boolean enclosing = origin.liftingBelowEntityJoin;
+        origin.liftingBelowEntityJoin = column.table().entityJoin() != null;
+        try {
+            from = left ? origin.leftJoining(() -> column.table().resolve(origin)) : column.table().resolve(origin);
+        } finally {
+            origin.liftingBelowEntityJoin = enclosing;
+        }
         for (From<?, ?> node = from; node != origin.root && node instanceof Join<?, ?> join;
                 node = join.getParent()) {
             if (join.getAttribute() instanceof PluralAttribute<?, ?, ?>) {
@@ -1436,7 +1473,9 @@ public final class JoinContext {
                     + ": an embeddable-valued column has no portable row-value IN (INV-6)");
         }
         sq.select(selected);
-        var where = new ArrayList<>(ConditionGroup.toPredicates(sub.filters(), ctx));
+        List<Predicate> terms = ConditionGroup.toPredicates(sub.filters(), ctx);
+        var where = new ArrayList<>(ctx.requiredConditions);
+        where.addAll(terms);
         if (negated) {
             where.add(cb.isNotNull(selected));
         }
@@ -1522,8 +1561,10 @@ public final class JoinContext {
         ctx.readsToOneLeft = readsToOneLeft;
         ctx.customized = customized;
         sq.select(selection.apply(ctx));
-        var where = new ArrayList<>(ConditionGroup.toPredicates(sub.filters(), ctx));
-        where.addAll(restrictions.apply(ctx));
+        var terms = new ArrayList<>(ConditionGroup.toPredicates(sub.filters(), ctx));
+        terms.addAll(restrictions.apply(ctx));
+        var where = new ArrayList<>(ctx.requiredConditions);
+        where.addAll(terms);
         if (refuseToMany && !ctx.toManyJoins.isEmpty()) {
             throw new ModelQueryDefinitionException(MqCode.MQ1511, sub
                     + ": correlated count/sum/first crosses a to-many join, which can multiply the inner rows; "
@@ -1577,7 +1618,7 @@ public final class JoinContext {
             JoinType type,
             BiFunction<? extends From<?, ?>, CriteriaBuilder, ?> condition,
             String description) {
-        StatementJoin outerNode = restrictsSubquery(key, type) ? null : statementJoin(parent);
+        StatementJoin outerNode = statementJoin(parent);
         if (outerNode != null) {
             return joinOnStatement(outerNode, key, attribute, type, condition, description);
         }
@@ -1656,10 +1697,10 @@ public final class JoinContext {
     private record StatementJoin(JoinContext statement, From<?, ?> join) {}
 
     /**
-     * Whether the join {@code key} is meant to restrict this sub-query's rows alone: an {@code exists} path, or an
-     * {@code INNER} join of a sub-query with terms of its own. It is still made on the statement's node, where it
-     * restricts the statement too: a known defect (D-404). A semi-join holds the statement's terms, so a join they
-     * need below an entity join goes on the statement, with the type it would have there.
+     * Whether the join {@code key} restricts this sub-query's rows alone: an {@code exists} path, or an {@code INNER}
+     * join of a sub-query with terms of its own. Below an entity join it is made on the statement as {@code LEFT}, and
+     * the sub-query's {@code WHERE} asks for its target (R-EXE-16, D-405). A semi-join holds the statement's terms, so
+     * a join they need there keeps the type it would have on the statement.
      */
     private boolean restrictsSubquery(JoinKey key, JoinType type) {
         return required.contains(key) || !semiJoin && type == JoinType.INNER && leftJoining == 0;
@@ -1682,27 +1723,52 @@ public final class JoinContext {
     /**
      * The join below {@code parent} made on, or shared with, its statement, and correlated into this sub-query once.
      * Read from the sub-query without the correlation, a provider may render the join there, as an inner table: a row
-     * without a target is lost (R-EXE-16, D-404).
+     * without a target is lost (R-EXE-16, D-404). A join that restricts this sub-query restricts it alone, never the
+     * statement (D-405). So a {@code RIGHT} join of a sub-query's own is read as {@code INNER}: on the statement it
+     * would drop the rows without a target and add one for each target no row has.
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     private From<?, ?> joinOnStatement(StatementJoin parent, JoinKey key, String attribute, JoinType type,
             BiFunction<? extends From<?, ?>, CriteriaBuilder, ?> condition, String description) {
         JoinContext statement = parent.statement();
+        JoinType kept = type != JoinType.RIGHT ? type
+                : liftingBelowEntityJoin ? JoinType.LEFT : semiJoin ? type : JoinType.INNER;
         Supplier<From<?, ?>> join = () ->
-                statement.join(key, parent.join(), attribute, type, condition, description);
-        From<?, ?> made = leftJoining > 0 ? statement.leftJoining(join) : join.get();
+                statement.join(key, parent.join(), attribute, kept, condition, description);
+        boolean restricts = restrictsSubquery(key, kept);
+        From<?, ?> made = restricts || leftJoining > 0 ? statement.leftJoining(join) : join.get();
+        From<?, ?> inner = null;
         for (Map.Entry<From<?, ?>, StatementJoin> known : correlated.entrySet()) {
             if (known.getValue().join() == made) {
-                return known.getKey();
+                inner = known.getKey();
             }
         }
-        From<?, ?> inner = ((Subquery<?>) query).correlate((Join) made);
-        correlated.put(inner, new StatementJoin(statement, made));
-        keys.put(inner, statement.keys.get(made));
-        if (existsPath != null) {
-            existsJoined.add(made.getJavaType());
+        if (inner == null) {
+            inner = ((Subquery<?>) query).correlate((Join) made);
+            correlated.put(inner, new StatementJoin(statement, made));
+            keys.put(inner, statement.keys.get(made));
+            if (existsPath != null) {
+                existsJoined.add(made.getJavaType());
+            }
+        }
+        if (restricts && restricting.add(inner)) {
+            requireTarget(inner, ((Join<?, ?>) made).getAttribute(), parent.join());
         }
         return inner;
+    }
+
+    /**
+     * Asks in this sub-query's WHERE for the target of {@code join}, along {@code attribute} of {@code parent}: the
+     * joined entity, not a path to its id. A provider may read an embedded or a derived id as the foreign key, which
+     * can be partly set without a target, or name a target that an {@code on(...)} refuses.
+     */
+    private void requireTarget(From<?, ?> join, Attribute<?, ?> attribute, From<?, ?> parent) {
+        if (attribute instanceof SingularAttribute<?, ?> toOne && toOne.getType() instanceof EntityType<?>) {
+            requiredConditions.add(cb.isNotNull(join));
+        } else if (isJoinedEntity(parent)) {
+            // An embeddable is there when its entity is. A to-many is refused once its join is made (MQ1911).
+            requiredConditions.add(cb.isNotNull(joinedSourceNode(parent).key()));
+        }
     }
 
     void rankedKey(ChildLoad<?, ?> child) {
@@ -1787,6 +1853,10 @@ public final class JoinContext {
         }
         if (leftJoining > 0 && type == JoinType.INNER
                 && !joins.containsKey(new JoinKey(parentKey, key.attribute(), JoinType.INNER, key.alias()))) {
+            return JoinType.LEFT;
+        }
+        if (liftingBelowEntityJoin && type == JoinType.RIGHT
+                && !joins.containsKey(new JoinKey(parentKey, key.attribute(), JoinType.RIGHT, key.alias()))) {
             return JoinType.LEFT;
         }
         return type;

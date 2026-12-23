@@ -5112,7 +5112,41 @@ AC-SPR-34, AC-PROC-81.
   nested sub-query whose own terms read an `INNER` to-one below an entity join, such as a custom predicate inside
   `exists(items, …)`. The per-parent reference of a correlated child (R-FCH-25), which only checks the rounds and
   serves no read, loses a child whose to-one below its entity join is null when a correlation that joins no collection reads it.
+*Amended by D-405:* the three cases under "Still open" are fixed.
 → `engine/20` R-EXE-16, `reference/91`, AC-EXE-35.
+
+**D-405 — A sub-query's own to-one below an entity join restricts it alone (M52.25, 2026-12-24, amends D-404).**
+- **Cause.** The path of an `exists(...)`, and an `INNER` to-one a nested sub-query reads, were `INNER` joins made on
+  the statement's entity join, since portable JPA cannot correlate an entity join. They dropped every row without a
+  target before the `exists`, `notExists` or `or` was evaluated, on Hibernate 6.6 and 7.4 alike.
+- **Choice, for reads.** The to-one is a `LEFT` join on the statement, shared if the statement has it, correlated as
+  D-404 does, and the sub-query asks for the joined entity by `is not null`. That reads the joined table's own id on 6.6
+  and 7.4, for a single, embedded, `@IdClass` and derived id and behind a `@JoinTable`, so a target that an `on(...)`
+  condition refuses is absent. The join is to-one, so it repeats no row and no count, paging or export guard changes.
+  An existing `INNER` join of the path is shared, since its rows are required already.
+- **The `from` of an `exists` path.** With correlations alone it has none, and Hibernate renders an empty one, which no
+  database accepts, once a term reads an embeddable. So an `exists` path with terms of its own has the entity join's
+  entity as a root, equal to the entity join. Any term counts, since a custom predicate may read an embeddable unseen;
+  the cost is one primary-key lookup. An enabled Hibernate `@Filter` changes nothing there: it applies to an entity
+  join as it does to a root, so the row is there whenever the entity join found one. The to-one itself follows the
+  filter as any to-one join does, which ignores one that does not apply to a load by key, so the `exists` agrees with
+  the join and with the same `exists` from the query root.
+- **`RIGHT`.** A sub-query's own path declared `RIGHT` is read as `INNER`. As a `RIGHT` join on the statement it dropped
+  the rows without a target and added one for each target no row has. A path that `outer.column(...)` lifts is the
+  enclosing query's own, which a lift may not restrict, so `RIGHT` is read as `LEFT` there.
+- **Choice, for the per-parent reference** (R-FCH-25). When the child binds an entity join, its correlation renders over
+  a second root, as D-404's semi-join does. The reference serves no read; it only checks the rounds in tests.
+- **Rejected.** `is not null` on a path to the target's id: Hibernate reads an embedded or derived id there as the
+  foreign key, which can be partly set without a target. A fresh root in place of the statement's join: it would need
+  each `on(...)` condition and later step repeated there. A fresh root of the target as the `from`: an enabled `@Filter`
+  hides a root's row but not a to-one's, so `notExists` returned a row whose to-one the same query selects.
+  Keeping such a query off the semi-join: the loss is the same without one. For the reference, correlating the to-one
+  into the parent's sub-select: the semi-join it already used for a correlation on a collection keeps the rows. A
+  to-many path joined on the statement: it would multiply rows past the guards, so it stays `MQ1911`.
+- **Effects.** An `INNER` path that a nested sub-query reads while a `joinFilter` binds the same path declared `LEFT` is
+  now `MQ1912`, as it is inside an `or` (D-194); it lost rows silently before. An `exists(...)` over an embeddable below
+  an entity join is true only when the entity is there; it was always true.
+→ `engine/20` R-EXE-16, `api/12` R-FLT-11, R-FLT-12, `reference/91`, AC-EXE-36.
 
 ## 2. Open questions
 

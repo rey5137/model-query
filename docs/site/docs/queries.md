@@ -109,7 +109,7 @@ the [fetch plan](fetch-plans.md) runs once, on the one row left. `one` counts ro
 filter-only to-many join renders as a semi-join (`R-EXE-16`) and does not repeat the root row, but a customizer's join,
 or a shape the semi-join excludes (a treated node, a having, or a selected column, order or group key that keeps the
 to-many join, or a fetch-plan through load), can repeat the root row and give `MQ2003`. The message names the join;
-replace it with [`Filters.exists`](filters.md#exists), which joins nothing on the outer query.
+replace it with [`Filters.exists`](filters.md#exists), which repeats no row of the outer query.
 
 `first` orders by the query's `orderBy`, then by the primary key (the group keys, for a grouped query) wherever the
 `orderBy` does not already cover it, with `nullsLast` stated for those implicit columns. That tie-breaker makes the
