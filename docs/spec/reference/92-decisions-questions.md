@@ -2471,7 +2471,8 @@ presence key never produces `Optional.of` a view of NULLs. Walk derived roots an
 arguments when collecting the SQM declarations, including grouped counts wrapped in a derived table. A SQL TPC
 union join with no recorded treated declaration fails closed even inside a `QueryPartTableReference`.
 Keep the site allow-list as the first guard; this statement-specific
-check refines it without a new SPI or diagnostic. → `vendor/40` R-VND-26, AC-VND-21; D-157.
+check refines it without a new SPI or diagnostic. *Amended by D-399:* a join proved untreated passes without a
+declaration. → `vendor/40` R-VND-26, AC-VND-21; D-157.
 
 **D-162 — What an anchored source body admits (M28.8, 2026-10-20).** Four choices R-SRC-20 left to the slice. (1) A
 body is anchored, its sites `anchored = true`, when it is ungrouped and reads an entity root itself: a plain body and
@@ -4962,6 +4963,34 @@ crashing `javac`. The way out of a storage refusal is the matching annotation (D
 processor cannot tell about, for the reason D-397 gives; and reporting every other check beside a bad `shape`.
 → `processor/30` R-PROC-38, R-PROC-44, R-PROC-46, `processor/32` R-DIAG-03, AC-PROC-34, AC-PROC-46, AC-PROC-69,
 AC-DIAG-06, AC-DIAG-07.
+
+**D-399 — A joined source's treats are checked, and what that sends to the preflight (M52.11, 2026-12-23, extends
+D-379 and amends D-161).**
+- *Joined bodies.* The body of a joined source is scanned for treats as a root source's is, so a treated aggregate in it
+  is `MQ4016` instead of running unchecked. That sends the outer statement to the Hibernate preflight for the first
+  time, which refused two untreated shapes that return the right rows. It now proves them: an untreated
+  `TABLE_PER_CLASS` join passes when its union is its entity's own and nothing restricts its discriminator, and an
+  `exists` over a collection is looked through to its element. Narrowed forms of both, and treats no declaration
+  describes, stay refused. A `TABLE_PER_CLASS` root whose union reads a null id from a table is refused too, since that
+  table's rows can't match.
+- *Nested forms.* The processor refuses what would fail later: `MQ3047` for a nested model that treats its own root
+  below a `@Join(entityJoin)`, whose generated class would fail to load, and `MQ3044` for a nested `@JoinSource` or
+  `@JoinEntity` anchored below a treated or downcast `@Join`, whose query could not be built. In `core`, `withParent`
+  refuses with `MQ1106` a treated node moved onto an entity join's root, as `treat` does.
+- *Set operations.* A `union`, `intersect` or `except` whose plain branches need no hidden anchor is allowed, as
+  R-SRC-20 says, when a branch is itself a combination or reads a source with a treated body. It was refused, or failed
+  with the provider's uncoded exception.
+- *Mapping files.* The renderer reads hierarchy facts from the persisters beside the annotations, and a fact either one
+  shows counts. What neither shows is a limit R-VND-26 lists. A to-one's join table, which a persister counts beside
+  the secondary tables, is told apart by what it holds, so a `JOINED` hierarchy with one stays admitted.
+
+What a user sees break: a query that joins a source with a treated body can be `MQ4016`, or `MQ4014` without a
+renderer, where it ran unchecked; the nested models above no longer compile; a hierarchy mapped by file with one of
+these facts is `MQ4016`. Rejected: skipping the preflight for an outer statement with no treat of its own, since the
+body is part of that statement; and admitting every join or collection no treat was declared for, which would let an
+unattributed narrowing pass.
+→ `api/10` R-COL-34, `api/17` R-SRC-20, R-SRC-21, `processor/30` R-PROC-44, R-PROC-48, `vendor/40` R-VND-26,
+AC-COL-77, AC-SRC-85, AC-SRC-86, AC-SRC-87, AC-PROC-51, AC-VND-18, AC-VND-29, AC-VND-30.
 
 ## 2. Open questions
 

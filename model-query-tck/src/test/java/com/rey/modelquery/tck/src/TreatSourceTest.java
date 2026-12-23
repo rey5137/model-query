@@ -3,12 +3,14 @@ package com.rey.modelquery.tck.src;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.rey.modelquery.annotations.JoinKind;
 import com.rey.modelquery.core.Agg;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.CountMode;
 import com.rey.modelquery.core.ExpectedNarrowing;
 import com.rey.modelquery.core.ExportOptions;
 import com.rey.modelquery.core.Expr;
+import com.rey.modelquery.core.KeysetSpec;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.ModelQueryConfigurationException;
@@ -17,7 +19,9 @@ import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.OrderedColumnField;
 import com.rey.modelquery.core.PageSpec;
 import com.rey.modelquery.core.PrimaryKey;
+import com.rey.modelquery.core.PrimaryKeyFirst;
 import com.rey.modelquery.core.SelectSet;
+import com.rey.modelquery.core.SourceJoin;
 import com.rey.modelquery.core.SourceQuery;
 import com.rey.modelquery.core.StatementShape;
 import com.rey.modelquery.core.TableField;
@@ -294,6 +298,190 @@ class TreatSourceTest {
     }
 
     @TckTest
+    void ac_src_86_a_joined_treated_body_reads_every_row_on_a_left_and_an_inner_join(TckDatabase db) {
+        for (Strategy<?, ?> strategy : STRATEGIES) {
+            joinsTreatedBodies(db, strategy);
+        }
+    }
+
+    private static <P, C extends P> void joinsTreatedBodies(TckDatabase db, Strategy<P, C> s) {
+        var id = ColumnField.of(Body.class, s.root, "id", Long.class).named("id");
+        var status = ColumnField.of(Body.class, s.root, "status", String.class).named("status");
+        var number = ColumnField.of(Body.class, s.root.treat(s.card), "number", String.class).named("number");
+        // Every row's number, by its id; the rows without one, which only a body that keeps the other subtypes
+        // returns; and every row's number by its status, whose body selects the root id as the hidden anchor.
+        var selected = SourceQuery.builder(Body.class, s.root, SelectSet.of(id, number), PrimaryKey.of(id)).build();
+        var filtered = SourceQuery.builder(Body.class, s.root, SelectSet.of(id, status), PrimaryKey.of(id))
+                .where(f -> f.isNull(number)).build();
+        var anchored = SourceQuery.builder(Body.class, s.root, SelectSet.of(status, number), PrimaryKey.of(status))
+                .build();
+        try (SessionFactory schema = s.schema(db)) {
+            schema.inSession(em -> {
+                var executor = ModelQueryExecutor.create(em, s.payment, ModelQueryConfig.defaults());
+                for (JoinKind kind : JoinKind.values()) {
+                    String as = s.name + " " + kind;
+                    List<String> every = List.of("1:null", "2:1111", "3:null", "4:null", "5:5555");
+                    everyRead(executor, joined(s, kind, "id", id, number, selected), as, every);
+                    everyRead(executor, joined(s, kind, "status", status, number, anchored), as, every);
+                    everyRead(executor, joined(s, kind, "id", id, status, filtered), as, kind == JoinKind.LEFT
+                            ? List.of("1:s1", "2:null", "3:s3", "4:s4", "5:null") : List.of("1:s1", "3:s3", "4:s4"));
+                }
+            });
+        }
+    }
+
+    /** The payments with {@code read} of {@code body}, joined on the payment's {@code outer} column. */
+    private static <P, C extends P, K> ModelQuery.Builder<P, Long, String> joined(Strategy<P, C> s, JoinKind kind,
+            String outer, ColumnField<Body, ?, K> key, ColumnField<Body, ?, String> read, SourceQuery<Body> body) {
+        var id = ColumnField.of(String.class, s.root, "id", Long.class);
+        var join = SourceJoin.of("rows", Body.class, kind,
+                List.of(SourceJoin.on(ColumnField.of(String.class, s.root, outer, key.type()), key)));
+        var value = ColumnField.over(String.class, join.root(), read);
+        return ModelQuery.builder(s.root, row -> row.get(id) + ":" + row.get(value)).select(SelectSet.of(id, value))
+                .primaryKey(PrimaryKey.of(id)).orderBy(id.asc()).keyset().joinSource(join, body);
+    }
+
+    /** Every read of {@code query} passes its preflight and returns {@code rows}. */
+    private static <P> void everyRead(ModelQueryExecutor<P> executor, ModelQuery.Builder<P, Long, String> reading,
+            String as, List<String> rows) {
+        var query = reading.build();
+        assertThat(executor.list(query, Limit.of(10))).as(as).isEqualTo(rows);
+        assertThat(executor.count(query)).as(as).isEqualTo(rows.size());
+        for (CountMode mode : List.of(CountMode.COUNT, CountMode.INLINE_COUNT)) {
+            var page = executor.page(query, PageSpec.of(1, 2), mode);
+            assertThat(page.content()).as(as + " " + mode).isEqualTo(rows.subList(2, Math.min(4, rows.size())));
+            assertThat(page.total()).as(as + " " + mode).hasValue(rows.size());
+        }
+        var keysFirst = reading.primaryKeyFirst(PrimaryKeyFirst.whenOffsetAbove(0)).build();
+        assertThat(executor.page(keysFirst, PageSpec.of(1, 1), CountMode.NO_COUNT).content()).as(as + " keys first")
+                .isEqualTo(rows.subList(1, 2));
+        var first = executor.page(query, KeysetSpec.first(2));
+        assertThat(first.content()).as(as + " keyset").isEqualTo(rows.subList(0, 2));
+        assertThat(executor.page(query, KeysetSpec.after(first.nextCursor().orElseThrow(), 10)).content())
+                .as(as + " keyset").isEqualTo(rows.subList(2, rows.size()));
+        List<String> exported = new ArrayList<>();
+        executor.export(query, ExportOptions.of(2), page -> page, exported::add);
+        assertThat(exported).as(as + " export").isEqualTo(rows);
+        assertThat(executor.one(query, 1L)).as(as + " one").contains(rows.get(0));
+        assertThat(executor.byKeys(query, List.of(1L, 3L)).values()).as(as + " byKeys").containsExactlyInAnyOrder(
+                rows.get(0), rows.stream().filter(row -> row.startsWith("3:")).findFirst().orElseThrow());
+    }
+
+    @TckTest
+    void ac_src_86_a_joined_grouped_source_over_a_treated_aggregate_is_mq4016_before_any_statement(TckDatabase db) {
+        for (Strategy<?, ?> strategy : STRATEGIES) {
+            refusesJoinedGrouping(db, strategy);
+        }
+    }
+
+    private static <P, C extends P> void refusesJoinedGrouping(TckDatabase db, Strategy<P, C> s) {
+        var status = ColumnField.of(Body.class, s.root, "status", String.class).named("status");
+        var number = ColumnField.of(Body.class, s.root.treat(s.card), "number", String.class).named("number");
+        var counted = Agg.<Body>count(number).named("counted");
+        var totals = SourceQuery.builder(Body.class, s.root, SelectSet.of(status, counted), PrimaryKey.of(status),
+                SelectSet.of(status)).build();
+        var id = ColumnField.of(String.class, s.root, "id", Long.class);
+        for (JoinKind kind : JoinKind.values()) {
+            var join = SourceJoin.of("totals", Body.class, kind,
+                    List.of(SourceJoin.on(ColumnField.of(String.class, s.root, "status", String.class), status)));
+            var query = ModelQuery.builder(s.root, row -> "row").primaryKey(PrimaryKey.of(id))
+                    .select(SelectSet.of(id, ColumnField.over(String.class, join.root(), status)))
+                    .joinSource(join, totals).build();
+            try (SessionFactory schema = s.schema(db)) {
+                assertThat(statements(db, ds -> s.serving(ds, s.payment, executor -> {
+                    assertRefused(() -> executor.list(query, Limit.of(10)), "GROUPED");
+                    assertRefused(() -> executor.count(query), "GROUPED");
+                    assertRefused(() -> executor.page(query, PageSpec.of(1, 2), CountMode.COUNT), "GROUPED");
+                }))).as(s.name + " " + kind).isEmpty();
+            }
+        }
+    }
+
+    @TckTest
+    void ac_src_87_a_distinct_operation_over_a_source_whose_inner_body_is_treated_returns_the_right_rows(
+            TckDatabase db) {
+        for (Strategy<?, ?> strategy : STRATEGIES) {
+            combinesOverTreatedInner(db, strategy);
+        }
+    }
+
+    private static <P, C extends P> void combinesOverTreatedInner(TckDatabase db, Strategy<P, C> s) {
+        var status = ColumnField.of(Body.class, s.root, "status", String.class).named("status");
+        var number = ColumnField.of(Body.class, s.root.treat(s.card), "number", String.class).named("reference");
+        var inner = SourceQuery.builder(Body.class, s.root, SelectSet.of(status, number), PrimaryKey.of(status))
+                .build();
+        TableField<Body, Body> root = TableField.source(Body.class);
+        var innerStatus = ColumnField.over(Body.class, root, status).named("status");
+        var innerNumber = ColumnField.over(Body.class, root, number).named("reference");
+        // Rows 1 to 4, and rows 3 to 5, of one treated body that selects the hidden anchor in its own CTE.
+        var low = SourceQuery.builder(Body.class, root, SelectSet.of(innerStatus, innerNumber),
+                PrimaryKey.of(innerStatus), inner).where(f -> f.lt(innerStatus, "s5")).build();
+        var high = SourceQuery.builder(Body.class, root, SelectSet.of(innerStatus, innerNumber),
+                PrimaryKey.of(innerStatus), inner).where(f -> f.gt(innerStatus, "s2")).build();
+        // The compared rows hold no id: a base payment, a bank and a card without a number are one row.
+        var byNumber = SourceQuery.builder(Body.class, root, SelectSet.of(innerNumber), PrimaryKey.of(innerNumber),
+                inner).build();
+        s.seeded(db, executor -> {
+            List<String> all = List.of("s1:null", "s2:1111", "s3:null", "s4:null", "s5:5555");
+            assertThat(executor.list(read(low.union(high)), Limit.of(20))).as(s.name).isEqualTo(all);
+            assertThat(executor.list(read(low.intersect(high)), Limit.of(20))).as(s.name)
+                    .containsExactly("s3:null", "s4:null");
+            assertThat(executor.list(read(low.except(high)), Limit.of(20))).as(s.name)
+                    .containsExactly("s1:null", "s2:1111");
+            assertThat(executor.count(read(low.union(high)))).as(s.name).isEqualTo(5);
+            assertThat(executor.list(read(low.unionAll(high)), Limit.of(20))).as(s.name).containsExactly(
+                    "s1:null", "s2:1111", "s3:null", "s3:null", "s4:null", "s4:null", "s5:5555");
+            // Nested, the combination is a branch itself.
+            assertThat(executor.list(read(low.unionAll(high).union(high)), Limit.of(20))).as(s.name).isEqualTo(all);
+            var outer = ColumnField.over(String.class, root, REFERENCE);
+            var numbers = ModelQuery.builder(root, row -> String.valueOf(row.get(outer)), byNumber.union(byNumber))
+                    .select(SelectSet.of(outer)).build();
+            assertThat(executor.list(numbers, Limit.of(20))).as(s.name)
+                    .containsExactlyInAnyOrder("null", "1111", "5555");
+        });
+    }
+
+    @TckTest
+    void ac_src_87_a_distinct_operation_over_treated_branches_that_select_the_root_id_nests(TckDatabase db) {
+        for (Strategy<?, ?> strategy : STRATEGIES) {
+            nestsSelectedIds(db, strategy);
+        }
+    }
+
+    private static <P, C extends P> void nestsSelectedIds(TckDatabase db, Strategy<P, C> s) {
+        var id = ColumnField.of(Body.class, s.root, "id", Long.class).named("id");
+        var number = ColumnField.of(Body.class, s.root.treat(s.card), "number", String.class).named("reference");
+        var low = SourceQuery.builder(Body.class, s.root, SelectSet.of(id, number), PrimaryKey.of(id))
+                .where(f -> f.lt(id, 5L)).build();
+        var high = SourceQuery.builder(Body.class, s.root, SelectSet.of(id, number), PrimaryKey.of(id))
+                .where(f -> f.gt(id, 2L)).build();
+        TableField<Body, Body> root = TableField.source(Body.class);
+        var outerId = ColumnField.over(String.class, root, ID);
+        var outerReference = ColumnField.over(String.class, root, REFERENCE);
+        var query = ModelQuery.builder(root, row -> row.get(outerId) + ":" + row.get(outerReference),
+                        high.union(low.unionAll(high))).select(SelectSet.of(outerId, outerReference))
+                .orderBy(outerId.asc()).build();
+        s.seeded(db, executor -> {
+            assertThat(executor.list(query, Limit.of(20))).as(s.name)
+                    .containsExactly("1:null", "2:1111", "3:null", "4:null", "5:5555");
+            // A branch that needs the hidden anchor stays refused there, nested or not.
+            for (var refused : List.of(needingAnchor(s).union(needingAnchor(s).unionAll(needingAnchor(s))),
+                    needingAnchor(s).union(needingAnchor(s)))) {
+                assertRefused(() -> executor.list(read(refused), Limit.of(20)), "hidden id anchor");
+            }
+        });
+    }
+
+    /** Reads a combined source of statuses and references in status order. */
+    private static ModelQuery<Body, ?, String> read(SourceQuery<Body> source) {
+        TableField<Body, Body> root = TableField.source(Body.class);
+        var outerStatus = ColumnField.over(String.class, root, STATUS);
+        var outerReference = ColumnField.over(String.class, root, REFERENCE);
+        return ModelQuery.builder(root, row -> row.get(outerStatus) + ":" + row.get(outerReference), source)
+                .select(SelectSet.of(outerStatus, outerReference)).orderBy(outerStatus.asc()).build();
+    }
+
+    @TckTest
     void ac_src_40_a_union_all_of_card_and_bank_branches_by_discriminator_is_unique_by_kind_and_id(TckDatabase db) {
         for (Strategy<?, ?> strategy : CELLS) {
             unionOfSiblings(db, strategy);
@@ -564,11 +752,16 @@ class TreatSourceTest {
 
         /** {@code work} on a factory over {@code ds}, so the statements are captured; {@link #schema} owns the rows. */
         void serving(DataSource ds, Consumer<ModelQueryExecutor<Body>> work) {
+            serving(ds, Body.class, work);
+        }
+
+        <E> void serving(DataSource ds, Class<E> root, Consumer<ModelQueryExecutor<E>> work) {
             Configuration cfg = configuration();
             cfg.getProperties().put(AvailableSettings.JAKARTA_NON_JTA_DATASOURCE, ds);
             cfg.setProperty(AvailableSettings.HBM2DDL_AUTO, "none");
             try (SessionFactory factory = cfg.buildSessionFactory()) {
-                factory.inSession(em -> work.accept(executor(em)));
+                factory.inSession(em -> work.accept(
+                        ModelQueryExecutor.create(em, root, ModelQueryConfig.defaults())));
             }
         }
 

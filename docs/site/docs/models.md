@@ -457,6 +457,9 @@ any depth. Under `@Join(entityJoin)`, a nested `@JoinEntity` is a chain on the n
 every statement creates after it whatever order `query(...)` binds them in. Both are `MQ3044` when the named join is
 anchored on a joined source. An `INNER` nested join below a `LEFT` `@Join` or entity join is `MQ3044` too (make it
 `LEFT`, or the `@Join` `INNER`).
+A nested `@JoinSource`, or a `@JoinEntity` anchored on the nested model's own columns, is `MQ3044` below a `@Join` that
+uses `treat` or downcasts to a subtype: its anchor would read `NULL` on other subtypes. Declare the join on a model read
+through no `treat`.
 A nested entity join must be anchored on a column of the model, not a `@FilterColumn`, and an `@Column(entityJoin)`
 may not reach through an association or a `treat`. Keyed, `through` and correlated children can use entity joins
 directly or in a nested model. A child model with a source root or source join fails with `MQ3039`.

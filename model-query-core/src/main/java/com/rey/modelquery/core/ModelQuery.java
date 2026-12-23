@@ -1816,6 +1816,7 @@ public final class ModelQuery<E, K, M> {
             checks.fetch(fetch);
         }
         checks.source(source);
+        joinedSources.forEach(bound -> checks.source(bound.source()));
     }
 
     /** The mapper that builds this query's models from a row. */

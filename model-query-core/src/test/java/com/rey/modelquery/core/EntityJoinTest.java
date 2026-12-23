@@ -434,7 +434,8 @@ class EntityJoinTest {
                 .isEqualTo("sales.managerId");
         assertThat(ColumnField.of(View.class, DAY.named("day"), "id", Long.class).named("id").propertyPath())
                 .isEqualTo("id");
-        assertThat(ColumnField.of(View.class, boss.treat(Manager.class), "name", String.class).named("name")
+        // The joined root itself takes no treat (AC-COL-77); a treated node below it adds no segment either.
+        assertThat(ColumnField.of(View.class, type.treat(Manager.class), "name", String.class).named("name")
                 .propertyPath()).isEqualTo("boss.name");
     }
 
@@ -548,7 +549,10 @@ class EntityJoinTest {
         var first = rootJoin("first", JoinKind.LEFT, V_ID);
         mq1911(() -> MANAGER.when(ColumnField.of(View.class, first.root(), "kind", String.class), "staff"),
                 "a source-anchored join's term reads the root or a to-one path from it, not another join");
-        var treated = first.root().treat(Manager.class);
+        // The join's root takes no treat (AC-COL-77); a treated to-one below it is still no anchor.
+        assertThatThrownBy(() -> first.root().treat(Manager.class)).isInstanceOfSatisfying(
+                ModelQueryDefinitionException.class, e -> assertThat(e.code()).isEqualTo(MqCode.MQ1106));
+        var treated = TableField.<Profile, Profile>join(first.root(), "boss", JoinType.LEFT).treat(Manager.class);
         var onTreated = rootJoin("second", JoinKind.LEFT, ColumnField.of(View.class, treated, "managerId", Long.class));
         mq1911(() -> chain(first, onTreated).build(), "reads the treated");
     }

@@ -9,6 +9,7 @@ import com.rey.modelquery.annotations.JoinKind;
 import jakarta.persistence.Tuple;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Root;
 import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
@@ -180,6 +181,53 @@ class SourceJoinTest {
     private static <E> void alike(TableField<E, E> root, String column, String key, Class<?> type) {
         assertThatCode(() -> pair(root, column, key, type)).as("%s on %s", column, key).doesNotThrowAnyException();
         assertThatCode(() -> pair(root, key, column, type)).as("%s on %s", key, column).doesNotThrowAnyException();
+    }
+
+    static class Doc {}
+
+    static class Memo extends Doc {}
+
+    @Test
+    void ac_src_85_a_treated_outer_column_is_mq1910_at_build() {
+        TableField<Doc, Doc> docs = TableField.root(Doc.class);
+        TableField<Doc, Memo> memo = docs.treat(Memo.class);
+        TableField<Doc, Doc> origin = TableField.join(docs, "origin", JoinType.INNER);
+        var key = ColumnField.of(Keyed.class, docs, "ref", Long.class).named("key");
+        // The root treated, a to-one treated, and a to-one joined under either treat.
+        for (TableField<?, ?> outer : List.of(memo, origin.treat(Memo.class),
+                TableField.<Memo, Doc>join(memo, "thread", JoinType.INNER),
+                TableField.<Doc, Doc>join(TableField.<Memo, Doc>join(origin.treat(Memo.class), "thread",
+                        JoinType.LEFT), "origin", JoinType.LEFT))) {
+            var column = ColumnField.of(View.class, outer, "ref", Long.class);
+            assertThat(mq1910(() -> treatedPair(docs, column, key))).hasMessageContaining("View: join 'keyed' of "
+                    + "Keyed: on(ref, ...) reads the treated ").hasMessageContaining(".treat(Memo.class)")
+                    .hasMessageContaining("NULL on other subtypes").hasMessageContaining("an untreated column");
+        }
+        // The untreated to-one still anchors a source.
+        assertThatCode(() -> treatedPair(docs, ColumnField.of(View.class, origin, "ref", Long.class), key))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void ac_src_85_a_treated_to_one_below_a_bound_entity_join_is_mq1910_at_build() {
+        TableField<Doc, Doc> docs = TableField.root(Doc.class);
+        var id = ColumnField.of(View.class, docs, "ref", Long.class);
+        var key = ColumnField.of(Keyed.class, docs, "ref", Long.class).named("key");
+        var reply = EntityJoin.of("reply", Doc.class, JoinKind.LEFT, List.of(EntityJoin.on(id, "ref")));
+        var below = TableField.<Doc, Doc>join(reply.root(), "origin", JoinType.LEFT).treat(Memo.class);
+        var column = ColumnField.of(View.class, below, "ref", Long.class);
+        var source = SourceQuery.builder(Keyed.class, docs, SelectSet.of(key), PrimaryKey.of(key)).build();
+        assertThat(mq1910(() -> ModelQuery.builder(docs, MAPPER).select(SelectSet.of(id)).joinEntity(reply)
+                .joinSource(SourceJoin.of("keyed", Keyed.class, JoinKind.LEFT, List.of(SourceJoin.on(column, key))),
+                        source).build())).hasMessageContaining("reads the treated ");
+    }
+
+    private static <E> void treatedPair(TableField<Doc, Doc> root, ColumnField<View, E, Long> column,
+            ColumnField<Keyed, Doc, Long> key) {
+        var source = SourceQuery.builder(Keyed.class, root, SelectSet.of(key), PrimaryKey.of(key)).build();
+        ModelQuery.builder(root, MAPPER).select(SelectSet.of(ColumnField.of(View.class, root, "ref", Long.class)))
+                .joinSource(SourceJoin.of("keyed", Keyed.class, JoinKind.LEFT, List.of(SourceJoin.on(column, key))),
+                        source).build();
     }
 
     @Test

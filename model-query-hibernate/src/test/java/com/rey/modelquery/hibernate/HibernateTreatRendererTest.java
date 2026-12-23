@@ -7,13 +7,18 @@ import com.rey.modelquery.core.TreatRenderer;
 import com.rey.modelquery.core.TreatSite;
 import com.rey.modelquery.core.TreatUse;
 import jakarta.persistence.Column;
+import jakarta.persistence.Embeddable;
+import jakarta.persistence.Embedded;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Inheritance;
 import jakarta.persistence.InheritanceType;
 import jakarta.persistence.JoinColumn;
+import jakarta.persistence.JoinTable;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToMany;
+import jakarta.persistence.OneToOne;
+import jakarta.persistence.SecondaryTable;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.From;
@@ -25,9 +30,13 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.hibernate.SessionFactory;
+import org.hibernate.annotations.Any;
+import org.hibernate.annotations.AnyDiscriminatorValue;
+import org.hibernate.annotations.AnyKeyJavaClass;
 import org.hibernate.cfg.AvailableSettings;
 import org.hibernate.cfg.Configuration;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
+import org.hibernate.persister.entity.JoinedSubclassEntityPersister;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -85,6 +94,106 @@ class HibernateTreatRendererTest {
     static class JdHolder {
         @Id Long id;
         @OneToMany List<JdPayment> payments;
+    }
+
+    @Embeddable
+    static class Issue {
+        @ManyToOne @JoinTable(name = "jt_embedded_issuer") JtHolder issuer;
+    }
+
+    @Entity(name = "JtRootPayment")
+    @Inheritance(strategy = InheritanceType.JOINED)
+    static class JtRootPayment {
+        @Id Long id;
+        @ManyToOne @JoinTable(name = "jt_root_owner") JtHolder owner;
+    }
+
+    @Entity(name = "JtRootCard")
+    static class JtRootCard extends JtRootPayment {
+        String number;
+    }
+
+    @Entity(name = "JtSubPayment")
+    @Inheritance(strategy = InheritanceType.JOINED)
+    static class JtSubPayment {
+        @Id Long id;
+    }
+
+    @Entity(name = "JtSubCard")
+    static class JtSubCard extends JtSubPayment {
+        String number;
+        @ManyToOne @JoinTable(name = "jt_sub_issuer") JtHolder issuer;
+    }
+
+    @Entity(name = "JtBothPayment")
+    @Inheritance(strategy = InheritanceType.JOINED)
+    static class JtBothPayment {
+        @Id Long id;
+        @OneToOne @JoinTable(name = "jt_both_owner") JtHolder owner;
+    }
+
+    @Entity(name = "JtBothCard")
+    static class JtBothCard extends JtBothPayment {
+        String number;
+        @ManyToOne @JoinTable(name = "jt_both_issuer") JtHolder issuer;
+    }
+
+    @Entity(name = "JtEmbeddedPayment")
+    @Inheritance(strategy = InheritanceType.JOINED)
+    static class JtEmbeddedPayment {
+        @Id Long id;
+    }
+
+    @Entity(name = "JtEmbeddedCard")
+    static class JtEmbeddedCard extends JtEmbeddedPayment {
+        String number;
+        @Embedded Issue issue;
+    }
+
+    @Entity(name = "JtInversePayment")
+    @Inheritance(strategy = InheritanceType.JOINED)
+    static class JtInversePayment {
+        @Id Long id;
+    }
+
+    @Entity(name = "JtInverseCard")
+    static class JtInverseCard extends JtInversePayment {
+        String number;
+        @OneToOne(mappedBy = "card") JtHolder holder;
+    }
+
+    @Entity(name = "JtAnyPayment")
+    @Inheritance(strategy = InheritanceType.JOINED)
+    static class JtAnyPayment {
+        @Id Long id;
+    }
+
+    @Entity(name = "JtAnyCard")
+    static class JtAnyCard extends JtAnyPayment {
+        String number;
+        @Any @AnyKeyJavaClass(Long.class)
+        @JoinTable(name = "jt_any_issuer") @JoinColumn(name = "issuer_id")
+        @AnyDiscriminatorValue(discriminator = "H", entity = JtHolder.class) Object issuer;
+    }
+
+    @Entity(name = "JtExtraPayment")
+    @Inheritance(strategy = InheritanceType.JOINED)
+    static class JtExtraPayment {
+        @Id Long id;
+        @ManyToOne @JoinTable(name = "jt_extra_owner") JtHolder owner;
+    }
+
+    @Entity(name = "JtExtraCard")
+    @SecondaryTable(name = "jt_extra")
+    static class JtExtraCard extends JtExtraPayment {
+        String number;
+        @ManyToOne @JoinColumn(table = "jt_extra") JtHolder issuer;
+    }
+
+    @Entity(name = "JtHolder")
+    static class JtHolder {
+        @Id Long id;
+        @OneToOne @JoinTable(name = "jt_inverse_holder") JtInverseCard card;
     }
 
     private static SessionFactory joined;
@@ -478,6 +587,27 @@ class HibernateTreatRendererTest {
                 .addAnnotatedClass(JdHolder.class).setProperty(AvailableSettings.HBM2DDL_AUTO, "create-drop")
                 .buildSessionFactory()) {
             assertThat(new HibernateProviderSupport().treats(strict)).isEmpty();
+        }
+    }
+
+    /** Hibernate maps a to-one's join table as it maps a secondary table, and no annotation of the class names one. */
+    @Test
+    void ac_vnd_30_a_joined_hierarchy_with_a_join_table_of_a_to_one_is_admitted() {
+        try (var tables = factory("jdbc:h2:mem:treat-renderer-join-table", JtRootPayment.class, JtRootCard.class,
+                JtSubPayment.class, JtSubCard.class, JtBothPayment.class, JtBothCard.class, JtEmbeddedPayment.class,
+                JtEmbeddedCard.class, JtInversePayment.class, JtInverseCard.class, JtAnyPayment.class,
+                JtAnyCard.class, JtExtraPayment.class, JtExtraCard.class, JtHolder.class)) {
+            var renderer = renderer(tables);
+            for (Class<?> card : List.of(JtRootCard.class, JtSubCard.class, JtBothCard.class, JtEmbeddedCard.class,
+                    JtInverseCard.class, JtAnyCard.class)) {
+                assertThat(((JoinedSubclassEntityPersister) tables.unwrap(SessionFactoryImplementor.class)
+                        .getMappingMetamodel().getEntityDescriptor(card)).getTableSpan())
+                        .as(card.getSimpleName() + " has a table beside its two entities'").isGreaterThan(2);
+                assertThat(renderer.refusal(site(card.getSuperclass(), card, "number", StatementShape.CONTENT, true,
+                        TreatUse.SELECT))).as(card.getSimpleName()).isEmpty();
+            }
+            assertRefused(renderer, site(JtExtraPayment.class, JtExtraCard.class, "number", StatementShape.CONTENT,
+                    true, TreatUse.SELECT), "secondary table is measured on SINGLE_TABLE only");
         }
     }
 

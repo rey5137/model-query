@@ -134,12 +134,16 @@ class PresenceKeyTest {
         var buyer = EntityJoin.of("buyer", Customer.class, JoinKind.LEFT, List.of(EntityJoin.on(anchor, "id")));
 
         for (TableField<?, ?> root : List.of(ROOT, TableField.source(Lines.class), lines.root(),
-                CUSTOMER_ROOT.treat(Admin.class), buyer.root().treat(Admin.class))) {
+                CUSTOMER_ROOT.treat(Admin.class))) {
             assertThatThrownBy(() -> root.presentBy(CUSTOMER_KEY))
                     .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
                             e -> assertThat(e.code()).isEqualTo(MqCode.MQ1104))
                     .hasMessageContaining("presentBy(...) applies to a join");
         }
+        // An entity join's root takes no treat at all, so there is none to name a presence key (AC-COL-77).
+        assertThatThrownBy(() -> buyer.root().treat(Admin.class))
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ1106));
         assertThatThrownBy(() -> buyer.root().as("other"))
                 .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
                         e -> assertThat(e.code()).isEqualTo(MqCode.MQ1104));

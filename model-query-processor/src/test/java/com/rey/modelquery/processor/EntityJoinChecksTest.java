@@ -768,6 +768,97 @@ class EntityJoinChecksTest {
     }
 
     @Test
+    void ac_proc_51_a_nested_model_that_treats_the_joined_root_is_mq3047() {
+        // The outer class would treat the entity join's own root, MQ1106 when it loads (D-379).
+        String why = " treats the root of entity join 'manager', which is no association; join StaffProfile itself, "
+                + "or declare the field on a model rooted at StaffProfile";
+        nestedTreat("@Column(treat = StaffProfile.class) String grade", why.replaceFirst(" ", "grade "));
+        nestedTreat("@Join(attribute = \"mentor\", treat = StaffProfile.class) Optional<MentorView> mentor",
+                why.replaceFirst(" ", "mentor "));
+        // A to-one below the join's root is an association, whose treat and downcast stay as they are, and the outer
+        // class has none of a nested model's filter columns.
+        for (String field : java.util.List.of("@Join Optional<StaffView> chief", "@Join Optional<ChiefView> chief")) {
+            Compilation compilation = treating("", field);
+            assertThat(compilation).succeededWithoutWarnings();
+            loads(compilation);
+        }
+        Compilation filtered = treating("@FilterColumn(name = \"grade\", path = \"grade\", treat = StaffProfile.class)",
+                "String name");
+        assertThat(filtered).succeededWithoutWarnings();
+        loads(filtered);
+    }
+
+    private static void nestedTreat(String field, String detail) {
+        Compilation compilation = treating("", field);
+        assertThat(compilation).failed();
+        assertThat(compilation).hadErrorCount(1);
+        assertThat(compilation).hadErrorContaining("MQ3047: Detail.profile: ProfileView." + detail);
+    }
+
+    /** A model joining a polymorphic {@code Profile} by entity join, whose nested model has {@code field}. */
+    private static Compilation treating(String annotation, String field) {
+        return compile(NODE_STUB,
+                source("shop.Profile", """
+                        package shop;
+                        import jakarta.persistence.*;
+                        @Entity @Inheritance public class Profile {
+                            @Id Long id;
+                            String name;
+                            @ManyToOne Profile chief;
+                        }
+                        """),
+                source("shop.StaffProfile", """
+                        package shop;
+                        import jakarta.persistence.*;
+                        @Entity public class StaffProfile extends Profile { String grade; @ManyToOne Node mentor; }
+                        """),
+                source("shop.MentorView", """
+                        package shop;
+                        import com.rey.modelquery.annotations.*;
+                        @QueryModel(root = Node.class) public record MentorView(@PrimaryKey Long id) {}
+                        """),
+                source("shop.StaffView", """
+                        package shop;
+                        import com.rey.modelquery.annotations.*;
+                        @QueryModel(root = StaffProfile.class)
+                        public record StaffView(@PrimaryKey Long id, String grade) {}
+                        """),
+                source("shop.ChiefView", """
+                        package shop;
+                        import com.rey.modelquery.annotations.*;
+                        @QueryModel(root = Profile.class)
+                        public record ChiefView(@PrimaryKey Long id,
+                                @Column(treat = StaffProfile.class) String grade) {}
+                        """),
+                source("shop.ProfileView", """
+                        package shop;
+                        import com.rey.modelquery.annotations.*;
+                        import java.util.Optional;
+                        @QueryModel(root = Profile.class)
+                        %s
+                        public record ProfileView(@PrimaryKey Long id, %s) {}
+                        """.formatted(annotation, field)),
+                source("shop.Detail", """
+                        package shop;
+                        import com.rey.modelquery.annotations.*;
+                        import java.util.Optional;
+                        @QueryModel(root = Node.class)
+                        @JoinEntity(name = "manager", entity = Profile.class, on = @JoinEntity.On(column = "id"))
+                        public record Detail(@PrimaryKey Long id,
+                                @Join(entityJoin = "manager") Optional<ProfileView> profile) {}
+                        """));
+    }
+
+    /** Runs the generated class's initializer, where a definition the core refuses would fail. */
+    private static void loads(Compilation compilation) {
+        try {
+            Class.forName("shop.QDetail", true, ProcessorHarness.classes(compilation));
+        } catch (ClassNotFoundException missing) {
+            throw new AssertionError(missing);
+        }
+    }
+
+    @Test
     void ac_proc_51_non_query_model_nested_field_with_entity_join_is_rejected_cleanly() {
         Compilation compilation = compile(
                 NODE_STUB, PROFILE_STUB,

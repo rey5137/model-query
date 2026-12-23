@@ -82,6 +82,9 @@ on a join, whose declared target is obtained from the metamodel. Both checks req
 same diagnostic. At definition it also rejects treating a treated node or a source root, and `as`, `on` or `named` on
 a treated join (D-166); apply those modifiers before treating. At first resolution an unmapped entity subtype is
 `MQ1106`.
+The root of an entity join is `MQ1106` too, treated directly or by moving a treated node onto it with `withParent` or
+`under`, and the message names the join (D-379, D-399): join the subtype itself instead. A to-one below that root is an
+association and may be treated. The outer column of a source join reads no treated node (`MQ1910`, `api/17` R-SRC-21).
 Entity mapping comes from the provider, including XML mappings, rather than the presence of an `@Entity` annotation.
 
 The declared-target check is separate from the actual entity reached: the query root or the join target under
@@ -941,6 +944,7 @@ the planner must see as a literal (a partial index's predicate, a selective enum
 | AC-COL-74 | An unchecked bare param of a different boxed attribute type raises `MQ1514` at each tied factory in R-COL-40, including sub-select `in` and `notIn`, arithmetic, CASE branches and field-form `op` with and without `valueType()`. A user converter to bindable `F` accepts an unchecked `QueryParam<F>` in comparisons. `MQ1001` retains priority. Untyped positions build unchecked and AC-COL-59..63 still build unchanged. Core `ParamTypeCheckTest#ac_col_74_*`. |
 | AC-COL-75 | Flat roots inherit presence. Conflicting enclosing joins or independent keys still fail (D-338). |
 | AC-COL-76 | `only` keeps named correlated children with nested indexes. `correlatedNames()` preserves order (D-367). |
+| AC-COL-77 | A `treat` of an entity join's root is `MQ1106` naming the join, for either join kind, under a `named(...)` copy, and when `withParent` or `under` moves a treated node onto it; a treated to-one below the root is allowed and is the site of an association join (R-COL-34, D-379, D-399). Tests: `ac_col_77_*`. |
 
 AC-COL-36..39, 41 and 42 run on every Tier-1 vendor and both Hibernate lines. Each scalar terminal selects,
 filters and orders. AC-COL-41 covers all R-COL-33 refusals, including generated annotations and

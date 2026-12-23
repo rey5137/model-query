@@ -1,12 +1,14 @@
 package com.rey.modelquery.processor;
 
 import com.rey.modelquery.processor.ModelDefinition.EntityJoinDefinition;
+import com.rey.modelquery.processor.ModelDefinition.JoinDefinition;
 import com.rey.modelquery.processor.ModelDefinition.ModelField;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import javax.lang.model.element.TypeElement;
 
 /**
  * The checks of a nested model's own {@code @JoinSource} and {@code @JoinEntity} under a {@code @Join} of the model
@@ -54,6 +56,12 @@ final class NestedJoinChecks {
                             + "LEFT @Join '" + join.name() + "', which would drop the outer row when it misses; "
                             + "make it LEFT, or the @Join INNER", diagnostics);
                 }
+                if ((each.source() != null || anchoredOnRoot(nested, each.entity())) && treated(table, tables)) {
+                    valid = error(join, where + nested.name() + " join '" + each.declared() + "' is anchored on a "
+                            + "column read through a treated join, which reads NULL on other subtypes; declare the "
+                            + (each.source() != null ? "@JoinSource" : "@JoinEntity") + " on a model read through no "
+                            + "treat", diagnostics);
+                }
                 valid &= claim(join, each, constants, reserved, names, where, diagnostics);
                 if (each.entity() != null) {
                     valid &= anchors(join, nested, each.entity(), where, diagnostics);
@@ -92,15 +100,41 @@ final class NestedJoinChecks {
 
     /** Whether {@code table}, or a @Join above it in {@code tables}, is a LEFT join: its row may be absent. */
     private static boolean optional(JoinedTable table, List<JoinedTable> tables) {
-        for (JoinedTable node = table; node != null;) {
+        for (JoinedTable node = table; node != null; node = parent(node, tables)) {
             if (node.joinType().equals("LEFT")) {
                 return true;
             }
-            String parent = node.parent();
-            node = parent == null ? null
-                    : tables.stream().filter(each -> each.prefix().equals(parent)).findFirst().orElse(null);
         }
         return false;
+    }
+
+    /**
+     * Whether {@code table}, or a @Join above it in {@code tables} up to an entity join, reads through a treat: a
+     * {@code treat} on the annotation, or a nested model rooted at a subtype of the association's own entity. A join
+     * anchored there would read a treated outer column: {@code MQ1910} for a source and {@code MQ1911} for an entity
+     * when the query is built (R-SRC-21, R-SRC-23, D-379).
+     */
+    private boolean treated(JoinedTable table, List<JoinedTable> tables) {
+        for (JoinedTable node = table; node != null; node = parent(node, tables)) {
+            JoinDefinition join = node.declaration().join();
+            if (!join.entityJoin().isEmpty()) {
+                return false; // re-rooted onto the entity join's own table
+            }
+            if (join.treat() != null) {
+                return true;
+            }
+            var association = metamodel.resolve(node.parentEntity(), join.attribute()).attribute();
+            if (association != null && association.target() != null && metamodel.strictEntitySubtype(
+                    node.entity().asType(), (TypeElement) association.target().asElement())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static JoinedTable parent(JoinedTable table, List<JoinedTable> tables) {
+        return table.parent() == null ? null
+                : tables.stream().filter(each -> each.prefix().equals(table.parent())).findFirst().orElse(null);
     }
 
     private static boolean claim(ModelField join, NestedJoins each, Map<String, String> constants,
@@ -119,17 +153,29 @@ final class NestedJoinChecks {
         return true;
     }
 
-    /** An entity join anchored on a filter column has no outer column to re-root onto. */
-    private boolean anchors(
-            ModelField join, ModelDefinition nested, EntityJoinDefinition entityJoin, String where,
-            Diagnostics diagnostics) {
-        boolean valid = true;
+    /** The model columns {@code entityJoin} reads: its {@code on} pairs' unless a source's, and its static terms'. */
+    private static List<String> terms(EntityJoinDefinition entityJoin) {
         var terms = new ArrayList<String>();
         if (entityJoin.source().isEmpty()) {
             entityJoin.on().forEach(pair -> terms.add(pair.column()));
         }
         entityJoin.when().forEach(term -> terms.add(term.column()));
-        for (String column : terms) {
+        return terms;
+    }
+
+    /** Whether a column {@code entityJoin} reads is one of {@code nested}'s root, not of another entity join's. */
+    private boolean anchoredOnRoot(ModelDefinition nested, EntityJoinDefinition entityJoin) {
+        return terms(entityJoin).stream()
+                .map(column -> EntityJoinAnchors.resolve(nested, metamodel, builtIns, column).anchor())
+                .anyMatch(anchor -> anchor != null && anchor.entityJoin().isEmpty());
+    }
+
+    /** An entity join anchored on a filter column has no outer column to re-root onto. */
+    private boolean anchors(
+            ModelField join, ModelDefinition nested, EntityJoinDefinition entityJoin, String where,
+            Diagnostics diagnostics) {
+        boolean valid = true;
+        for (String column : terms(entityJoin)) {
             var anchor = EntityJoinAnchors.resolve(nested, metamodel, builtIns, column).anchor();
             if (anchor != null && anchor.field() == null) {
                 valid = error(join, where + nested.name() + " join '" + entityJoin.name() + "' is anchored on the "

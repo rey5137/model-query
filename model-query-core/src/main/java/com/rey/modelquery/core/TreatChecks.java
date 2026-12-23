@@ -54,14 +54,12 @@ public final class TreatChecks {
     /** Only finding whether the statement has a treated node, for {@link #treated(ModelQuery)}. */
     private boolean detecting;
     private boolean found;
-    /** While detecting, also following the source's body, inner sources and branches, for {@link #reachesTreat}. */
+    /** While detecting, also following the source bodies, inner sources and branches, for {@link #reachesTreat}. */
     private boolean throughSources;
     /** Told of each correlated child's lift scanned, and whether it sits in a sub-select (R-FCH-25). */
     private BiConsumer<ColumnField<?, ?, ?>, Boolean> childLift;
     /** Whether the scan is inside a sub-select's conditions, for {@link #childLift}. */
     private boolean inSubSelect;
-    /** The treated reads found so far, equal sites counted each time. */
-    private int occurrences;
     private String owner;
     private Set<TreatUse> uses = EnumSet.noneOf(TreatUse.class);
 
@@ -112,8 +110,9 @@ public final class TreatChecks {
 
     /**
      * Whether a statement {@code query} runs has a treated node: its own, as {@link #treated(ModelQuery)} finds, or its
-     * source's body, that body's inner sources and its set-operation branches, at any depth. Such a call's statements
-     * go to the renderer's preflight (R-VND-26); the anchor stays decided by {@link #treated(ModelQuery)}.
+     * source's body or a joined source's, that body's inner sources and its set-operation branches, at any depth.
+     * Such a call's statements go to the renderer's preflight (R-VND-26); the anchor stays decided by
+     * {@link #treated(ModelQuery)}.
      */
     @EngineFacing
     @Incubating
@@ -434,7 +433,6 @@ public final class TreatChecks {
             }
             var site = new TreatSite(entity(parent), entity(node), joinsOnly ? Optional.empty() : path,
                     shape, anchored, siteUses);
-            occurrences++;
             admit(site, site.attribute().orElse(site.subtype().getSimpleName()));
         }
     }
@@ -808,21 +806,23 @@ public final class TreatChecks {
     /**
      * {@code MQ4016} for a {@code union}, {@code intersect} or {@code except} branch with a treated node that selects
      * no untreated root id: the branch needs the hidden anchor, which would change the rows the operation compares
-     * and the branches' arity (R-COL-35). A {@code unionAll} keeps every row, so it is unaffected.
+     * and the branches' arity (R-COL-35). A {@code unionAll} keeps every row, so it is unaffected. A grouped branch and
+     * one over another source select no anchor, whatever they read, and a branch that is itself a combination is
+     * judged by its own plain branches: {@link #combinedAnchor} decides for them.
      */
     void setOperationBranch(SetOperation operation, SourceQuery<?> branch) {
-        int before = occurrences;
         source(branch);
-        if (operation == SetOperation.UNION_ALL || occurrences == before) {
+        // Asked of the branch's own body, not of what this scan found: a body joined elsewhere too is scanned once.
+        if (detecting || operation == SetOperation.UNION_ALL || !branch.anchors() || !branch.treated()) {
             return;
         }
-        Class<?> entity = branch.root() == null ? null : branch.root().rootEntity();
-        String id = metamodel == null || entity == null ? null : rootId(metamodel.entity(entity), owner);
+        Class<?> entity = branch.root().rootEntity();
+        String id = metamodel == null ? null : rootId(metamodel.entity(entity), owner);
         if (id == null || !selectsRootId(branch.fields().fields(), id)) {
             throw new ModelQueryConfigurationException(MqCode.MQ4016, owner + ": a " + operation + " branch over "
-                    + (entity == null ? "a source" : entity.getSimpleName()) + " has a treated node and selects no "
-                    + "untreated root id, so the hidden id anchor would change the rows it compares; select the root "
-                    + "id in the branch, or use unionAll");
+                    + entity.getSimpleName() + " has a treated node and selects no untreated root id, so the hidden "
+                    + "id anchor would change the rows it compares; select the root id in the branch, or use "
+                    + "unionAll");
         }
     }
 

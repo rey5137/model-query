@@ -67,9 +67,13 @@ class TreatResolutionTest {
                 JoinContext holders = JoinContext.of(query.from(Holder.class), cb);
                 var joined = TableField.joinedEntity("unregistered", Payment.class);
                 assertMq(() -> joined.resolve(holders), MqCode.MQ1003);
-                assertMq(() -> joined.treat(Card.class).resolve(holders), MqCode.MQ1003);
-                assertMq(() -> ColumnField.of(String.class, joined.treat(Card.class), "number", String.class)
-                        .expression(holders), MqCode.MQ1003);
+                // The joined root takes no treat (AC-COL-77); a treated to-one below it is resolved through the join.
+                assertMq(() -> joined.treat(Card.class), MqCode.MQ1106);
+                var below = TableField.<Holder, Payment>join(TableField.joinedEntity("unregistered", Holder.class),
+                        "payment", JoinType.LEFT).treat(Card.class);
+                assertMq(() -> below.resolve(holders), MqCode.MQ1003);
+                assertMq(() -> ColumnField.of(String.class, below, "number", String.class).expression(holders),
+                        MqCode.MQ1003);
             }
         })).isEmpty();
     }

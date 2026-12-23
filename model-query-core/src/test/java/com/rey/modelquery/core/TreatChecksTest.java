@@ -9,6 +9,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.rey.modelquery.annotations.JoinKind;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -104,6 +105,20 @@ class TreatChecksTest {
         }
         assertThatCode(() -> TreatChecks.check(ModelQuery.builder(sourceRoot, row -> new View(), plain)
                 .select(SelectSet.of(outerId)).build())).doesNotThrowAnyException();
+    }
+
+    @Test
+    void ac_vnd_16_a_joined_sources_body_is_scanned() {
+        var id = ColumnField.of(Source.class, ROOT, "id", Long.class).named("id");
+        var number = ColumnField.of(Source.class, CARD, "number", String.class).named("number");
+        var join = SourceJoin.of("rows", Source.class, JoinKind.LEFT, List.of(SourceJoin.on(ID, id)));
+        var selected = SourceQuery.builder(Source.class, ROOT, SelectSet.of(id, number), PrimaryKey.of(id)).build();
+        var filtered = SourceQuery.builder(Source.class, ROOT, SelectSet.of(id), PrimaryKey.of(id))
+                .where(f -> f.isNull(number)).build();
+        for (var body : List.of(selected, filtered)) {
+            missing(ModelQuery.builder(ROOT, row -> new View()).select(SelectSet.of(ID)).joinSource(join, body)
+                    .build());
+        }
     }
 
     @Test

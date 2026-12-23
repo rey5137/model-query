@@ -369,7 +369,8 @@ rank in the outer query (R-SRC-04). The source key breaks ties in the window ord
 MySQL requires **8.0.31** for `INTERSECT` and `EXCEPT`. A profile refusing either operation raises `MQ4015`
 before SQL. If a treated branch needs a hidden root id, adding it would change whole-row comparisons.
 Hibernate refuses that combination with `MQ4016` before SQL when any node uses `union`, `intersect` or `except`.
-A pure `unionAll` does no such comparison.
+A pure `unionAll` does no such comparison. A branch that selects its root id, or that only reads another source with a
+treated body, needs no hidden id.
 
 A union can also combine models rooted at different subtypes of a polymorphic entity hierarchy into a single shape;
 see [Inheritance roots](inheritance-roots.md#union-of-subtype-models-through-a-source-shape).
@@ -605,9 +606,10 @@ joins of one source model (a high band and a low band, say) stay apart by name.
 - **What `on` reads.** An outer column reads the root, a to-one path from it, or a column-anchored entity join the query
   binds ([below](#joining-an-entity)) and its to-one paths; every statement creates such a source after the entity
   joins, whatever the binding order. A column of another joined source or of a source-anchored entity join, an entity
-  join the query does not bind, and an `INNER` source on a `LEFT` entity join are `MQ1910` when the query is built. An
-  `INNER` source whose outer column reads through a `joinFilter(...)` join is [`MQ1912`](diagnostics.md) before any
-  statement; declare it `LEFT`.
+  join the query does not bind, and an `INNER` source on a `LEFT` entity join are `MQ1910` when the query is built. So
+  is a column read through a `treat`, which is `NULL` on other subtypes: pair an untreated column, or root the query at
+  the subtype. An `INNER` source whose outer column reads through a `joinFilter(...)` join is
+  [`MQ1912`](diagnostics.md) before any statement; declare it `LEFT`.
 - **The source must be unique.** `SourceQuery#unique()` decides: a plain or grouped source, a `tree(...)` source, an
   ungrouped source over a tree and a grouped source over any walk qualify. A set operation, a plain `recursive(...)`
   source and an ungrouped source over one do not, because a node reached by two paths would repeat its outer row. They
@@ -617,6 +619,9 @@ joins of one source model (a high band and a low band, say) stay apart by name.
   `MQ1910`. A `LEFT` join to a walk keeps an outer row whose node is past the depth limit, marked or never reached,
   with `NULL` columns; an outer row is checked whether or not the walk reached it. A grouped entity query that joins
   a walk counts its groups client-side through the same check site.
+- **Subtype columns in the source.** A source whose body reads a subtype's column can be joined under the rules of
+  [Inheritance roots](inheritance-roots.md#refusals-and-statement-preflight): grouping by such a column or aggregating
+  it is `MQ4016` before any statement.
 - **The join is in every statement.** Content, count, both primary-key-first steps, every export page, every `byKeys`
   chunk and the fetch plan's parent reads carry the CTE and the join, even a `LEFT` join no filter reads.
   Each statement binds the source's parameters once.
@@ -1038,7 +1043,8 @@ public record OrderWithBuyer(
 
 The named `@JoinEntity` must exist and its target entity must match the nested model's root. The join kind is
 inherited from `@JoinEntity` (`type` cannot be explicitly written on `@Join`). If the entity join is `LEFT`, any
-nested `@Join` with `type = INNER` below it is refused ([`MQ3047`](diagnostics.md)). The nested model is
+nested `@Join` with `type = INNER` below it is refused ([`MQ3047`](diagnostics.md)). A nested field that uses `treat`
+on the nested model's own root is `MQ3047` too; join the subtype instead. The nested model is
 `Optional.empty()` on a miss and present on a match; presence follows the nested model's `@PrimaryKey`. When the
 `@Join` field's prefix matches the entity join's constant (`BUYER`), its column set is named `BUYER_SET` to avoid
 colliding with the `BUYER` entity-join constant.

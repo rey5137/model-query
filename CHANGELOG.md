@@ -82,8 +82,28 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 - **Breaking change** — A `shape` that names a branch or a class that is no `@SourceModel` no longer compiles
   (`MQ3034`); nothing else is reported on that model until it is fixed.
 
+- **Breaking change** — `treat` on the root of an entity join now fails with `MQ1106`, and a source join whose outer
+  column is read through a `treat` with `MQ1910`; neither was measured to keep its rows. Join the subtype itself, or
+  pair an untreated column.
+- **Breaking change** — The generated forms no longer compile: `MQ3047` for a field that treats the root of its model
+  when that model is nested with `@Join(entityJoin = ...)`, and `MQ3044` for a nested model's own `@JoinSource` or
+  `@JoinEntity` anchored below a `@Join` that uses `treat` or downcasts.
+- **Breaking change** — A joined source whose body reads a subtype's column is now checked as a source root is. Grouping
+  by such a column or aggregating it is `MQ4016`, any such read is `MQ4014` without a provider that supports `treat`,
+  and the whole statement goes through the Hibernate preflight, which refuses with `MQ4016` a shape it does not know.
+- **Breaking change** — Hibernate hierarchies declared in a mapping file are checked as annotated ones are when a query
+  reads a subtype's column: a null or not-null discriminator value, and a secondary table or forced discriminator on
+  `JOINED`, are `MQ4016`. On `SINGLE_TABLE` the last two allow fewer forms, as with the annotations.
+- **Breaking change** — The preflight refuses with `MQ4016` a `TABLE_PER_CLASS` root when Hibernate reads a null id from
+  one of its tables, since that table's rows would be lost.
+
 ### Fixed
 
+- A query that reads a subtype's column may now also join an untreated `TABLE_PER_CLASS` association or entity, and test
+  `exists` over a to-many association, an element collection or a to-one of a `SINGLE_TABLE` subtype. The Hibernate
+  preflight refused these with `MQ4016` although their rows were right.
+- A `union`, `intersect` or `except` with a branch that is itself a set operation, or that reads a source with a treated
+  body, now runs when no branch needs the hidden root id. It failed with `MQ4016` or an uncoded exception.
 - `in` and `notIn` over a sub-select of a column whose converter changes the attribute type now run. Hibernate
   refused the statement.
 - A model that names a class another annotation processor generates, as a source root, `@JoinSource` source, `shape`,

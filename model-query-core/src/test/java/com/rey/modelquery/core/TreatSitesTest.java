@@ -3,6 +3,7 @@ package com.rey.modelquery.core;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.rey.modelquery.annotations.JoinKind;
 import com.rey.modelquery.annotations.WindowFrame;
 import com.rey.modelquery.annotations.WindowFunction;
 import jakarta.persistence.EntityManager;
@@ -10,6 +11,7 @@ import jakarta.persistence.criteria.CommonAbstractCriteria;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.JoinType;
+import jakarta.persistence.metamodel.EntityType;
 import jakarta.persistence.metamodel.ManagedType;
 import jakarta.persistence.metamodel.Metamodel;
 import jakarta.persistence.metamodel.SingularAttribute;
@@ -18,6 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiFunction;
 import org.junit.jupiter.api.Test;
 
 /** Statement-specific sites are checked without building or running a Criteria statement (R-VND-26). */
@@ -460,6 +463,220 @@ class TreatSitesTest {
         // An own treated node is reached too.
         assertThat(TreatChecks.reachesTreat(ModelQuery.builder(ROOT, row -> new View())
                 .select(SelectSet.of(ID, NUMBER)).build())).isTrue();
+    }
+
+    private static final ColumnField<Source, Payment, Long> S_ID =
+            ColumnField.of(Source.class, ROOT, "id", Long.class).named("id");
+    private static final ColumnField<Source, Payment, String> S_STATUS =
+            ColumnField.of(Source.class, ROOT, "status", String.class).named("status");
+    private static final ColumnField<Source, Card, String> S_NUMBER =
+            ColumnField.of(Source.class, ROOT.treat(Card.class), "number", String.class).named("number");
+    private static final ColumnField<Source, Payment, String> S_PLAIN =
+            ColumnField.of(Source.class, ROOT, "reference", String.class).named("number");
+    private static final TableField<Source, Source> SOURCE_ROOT = TableField.source(Source.class);
+
+    private static <C> ModelQuery.Builder<Payment, Object, View> joining(String name,
+            ColumnField<View, ?, C> outer, ColumnField<Source, ?, C> key, SourceQuery<Source> body) {
+        return ModelQuery.builder(ROOT, row -> new View()).select(SelectSet.of(ID))
+                .joinSource(joined(name, outer, key), body);
+    }
+
+    private static <C> SourceJoin<View, Source> joined(String name, ColumnField<View, ?, C> outer,
+            ColumnField<Source, ?, C> key) {
+        return SourceJoin.of(name, Source.class, JoinKind.LEFT, List.of(SourceJoin.on(outer, key)));
+    }
+
+    @SafeVarargs
+    private static SourceQuery<Source> body(ColumnField<Source, ?, ?>... fields) {
+        return SourceQuery.builder(Source.class, ROOT, SelectSet.of(fields), PrimaryKey.of(fields[0])).build();
+    }
+
+    @Test
+    void ac_src_86_a_joined_grouped_source_with_a_treated_key_or_aggregate_is_refused_as_a_root_one_is() {
+        var counted = Agg.count(S_NUMBER).named("counted");
+        var aggregated = SourceQuery.builder(Source.class, ROOT, SelectSet.of(S_STATUS, counted),
+                PrimaryKey.of(S_STATUS), SelectSet.of(S_STATUS)).build();
+        var keyed = SourceQuery.builder(Source.class, ROOT, SelectSet.of(S_NUMBER), PrimaryKey.of(S_NUMBER),
+                SelectSet.of(S_NUMBER)).build();
+        for (var query : List.of(joining("totals", STATUS, S_STATUS, aggregated).build(),
+                joining("totals", STATUS, S_NUMBER, keyed).build())) {
+            for (var shape : List.of(StatementShape.CONTENT, StatementShape.COUNT)) {
+                assertRefused(() -> sites(query, shape, false), "group key or aggregate argument");
+            }
+        }
+    }
+
+    @Test
+    void ac_src_86_a_joined_body_reports_its_own_anchored_sites_and_leaves_the_outer_statement_untreated() {
+        var selected = joining("rows", ID, S_ID, body(S_ID, S_NUMBER)).build();
+        var filtered = joining("rows", ID, S_ID, SourceQuery.builder(Source.class, ROOT, SelectSet.of(S_ID),
+                PrimaryKey.of(S_ID)).where(f -> f.isNull(S_NUMBER)).build()).build();
+        for (var shape : List.of(StatementShape.CONTENT, StatementShape.COUNT)) {
+            assertThat(sites(selected, shape, false)).containsExactly(
+                    site(StatementShape.SOURCE_BODY, true, TreatUse.SELECT));
+            assertThat(sites(filtered, shape, false)).containsExactly(
+                    site(StatementShape.SOURCE_BODY, true, TreatUse.NULL_TEST));
+        }
+        // The statement's own root-id anchor is decided from the statement alone; the preflight sees the body.
+        for (var query : List.of(selected, filtered)) {
+            assertThat(TreatChecks.treated(query)).isFalse();
+            assertThat(TreatChecks.reachesTreat(query)).isTrue();
+        }
+        assertThat(TreatChecks.reachesTreat(joining("rows", ID, S_ID, body(S_ID, S_PLAIN)).build())).isFalse();
+        // At depth too: a treat in the source the joined body reads.
+        var over = ColumnField.over(Source.class, SOURCE_ROOT, S_ID).named("id");
+        assertThat(TreatChecks.reachesTreat(joining("rows", ID, over, SourceQuery.builder(Source.class, SOURCE_ROOT,
+                SelectSet.of(over), PrimaryKey.of(over), body(S_ID, S_NUMBER)).build()).build())).isTrue();
+    }
+
+    @Test
+    void ac_src_86_a_body_joined_twice_is_scanned_once_and_still_refused_as_a_distinct_branch() {
+        var treated = body(S_ID, S_NUMBER);
+        var twice = joining("one", ID, S_ID, treated).joinSource(joined("two", ID, S_ID), treated).build();
+        assertThat(sites(twice, StatementShape.CONTENT, false)).containsExactly(
+                site(StatementShape.SOURCE_BODY, true, TreatUse.SELECT));
+        // Joined alone the body needs only its own anchor; as a branch, already scanned, it is refused still.
+        var keyedByStatus = body(S_STATUS, S_NUMBER);
+        var branches = ModelQuery.builder(ROOT, row -> new View()).select(SelectSet.of(STATUS))
+                .joinSource(joined("one", STATUS, S_STATUS), keyedByStatus)
+                .joinSource(joined("two", STATUS, S_STATUS), keyedByStatus.intersect(body(S_STATUS, S_PLAIN)))
+                .build();
+        assertRefused(() -> checked(branches), "a INTERSECT branch over Payment has a treated node");
+    }
+
+    @Test
+    void ac_src_87_a_branch_that_selects_no_root_id_itself_needs_none_for_a_treat_in_its_inner_source() {
+        var id = ColumnField.over(Source.class, SOURCE_ROOT, S_ID).named("id");
+        var number = ColumnField.over(Source.class, SOURCE_ROOT, S_NUMBER).named("number");
+        // The inner anchors itself in its own CTE, whether it selects its root id or needs the hidden one.
+        for (var inner : List.of(body(S_ID, S_NUMBER), SourceQuery.builder(Source.class, ROOT,
+                SelectSet.of(ColumnField.of(Source.class, ROOT, "ref", Long.class).named("id"), S_NUMBER),
+                PrimaryKey.of(ColumnField.of(Source.class, ROOT, "ref", Long.class).named("id"))).build())) {
+            var over = SourceQuery.builder(Source.class, SOURCE_ROOT, SelectSet.of(id, number), PrimaryKey.of(id),
+                    inner).build();
+            var grouped = SourceQuery.builder(Source.class, SOURCE_ROOT, SelectSet.of(id, number),
+                    PrimaryKey.composite(id, number), SelectSet.of(id, number), inner).build();
+            for (var left : List.of(over, grouped)) {
+                for (var combined : operations(left, over)) {
+                    assertThat(checked(combined)).containsExactly(
+                            site(StatementShape.SOURCE_BODY, true, TreatUse.SELECT));
+                    // Nested, the combination is a branch itself.
+                    for (var nested : operations(combined, over)) {
+                        assertThat(checked(nested)).hasSize(1);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void ac_src_87_a_grouped_branch_never_selects_the_anchor_so_its_where_is_left_to_the_renderer() {
+        var grouped = SourceQuery.builder(Source.class, ROOT, SelectSet.of(S_ID, S_PLAIN),
+                PrimaryKey.composite(S_ID, S_PLAIN), SelectSet.of(S_ID, S_PLAIN)).where(f -> f.isNull(S_NUMBER))
+                .build();
+        for (var combined : operations(grouped, body(S_ID, S_PLAIN))) {
+            assertThat(checked(combined)).containsExactly(
+                    site(StatementShape.GROUPED, false, TreatUse.NULL_TEST));
+        }
+    }
+
+    @Test
+    void ac_src_87_a_branch_that_needs_the_anchor_is_refused_in_every_distinct_operation_at_any_depth() {
+        var needs = body(S_STATUS, S_NUMBER);
+        var plain = body(S_STATUS, S_PLAIN);
+        var distinct = List.of(needs.union(plain), plain.union(needs), needs.intersect(plain), plain.except(needs),
+                needs.unionAll(plain).union(plain), plain.unionAll(plain).except(needs.unionAll(plain)),
+                needs.union(plain).unionAll(plain), plain.intersect(plain).unionAll(needs));
+        for (var combined : distinct) {
+            assertRefused(() -> checked(combined), "hidden id anchor");
+        }
+        assertThat(checked(needs.unionAll(plain).unionAll(needs))).hasSize(1);
+        // A treated branch that selects its root id needs no anchor, at any depth.
+        var selects = body(S_ID, S_NUMBER);
+        var untreated = body(S_ID, S_PLAIN);
+        for (var combined : operations(selects, untreated)) {
+            assertThat(checked(combined)).hasSize(1);
+            for (var nested : operations(combined, untreated)) {
+                assertThat(checked(nested)).hasSize(1);
+            }
+        }
+        // Reading the id through the treat keeps no other row, so it is no anchor.
+        var treatedId = ColumnField.of(Source.class, ROOT.treat(Card.class), "id", Long.class).named("id");
+        assertRefused(() -> checked(body(treatedId, S_PLAIN).union(untreated)), "hidden id anchor");
+    }
+
+    private static List<SourceQuery<Source>> operations(SourceQuery<Source> left, SourceQuery<Source> right) {
+        return List.of(left.union(right), left.intersect(right), left.except(right), left.unionAll(right));
+    }
+
+    /** The sites of a query over {@code source}, checked with a metamodel that names each entity's id. */
+    private static List<TreatSite> checked(SourceQuery<Source> source) {
+        var query = ModelQuery.builder(SOURCE_ROOT, row -> new View(), source)
+                .select(SelectSet.of(ColumnField.over(View.class, SOURCE_ROOT, S_NUMBER))).build();
+        return checked(query);
+    }
+
+    private static List<TreatSite> checked(ModelQuery<?, ?, ?> query) {
+        return TreatChecks.check(query, RenderOptions.portable().withTreatRenderer(new Renderer()), payments(),
+                StatementShape.CONTENT, false, true);
+    }
+
+    /** A metamodel mapping {@link Payment} and {@link Card}, each with the id {@code id}, and nothing else. */
+    private static Metamodel payments() {
+        return stub(Metamodel.class, (method, args) -> switch (method) {
+            case "entity" -> payment((Class<?>) args[0]);
+            case "getEntities" -> Set.of(payment(Payment.class), payment(Card.class));
+            case "managedType" -> {
+                var association = stub(Type.class, (m, a) -> Payment.class);
+                var other = stub(SingularAttribute.class, (m, a) -> association);
+                yield stub(ManagedType.class, (m, a) -> other);
+            }
+            default -> throw new AssertionError(method);
+        });
+    }
+
+    private static EntityType<?> payment(Class<?> type) {
+        if (!Payment.class.isAssignableFrom(type)) {
+            throw new IllegalArgumentException("Not an entity: " + type.getName());
+        }
+        var basic = stub(Type.class, (m, a) -> Type.PersistenceType.BASIC);
+        var id = stub(SingularAttribute.class, (m, a) -> switch (m) {
+            case "isId" -> true;
+            case "getName" -> "id";
+            case "getJavaType" -> Long.class;
+            case "getType" -> basic;
+            default -> throw new AssertionError(m);
+        });
+        return stub(EntityType.class, (m, a) -> switch (m) {
+            case "hasSingleIdAttribute" -> true;
+            case "getSingularAttributes" -> Set.of(id);
+            case "getJavaType" -> type;
+            default -> throw new AssertionError(m);
+        });
+    }
+
+    private static <T> T stub(Class<T> type, BiFunction<String, Object[], Object> answers) {
+        return type.cast(java.lang.reflect.Proxy.newProxyInstance(TreatSitesTest.class.getClassLoader(),
+                new Class<?>[] {type}, (proxy, method, args) -> switch (method.getName()) {
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    case "equals" -> proxy == args[0];
+                    default -> answers.apply(method.getName(), args);
+                }));
+    }
+
+    @Test
+    void ac_col_77_a_treated_to_one_below_an_entity_join_is_the_site_of_an_association_join() {
+        for (JoinKind kind : JoinKind.values()) {
+            var paid = EntityJoin.of("paid", Payment.class, kind, List.of(EntityJoin.on(ID, "ref")));
+            for (var join : List.of(JoinType.LEFT, JoinType.INNER)) {
+                var below = ColumnField.of(View.class, TableField.<Payment, Payment>join(paid.root(), "other", join)
+                        .treat(Card.class), "number", String.class);
+                var query = ModelQuery.builder(ROOT, row -> new View()).select(SelectSet.of(ID, below))
+                        .joinEntity(paid).build();
+                assertThat(checked(query)).extracting(TreatSite::uses).containsExactly(Set.of(
+                        TreatUse.SELECT, join == JoinType.LEFT ? TreatUse.LEFT_JOIN : TreatUse.INNER_JOIN));
+            }
+        }
     }
 
     private static boolean reaches(SourceQuery<Source> source, TableField<Source, Source> root,

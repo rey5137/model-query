@@ -19,9 +19,12 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.metamodel.mapping.DiscriminatorConverter;
+import org.hibernate.metamodel.mapping.EmbeddableValuedModelPart;
 import org.hibernate.metamodel.mapping.EntityAssociationMapping;
 import org.hibernate.metamodel.mapping.EntityDiscriminatorMapping;
 import org.hibernate.metamodel.mapping.EntityMappingType;
+import org.hibernate.metamodel.mapping.EntityValuedModelPart;
+import org.hibernate.metamodel.mapping.PluralAttributeMapping;
 import org.hibernate.metamodel.mapping.SingularAttributeMapping;
 import org.hibernate.persister.entity.AbstractEntityPersister;
 import org.hibernate.persister.entity.JoinedSubclassEntityPersister;
@@ -32,6 +35,7 @@ import org.hibernate.query.sqm.spi.BaseSemanticQueryWalker;
 import org.hibernate.query.sqm.tree.SqmJoinType;
 import org.hibernate.query.sqm.tree.SqmVisitableNode;
 import org.hibernate.query.sqm.tree.domain.SqmDerivedRoot;
+import org.hibernate.query.sqm.tree.domain.SqmPath;
 import org.hibernate.query.sqm.tree.domain.SqmTreatedPath;
 import org.hibernate.query.sqm.tree.from.SqmDerivedJoin;
 import org.hibernate.query.sqm.tree.from.SqmFrom;
@@ -53,6 +57,7 @@ import org.hibernate.sql.ast.tree.expression.SqlSelectionExpression;
 import org.hibernate.sql.ast.tree.from.FromClause;
 import org.hibernate.sql.ast.tree.from.FunctionTableReference;
 import org.hibernate.sql.ast.tree.from.NamedTableReference;
+import org.hibernate.sql.ast.tree.from.PluralTableGroup;
 import org.hibernate.sql.ast.tree.from.QueryPartTableGroup;
 import org.hibernate.sql.ast.tree.from.TableGroup;
 import org.hibernate.sql.ast.tree.from.TableGroupJoin;
@@ -101,6 +106,12 @@ import org.hibernate.spi.NavigablePath;
  * a top-level discriminator restriction, to any set of rows that holds every declared type's, and need not be. Such a
  * declaration is consumed by nothing; it never describes a sub-select's root or another narrowing, which stay refused.
  *
+ * <p>A joined source's treated body sends an outer query with no treat of its own here, so two untreated shapes are
+ * recognised by what they are proved to read (D-399). A {@code TABLE_PER_CLASS} join the statement declares no treat
+ * of must read the union of every table of its entity, restricted by no discriminator. A sub-select root that is a
+ * collection, as an {@code exists} over a to-many renders, is looked through to its element: an entity element passes
+ * a root's checks, never a declared narrowing, and a collection table is read whole. A treated collection is refused.
+ *
  * <p>Both lines hide the {@code SINGLE_TABLE} and {@code TABLE_PER_CLASS} narrowing in the root's table expression,
  * an opaque SQL string, so those are compared with the persister's own table expression: lexically, never parsed. A
  * shape the walk does not recognise (a root that is neither an entity, a CTE nor a derived table, a function or values
@@ -141,6 +152,12 @@ final class TreatPreflight extends AbstractSqlAstWalker {
 
     private final Map<NavigablePath, List<TreatedJoin>> treatedJoins = new HashMap<>();
 
+    /** The path of every node the statement treats, a join or an implicit path of any strategy's entity. */
+    private final Set<NavigablePath> treatedPaths = new HashSet<>();
+
+    /** Whether the statement's treats were read, without which no node is known to be untreated. */
+    private boolean treatsRead;
+
     private final Set<NavigablePath> checkedJoins = new HashSet<>();
 
     private final List<JoinRoot> joinRoots = new ArrayList<>();
@@ -170,6 +187,7 @@ final class TreatPreflight extends AbstractSqlAstWalker {
             SqmSelectStatement<?> sqm, SessionFactoryImplementor factory) {
         TreatPreflight walk = new TreatPreflight(expected);
         if (sqm != null) {
+            walk.treatsRead = true;
             sqm.accept(new BaseSemanticQueryWalker() {
                 @Override
                 public Object visitQuerySpec(SqmQuerySpec<?> spec) {
@@ -208,6 +226,7 @@ final class TreatPreflight extends AbstractSqlAstWalker {
         if (!seen.add(from)) {
             return;
         }
+        treatedPaths(from, Collections.newSetFromMap(new IdentityHashMap<>()));
         if (from instanceof SqmTreatedPath<?, ?> treated && treated.getWrappedPath() instanceof SqmJoin<?, ?> join
                 && factory.getMappingMetamodel().getEntityDescriptor(join.getJavaType())
                         instanceof UnionSubclassEntityPersister entity) {
@@ -238,6 +257,16 @@ final class TreatPreflight extends AbstractSqlAstWalker {
         }
         from.getSqmJoins().forEach(join -> treatedJoins(join, factory, seen, walker));
         from.getSqmTreats().forEach(treat -> treatedJoins(treat, factory, seen, walker));
+    }
+
+    /** Records {@code path} and the paths read through it that are treats, by the path each one treats. */
+    private void treatedPaths(SqmPath<?> path, Set<SqmPath<?>> seen) {
+        if (seen.add(path)) {
+            if (path instanceof SqmTreatedPath<?, ?> treated) {
+                treatedPaths.add(treated.getWrappedPath().getNavigablePath());
+            }
+            path.getReusablePaths().forEach(child -> treatedPaths(child, seen));
+        }
     }
 
     /**
@@ -295,13 +324,12 @@ final class TreatPreflight extends AbstractSqlAstWalker {
 
     /** Checks the actual join target, including nested joins, after the root and declaration checks have passed. */
     private void joins(TableGroup owner, QuerySpec spec) {
-        for (TableGroupJoin join : Stream.concat(owner.getTableGroupJoins().stream(),
-                owner.getNestedTableGroupJoins().stream()).toList()) {
+        for (TableGroupJoin join : joinsOf(owner)) {
             TableGroup group = join.getJoinedGroup();
             List<TreatedJoin> declared = treatedJoins.get(group.getNavigablePath());
             if (declared == null && group.isInitialized()
-                    && group.getPrimaryTableReference() instanceof UnionTableReference) {
-                refuse("a TABLE_PER_CLASS join has no recorded treated declaration");
+                    && group.getPrimaryTableReference() instanceof UnionTableReference union
+                    && !untreatedUnion(join, union, spec)) {
                 return;
             }
             if (declared != null) {
@@ -314,6 +342,117 @@ final class TreatPreflight extends AbstractSqlAstWalker {
                 joins(group, spec);
             }
         }
+    }
+
+    /**
+     * Whether the {@code TABLE_PER_CLASS} {@code join} no treat was recorded for is proved to be untreated and to keep
+     * every row of its entity: {@code union} is that entity's own, which reads each of its tables, and no condition of
+     * {@code spec} restricts its discriminator to some of its concrete entities; refuses the statement otherwise.
+     */
+    private boolean untreatedUnion(TableGroupJoin join, UnionTableReference union, QuerySpec spec) {
+        TableGroup group = join.getJoinedGroup();
+        if (!treatsRead || treatedPaths.contains(group.getNavigablePath())
+                || !(entity(group) instanceof UnionSubclassEntityPersister entity)) {
+            refuse("a TABLE_PER_CLASS join has no recorded treated declaration");
+            return false;
+        }
+        if (!ownUnion(union.getTableExpression(), entity)) {
+            Set<String> missing = new TreeSet<>(branches(entity.getTableName()));
+            missing.removeAll(branches(union.getTableExpression()));
+            refuse("the untreated " + name(entity) + " join reads a union that is not its entity's own"
+                    + (missing.isEmpty() ? "" : ", without the tables " + missing)
+                    + ", so its rows are not proved to be kept");
+            return false;
+        }
+        if (restricted(spec, union.getIdentificationVariable(), entity)) {
+            refuse("the untreated " + name(entity) + " join is restricted by its discriminator, so its rows are not "
+                    + "proved to be kept");
+            return false;
+        }
+        return true;
+    }
+
+    /** The entity {@code group} reads: a joined or root entity, a to-one's target or a collection's element. */
+    private static AbstractEntityPersister entity(TableGroup group) {
+        Object part = group instanceof PluralTableGroup plural && plural.getElementTableGroup() != null
+                ? plural.getElementTableGroup().getModelPart() : group.getModelPart();
+        return part instanceof EntityValuedModelPart valued
+                && valued.getEntityMappingType().getEntityPersister() instanceof AbstractEntityPersister entity
+                ? entity : null;
+    }
+
+    /**
+     * Whether a conjunct of {@code spec}'s {@code where}, or of any join's condition in it, {@link #restricts} the
+     * node {@code alias} of {@code entity}: a collection's join holds the conditions on its element.
+     */
+    private static boolean restricted(QuerySpec spec, String alias, AbstractEntityPersister entity) {
+        List<Predicate> conditions = new ArrayList<>();
+        conditions.add(spec.getWhereClauseRestrictions());
+        spec.getFromClause().getRoots().forEach(root -> conditions(root, conditions));
+        return conditions.stream().anyMatch(condition -> restricts(condition, alias, entity));
+    }
+
+    private static void conditions(TableGroup group, List<Predicate> into) {
+        for (TableGroupJoin join : joinsOf(group)) {
+            into.add(join.getPredicate());
+            if (join.getJoinedGroup().isInitialized()) {
+                conditions(join.getJoinedGroup(), into);
+            }
+        }
+    }
+
+    private static List<TableGroupJoin> joinsOf(TableGroup group) {
+        return Stream.concat(group.getTableGroupJoins().stream(), group.getNestedTableGroupJoins().stream()).toList();
+    }
+
+    /**
+     * Whether a conjunct of {@code predicate} reads the discriminator of {@code entity}'s node {@code alias} other than
+     * as a restriction that admits each of its concrete entities; an entity without inheritance has none.
+     */
+    private static boolean restricts(Predicate predicate, String alias, AbstractEntityPersister entity) {
+        if (predicate == null || entity.getDiscriminatorMapping() == null) {
+            return false;
+        }
+        Map<String, Discriminated> node = Map.of(alias, new Discriminated(entity, entity));
+        class Reads extends AbstractSqlAstWalker {
+            private boolean found;
+
+            @Override
+            public void visitColumnReference(ColumnReference column) {
+                found |= column(column, node) != null;
+            }
+
+            // JOINED's discriminator names no node that is sure to be its own: a CASE over its tables on 7.4, an
+            // expression without columns on 6.6. Any read of one of the hierarchy's counts.
+            @Override
+            public void visitSelfRenderingExpression(SelfRenderingExpression expression) {
+                typed(expression);
+            }
+
+            @Override
+            public void visitCaseSearchedExpression(CaseSearchedExpression expression) {
+                typed(expression);
+                super.visitCaseSearchedExpression(expression);
+            }
+
+            private void typed(Expression expression) {
+                found |= expression.getExpressionType() instanceof EntityDiscriminatorMapping mapping
+                        && mapping.findContainingEntityMapping().getRootEntityDescriptor()
+                                == entity.getRootEntityDescriptor();
+            }
+        }
+        for (Predicate conjunct : conjuncts(predicate, new ArrayList<>())) {
+            Reads reads = new Reads();
+            conjunct.accept(reads);
+            if (reads.found) {
+                Restriction restriction = restriction(conjunct, node);
+                if (restriction == null || restriction.admitted() == null
+                        || !restriction.admitted().containsAll(concrete(entity, new TreeSet<>()))) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private void treatedJoin(TableGroupJoin join, QuerySpec spec, TreatedJoin treated) {
@@ -433,6 +572,40 @@ final class TreatPreflight extends AbstractSqlAstWalker {
                 .forEach(join -> targetAliases(join.getJoinedGroup(), aliases));
     }
 
+    /**
+     * Whether the union {@code read} reads each table of {@code entity}'s own and every column as that one does: 7.4
+     * renders a joined subtype's in another column and branch order, and both lines leave out a column only its
+     * supertype's mapping has. A narrowed one lacks a table, or reads the columns of one as nulls.
+     */
+    private static boolean ownUnion(String read, UnionSubclassEntityPersister entity) {
+        String own = entity.getTableName();
+        if (read.equals(own)) {
+            return true;
+        }
+        if (!knownUnion(read) || !knownUnion(own)) {
+            return false;
+        }
+        Map<String, Set<String>> columns = selects(own);
+        Map<String, Set<String>> kept = selects(read);
+        return kept.keySet().equals(columns.keySet())
+                && kept.entrySet().stream().allMatch(each -> columns.get(each.getKey()).containsAll(each.getValue()));
+    }
+
+    /** The select items of each branch of a {@link #knownUnion}, by its table. */
+    private static Map<String, Set<String>> selects(String expression) {
+        if (!expression.startsWith("(")) {
+            return Map.of(expression, Set.of());
+        }
+        Map<String, Set<String>> selects = new HashMap<>();
+        Matcher branch = UNION_SELECT.matcher("");
+        for (String each : expression.substring(1, expression.length() - 1).split(" union all ")) {
+            if (branch.reset(each).matches()) {
+                selects.put(branch.group(2), new HashSet<>(List.of(branch.group(1).split(", "))));
+            }
+        }
+        return selects;
+    }
+
     /** The same lexical union shape understood by {@link #nullId}; anything else fails closed. */
     private static boolean knownUnion(String expression) {
         return !expression.startsWith("(") ? !expression.contains(" ")
@@ -468,10 +641,67 @@ final class TreatPreflight extends AbstractSqlAstWalker {
         if (root instanceof CteTableGroup || root instanceof QueryPartTableGroup) {
             return; // the CTE body and the derived table's query are walked as statements of their own
         }
+        if (root instanceof PluralTableGroup plural
+                && root.getModelPart() instanceof PluralAttributeMapping collection) {
+            collection(plural, collection, discriminated, spec);
+            return;
+        }
         if (!(root.getModelPart() instanceof AbstractEntityPersister entity)) {
             refuse("a " + root.getClass().getSimpleName() + " root is a shape the preflight does not recognise");
             return;
         }
+        root(root, entity, discriminated, roots, spec, candidate);
+    }
+
+    /**
+     * Checks a {@code from} root of {@code spec} that is an untreated {@code collection}: its element and index
+     * entities each pass a root's checks, which no declaration relaxes in a sub-select of no candidate, and a table of
+     * its own is read whole. An element is not recorded as a root, so no declared narrowing is correlated to it.
+     */
+    private void collection(PluralTableGroup root, PluralAttributeMapping collection,
+            Map<String, Discriminated> discriminated, QuerySpec spec) {
+        String as = "the collection " + collection.getAttributeName();
+        if (!treatsRead || spec == top || treatedPaths.contains(root.getNavigablePath())) {
+            refuse(as + " is read by a " + root.getClass().getSimpleName() + " root the preflight does "
+                    + "not know to be untreated");
+            return;
+        }
+        String table = collection.getSeparateCollectionTable();
+        TableGroup element = root.getElementTableGroup();
+        if (table == null ? element == null || !element.isInitialized()
+                : !(root.getPrimaryTableReference() instanceof NamedTableReference read
+                        && table.equals(read.getTableExpression()) && root.getTableReferenceJoins().isEmpty())) {
+            refuse(as + " is read by a " + root.getClass().getSimpleName() + " root in a shape the preflight does not "
+                    + "recognise");
+            return;
+        }
+        for (TableGroup part : new TableGroup[] {element, root.getIndexTableGroup()}) {
+            if (refusal != null || part == null || !part.isInitialized()
+                    || part.getModelPart() instanceof EmbeddableValuedModelPart) {
+                // A basic part or an entity the statement reads no column of, or an embeddable, whose columns are the
+                // collection table's: what its to-ones join is checked as each join of the root is.
+                continue;
+            }
+            AbstractEntityPersister entity = entity(part);
+            if (entity == null) {
+                refuse(as + " is read through a " + part.getClass().getSimpleName() + ", a shape the preflight does "
+                        + "not recognise");
+                return;
+            }
+            root(part, entity, discriminated, new HashMap<>(), spec, null);
+            if (refusal == null && !(part.getPrimaryTableReference() instanceof NamedTableReference read
+                    && (!(entity instanceof UnionSubclassEntityPersister union)
+                            || ownUnion(read.getTableExpression(), union))
+                    && !restricted(spec, read.getIdentificationVariable(), entity))) {
+                refuse(name(entity) + ", read through " + as + ", is restricted by its discriminator or read from a "
+                        + "union that is not its own, so its rows are not proved to be kept");
+            }
+        }
+    }
+
+    /** As above, for a root that reads {@code entity}. */
+    private void root(TableGroup root, AbstractEntityPersister entity, Map<String, Discriminated> discriminated,
+            Map<String, Read> roots, QuerySpec spec, Candidate candidate) {
         if (!(root.getPrimaryTableReference() instanceof NamedTableReference table)) {
             refuse(name(entity) + " is read from a " + root.getPrimaryTableReference().getClass().getSimpleName()
                     + ", a shape the preflight does not recognise");
@@ -484,10 +714,13 @@ final class TreatPreflight extends AbstractSqlAstWalker {
         Set<String> narrowing = null;
         if (entity instanceof SingleTableEntityPersister single) {
             own = tables(single);
-            if (!read.equals(single.getTableName())) {
+            Set<String> values = read.equals(single.getTableName()) ? null : derivedValues(single, read);
+            // A subtype an exists joins is read from a derived table of its own values, which holds each of its rows.
+            if (!read.equals(single.getTableName())
+                    && (values == null || !values.equals(narrowing(entity, entity.getMappedClass())))) {
                 lost = name(entity) + " is read from a derived table restricted to some of its subtypes, so its "
                         + "other rows are lost";
-                narrowing = derivedValues(single, read);
+                narrowing = values;
             }
         } else if (entity instanceof JoinedSubclassEntityPersister) {
             own = tables(entity);
@@ -499,6 +732,8 @@ final class TreatPreflight extends AbstractSqlAstWalker {
             own = branches(union.getTableName());
             Set<String> missing = new TreeSet<>(own);
             missing.removeAll(branches(read));
+            // A branch that reads a null id is kept in name only.
+            own.stream().filter(each -> nullId(read, each, idColumn(entity))).forEach(missing::add);
             if (!missing.isEmpty()) {
                 lost = name(entity) + " is read from a union without the tables " + missing + ", so their rows are "
                         + "lost";

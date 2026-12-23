@@ -88,7 +88,8 @@ public final class SourceJoin<M, S> {
      * class, {@code @Enumerated} mode and {@code @Temporal} type; building the query is {@code MQ1910} otherwise. Each
      * is read by its attribute's annotations. An attribute without any is refused against an annotated one even when
      * {@code orm.xml} or a converter registered with the provider stores both alike: put the matching annotation on
-     * it, or {@code @Converter(autoApply = true)} on the converter (R-COL-14).
+     * it, or {@code @Converter(autoApply = true)} on the converter (R-COL-14). A {@code column} read through a
+     * {@link TableField#treat treated} node is {@code MQ1910} too, as it reads NULL on other subtypes (D-379).
      */
     public static <M, S, C> On<M, S> on(ColumnField<M, ?, C> column, ColumnField<S, ?, C> key) {
         return new On<>(column, key);
@@ -187,16 +188,22 @@ public final class SourceJoin<M, S> {
     /**
      * {@code MQ1910} unless each outer column of {@code join} reads the root or a to-one path from it, or an entity
      * join of {@code entityJoins} anchored on the root's columns and its to-one paths, which, under an {@code INNER}
-     * {@code join}, is {@code INNER} too (R-SRC-21, D-218). Such a source is created after every column-anchored join,
-     * so binding order doesn't matter; a source-anchored join is created after the sources it reads, and another
-     * joined source's columns are no anchor; an {@code INNER} source on a {@code LEFT} join would drop the outer row
-     * the {@code LEFT} join keeps.
+     * {@code join}, is {@code INNER} too (R-SRC-21, D-218), through no treated node (D-379), which reads
+     * NULL on other subtypes. Such a source is created after every column-anchored join, so binding order doesn't
+     * matter; a source-anchored join is created after the sources it reads, and another joined source's columns are no
+     * anchor; an {@code INNER} source on a {@code LEFT} join would drop the outer row the {@code LEFT} join keeps.
      */
     static void checkAnchors(String model, SourceJoin<?, ?> join, List<? extends EntityJoin<?, ?>> entityJoins) {
         String where = model + ": join '" + join.name + "' of " + join.source.getSimpleName();
         for (On<?, ?> pair : join.on) {
             TableField<?, ?> read = pair.column.table();
             while (read != null && !read.isJoinedEntity() && !read.isJoinedSource()) {
+                if (read.treatedType() != null) {
+                    throw new ModelQueryDefinitionException(MqCode.MQ1910, where + ": on(" + pair.column.name()
+                            + ", ...) reads the treated " + read.describe() + ", which reads NULL on other subtypes "
+                            + "(R-COL-35); pair an untreated column of the root or of a to-one path, or root the "
+                            + "query at " + read.treatedType().getSimpleName());
+                }
                 read = read.parent();
             }
             if (read == null) {

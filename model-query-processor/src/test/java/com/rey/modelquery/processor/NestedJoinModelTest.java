@@ -342,6 +342,101 @@ class NestedJoinModelTest {
     }
 
     @Test
+    void ac_src_85_a_nested_source_join_anchored_below_a_treated_join_is_mq3044() {
+        // A downcast @Join, whose nested model is rooted at a subtype, treats the join its columns are read through.
+        var campus = source("shop.Campus", """
+                package shop;
+                import com.rey.modelquery.annotations.*;
+                @QueryModel(root = CampusEntity.class)
+                @JoinSource(name = "spend", source = Spend.class,
+                        on = @JoinSource.On(column = "id", key = "customerId"))
+                public record Campus(@PrimaryKey Long id,
+                        @SourceColumn(join = "spend", field = "spent") java.math.BigDecimal spent) {}
+                """);
+        String why = " join 'spend' is anchored on a column read through a treated join, which reads NULL on other "
+                + "subtypes; declare the @JoinSource on a model read through no treat";
+        assertThat(errors(compileOrder("""
+                @QueryModel(root = CustomerEntity.class)
+                public record OrderView(@PrimaryKey Long id, @Join Optional<Campus> place) {}
+                """, campus))).containsExactly(DiagnosticCode.MQ3044.code() + ": OrderView.place: Campus" + why);
+
+        // An association only the subtype declares, joined from the treated root.
+        var annex = source("shop.AnnexEntity", """
+                package shop;
+                import jakarta.persistence.*;
+                @Entity public class AnnexEntity extends PlaceEntity { @ManyToOne CustomerEntity keeper; }
+                """);
+        var payer = source("shop.Payer", """
+                package shop;
+                import com.rey.modelquery.annotations.*;
+                @QueryModel(root = CustomerEntity.class)
+                @JoinSource(name = "spend", source = Spend.class,
+                        on = @JoinSource.On(column = "id", key = "customerId"))
+                public record Payer(@PrimaryKey Long id,
+                        @SourceColumn(join = "spend", field = "spent") java.math.BigDecimal spent) {}
+                """);
+        assertThat(errors(compileOrder("""
+                @QueryModel(root = PlaceEntity.class)
+                public record OrderView(@PrimaryKey Long id,
+                        @Join(attribute = "keeper", treat = AnnexEntity.class) Optional<Payer> keeper) {}
+                """, annex, payer))).containsExactly(DiagnosticCode.MQ3044.code() + ": OrderView.keeper: Payer" + why);
+        // The same nested model under an untreated join is generated.
+        assertThat(compileOrder("""
+                @QueryModel(root = OrderEntity.class)
+                public record OrderView(@PrimaryKey Long id, @Join Optional<Payer> customer) {}
+                """, payer)).succeededWithoutWarnings();
+    }
+
+    @Test
+    void ac_src_85_a_nested_entity_join_anchored_below_a_treated_join_is_mq3044() {
+        var annex = source("shop.AnnexEntity", """
+                package shop;
+                import jakarta.persistence.*;
+                @Entity public class AnnexEntity extends PlaceEntity { @ManyToOne CustomerEntity keeper; }
+                """);
+        String why = " is anchored on a column read through a treated join, which reads NULL on other subtypes; "
+                + "declare the @JoinEntity on a model read through no treat";
+        // An on column, alone and with a static term's.
+        for (String join : java.util.List.of(
+                "@JoinEntity(name = \"label\", entity = LabelEntity.class, on = @JoinEntity.On(column = \"id\"))",
+                "@JoinEntity(name = \"label\", entity = LabelEntity.class, on = @JoinEntity.On(column = \"id\"),"
+                        + " when = @JoinEntity.When(column = \"dean\", value = \"x\"))")) {
+            var campus = source("shop.Campus", """
+                    package shop;
+                    import com.rey.modelquery.annotations.*;
+                    @QueryModel(root = CampusEntity.class)
+                    %s
+                    public record Campus(@PrimaryKey Long id, String dean,
+                            @Column(entityJoin = "label", attribute = "name") String labelName) {}
+                    """.formatted(join));
+            assertThat(errors(compileOrder("""
+                    @QueryModel(root = CustomerEntity.class)
+                    public record OrderView(@PrimaryKey Long id, @Join Optional<Campus> place) {}
+                    """, campus))).as(join).containsExactly(
+                            DiagnosticCode.MQ3044.code() + ": OrderView.place: Campus join 'label'" + why);
+        }
+        var payer = source("shop.Payer", """
+                package shop;
+                import com.rey.modelquery.annotations.*;
+                @QueryModel(root = CustomerEntity.class)
+                @JoinEntity(name = "label", entity = LabelEntity.class, on = @JoinEntity.On(column = "id"))
+                public record Payer(@PrimaryKey Long id,
+                        @Column(entityJoin = "label", attribute = "name") String labelName) {}
+                """);
+        assertThat(errors(compileOrder("""
+                @QueryModel(root = PlaceEntity.class)
+                public record OrderView(@PrimaryKey Long id,
+                        @Join(attribute = "keeper", treat = AnnexEntity.class) Optional<Payer> keeper) {}
+                """, annex, payer))).containsExactly(
+                        DiagnosticCode.MQ3044.code() + ": OrderView.keeper: Payer join 'label'" + why);
+        // The same nested model under an untreated join is generated.
+        assertThat(compileOrder("""
+                @QueryModel(root = OrderEntity.class)
+                public record OrderView(@PrimaryKey Long id, @Join Optional<Payer> customer) {}
+                """, payer)).succeededWithoutWarnings();
+    }
+
+    @Test
     void ac_proc_60_a_nested_entity_join_below_a_source_anchored_entity_join_is_mq3044() {
         Compilation compilation = compileOrder("""
                 @QueryModel(root = OrderEntity.class)

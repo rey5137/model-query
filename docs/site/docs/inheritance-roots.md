@@ -87,6 +87,11 @@ rejected with `MQ1106` because join modifiers must be applied before downcasting
 allowed. Calling `treat(...)` with an improper subtype (such as a sibling class, an unmapped class, a source root, or
 an already treated node) is rejected with `MQ1106`.
 
+A `treat` applies to the query's root or to an association, not to a joined entity's own table. Treating the root of
+an [entity join](source-models.md#joining-an-entity) is `MQ1106`, and a model nested with `@Join(entityJoin = ...)`
+whose own field treats its root is `MQ3047` at compile time. Join the subtype itself instead. A to-one below the entity
+join may be treated.
+
 ## NULL on other subtypes
 
 When a query model reads an attribute of a specific subtype, rows representing other subtypes or the base entity read
@@ -268,7 +273,9 @@ remain unique across the combined result set.
 
 Treated and `@Subtype` fields can also appear in a source model's body. If the source body does not project the
 untreated root entity ID, the engine automatically selects a hidden anchor column (`mq_0id`) so polymorphic rows are
-not pruned. Grouping or aggregating over a treated column inside a source body is rejected with `MQ4016`.
+not pruned. Grouping or aggregating over a treated column inside a source body is rejected with `MQ4016`. The same rules
+apply to the body of a [joined source](source-models.md#joining-a-source), even when the outer query reads no subtype
+column.
 
 ## Paging and export over treated keys
 
@@ -327,9 +334,19 @@ Execution fails with `MQ4016` when a query asks for a shape or use set that cann
 - **Grouping and aggregation**: Group keys or aggregate function arguments over treated columns (`GROUP_BY` or
   `AGGREGATE`), except for correlated counts over their own treated root.
 - **Child statements**: Treated attributes in fetch-plan child queries (`CHILD`).
-- **Set operations**: `distinct()` or non-ALL set operations that require the hidden `mq_0id` anchor.
+- **Set operations**: `distinct()` or non-ALL set operations that require the hidden `mq_0id` anchor. A branch requires
+  it only when it reads a treated column itself and does not select the root ID; a branch over another source does not.
+- **`exists` through a subtype's join-table to-one**: on a `JOINED` hierarchy, `exists` over a to-one that a subtype
+  maps with `@JoinTable` is rejected. Join that to-one with `LEFT` and put a condition on its id instead, such as
+  `isNotNull` on the joined `id` column.
 - **Mapping restrictions**: Hierarchies mapped with `@SQLRestriction` on a subtype in Hibernate 6.6, hierarchies with
   `@DiscriminatorValue("null")` or `("not null")`, or hierarchies using composite IDs (`@IdClass` or `@EmbeddedId`).
+  A null or not-null discriminator value in a mapping file is refused too, and so is a secondary table or a forced
+  discriminator there on a `JOINED` hierarchy.
+
+Some mapping-file facts are not detected, so check them yourself: a restriction on a subtype (6.6 ignores it, 7.4 fails
+at startup), a secondary table on a `TABLE_PER_CLASS` entity, one on a `JOINED` entity that holds a single to-one and
+nothing else, and `insert="false"` on a discriminator.
 
 ### Statement preflight
 
@@ -339,6 +356,11 @@ the criteria query into Hibernate's SQL AST without executing JDBC calls and ins
 If the AST reveals that Hibernate has narrowed the query unintentionally (for example, pruning outer joins or
 restricting base rows), or if an unknown AST structure is encountered, the preflight fails closed with `MQ4016`. Keyset
 and export page shapes are also preflighted before page 1 executes.
+
+The preflight also runs when only a source the query reads or joins has a treated body. Untreated joins and `exists`
+conditions beside it, to-one, to-many or over an element collection, are recognized and keep their rows on every
+inheritance strategy. An untreated `SINGLE_TABLE` or `JOINED` join that Hibernate narrows by its discriminator is not
+checked.
 
 ## What to check before deploying
 

@@ -1633,6 +1633,9 @@ final class ModelValidator {
                 diagnostics.error(field.element(), DiagnosticCode.MQ3047,
                         where + "nested @Join with type = INNER below a LEFT entity join is forbidden");
                 joinable = false;
+            } else if (nested != null && !checkJoinedRootTreats(nested, join.entityJoin(), field, where,
+                    diagnostics)) {
+                joinable = false;
             }
         } else {
             TypeElement target = checkAssociation(model, field, where, diagnostics);
@@ -1671,6 +1674,27 @@ final class ModelValidator {
             joinable = false;
         }
         return joinable ? nested : null;
+    }
+
+    /**
+     * No field of {@code nested}, a column or a {@code @Join}, treats its root, which is the entity join's own: the
+     * outer class would treat that root when it loads, {@code MQ1106} (D-379). Its filter columns are not read here.
+     */
+    private static boolean checkJoinedRootTreats(ModelDefinition nested, String entityJoin, ModelField field,
+            String where, Diagnostics diagnostics) {
+        boolean valid = true;
+        for (ModelField declared : nested.fields()) {
+            TypeMirror treat = declared.join() != null ? declared.join().treat() : declared.treat();
+            if (treat != null) {
+                String subtype = display(treat);
+                diagnostics.error(field.element(), DiagnosticCode.MQ3047, where + nested.name() + "."
+                        + declared.name() + " treats the root of entity join '" + entityJoin + "', which is no "
+                        + "association; join " + subtype + " itself, or declare the field on a model rooted at "
+                        + subtype);
+                valid = false;
+            }
+        }
+        return valid;
     }
 
     /** Root-level treats must stay on the branch of each association they are re-rooted over (R-PROC-42). */

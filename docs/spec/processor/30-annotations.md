@@ -126,9 +126,11 @@ or source field, names a class that is no `@SourceModel`, or repeats a name; a `
 field; a `@JoinSource` or `@SourceColumn` on a model that is not a `@QueryModel` rooted at an entity; and, for a
 nested `@Join` model with joins of its own (generated under the `@Join` prefix, R-GEN-43, D-217): joins below a
 `@Join(entityJoin)` (they chain, Part C), an `INNER` join below a `LEFT` `@Join` (it would drop the outer row), an entity join anchored on a `@FilterColumn`, a `@Column(entityJoin)`
-reached through an association or a `treat`, and a join whose constant or name is a declared join's. A field named
-like a nested join constant is `MQ3015`. A `@SourceColumn` is also `MQ3044` beside `@PrimaryKey` (a model's key is the
-root's; a `LEFT`-joined value can be `NULL` or shared, which breaks keyset paging and row dedup) and beside any
+reached through an association or a `treat`, a `@JoinSource`, or a `@JoinEntity` with an `on` or `when` column of the
+nested model's own root, below a `@Join` with a `treat` or a downcast one, up to the nearest `@Join(entityJoin)`
+(the anchor would read NULL on other subtypes, D-399), and a join whose constant or name is a declared join's. A field
+named like a nested join constant is `MQ3015`. A `@SourceColumn` is also `MQ3044` beside `@PrimaryKey` (a model's key is
+the root's; a `LEFT`-joined value can be `NULL` or shared, which breaks keyset paging and row dedup) and beside any
 annotation that makes the field no column (`@Aggregate`, `@Computed`, `@Window`, `@Join`, `@Transient`, `@Child`,
 `@Selected`), and so is an `@On` key field with a converter (the join would compare the database value, not the model
 value, INV-3). A `@SourceColumn` field is no column of the root: `generateInserts` and `generateChanges` leave it out.
@@ -287,9 +289,12 @@ index. It names no `key`, `foreignKey` or `through`; its child model has a `@Pri
 parent is rooted at an entity, not a `@SourceModel`, whose `@Id` is single and basic, neither composite, embedded nor
 derived (each `MQ3409`, `processor/32`). A child rooted at a source is `MQ3039`, as for any child.
 
-**R-PROC-48** *(D-213, D-218, `@Incubating`)* `@Join(entityJoin = "name")` nests a `@QueryModel` over an entity join
-declared on the same model (`api/17` R-SRC-23, R-SRC-25). `entityJoin` names a `@JoinEntity` of the model and cannot be
-combined with `attribute` or `treat` (a non-empty combination is `MQ3047`).
+**R-PROC-48** *(D-213, D-218, D-399, `@Incubating`)* `@Join(entityJoin = "name")` nests a `@QueryModel` over an entity
+join declared on the same model (`api/17` R-SRC-23, R-SRC-25). `entityJoin` names a `@JoinEntity` of the model and
+cannot be combined with `attribute` or `treat` (a non-empty combination is `MQ3047`). A `@Column` or `@Join` of the
+nested model that treats the nested model's own root is `MQ3047` too (D-399): that root is the entity join's, which no
+treat applies to (`api/10` R-COL-34). Join the subtype instead. A treat of a to-one below it is allowed, and the nested
+model's filter columns are not checked, since the outer class has none of them.
 1. The named `@JoinEntity` exists on the model and its `entity` matches the nested model's root (`MQ3047`).
 2. `type` is not explicitly written on `@Join`: the join kind is the `@JoinEntity`'s (`MQ3047`).
 3. The nested model has a `@PrimaryKey` (`MQ3006`); its key columns decide presence.

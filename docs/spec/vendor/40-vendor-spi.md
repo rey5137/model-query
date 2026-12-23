@@ -504,21 +504,35 @@ without a physical discriminator (D-159).
 The mapping gates are `MQ4016` for the whole hierarchy: a subtype `@SQLRestriction` (ignored by 6.6, refused at
 bootstrap by 7.4), a `@DiscriminatorValue("null")` or `("not null")`, an `@IdClass` or `@EmbeddedId` id, and other
 `@DiscriminatorOptions`; a root `@SQLRestriction` runs. The mapping is read from the entity persisters once per
-factory, and `treats(emf)` returns the same renderer for a factory (D-155).
+factory, and `treats(emf)` returns the same renderer for a factory (D-155). The classes' annotations are read beside
+the persisters, and a fact either one shows counts (D-399). So a mapping file's null or not-null discriminator value, a
+secondary table on `JOINED` or `SINGLE_TABLE` and a forced discriminator are treated as the annotations are. On
+`JOINED` the join table of a to-one, which Hibernate maps as it maps a secondary table, is none: it holds that to-one's
+columns and no other attribute's. These limits remain:
+
+- A subtype restriction in a mapping file is not detected: 6.6 drops it and 7.4 fails at bootstrap.
+- A secondary table a mapping file gives a `TABLE_PER_CLASS` entity is not detected; on 6.6 its insert already fails.
+- A secondary table a mapping file gives a `JOINED` entity for one to-one and nothing else is read as its join table.
+- `insert="false"` on a mapping file's discriminator is not detected, as no public persister method tells it.
+- With `hibernate.discriminator.force_in_select` on, a discriminator only a mapping file forces is not told apart, and
+  the setting itself makes no hierarchy a variant.
+- The preflight below does not check a `SINGLE_TABLE` or `JOINED` join narrowed by its discriminator.
+- `exists` through a to-one whose join table a `JOINED` subtype maps is `MQ4016`, as the preflight does not admit that
+  `exists` root's join to the subtype's table. A `LEFT` join of the to-one with a condition on its id reads the rows.
 
 **The statement preflight (M28.4, `rfc/0016` §11 guard 3).** With a renderer and a definition whose own statement, or a
-source body it reads, holds a treated node, the executor builds every select statement the call will run and hands each
-to `preflight`, with its shape, before the call's first statement: the content statement, the count, a primary-key-first
-page's two steps, `byKeys`' first chunk and, when it is built again smaller, the build that runs, `byKeys` with no keys
-too, and for a keyset page or a keyset `export` every later page shape, over every combination of NULLs at the keys
-whose cursor value can be NULL (all non-NULL included), with placeholder parameters. The `mq_0id` anchor and `MQ2214`
-still key on the top statement's own treat (D-165). A non-empty answer is `MQ4016` naming the model, the statement, its
-shape and the reason; no JDBC statement has run. Without a treated node nothing is built for it and `preflight` is not
-called. Nothing is cached: each call preflights again (INV-9). The site check runs first, so the preflight never widens
-the table. Writes stay refused by the table (`WRITE`), so only select statements are preflighted. The preflight runs at
-execution only: on R-VND-20's offline factory the renderer accepts every statement, so `PortabilityCheck` reports each
-target's treat sites from the table alone, `MQ4014` without a renderer and `MQ4016` outside the table, with no database
-(AC-VND-17, D-163).
+source body it reads or joins (D-399), holds a treated node, the executor builds every select statement the call will
+run and hands each to `preflight`, with its shape, before the call's first statement: the content statement, the count,
+a primary-key-first page's two steps, `byKeys`' first chunk and, when it is built again smaller, the build that runs,
+`byKeys` with no keys too, and for a keyset page or a keyset `export` every later page shape, over every combination of
+NULLs at the keys whose cursor value can be NULL (all non-NULL included), with placeholder parameters. The `mq_0id`
+anchor and `MQ2214` still key on the top statement's own treat (D-165). A non-empty answer is `MQ4016` naming the model,
+the statement, its shape and the reason; no JDBC statement has run. Without a treated node nothing is built for it and
+`preflight` is not called. Nothing is cached: each call preflights again (INV-9). The site check runs first, so the
+preflight never widens the table. Writes stay refused by the table (`WRITE`), so only select statements are preflighted.
+The preflight runs at execution only: on R-VND-20's offline factory the renderer accepts every statement, so
+`PortabilityCheck` reports each target's treat sites from the table alone, `MQ4014` without a renderer and `MQ4016`
+outside the table, with no database (AC-VND-17, D-163).
 
 *Engine-declared narrowings (D-157).* Each statement comes with the `ExpectedNarrowing`s its own build rendered on
 purpose, in build order, compared as a multiset: an `EXISTS_ROOT` for the correlated root of a path `exists` read
@@ -534,9 +548,9 @@ narrowing to them loses no row the filter keeps; none under `or`, `not`, a `CASE
 JDBC call, through a per-line adapter for 6.6 and 7.4, and walks every query spec, its CTE bodies, derived tables
 and sub-selects included. Each `from` root is checked against the rows its own entity holds: a `SINGLE_TABLE` root
 read from a derived table restricted to some discriminator values, a `TABLE_PER_CLASS` root read from a union that
-lacks one of its entity's tables, a `JOINED` root `INNER` joined to a table that holds only some of its subtypes'
-rows, and a discriminator restriction in the `where` that leaves out a concrete subtype are narrowings, the
-discriminator a column, a formula, `TABLE_PER_CLASS`'s `clazz_` or `JOINED`'s `CASE`. A subtype
+lacks one of its entity's tables or reads a null id from one (D-399), a `JOINED` root `INNER` joined to a table that
+holds only some of its subtypes' rows, and a discriminator restriction in the `where` that leaves out a concrete subtype
+are narrowings, the discriminator a column, a formula, `TABLE_PER_CLASS`'s `clazz_` or `JOINED`'s `CASE`. A subtype
 root is expected; a `LEFT` join and a `CASE` guard don't narrow a root. An `exists` root that reads all of its
 entity's rows is also narrowed by a discriminator restriction to exactly a declared subtype's concrete entities that
 is a top-level conjunct of its `where` or of an `INNER` join's condition from it, the shape Hibernate 7.4.14 renders
@@ -550,7 +564,13 @@ hidden presence key and later-page keyset predicates included, is NULL for that 
 or the value has a subtype discriminator `CASE` guard with a NULL `ELSE`. Columns read through joins nested under
 the treated group count as target reads. Otherwise it is refused too. Collect declarations inside derived roots,
 derived joins and FROM-function arguments; a TPC union join with no recorded treated declaration, including inside
-a derived count's `QueryPartTableReference`, fails closed. An unknown join, union, key or guard shape fails closed.
+a derived count's `QueryPartTableReference`, fails closed, unless the join is proved untreated (D-399): the statement's
+declarations were read and none treats it, its union is its entity's own, every table with its real id, and no
+condition restricts its discriminator. A sub-select root that is a collection, as an `exists` over a to-many renders,
+is looked through to its element: an entity element or index passes a root's checks and never consumes a declaration,
+and a collection table is read whole. An embeddable's columns are that table's, and what its to-ones join is checked as
+any join is. A treated or narrowed collection is refused. An unknown join, union, key or
+guard shape fails closed.
 A narrowed sub-select
 root is expected only when it consumes a declaration: its sub-select is a direct operand of an `exists` in its
 parent's `where` or `having` (under `AND`, `OR` and `NOT`), correlated to an untreated parent root by a top-level `=`
@@ -839,7 +859,7 @@ explicitly (`likeIgnoreCase`, `nullsFirst`), and the library renders it the same
 | AC-VND-15 | Target vendors are undeclared by default and kept by the other setters; the three forms declare the same set in enum order; an empty `Collection` or `String...` list is `MQ4003` and an unknown name `MQ4001`; each factory is checked against its own vendor (an H2 factory detected from `DatabaseMetaData` passes `[H2]`, an undetected one is `OTHER` and passes only when `OTHER` is listed); an explicit `vendor(...)` outside the list is refused; an explicit `MARIADB` passes `[MARIADB]` though its profile is `OTHER`'s; `ModelQueryExecutor.create` refuses a factory off the list; and the `MQ4012` message names the factory (quoting `ProviderSupport#factoryName`'s answer, default empty, else its class and identity; Hibernate answers a named session factory's name and nothing for an unnamed, blank-named or non-Hibernate factory), the vendor, how it was found and the list (R-VND-19). |
 | AC-VND-16 | No renderer, a Hibernate minor outside 6.6 and 7.4, or compliance mode: every treated node, `typeOf` and `ofType` is `MQ4014` before any statement in content, count, export and writes; `model-query-hibernate` serves the renderer on the 6.6.x and 7.4.x lines only and logs one WARN naming the reason, once per factory, and builds one renderer per factory (R-VND-26, D-154, D-155). |
 | AC-VND-17 | A site outside the table is `MQ4016` before any statement, an export's later page shapes and its count included; a treated node in a `CHILD` statement is `MQ4016`; the table's answer is per site, keyed by shape, anchoring, use set, strategy and shared column, on both Hibernate lines; `PortabilityCheck` reports the same sites offline, from the table alone (M28.8) (R-VND-26, D-154). |
-| AC-VND-18 | A subtype `@SQLRestriction` on 6.6, a null/not-null discriminator value and an `@IdClass` or `@EmbeddedId` hierarchy are `MQ4016`; a root `@SQLRestriction` runs; each admitted mapping variant runs under its own cells (R-VND-26, D-154). |
+| AC-VND-18 | A subtype `@SQLRestriction` on 6.6, a null/not-null discriminator value and an `@IdClass` or `@EmbeddedId` hierarchy are `MQ4016`; a root `@SQLRestriction` runs; each admitted mapping variant runs under its own cells; mapping files are AC-VND-30's (R-VND-26, D-154). |
 | AC-VND-19 | Every admitted cell a definition reaches runs as a TCK case per strategy on every Tier-1 vendor and both lines, asserting ids, values, the row count and the total, on each mapping variant as well; each admitted `COUNT` cell as `count(root.id)`; probing the renderer with synthesized sites, per strategy, shape, anchoring, shared column and variant, admits exactly the use sets the cases run, so a set no definition reaches is refused (D-156) (R-VND-26, D-154). |
 | AC-VND-20 | A treated `ModelUpdate`/`ModelDelete` `where` and a treated returning model (`updateReturning`, `deleteReturning`, `persist`) are `MQ4016` before any statement, on every strategy, vendor and path, key-first included. A wrapped Criteria treat in an update or delete filter, including a nested `SubSelect`, is refused with `model-query-hibernate` (R-VND-26, D-154, D-326). |
 | AC-VND-21 | On both lines and every strategy, the preflight of an unanchored `count(root)` over `isNull` is `MQ4016` and of its anchored form empty, with no JDBC statement; each later keyset page shape, over every combination of NULL cursor values, is preflighted before page 1, a keyset `export`'s too, and `byKeys` with no keys and its first chunk built again; a `TABLE_PER_CLASS`, `JOINED` or formula discriminator restriction leaving out a subtype is refused; an unrecognised AST shape and a narrowing it can't attribute are `MQ4016`; a declared path `exists` root, `not` and `or` forms included, is admitted and a wider, narrower, sibling, missing, left-over or two-subtype declaration refused; an `or` reading the treated root in some branches only declares nothing; a nested `TABLE_PER_CLASS` union keeping its root's table is admitted under a null id or an exact `clazz_` restriction and refused under a `CASE`-guarded inherited column; a correlated count over its own treated root passes with no declaration; a `TABLE_PER_CLASS` treated `INNER` target retaining a concrete base or sibling branch with a real join key and no effective subtype restriction is `MQ4016` before any statement, while a NULL join key still admits the subtype-only selection; a to-one `LEFT` target keeps an empty Optional for a base, sibling or absent target and a present Optional for a subtype with NULL values, and an unguarded presence key is refused; grouped derived counts, later keyset pages, streams and unguarded reads through nested target joins are checked before any statement; admitted joins page through the entire fixture; unknown target shapes fail closed; every admitted cell passes the preflight (R-VND-26, D-157, D-161). |
@@ -848,6 +868,8 @@ explicitly (`likeIgnoreCase`, `nullsFirst`), and the library renders it the same
 | AC-VND-26 | PostgreSQL and MySQL expose a catalog probe. Other built-in profiles keep the runtime check. Hibernate 6.6 and 7.4 supply ordinary columns on one physical table and isolate a failed probe on the read connection with a savepoint (R-VND-34). |
 | AC-VND-27 | A unit whose unique index holds an expression, alone or beside a plain column, boots on 6.6 and 7.4 and keeps its other keys; a failing capture logs one `WARNING` and leaves the provider without an answer (R-VND-33). Tests: `ac_vnd_27_*`. |
 | AC-VND-28 | With padding on and a dialect whose IN limit is 3, the padding charged for a key guard equals the binds Hibernate renders beyond the list's size, within the limit, padded up to it and split into chunks, on 6.6 and 7.4 (R-SRC-27). Tests: `ac_vnd_28_*`. |
+| AC-VND-29 | Beside a joined source with a treated body, an untreated to-one or entity join and an `exists` over a to-one, to-many or element collection return the rows they return without it, on every strategy, Tier-1 vendor and both lines; the preflight refuses such a `TABLE_PER_CLASS` join when a type test narrows it or a treat of it is undeclared, such an `exists` over an entity when it is treated or narrowed, and both when no declarations were read (R-VND-26, D-399). Tests: `ac_vnd_29_*`. |
+| AC-VND-30 | On both lines, a mapping file's plain hierarchy is admitted as the annotated one; its null or not-null discriminator value is refused; its secondary table and its forced discriminator are a variant on `SINGLE_TABLE` and refused on `JOINED`; a to-one's join table, in a file or annotated, leaves a `JOINED` hierarchy admitted with its rows unless it has a secondary table too; its subtype restriction fails bootstrap on 7.4 and is dropped by 6.6 (R-VND-26, D-399). Tests: `ac_vnd_30_*`. |
 
 Run `UniqueKeysTest.ac_vnd_25_reads_natural_ids_basic_columns_and_whole_constraints_from_the_mapping`,
 `UniqueKeysTest.ac_vnd_25_xml_metadata_is_authoritative`,

@@ -42,7 +42,13 @@ import org.hibernate.Version;
 import org.hibernate.annotations.DiscriminatorOptions;
 import org.hibernate.annotations.SQLRestriction;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
+import org.hibernate.metamodel.mapping.AttributeMapping;
+import org.hibernate.metamodel.mapping.DiscriminatedAssociationModelPart;
+import org.hibernate.metamodel.mapping.EmbeddableValuedModelPart;
+import org.hibernate.metamodel.mapping.EntityAssociationMapping;
 import org.hibernate.metamodel.mapping.EntityMappingType;
+import org.hibernate.metamodel.mapping.ManagedMappingType;
+import org.hibernate.metamodel.mapping.PluralAttributeMapping;
 import org.hibernate.persister.entity.AbstractEntityPersister;
 import org.hibernate.persister.entity.EntityPersister;
 import org.hibernate.persister.entity.JoinedSubclassEntityPersister;
@@ -167,6 +173,8 @@ final class HibernateTreatRenderer implements TreatRenderer {
 
     private static final String IGNORE_EXPLICIT_FOR_JOINED = "hibernate.discriminator.ignore_explicit_for_joined";
 
+    private static final String FORCE_IN_SELECT = "hibernate.discriminator.force_in_select";
+
     /**
      * Each mapped entity class's hierarchy and attributes, read once from the persisters. It holds no reference to
      * the factory, so a renderer cached per factory doesn't keep a closed one reachable.
@@ -185,13 +193,14 @@ final class HibernateTreatRenderer implements TreatRenderer {
         this.offline = properties.get(HibernateProviderSupport.OFFLINE_BOOT) == HibernateProviderSupport.offlineToken();
         boolean joinedSettings = on(properties.get(IMPLICIT_FOR_JOINED))
                 || on(properties.get(IGNORE_EXPLICIT_FOR_JOINED));
+        boolean forcing = on(properties.get(FORCE_IN_SELECT));
         Map<String, List<EntityPersister>> byRoot = new HashMap<>();
         factory.getMappingMetamodel().forEachEntityDescriptor(persister ->
                 byRoot.computeIfAbsent(persister.getRootEntityName(), name -> new ArrayList<>()).add(persister));
         Map<Class<?>, Mapped> mapped = new HashMap<>();
         byRoot.forEach((name, members) -> {
             EntityPersister root = factory.getMappingMetamodel().getEntityDescriptor(name);
-            Hierarchy hierarchy = hierarchy(root, members, joinedSettings);
+            Hierarchy hierarchy = hierarchy(root, members, joinedSettings, forcing);
             for (EntityPersister member : members) {
                 // An entity class mapped under two entity names can't be told apart from a site: refused.
                 mapped.merge(member.getMappedClass(), new Mapped(hierarchy, attributes(member)),
@@ -439,13 +448,23 @@ final class HibernateTreatRenderer implements TreatRenderer {
         }
     }
 
-    /** Reads a hierarchy's strategy, gates, variant and column owners from its persisters (AC-VND-18). */
-    private static Hierarchy hierarchy(EntityPersister root, List<EntityPersister> members, boolean joinedSettings) {
+    /**
+     * Reads a hierarchy's strategy, gates, variant and column owners from its persisters, which hold a mapping file's
+     * facts as they hold an annotation's (AC-VND-18), and from the classes' annotations where a persister doesn't: a
+     * subtype's restriction, a {@code TABLE_PER_CLASS} secondary table and {@code @DiscriminatorOptions(insert)}.
+     * {@code forcing} is the setting that forces every discriminator, which a persister doesn't tell from a mapping's
+     * own.
+     */
+    private static Hierarchy hierarchy(EntityPersister root, List<EntityPersister> members, boolean joinedSettings,
+            boolean forcing) {
         Class<?> rootClass = root.getMappedClass();
         if (!root.hasIdentifierProperty() || root.getIdentifierType().isComponentType()) {
             return Hierarchy.refused("an @IdClass or @EmbeddedId hierarchy's composite id is not measured");
         }
         for (EntityPersister member : members) {
+            if (member instanceof AbstractEntityPersister p && unclassified(p.getDiscriminatorSQLValue())) {
+                return Hierarchy.refused("a null or not-null discriminator value misclassifies treated rows");
+            }
             for (Class<?> type = member.getMappedClass(); type != null && type != Object.class;
                     type = type.getSuperclass()) {
                 DiscriminatorValue value = type.getDeclaredAnnotation(DiscriminatorValue.class);
@@ -460,17 +479,20 @@ final class HibernateTreatRenderer implements TreatRenderer {
             }
         }
         boolean secondary = members.stream().anyMatch(member -> secondary(member.getMappedClass())
-                || member instanceof SingleTableEntityPersister single && single.getTableSpan() > 1);
+                || member instanceof SingleTableEntityPersister single && single.getTableSpan() > 1
+                || member instanceof JoinedSubclassEntityPersister joined && secondary(joined));
         DiscriminatorOptions options = rootClass.getAnnotation(DiscriminatorOptions.class);
         boolean formula = root instanceof AbstractEntityPersister p && p.getDiscriminatorFormulaTemplate() != null;
+        // A root inherits nothing, so it needs its discriminator only when that is forced.
+        boolean forced = !forcing && root instanceof AbstractEntityPersister p && p.needsDiscriminator();
         if (root instanceof SingleTableEntityPersister) {
             if (options != null && !(options.force() && options.insert())) {
                 return Hierarchy.refused("@DiscriminatorOptions other than force = true is not measured");
             }
-            return new Hierarchy(Optional.empty(), true, options != null || formula || secondary, true,
+            return new Hierarchy(Optional.empty(), true, options != null || forced || formula || secondary, true,
                     owners(members));
         }
-        if (options != null || formula || secondary) {
+        if (options != null || forced || formula || secondary) {
             return Hierarchy.refused("a discriminator option, formula or secondary table is measured on "
                     + "SINGLE_TABLE only");
         }
@@ -549,6 +571,57 @@ final class HibernateTreatRenderer implements TreatRenderer {
             }
         }
         return false;
+    }
+
+    /**
+     * Whether {@code discriminator}, as a persister gives it in SQL, is the {@code null} or {@code not null} of a value
+     * that names no literal; a string value renders quoted, one that reads "null" too.
+     */
+    private static boolean unclassified(String discriminator) {
+        return "null".equals(discriminator) || "not null".equals(discriminator);
+    }
+
+    /** The entities {@code entity} is and inherits from, each with one table of its own on {@code JOINED}. */
+    private static int depth(EntityMappingType entity) {
+        int depth = 0;
+        for (EntityMappingType type = entity; type != null; type = type.getSuperMappingType()) {
+            depth++;
+        }
+        return depth;
+    }
+
+    /**
+     * Whether a table of {@code joined} beyond its entities' own is a secondary table, not the join table of a to-one,
+     * which Hibernate maps alike: a join table holds the columns of its to-one and of no other attribute.
+     */
+    private static boolean secondary(JoinedSubclassEntityPersister joined) {
+        List<String> extra = new ArrayList<>();
+        for (int i = depth(joined); i < joined.getTableSpan(); i++) {
+            extra.add(joined.getTableName(i));
+        }
+        if (extra.isEmpty()) {
+            return false;
+        }
+        List<String> toOnes = new ArrayList<>();
+        Set<String> others = new HashSet<>();
+        attributeTables(joined, toOnes, others);
+        return extra.stream().anyMatch(table -> others.contains(table)
+                || Collections.frequency(extra, table) != Collections.frequency(toOnes, table));
+    }
+
+    /** Adds the table of each to-one of {@code type}, an embeddable's included, and those of its other attributes. */
+    private static void attributeTables(ManagedMappingType type, List<String> toOnes, Set<String> others) {
+        for (int i = 0; i < type.getNumberOfAttributeMappings(); i++) {
+            AttributeMapping attribute = type.getAttributeMapping(i);
+            if (attribute instanceof EmbeddableValuedModelPart embedded) {
+                attributeTables(embedded.getEmbeddableTypeDescriptor(), toOnes, others);
+            } else if (!(attribute instanceof PluralAttributeMapping)) {
+                Set<String> tables = new HashSet<>();
+                attribute.forEachSelectable((index, column) -> tables.add(column.getContainingTableExpression()));
+                (attribute instanceof EntityAssociationMapping
+                        || attribute instanceof DiscriminatedAssociationModelPart ? toOnes : others).addAll(tables);
+            }
+        }
     }
 
     private static boolean secondary(Class<?> type) {

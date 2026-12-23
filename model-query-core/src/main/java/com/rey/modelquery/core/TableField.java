@@ -109,7 +109,8 @@ public final class TableField<P, T> {
     /**
      * This node read as a strict entity subtype, sharing its treated Criteria node per statement (R-COL-34).
      *
-     * @throws ModelQueryDefinitionException {@code MQ1106} for an improper subtype, a source or another treat
+     * @throws ModelQueryDefinitionException {@code MQ1106} for an improper subtype, a source, another treat or the
+     *     root of an entity join, which is no association to treat (D-379)
      */
     @Incubating
     public <S extends T> TableField<T, S> treat(Class<S> subtype) {
@@ -118,10 +119,20 @@ public final class TableField<P, T> {
             throw new ModelQueryDefinitionException(MqCode.MQ1106,
                     describe() + ": treat(...) requires an untreated entity root or join");
         }
+        if (joinName != null) {
+            throw treatedJoinedEntity(joinName, subtype);
+        }
         if (rootEntity != null) {
             requireStrictSubtype(rootEntity, subtype);
         }
         return new TableField<>(null, this, null, null, "", null, presenceKey, property, false, subtype, this, null);
+    }
+
+    private static ModelQueryDefinitionException treatedJoinedEntity(String joinName, Class<?> subtype) {
+        return new ModelQueryDefinitionException(MqCode.MQ1106, "treat(" + subtype.getSimpleName() + ".class) on "
+                + "the root of the entity join '" + joinName + "': a treat applies to the query's root or an "
+                + "association join, not to a joined entity's own table; join " + subtype.getSimpleName()
+                + " itself, or treat a to-one below the join");
     }
 
     /**
@@ -231,13 +242,20 @@ public final class TableField<P, T> {
     /**
      * The same node under a different parent, keeping alias, {@code ON} condition, presence key and property; a root
      * is returned as is.
+     *
+     * @throws ModelQueryDefinitionException {@code MQ1106} for a treated node moved onto the root of an entity join,
+     *     which {@link #treat(Class)} refuses too (D-379)
      */
     public TableField<P, T> withParent(TableField<?, P> newParent) {
         if (rootEntity != null) {
             return this; // a root has no parent to replace
         }
+        Objects.requireNonNull(newParent, "newParent");
+        if (subtype != null && newParent.isJoinedEntity()) {
+            throw treatedJoinedEntity(newParent.joinName, subtype);
+        }
         return new TableField<>(
-                null, Objects.requireNonNull(newParent, "newParent"), attribute, type, alias, condition, presenceKey,
+                null, newParent, attribute, type, alias, condition, presenceKey,
                 property, false, subtype, treatOrigin, null);
     }
 

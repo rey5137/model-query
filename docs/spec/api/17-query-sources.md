@@ -607,7 +607,10 @@ and index advice.
   any of its operations, nested ones included, is a `union`, `intersect` or `except`, whose compared rows the anchor
   would change. A grouped, recursive or source-over-source branch can't select it, so a combination that needs it
   with such a branch is `MQ4016` before any statement, as is one whose branches' root ids differ in Java type. A body
-  or branch with an `@IdClass` or `@EmbeddedId` root is `MQ4016`, as a content statement is.
+  or branch with an `@IdClass` or `@EmbeddedId` root is `MQ4016`, as a content statement is. Only a branch's own
+  treated nodes need the anchor (D-399): one in a source the branch reads is anchored in that source's body, and a
+  branch that is itself a combination is judged by its plain branches. So a `union`, `intersect` or `except` over them
+  runs when no plain branch needs the anchor.
 - **No group or aggregate over a treated field.** A grouped source's sites are `GROUPED`: a treated group key, an
   aggregate argument and a window function's argument over a treated node are `MQ4016` before any statement. A
   recursive body and a body over another source are unanchored. A `@Subtype` field in a body over a `JOINED` root
@@ -642,6 +645,13 @@ runtime API they generate against.
   below an entity join it is `MQ1911` where the path resolves (R-SRC-23).
   Binding order doesn't matter: such a source is created after every column-anchored entity join (R-SRC-24). It is
   never anchored on another joined source's columns, nor on a source-anchored entity join.
+  An outer column reads no treated node, the root or a to-one on its path: it is `MQ1910` when the query is built,
+  since it reads NULL on other subtypes (D-379). A generated join can be anchored there only when its nested model
+  sits below a treated or downcast `@Join`, which the processor refuses (`MQ3044`, `processor/30` R-PROC-44, D-399).
+- **A treated body.** A joined source's body has the treat sites a root source's has (R-SRC-20), checked for the
+  content and the count before any statement, whatever the outer query reads: a treated group key or aggregate is
+  `MQ4016`. The outer statement keeps its own anchor rule (`api/10` R-COL-35), and every statement of the call goes to
+  the preflight (`vendor/40` R-VND-26, D-399).
 - **A unique source.** The join is allowed exactly when `SourceQuery#unique()` holds (R-SRC-09, R-SRC-13): a plain or
   grouped source, a `tree(...)` source, an ungrouped source over a tree and a grouped source over any walk. A set
   operation R-SRC-09 treats as non-unique, a plain `recursive(...)` source and an ungrouped source over one are not
@@ -1037,6 +1047,9 @@ Duplicate trusted keys can duplicate or skip rows.
 | AC-SRC-81 | Keyed reads follow uniqueness and projection equivalence (R-SRC-05/06/09/16/21, D-309). |
 | AC-SRC-82 | A probe that did not run is not cached; a moved member of the statement check is `MQ4014` with no statement (R-SRC-27). |
 | AC-SRC-84 | A join pair that does not store its values alike is refused when the query is built, `MQ1910` for a source join and `MQ1911` for an id or key pair of an entity join; so is a recursive source's step, `MQ1902`, as detailed below (R-COL-14, D-373, D-397). |
+| AC-SRC-85 | A source join's outer column read through a treat is `MQ1910` when the query is built, and a nested join anchored below a treated or downcast `@Join` is `MQ3044`, as detailed below (R-SRC-21, `processor/30` R-PROC-44, D-379, D-399). |
+| AC-SRC-86 | A joined source's treated body is checked as a root source's and reads every row, as detailed below (R-SRC-20, R-SRC-21, D-399). |
+| AC-SRC-87 | A set operation that compares rows needs the hidden anchor only for a plain branch's own treated node, as detailed below (R-SRC-20, D-399). |
 
 - **AC-SRC-07** Each operator renders the SQL written, pinned per vendor. For equal rows with a NULL non-key
   column, `union` keeps one, `unionAll` both, `intersect` one and `except` neither. Direct `count` equals the list
@@ -1063,6 +1076,17 @@ Duplicate trusted keys can duplicate or skip rows.
   between two columns of one `@Convert` class match the seeded rows, and the same joins from a plain column run no
   statement. A step of `recursive(...)` or `tree(...)` refuses the same three differences between its keys, and builds
   when they share a `@Convert` or a model converter. Tests: `ac_src_84_*`.
+- AC-SRC-85 refuses the root treated, a to-one treated and a to-one below either, also below a bound entity join; the
+  untreated to-one still anchors. In the processor, a nested model's `@JoinSource`, and its `@JoinEntity` anchored on
+  its own root, are refused below a `@Join` with a `treat` or a downcast one and generated below an untreated one.
+  Tests: `ac_src_85_*`.
+- AC-SRC-86 reads, on every Tier-1 vendor and strategy, the right rows of a treated body joined `LEFT` and `INNER`. A
+  joined grouped source with a treated key or aggregate is `MQ4016` before any statement. The body reports its own
+  anchored sites, once when it is joined twice, and leaves the outer statement untreated. Tests: `ac_src_86_*`.
+- AC-SRC-87 runs each operation over a source whose inner body is treated, and a nested `union` over that and over
+  treated branches that select the root id, with the right rows on every Tier-1 vendor and strategy. A branch that needs
+  the anchor is `MQ4016` under `union`, `intersect` and `except` at any depth, one that reads the id through the treat
+  included. Tests: `ac_src_87_*`.
 
 Compare AC-SRC-77..80 with independently ordered SQL on both Hibernate lines and each Tier-1 vendor. Exercise
 each admitted R-SRC-12 read, including offset pages with and without counts, the inline request, streams, every
