@@ -1346,6 +1346,7 @@ A finding keeps the id given here, with its meaning in brackets.
 | M52.13 Change-set validation | 5-M1 (grouped constraints never checked), 5-M2 (the application's `Validator` unused) | A grouped constraint is reported in its group; a starter test sees the context's `Validator`; two contexts stay separate |
 | M52.14 Bound values and scratch builds | 8-M1 (raw operands inlined as literals), 8-L1 (always-true `or` leaves parameters), 8-L2 (`java.time` enums pass the value rule), 8-L3 (renamed lifted column loses the lift), 8-L4 (untested null-safe bind), 7-L1 (scratch probe adds real joins) | No marker value reaches SQL text in inline mode; no extra join below an entity join; default-mode SQL changes only for 7-L1 |
 | M52.24 To-one below an entity join in a semi-join (`opus` / `high`) | A filter-only to-many `where` moved into `EXISTS` (R-EXE-16) renders a `LEFT` to-one below an entity join as an inner join, so a row whose to-one is null is lost without an error | The rows equal the plain join's on both Hibernate lines and every vendor, for `list`, count, paging, export, update and delete; other semi-joins keep their SQL |
+| M52.25 Sub-queries reading a to-one below an entity join (`opus` / `high`) | `exists(path)`/`notExists(path)` whose path starts below an entity join, and an `INNER` to-one below one that a nested sub-query reads, put an inner join on the statement, so rows are lost without an error, with and without a semi-join; the per-parent reference of a correlated child loses the same rows when its correlation joins no collection | The rows equal native SQL's on both Hibernate lines and every vendor, under `or`, `not` and `notExists` too, for reads, counts, paging and export; other sub-queries keep their SQL |
 | M52.15 Write guards (`opus` / `high`) | 5-L1 (conflict keys compared before conversion), 5-L2 (one foreign key set twice), 5-L3 (NULL `@Version` stays NULL), 9-L3 (`Date` assignment refused) | Converted duplicate keys are `MQ1808`; one foreign key set twice is refused; `Date` assignments run through every write path |
 | M52.16 Annotation pairs and model shape | 4-M3 (`@Discriminator` outside a source model), 13-M2 (annotation pairs silently ignored), 13-L2 (generated class name unchecked), 13-L3 (model type kinds only javac refuses), 4-L3 (two models generate one name) | One matrix row per pair and per shape, class and record; no uncoded processor failure |
 | M52.17 GraphQL and Jackson | 3-M1 (connection `nodes` returns key-only rows), 3-M2 (error handler drops internal failures), 3-M3 (`graphql` uses engine members unlisted), 3-L1 (enum check compares names only), 6-L4 (null selection on a join-scoped model) | `nodes` is `MQ1323` with no SQL; an internal failure is logged once with its cause; the ArchUnit allowlist has a bad fixture |
@@ -1366,7 +1367,8 @@ One commit per slice, in table order (R-REL-04).
 
 - Executor file: M52.1, then M52.7, then M52.8. Core: M52.9 before M52.14 (`ConditionGroup`); M52.8, M52.11, M52.14
   in that order (`ModelQuery`); M52.9 before M52.12 (`WindowMapping`).
-- M52.24 was found while building M52.14 and follows it directly, before M52.15 (`ModelQuery.semiJoin`, `JoinContext`).
+- M52.24 was found while building M52.14 and follows it directly (`ModelQuery.semiJoin`, `JoinContext`).
+- M52.25 was found while building M52.24 and follows it directly, before M52.15 (`JoinContext`).
 - Processor: M52.3, M52.10, M52.16, M52.21 in that order. M52.10 also needs M52.9's rule text (D-373).
 - M52.15 follows M52.9 (`InsertMetamodel`) and M52.7 (executor). M52.19 follows every slice that adds or removes a
   throw (M52.1 to M52.18).
@@ -1480,6 +1482,16 @@ R-WRT-21, `processor/31` R-GEN-23, `integration/50`.
   matching the to-many branch come back, on 6.6 and 7.4 and all three databases.
 - Two fixes to weigh: correlate the entity-join root into the sub-query and join below it, or keep such a statement off
   the semi-join, as treated nodes are. The second brings back duplicate rows, so paging and export must stay correct.
+
+**M52.25** `core/JoinContext.java` (`restrictsSubquery`, `joinOnStatement`, `statementJoin`), `core/ModelQuery.java`
+(`buildCorrelatedChildReference`). Tests: `EntityJoinSemiJoinTest`. Spec: `engine/20` R-EXE-16, D-404
+(Still open), AC-EXE-35.
+- Failing cases, `copy` = `LEFT` entity join on id: `or(gt(ID), exists(<to-one referrer below copy>))` and its `notExists`;
+  `gte(QUANTITY, 1).notExists(ITEMS, i -> i.gte(QUANTITY, 1).add(isNotNull(<INNER referrer name below copy>)))` gives 0 rows,
+  native 27;
+  `or(gt(ID, 1025), exists(ITEMS, <same terms>))` gives 14, native 17 (orders 990 to 1030).
+- Fix to weigh first: make the join `LEFT` on the statement, correlate it, and test "target id is not null" in the
+  sub-query. Hibernate 6.6 can't correlate an entity join itself (`SqmEntityJoin` is no JPA `Join`).
 
 **M52.15** `core/InsertDraft.java:259`, `:274`; `core/WriteRendering.java:44`; `core/ModelUpdate.java:131`, `:586`,
 `:746`; `core/ModelInsert.java:204`, `:506`; `jpa/WriteAssignments.java:91`. Tests: `InsertDefinitionTest`, both

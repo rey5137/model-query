@@ -129,6 +129,10 @@ public final class JoinContext {
     private int treatedReads;
     /** The key each join was cached under, which is not the declared key when its type was changed. */
     private final Map<From<?, ?>, JoinKey> keys = new IdentityHashMap<>();
+    /** The joins below an entity join that this sub-query reads, by their correlation in it (R-EXE-16). */
+    private final Map<From<?, ?>, StatementJoin> correlated = new IdentityHashMap<>();
+    /** The sub-query renders the statement's own {@code where} terms over a second root (R-EXE-16). */
+    private boolean semiJoin;
     /** In an {@code exists}, the {@code on(...)} conditions of its required joins, rendered in its WHERE instead. */
     private final List<Predicate> requiredConditions = new ArrayList<>();
     /** In an {@code exists}, its path and the join it resolved to, for a nested {@code exists} to correlate with. */
@@ -766,7 +770,7 @@ public final class JoinContext {
      * which a count of the joined table counts (R-SRC-21, R-AGG-19).
      */
     void joinSource(JoinKey key, From<?, ?> join, From<?, ?> outer, boolean inner, String firstKey) {
-        joinedSources.put(key, new JoinedSource(join, outer, inner, join.get(firstKey), false));
+        joinedSources.put(key, new JoinedSource(this, join, outer, inner, join.get(firstKey), false));
     }
 
     /**
@@ -804,7 +808,7 @@ public final class JoinContext {
 
     /** Registers an entity join, its attached root, kind and first id path (R-AGG-19). */
     void joinEntity(JoinKey key, From<?, ?> join, From<?, ?> outer, boolean inner, Path<?> firstId) {
-        joinedSources.put(key, new JoinedSource(join, outer, inner, firstId, true));
+        joinedSources.put(key, new JoinedSource(this, join, outer, inner, firstId, true));
     }
 
     void guardKeyJoin(KeyJoinGuard guard) {
@@ -952,15 +956,19 @@ public final class JoinContext {
 
     /**
      * A bound source or entity join, its attached root and count identity. INNER joins continue the row-count walk
-     * through the attached root; LEFT joins stop it (R-AGG-19).
+     * through the attached root; LEFT joins stop it (R-AGG-19). {@code statement} is the context it was joined in,
+     * which a sub-query makes the to-one joins below an entity join on (R-EXE-16).
      */
-    record JoinedSource(From<?, ?> join, From<?, ?> outer, boolean inner, Path<?> key, boolean entity) {}
+    record JoinedSource(JoinContext statement, From<?, ?> join, From<?, ?> outer, boolean inner, Path<?> key,
+            boolean entity) {}
 
     /**
      * Makes the joined sources of {@code statement} readable here, a context of its own over a second root of the same
-     * statement, such as a semi-join's sub-query, which reads the statement's joins (R-SRC-21).
+     * statement, such as a semi-join's sub-query, which reads the statement's joins (R-SRC-21) and makes the to-one
+     * joins its terms need below an entity join there too (R-EXE-16).
      */
     void adoptJoinedSources(JoinContext statement) {
+        semiJoin = true;
         joinedSources.putAll(statement.joinedSources);
     }
 
@@ -976,7 +984,7 @@ public final class JoinContext {
 
     private JoinedSource standInFor(JoinedSource joined, From<?, ?> entity) {
         var ids = EntityJoin.idAttributes(((Root<?>) entity).getModel());
-        return new JoinedSource(entity, root(), joined.inner(),
+        return new JoinedSource(this, entity, root(), joined.inner(),
                 ModelQuery.entityId(entity, ids.keySet().iterator().next()), true);
     }
 
@@ -1569,6 +1577,10 @@ public final class JoinContext {
             JoinType type,
             BiFunction<? extends From<?, ?>, CriteriaBuilder, ?> condition,
             String description) {
+        StatementJoin outerNode = restrictsSubquery(key, type) ? null : statementJoin(parent);
+        if (outerNode != null) {
+            return joinOnStatement(outerNode, key, attribute, type, condition, description);
+        }
         // The parent's own cache key, so a join below a join whose type changed is keyed under it.
         JoinKey parentKey = keys.getOrDefault(parent, key.parent());
         JoinType resolvedType = resolvedType(key, parentKey, type);
@@ -1638,6 +1650,59 @@ public final class JoinContext {
             existsJoined.add(join.getJavaType());
         }
         return join;
+    }
+
+    /** An entity join, or a to-one join below it, and the context of the statement it is made on. */
+    private record StatementJoin(JoinContext statement, From<?, ?> join) {}
+
+    /**
+     * Whether the join {@code key} is meant to restrict this sub-query's rows alone: an {@code exists} path, or an
+     * {@code INNER} join of a sub-query with terms of its own. It is still made on the statement's node, where it
+     * restricts the statement too: a known defect (D-404). A semi-join holds the statement's terms, so a join they
+     * need below an entity join goes on the statement, with the type it would have there.
+     */
+    private boolean restrictsSubquery(JoinKey key, JoinType type) {
+        return required.contains(key) || !semiJoin && type == JoinType.INNER && leftJoining == 0;
+    }
+
+    /**
+     * What {@code parent} is on the statement, when this context renders a sub-query and {@code parent} is an entity
+     * join of the statement or a join below one; else {@code null}.
+     */
+    private StatementJoin statementJoin(From<?, ?> parent) {
+        StatementJoin made = correlated.get(parent);
+        if (made != null) {
+            return made;
+        }
+        JoinedSource joined = joinedSourceNode(parent);
+        return joined == null || !joined.entity() || joined.statement() == this || joined.statement().query == query
+                ? null : new StatementJoin(joined.statement(), parent);
+    }
+
+    /**
+     * The join below {@code parent} made on, or shared with, its statement, and correlated into this sub-query once.
+     * Read from the sub-query without the correlation, a provider may render the join there, as an inner table: a row
+     * without a target is lost (R-EXE-16, D-404).
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private From<?, ?> joinOnStatement(StatementJoin parent, JoinKey key, String attribute, JoinType type,
+            BiFunction<? extends From<?, ?>, CriteriaBuilder, ?> condition, String description) {
+        JoinContext statement = parent.statement();
+        Supplier<From<?, ?>> join = () ->
+                statement.join(key, parent.join(), attribute, type, condition, description);
+        From<?, ?> made = leftJoining > 0 ? statement.leftJoining(join) : join.get();
+        for (Map.Entry<From<?, ?>, StatementJoin> known : correlated.entrySet()) {
+            if (known.getValue().join() == made) {
+                return known.getKey();
+            }
+        }
+        From<?, ?> inner = ((Subquery<?>) query).correlate((Join) made);
+        correlated.put(inner, new StatementJoin(statement, made));
+        keys.put(inner, statement.keys.get(made));
+        if (existsPath != null) {
+            existsJoined.add(made.getJavaType());
+        }
+        return inner;
     }
 
     void rankedKey(ChildLoad<?, ?> child) {

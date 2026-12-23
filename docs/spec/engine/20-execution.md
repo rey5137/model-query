@@ -171,15 +171,20 @@ select o.id, o.number from orders o
   chooses the rows `exists (r2 = r and C and rest)` does, so the split changes no row. The sub-query rebuilds the joins
   with their types, so `or`, `not(...)` and a `LEFT` join's null-extended rows keep their meaning; a nested
   `exists(...)` correlates to the second root. Correlation is entity equality, not key columns, so a read needs no
-  `primaryKey` and an embedded id compares whole. A to-one join only the `where` uses is made only in the sub-query.
+  `primaryKey` and an embedded id compares whole. A to-one join only the `where` uses is made only in the sub-query,
+  except below an entity join (`joinEntity`): the sub-query reads the statement's own entity join, so a to-one path
+  below it is joined on the statement, once per join type, with the type it has there, and correlated into
+  the sub-query. A row whose to-one is null, or whose `LEFT` entity join found nothing, reads NULL there as it does in a plain join. A to-one join
+  adds no row, so counts keep their form. Not covered (D-404): an `exists(...)` whose own path starts below an entity
+  join, and an `INNER` to-one below one that a nested sub-query reads.
   `having` renders on the statement with the root terms (D-26), and the `exists` follows the root terms. What the
   executor adds after the build (keyset bounds, `byKeys`, `one(q, key)`, `MODEL_BY_KEYS`, fetch rounds) is ANDed on
   the statement, outside the `exists`.
   Each value binds once (`api/12` R-FLT-09): the scratch render's parameters are dropped with it.
 - **Effects.** `list`, `stream` and pages return each root once; `count` is `count(root)` (R-EXE-04); `one(q)`,
   `one(q, key)` and `byKeys` take their strict paths; a grouped query's aggregates count each root once; a locked read
-  runs (R-EXE-14). Every phase of a query renders the same way, so primary-key-first paging pages the rows `MODEL`
-  returns.
+  runs (R-EXE-14), unless the query has an entity join, which is `MQ2211` whatever its filter reads. Every phase of a
+  query renders the same way, so primary-key-first paging pages the rows `MODEL` returns.
 - **Performance.** PostgreSQL ran the semi-join roughly 2–3.5x faster than the join or `select distinct`, MySQL 8.0
   1.4–3.6x slower, with duplicate weedout or a second root lookup, in single EXPLAINs of the RFC 0018 spike. Check the
   application's real plans and indexes; there is no switch back to the duplicating join (D-177).
@@ -508,6 +513,7 @@ returning clause, compose into one statement.
 | AC-EXE-32 | For a query a customizer made `DISTINCT`, on both lines and Tier 1, `count` equals `list`'s size, and each `CountMode`'s total and `hasNext` match it, past the end included: without a key, with NULL rows, with a key that can be NULL or that a `RIGHT` join nulls, with a second root, with a column read through a to-many join beside the key, by a window included, with a customizer's to-many join and no key, with a customizer's selection that drops the key or adds unnamed, repeated (in any place), embedded or entity values, over a source, a non-unique source and a joined source, beside a key-join check (a duplicate is `MQ2213`, on an empty result too), and on a treated root, preflighted as `CONTENT`; without a provider count it reads the rows with one `WARNING`; a query whose selected key makes every row distinct keeps its count statement (R-EXE-05, R-EXE-04, R-EXE-15, D-375, D-395). Tested by `DistinctCountTest`, `TreatStatementsTest`, `KeyJoinExecutionTest` and `CountPagePortabilityTest`, `ac_exe_32_*`. |
 | AC-EXE-33 | Over an overlapping union and a plain `recursive(...)` walk that meets a node twice, `first` returns the offset page's first row by the same `ORDER BY`, a NULL in the key or a closing column included; an unkeyed `tree(...)` query closes its `orderBy` the same way and without one is `MQ2203`; a column that can't be ordered is `MQ2212` naming `first(query)`, before any statement (R-EXE-12, R-SRC-09, D-389). Tested by `SetOperationExecutionTest` and `RecursiveSourceExecutionTest`, `ac_exe_33_*` and `ac_src_20_*`. |
 | AC-EXE-34 | A filter on a to-one path below an entity join, an entity join anchored on that path included, leaves the entity-join node with exactly that one join and the statement with no second join of it (R-EXE-16, D-403). |
+| AC-EXE-35 | A filter-only to-many `where` that also reads a to-one path below an entity join returns the rows native SQL with both joins written out returns, on every Tier-1 vendor and both Hibernate lines: over a `LEFT` and an `INNER` entity join, one with no match, a null to-one, a two-level path, a path declared `INNER` in and outside `or`, an entity join anchored below another, a to-one also selected or ordered by, a join filter on it, `not(...)`, and a nested sub-query that reads it through a `LEFT` join or an outer column. `list`, `first`, `one`, `byKeys`, `stream`, `count`, every `CountMode`, offset, keyset (both ways) and primary-key-first pages, each export, a grouped sum and count, and a correlated child's correlation, own `where` and `firstPerParent` return those rows; the count stays `count(*)` with no `distinct`, in one statement inline; a locked read is `MQ2211` with and without the path (R-EXE-16, R-EXE-04, R-EXE-14, `api/15` R-FCH-25, D-404). Tested by `EntityJoinSemiJoinTest.ac_exe_35_*`. |
 
 **AC-EXE-03.** A grouped count with a checked key join raises `MQ2213` even when `HAVING` erases the sole group
 (R-SRC-27). With a joined source, separate and inline-requested totals stream the checked groups (AC-SRC-52).

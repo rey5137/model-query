@@ -142,6 +142,9 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 - `named` on an `Outer.column` keeps the lift. It returned a column of the inner query, which could match other rows.
   `withTable` on a lift now throws `MQ1310`.
 - A filter on a to-one path below a `joinEntity` join no longer adds a second join of that path to the statement.
+- A query filtering on both a to-many path and a to-one path below a `joinEntity` join no longer loses the rows whose
+  to-one is null, or whose `LEFT` entity join found nothing. Lists, counts, pages, exports, grouped totals and correlated
+  children were all affected.
 
 - A constraint in a validation group was never checked on a change set. `@ValidChanges` is now repeatable and generated
   once per distinct set of groups.

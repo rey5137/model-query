@@ -5080,6 +5080,40 @@ AC-SPR-34, AC-PROC-81.
   ordinal bound.
 → `api/10` R-COL-18, `api/12` R-FLT-08, R-FLT-21, `vendor/40` R-VND-24, AC-FLT-35, AC-FLT-47, AC-FLT-49.
 
+**D-403 — Writes, lifts and the where-split probe (M52.14, 2026-12-23).**
+- An update or delete binds only the `Expr.value` and operator parameters its statement holds, as a read does: an `or`
+  that holds for every row drops branches that already bound. Their criteria statements list no parameters and their
+  `Query` lists wrappers of its own, so the executor asks the `Query` for each recorded parameter's value and skips one
+  refused with `IllegalArgumentException`. A held parameter left unbound would still be refused at execution.
+- `named(...)` keeps a lifted column's lift and child correlation. `withTable(...)`, and the re-rooting of a nested
+  model's column, throw `MQ1310` on a lift rather than make it a column of the inner query.
+- The throwaway statement of R-EXE-16 renders each entity join as a stand-in root under the join's key. Joined sources
+  stay the statement's, since nothing joins below a CTE. A semi-join keeps the statement's own node: the join it makes
+  below an entity join is the one its terms read. A to-one there renders as an inner join, so a row whose to-one is null
+  is lost: a known defect, with its own fix to come.
+*Amended by D-404:* the defect is fixed; that to-one is joined on the statement and correlated into the sub-query.
+→ `api/12` R-FLT-17, `engine/20` R-EXE-16, `reference/90` §2, AC-FLT-48, AC-WRT-51, AC-EXE-34.
+
+**D-404 — A to-one below an entity join in a semi-join is joined on the statement (M52.24, 2026-12-23, amends D-403).**
+- **Cause.** The sub-query made the to-one on the statement's entity join but was its only reader. Hibernate 6.6 and 7.4
+  both render an outer join that only a sub-query reads as an inner table of that sub-query, so every row without a
+  target failed the whole term, an `or`'s other branches included.
+- **Choice.** The join is made in the statement's own context, with the type and the join filter it has there, or shared
+  if the statement already has it, and read through `Subquery.correlate(Join)`. This is plain JPA and changes no other
+  semi-join's SQL. The join is to-one, so it repeats no row: the count stays `count(root)`, with no `distinct`, and
+  the paging and export guards see no to-many join. An `INNER` to-one is `LEFT` under an `or` or `not`, as in a plain
+  join. A locked read of such a query was `MQ2211` for its entity join before, and still is.
+- **Rejected.** A second entity join in the sub-query, correlated by equality, loses a row whose `LEFT` entity join found
+  nothing, since `null = null` is not true. Keeping such a statement off the semi-join brings the duplicate roots back,
+  which paging and export would then have to refuse.
+- **Writes.** An update, delete or insert-select binds no entity join, so a column below one is `MQ1003`.
+- **Still open, each with its own fix to come.** `exists(path)` and `notExists(path)` whose own path starts below an
+  entity join lose rows, with and without a semi-join: that path is an `INNER` join made on the statement. So does any
+  nested sub-query whose own terms read an `INNER` to-one below an entity join, such as a custom predicate inside
+  `exists(items, …)`. The per-parent reference of a correlated child (R-FCH-25), which only checks the rounds and
+  serves no read, loses a child whose to-one below its entity join is null when a correlation that joins no collection reads it.
+→ `engine/20` R-EXE-16, `reference/91`, AC-EXE-35.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.
@@ -5257,16 +5291,3 @@ D-176, user 2026-10-21) proposes a correlated semi-join holding the whole predic
 | A change set bound from a request lets clients write fields they shouldn't (mass assignment) | An update model lists exactly the writable fields, so the user guide recommends one per endpoint. `generateChanges` on a query model is documented as for internal use (`processor/30` R-PROC-19). |
 | A timestamp `@Version` has the database's precision (one second on MySQL `DATETIME`), so two bulk updates in the same second leave the version unchanged and `expectVersion` misses the second | Documented; the user guide recommends a numeric `@Version` for rows that bulk updates touch. A TCK case pins the behaviour per vendor. |
 | The spec drifting from the code | Every rule has an `AC-*` with a test named after it; the AC audit fails CI on an uncovered criterion (`delivery/60` R-QA-11). |
-
-**D-403 — Writes, lifts and the where-split probe (M52.14, 2026-12-23).**
-- An update or delete binds only the `Expr.value` and operator parameters its statement holds, as a read does: an `or`
-  that holds for every row drops branches that already bound. Their criteria statements list no parameters and their
-  `Query` lists wrappers of its own, so the executor asks the `Query` for each recorded parameter's value and skips one
-  refused with `IllegalArgumentException`. A held parameter left unbound would still be refused at execution.
-- `named(...)` keeps a lifted column's lift and child correlation. `withTable(...)`, and the re-rooting of a nested
-  model's column, throw `MQ1310` on a lift rather than make it a column of the inner query.
-- The throwaway statement of R-EXE-16 renders each entity join as a stand-in root under the join's key. Joined sources
-  stay the statement's, since nothing joins below a CTE. A semi-join keeps the statement's own node: the join it makes
-  below an entity join is the one its terms read. A to-one there renders as an inner join, so a row whose to-one is null
-  is lost: a known defect, with its own fix to come.
-→ `api/12` R-FLT-17, `engine/20` R-EXE-16, `reference/90` §2, AC-FLT-48, AC-WRT-51, AC-EXE-34.
