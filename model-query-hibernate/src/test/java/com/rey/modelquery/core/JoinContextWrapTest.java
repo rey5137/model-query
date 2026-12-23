@@ -16,6 +16,7 @@ import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import org.hibernate.SessionFactory;
@@ -100,8 +101,24 @@ class JoinContextWrapTest {
         refusedTable(TableField.root(Premium.class));
         refusedTable(TableField.source(Account.class));
         refused(() -> wrapped(ctx.rootedAt(root.join("parent"), Account.class)), MqCode.MQ1316);
-        refused(() -> wrapped(JoinContext.sourceOf(root, Account.class, List.of("id"), cb, query, options)),
+        var id = ColumnField.of(Account.class, TableField.root(Account.class), "id", Long.class).named("id");
+        var source = SourceQuery.builder(Account.class, TableField.root(Account.class), SelectSet.of(id),
+                PrimaryKey.of(id)).build();
+        refused(() -> wrapped(JoinContext.sourceOf(root, Account.class, source, cb, query, options)),
                 MqCode.MQ1316);
+    }
+
+    /** A child's joined root and any other root with no key of its own: there is nothing to break ties by. */
+    @Test
+    void ac_agg_33_a_first_by_over_a_root_that_is_no_entity_or_source_is_mq1412() {
+        var id = ColumnField.of(Account.class, ACCOUNT, "id", Long.class);
+        var gate = AggregateGate.of("H2", Set.of(AggregateFeature.FIRST_BY));
+        var parent = JoinContext.of(root, cb, query, options.withAggregateGate(gate))
+                .rootedAt(root.join("parent"), Account.class);
+        assertThatThrownBy(() -> Agg.firstBy(id, id.asc()).expression(parent))
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        failure -> assertThat(failure.code()).isEqualTo(MqCode.MQ1412))
+                .hasMessageContaining("firstBy(id)").hasMessageContaining("neither an entity's nor a source's");
     }
 
     private <E> void refusedTable(TableField<E, E> table) {

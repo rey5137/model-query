@@ -1,6 +1,7 @@
 package com.rey.modelquery.processor;
 
 import static com.google.testing.compile.CompilationSubject.assertThat;
+import static com.rey.modelquery.processor.ProcessorHarness.classes;
 import static com.rey.modelquery.processor.ProcessorHarness.compile;
 import static com.rey.modelquery.processor.ProcessorHarness.compileAgainst;
 import static com.rey.modelquery.processor.ProcessorHarness.compileToClasspath;
@@ -12,7 +13,9 @@ import static com.rey.modelquery.processor.ProcessorHarness.source;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.google.testing.compile.Compilation;
+import com.rey.modelquery.core.SourceQuery;
 import java.nio.file.Path;
+import java.util.List;
 import javax.tools.JavaFileObject;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -163,6 +166,53 @@ class WindowModelTest {
                 "WindowField.of(RankedOrder.class, WindowFunction.ROW_NUMBER, Long.class, null, List.of(CUSTOMER)",
                 "SelectSet.of(ID, CUSTOMER, RANK, RUNNING)",
                 ".select(ID, CUSTOMER, RANK, RUNNING)");
+    }
+
+    /** A term is the entity's attribute, never the constant of the field that shares its name (R-PROC-36, R-SRC-06). */
+    @Test
+    void ac_src_91_a_window_term_named_like_the_discriminator_reads_the_entitys_attribute() throws Exception {
+        String windows = """
+                @Window(function = WindowFunction.LAG, argument = "status", fallback = "status",
+                        partitionBy = "status", orderBy = "status desc") String previous""";
+        Compilation compilation = compile(ORDER_ENTITY,
+                discriminated("Ranked", "record", "String status, @PrimaryKey Long id, " + windows),
+                discriminated("RankedClass", "class", "String status; @PrimaryKey Long id; " + windows + """
+                        ;
+                        public void setStatus(String status) { this.status = status; }
+                        public void setId(Long id) { this.id = id; }
+                        public void setPrevious(String previous) { this.previous = previous; }"""));
+
+        assertThat(compilation).succeeded();
+        for (String model : List.of("Ranked", "RankedClass")) {
+            String column = "ColumnField.of(" + model + ".class, ROOT, \"status\", String.class)";
+            assertThat(generatedFlat(compilation, "shop.Q" + model)).contains("WindowFunction.LAG, String.class, "
+                    + column + ", List.of(" + column + "), List.of(" + column + ".desc())",
+                    ".withFallback(" + column + ")");
+        }
+        ClassLoader loader = classes(compilation);
+        for (String model : List.of("Ranked", "RankedClass")) {
+            var builder = (SourceQuery.Builder<?, ?, ?>)
+                    loader.loadClass("shop.Q" + model).getMethod("source").invoke(null);
+            assertThat(builder.build().unique()).isTrue();
+        }
+    }
+
+    private static final String IMPORTS = """
+            package shop;
+
+            import com.rey.modelquery.annotations.Discriminator;
+            import com.rey.modelquery.annotations.PrimaryKey;
+            import com.rey.modelquery.annotations.SourceModel;
+            import com.rey.modelquery.annotations.Window;
+            import com.rey.modelquery.annotations.WindowFunction;
+
+            """;
+
+    /** A shape over {@link #ORDER_ENTITY} whose key starts with a discriminator, the first of {@code fields}. */
+    private static JavaFileObject discriminated(String name, String kind, String fields) {
+        String declared = "@PrimaryKey @Discriminator(\"ORDER\") " + fields;
+        return source("shop." + name, IMPORTS + "@SourceModel(root = OrderEntity.class)\npublic " + kind + " " + name
+                + (kind.equals("record") ? "(" + declared + ") {}" : " { " + declared + " }"));
     }
 
     @Test

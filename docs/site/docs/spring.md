@@ -132,8 +132,9 @@ property keys are planned to freeze at 1.0. The `modelquery.bulk-write.*` and
 
 A value outside its allowed range fails with `MQ4003`.
 
-The [trusted-key audit](source-models.md#choose-a-validation-mode) scans the filtered target before first use and
-caches the result for that factory, join definition and bound target filter.
+The [trusted-key audit](source-models.md#choose-a-validation-mode) scans the whole target before first use and
+caches a clean result for that factory and join definition, whatever filters the reads bind. Only a target with a
+duplicate is scanned again under each filter.
 
 !!! warning "`modelquery.keyset.null-keys=honour-null-precedence` is a migration aid"
     By default, keyset paging over a nullable column without explicit `nullsFirst()`/`nullsLast()` fails with

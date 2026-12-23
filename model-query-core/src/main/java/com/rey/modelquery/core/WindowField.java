@@ -6,10 +6,12 @@ import com.rey.modelquery.annotations.WindowFunction;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Order;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 /**
  * A window-function selection of a {@code @SourceModel} (R-GEN-38, R-PROC-36). It is the constant a {@code @Window}
@@ -67,7 +69,14 @@ public final class WindowField<M, C> implements SelectField<M, C> {
      * reads, {@code null} for a ranking function, and {@code partitionBy} and {@code orderBy} are written the same
      * way (R-GEN-38).
      *
-     * @throws ModelQueryDefinitionException {@code MQ3032} for a wrong fixed result type or missing required order
+     * <p>The type is the function's result over {@code argument} (R-PROC-36): the argument's own type for
+     * {@code LAG}, {@code LEAD}, {@code FIRST_VALUE}, {@code LAST_VALUE}, {@code NTH_VALUE}, {@code MIN} and
+     * {@code MAX}; for {@code SUM} a {@code BigDecimal}, {@code Double} or {@code Long} argument's own type and
+     * {@code Long} over an {@code Integer}, {@code Short} or {@code Byte}. An argument with a {@link ColumnConverter}
+     * may be read as its attribute's type too, which is the value the database returns.
+     *
+     * @throws ModelQueryDefinitionException {@code MQ3032} for a type that is not the function's result type, a
+     *     {@code SUM} over any other type, or a missing required order
      */
     public static <M, C> WindowField<M, C> of(Class<M> model, WindowFunction function, Class<C> type,
             SelectField<M, ?> argument, List<? extends SelectField<M, ?>> partitionBy,
@@ -82,7 +91,7 @@ public final class WindowField<M, C> implements SelectField<M, C> {
         return window;
     }
 
-    /** Check the written order before the source key can supply one (R-PROC-36 conditions 3 and 4). */
+    /** Check the result type, and the written order before the source key can supply one (R-PROC-36, 3 and 4). */
     private void checkDefinition() {
         Class<?> expected = switch (function) {
             case ROW_NUMBER, RANK, DENSE_RANK, NTILE, COUNT -> Long.class;
@@ -90,8 +99,10 @@ public final class WindowField<M, C> implements SelectField<M, C> {
             default -> null;
         };
         if (expected != null && ColumnField.boxed(type) != expected) {
-            throw new ModelQueryDefinitionException(MqCode.MQ3032, model.getSimpleName() + "." + function
-                    + " returns " + expected.getSimpleName() + ", field is " + ColumnField.name(type, expected));
+            throw wrongType(expected);
+        }
+        if (argument != null) {
+            checkArgumentType();
         }
         boolean requiresOrder = switch (function) {
             case COUNT, SUM, AVG, MIN, MAX -> frame.name().startsWith("ROWS_");
@@ -101,6 +112,65 @@ public final class WindowField<M, C> implements SelectField<M, C> {
             throw new ModelQueryDefinitionException(MqCode.MQ3032, model.getSimpleName() + "." + function
                     + " requires orderBy");
         }
+    }
+
+    /**
+     * The result type of a function whose result depends on its argument. A column mapped by a {@link ColumnConverter}
+     * passes as either of its types: the generated constant declares the model's, a hand-written one may declare the
+     * attribute's, as the window returns.
+     */
+    private void checkArgumentType() {
+        List<Class<?>> read = Stream.of(argument.type(), attributeType(argument)).<Class<?>>map(ColumnField::boxed)
+                .distinct().toList();
+        switch (function) {
+            case LAG, LEAD, FIRST_VALUE, LAST_VALUE, NTH_VALUE, MIN, MAX -> {
+                if (!read.contains(type)) {
+                    throw wrongType(read.get(0));
+                }
+            }
+            case SUM -> {
+                List<Class<?>> sums = read.stream().<Class<?>>map(WindowField::sumType).filter(Objects::nonNull)
+                        .toList();
+                if (sums.isEmpty()) {
+                    throw new ModelQueryDefinitionException(MqCode.MQ3032, model.getSimpleName() + "." + function
+                            + " over " + read.get(0).getSimpleName() + " is not supported; it sums BigDecimal, "
+                            + "Double, Long, Integer, Short and Byte");
+                }
+                if (!sums.contains(type)) {
+                    throw wrongType(sums.get(0));
+                }
+            }
+            default -> { } // its result type does not depend on the argument
+        }
+    }
+
+    /** What the database sums {@code argument} to, or {@code null} for a type it does not sum (R-PROC-36). */
+    private static Class<?> sumType(Class<?> argument) {
+        if (argument == BigDecimal.class || argument == Double.class || argument == Long.class) {
+            return argument;
+        }
+        return argument == Integer.class || argument == Short.class || argument == Byte.class ? Long.class : null;
+    }
+
+    /** The type the database returns {@code argument} as: its attribute's for a converted column, else its own. */
+    private static Class<?> attributeType(SelectField<?, ?> argument) {
+        ColumnField<?, ?, ?> column = argument instanceof ColumnField<?, ?, ?> own ? own
+                : argument instanceof AggregateField<?, ?> aggregate ? aggregate.converted() : null;
+        return column == null ? argument.type() : column.attributeType();
+    }
+
+    private ModelQueryDefinitionException wrongType(Class<?> expected) {
+        return new ModelQueryDefinitionException(MqCode.MQ3032, model.getSimpleName() + "." + function + " returns "
+                + ColumnField.name(expected, type) + ", field is " + ColumnField.name(type, expected));
+    }
+
+    /** Whether ties in the written order change the result, as {@link WindowSpec#orderSensitive()} says. */
+    boolean orderSensitive() {
+        return WindowSpec.orderSensitive(function, frame);
+    }
+
+    WindowFunction function() {
+        return function;
     }
 
     /** The positive distance to look back (LAG) or ahead (LEAD). */
@@ -171,7 +241,7 @@ public final class WindowField<M, C> implements SelectField<M, C> {
     private static boolean literalType(Object value) {
         return value instanceof String || value instanceof Boolean || value instanceof Byte || value instanceof Short
                 || value instanceof Integer || value instanceof Long || value.getClass() == java.math.BigInteger.class
-                || value.getClass() == java.math.BigDecimal.class || value instanceof Float f && Float.isFinite(f)
+                || value.getClass() == BigDecimal.class || value instanceof Float f && Float.isFinite(f)
                 || value instanceof Double d && Double.isFinite(d);
     }
 

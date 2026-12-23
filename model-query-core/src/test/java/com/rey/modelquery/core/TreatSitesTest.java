@@ -469,9 +469,9 @@ class TreatSitesTest {
             ColumnField.of(Source.class, ROOT, "id", Long.class).named("id");
     private static final ColumnField<Source, Payment, String> S_STATUS =
             ColumnField.of(Source.class, ROOT, "status", String.class).named("status");
-    private static final ColumnField<Source, Card, String> S_NUMBER =
+    private static final OrderedColumnField<Source, Card, String> S_NUMBER =
             ColumnField.of(Source.class, ROOT.treat(Card.class), "number", String.class).named("number");
-    private static final ColumnField<Source, Payment, String> S_PLAIN =
+    private static final OrderedColumnField<Source, Payment, String> S_PLAIN =
             ColumnField.of(Source.class, ROOT, "reference", String.class).named("number");
     private static final TableField<Source, Source> SOURCE_ROOT = TableField.source(Source.class);
 
@@ -554,8 +554,9 @@ class TreatSitesTest {
                 PrimaryKey.of(ColumnField.of(Source.class, ROOT, "ref", Long.class).named("id"))).build())) {
             var over = SourceQuery.builder(Source.class, SOURCE_ROOT, SelectSet.of(id, number), PrimaryKey.of(id),
                     inner).build();
-            var grouped = SourceQuery.builder(Source.class, SOURCE_ROOT, SelectSet.of(id, number),
-                    PrimaryKey.composite(id, number), SelectSet.of(id, number), inner).build();
+            var grouped = SourceQuery.builder(Source.class, SOURCE_ROOT,
+                    SelectSet.of(id, Agg.min(number).named("number")), PrimaryKey.of(id), SelectSet.of(id), inner)
+                    .build();
             for (var left : List.of(over, grouped)) {
                 for (var combined : operations(left, over)) {
                     assertThat(checked(combined)).containsExactly(
@@ -571,9 +572,8 @@ class TreatSitesTest {
 
     @Test
     void ac_src_87_a_grouped_branch_never_selects_the_anchor_so_its_where_is_left_to_the_renderer() {
-        var grouped = SourceQuery.builder(Source.class, ROOT, SelectSet.of(S_ID, S_PLAIN),
-                PrimaryKey.composite(S_ID, S_PLAIN), SelectSet.of(S_ID, S_PLAIN)).where(f -> f.isNull(S_NUMBER))
-                .build();
+        var grouped = SourceQuery.builder(Source.class, ROOT, SelectSet.of(S_ID, Agg.min(S_PLAIN).named("number")),
+                PrimaryKey.of(S_ID), SelectSet.of(S_ID)).where(f -> f.isNull(S_NUMBER)).build();
         for (var combined : operations(grouped, body(S_ID, S_PLAIN))) {
             assertThat(checked(combined)).containsExactly(
                     site(StatementShape.GROUPED, false, TreatUse.NULL_TEST));

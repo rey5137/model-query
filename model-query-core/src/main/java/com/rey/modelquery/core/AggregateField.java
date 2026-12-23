@@ -80,6 +80,11 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
     private final Class<C> type;
     /** The input column retained for min, max and firstBy mapping checks. */
     private final ColumnField<?, ?, C> converted;
+    /**
+     * The column this aggregate reads, for {@link SourceConstants}, or {@code null} for an expression, a table or an
+     * {@code Agg.of}; not part of {@link #equals}, which compares its table and attribute.
+     */
+    private final ColumnField<?, ?, ?> operand;
     /** The expression this aggregate is over, or {@code null} for a column, a table or an {@code Agg.of} (R-AGG-13). */
     private final ExpressionField<?, ?> sourceExpression;
     /** The model field the aggregate fills, or {@code null}; not part of {@link #equals}, as in an expression. */
@@ -99,22 +104,22 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
     private final int hash;
 
     AggregateField(Kind kind, JoinKey source, String attribute, String alias, Class<C> type,
-            ColumnField<?, ?, C> converted, ExpressionField<?, ?> sourceExpression,
+            ColumnField<?, ?, C> converted, ColumnField<?, ?, ?> operand, ExpressionField<?, ?> sourceExpression,
             BiFunction<JoinContext, CriteriaBuilder, Expression<?>> argument) {
-        this(kind, source, attribute, alias, type, converted, sourceExpression, null, argument, null, List.of(),
-                List.of(), null, 0, List.of());
+        this(kind, source, attribute, alias, type, converted, operand, sourceExpression, null, argument, null,
+                List.of(), List.of(), null, 0, List.of());
     }
 
     /** An {@link Agg#of} aggregate, whose expression is the caller's. */
     static <M, C> AggregateField<M, C> custom(String name, Class<C> type,
             BiFunction<JoinContext, CriteriaBuilder, Expression<C>> expression) {
-        return new AggregateField<>(Kind.OF, null, name, "", type, null, null, null, null, expression, List.of(),
+        return new AggregateField<>(Kind.OF, null, name, "", type, null, null, null, null, null, expression, List.of(),
                 List.of(), null, 0, List.of());
     }
 
     /** An {@link Agg#round} aggregate: {@code inner} rounded to {@code scale} decimals. */
     static <M> AggregateField<M, BigDecimal> rounding(AggregateField<M, BigDecimal> inner, int scale) {
-        return new AggregateField<>(Kind.ROUND, null, "", "", BigDecimal.class, null, null, null, null, null,
+        return new AggregateField<>(Kind.ROUND, null, "", "", BigDecimal.class, null, null, null, null, null, null,
                 List.of(), List.of(), inner, scale, List.of());
     }
 
@@ -122,13 +127,13 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
     static <M, C> AggregateField<M, C> first(JoinKey source, String attribute, Class<C> type,
             ColumnField<?, ?, C> converted, ExpressionField<?, ?> sourceExpression,
             BiFunction<JoinContext, CriteriaBuilder, Expression<?>> argument, List<OrderField<?, ?>> orders) {
-        return new AggregateField<>(Kind.FIRST_BY, source, attribute, "", type, converted, sourceExpression, null,
-                argument, null, List.of(), List.of(), null, 0, List.copyOf(orders));
+        return new AggregateField<>(Kind.FIRST_BY, source, attribute, "", type, converted, converted, sourceExpression,
+                null, argument, null, List.of(), List.of(), null, 0, List.copyOf(orders));
     }
 
     private AggregateField(Kind kind, JoinKey source, String attribute, String alias, Class<C> type,
-            ColumnField<?, ?, C> converted, ExpressionField<?, ?> sourceExpression, String property,
-            BiFunction<JoinContext, CriteriaBuilder, Expression<?>> argument,
+            ColumnField<?, ?, C> converted, ColumnField<?, ?, ?> operand, ExpressionField<?, ?> sourceExpression,
+            String property, BiFunction<JoinContext, CriteriaBuilder, Expression<?>> argument,
             BiFunction<JoinContext, CriteriaBuilder, Expression<C>> expression, List<Filter> filters,
             List<Condition> conditions, AggregateField<?, ?> inner, int scale, List<OrderField<?, ?>> orders) {
         this.kind = kind;
@@ -139,6 +144,7 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
         this.alias = alias;
         this.type = type;
         this.converted = converted;
+        this.operand = operand;
         this.sourceExpression = sourceExpression;
         this.property = property;
         this.argument = argument;
@@ -157,7 +163,7 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
      */
     public AggregateField<M, C> as(String alias) {
         return new AggregateField<>(kind, source, attribute, Objects.requireNonNull(alias, "alias"), type, converted,
-                sourceExpression, property, argument, expression, filters, conditions, inner, scale, orders);
+                operand, sourceExpression, property, argument, expression, filters, conditions, inner, scale, orders);
     }
 
     /**
@@ -198,8 +204,8 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
                         + "cannot filter on");
             }
         }
-        return new AggregateField<>(kind, source, attribute, alias, type, converted, sourceExpression, property,
-                argument, expression, List.copyOf(recorded), List.copyOf(structure), inner, scale, orders);
+        return new AggregateField<>(kind, source, attribute, alias, type, converted, operand, sourceExpression,
+                property, argument, expression, List.copyOf(recorded), List.copyOf(structure), inner, scale, orders);
     }
 
     private static ModelQueryDefinitionException refused(String message) {
@@ -212,7 +218,7 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
      * it (R-AGG-01, R-COL-23).
      */
     public AggregateField<M, C> named(String property) {
-        return new AggregateField<>(kind, source, attribute, alias, type, converted, sourceExpression,
+        return new AggregateField<>(kind, source, attribute, alias, type, converted, operand, sourceExpression,
                 Objects.requireNonNull(property, "property"), argument, expression, filters, conditions, inner, scale,
                 orders);
     }
@@ -246,7 +252,8 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
      * The aggregate expression, resolving the source's joins through {@code ctx}.
      *
      * @throws ModelQueryDefinitionException {@code MQ1405} when an {@code Agg.of} function returns {@code null} or an
-     *     expression whose Java type is not {@link #type()}; {@code MQ1412} when a filter adds a to-many join
+     *     expression whose Java type is not {@link #type()}; {@code MQ1412} when a filter adds a to-many join,
+     *     or a {@code firstBy} reads rows no key tells apart
      */
     @Override
     public Expression<C> expression(JoinContext ctx) {
@@ -307,7 +314,8 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
     /**
      * The first value in {@link #orders}, with the root's id appended ascending (R-AGG-16): the vendor's fact first,
      * {@code MQ4015}, then the provider's renderer, {@code MQ4014} by default (R-VND-23). Over a source root the
-     * source's key is appended instead, in key order, as the CTE has no id to break ties by.
+     * source's key is appended instead, in key order, as the CTE has no id to break ties by. A root with neither is
+     * refused: a child's joined root, which no grouped query has (MQ1704).
      */
     private Expression<?> firstBy(JoinContext ctx) {
         CriteriaBuilder cb = ctx.cb();
@@ -325,13 +333,17 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
         for (OrderField<?, ?> order : orders) {
             keys.addAll(ctx.recordingToMany(() -> order.toOrders(ctx, cb), touched));
         }
-        if (!ctx.sourceKey().isEmpty()) {
+        if (ctx.source() != null) {
+            checkTies(ctx.source()); // an Agg.of function can render one that no build saw
             // A CTE root, whose model Hibernate 7 does not expose, so it is not asked for one.
-            for (String column : ctx.sourceKey()) {
+            for (String column : ctx.source().keyColumns()) {
                 keys.add(cb.asc(ctx.root().get(column)));
             }
         } else if (ctx.root() instanceof Root<?> root && root.getModel() instanceof EntityType<?>) {
             SubqueryOrders.appendId(root, cb, keys);
+        } else {
+            throw refused(this + ": the rows it reads are neither an entity's nor a source's, so no key breaks ties "
+                    + "among them; aggregate over the root of a query");
         }
         Join<?, ?> toMany = toManyJoin(value);
         for (int i = 0; toMany == null && i < keys.size(); i++) {
@@ -348,6 +360,15 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
         AggregateRenderer renderer = ctx.renderOptions().aggregateRenderer().orElse(AggregateRenderer.DEFAULT);
         return conditions.isEmpty() ? renderer.firstBy(cb, value, keys)
                 : renderer.firstBy(cb, value, keys, filterCondition(ctx));
+    }
+
+    /** {@code MQ1412} for a {@link Kind#FIRST_BY}, rounded or not, over {@code rows}, whose key repeats (R-AGG-16). */
+    void checkTies(SourceQuery<?> rows) {
+        if (kind == Kind.ROUND) {
+            inner.checkTies(rows);
+        } else if (kind == Kind.FIRST_BY && !rows.unique()) {
+            throw refused(this + ": " + rows.tiesUnbroken());
+        }
     }
 
     /** The first to-many join on {@code expression}'s path, or {@code null}. */
@@ -463,6 +484,21 @@ public final class AggregateField<M, C> implements SelectField<M, C> {
         }
         orders.forEach(order -> vocabulary.field(order.column()));
         conditions.forEach(vocabulary::condition);
+    }
+
+    /** Reports what this aggregate reads to {@code constants}. */
+    void checkSourceConstants(SourceConstants constants) {
+        if (kind == Kind.ROUND) {
+            inner.checkSourceConstants(constants);
+            return;
+        }
+        if (sourceExpression != null) {
+            constants.field(sourceExpression);
+        } else if (operand != null) {
+            constants.field(operand);
+        }
+        orders.forEach(order -> constants.field(order.column()));
+        conditions.forEach(constants::condition);
     }
 
     void checkJoinFilters(JoinFilterChecks checks) {

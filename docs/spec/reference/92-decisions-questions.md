@@ -4826,6 +4826,7 @@ last, is to leave the behavior as it is, and the last keeps it.
 - Composite-key models get a typed `key(a, b)` method. Breaks: nothing.
 - Models not registered with the Jackson module stay unguarded, as chosen; a strict option can be added after 1.0.
   Breaks: nothing.
+*Amended by D-400:* the key of an ungrouped hand-built source over an entity is not checked.
 → the spec rows land with their slices; `docs/plan/mvp-plan.md` §52.
 
 **D-390 — Grouped export compares decoded keys only across pages (M52.1, 2026-12-22).**
@@ -4991,6 +4992,34 @@ body is part of that statement; and admitting every join or collection no treat 
 unattributed narrowing pass.
 → `api/10` R-COL-34, `api/17` R-SRC-20, R-SRC-21, `processor/30` R-PROC-44, R-PROC-48, `vendor/40` R-VND-26,
 AC-COL-77, AC-SRC-85, AC-SRC-86, AC-SRC-87, AC-PROC-51, AC-VND-18, AC-VND-29, AC-VND-30.
+
+**D-400 — How hand-built sources, their constants and windows are checked, and the audit's bound (M52.12, 2026-12-23,
+extends D-377 and amends D-389).**
+- *Ties.* The rows a `firstBy` or window reads decide, not the source that declares it: a window over the groups of a
+  non-unique source stays allowed and a `firstBy` inside it is refused. A `firstBy` over a root with no key at all is
+  `MQ1412` instead of running without a tie-breaker.
+- *Keys.* A grouped key matches its group set in any order, since either order names the same groups; a chained or
+  combined key matches in order (R-SRC-16). The key of an ungrouped source over an entity is not checked: it
+  stays the caller's promise, which R-SRC-02 documents. Sources keyed by another unique column work today, and a treated
+  body without the root id has its hidden anchor (R-SRC-20, AC-COL-52). Rejected: requiring the whole id, which refuses
+  those; and accepting only a declared unique key, which refuses a key that is unique in the database alone.
+- *Constants.* A field is the discriminator or the depth when its table, attribute and property match, so the
+  entity's own attribute stays readable through another constant. An aggregate compares the column it was built over
+  the same way, though its equality ignores the property. An ungrouped `@Window` term reads the entity's attribute, not
+  the discriminator of that name. A selected aggregate or expression over the constant (`Agg.max(KIND)`,
+  `Expr.concat(KIND, NAME)`, or an expression over the depth) is not refused, a limit R-SRC-06 lists: a model may read
+  the entity's own attribute of that name, and the two can't always be told apart.
+- *Window types.* `WindowField.of` applies the processor's result types. A converted argument passes as its model type,
+  which generated constants declare, or its attribute's, which the database returns.
+- *The audit's bound.* 64 filtered answers per factory and join definition, the least recently used evicted. Only a
+  target that already holds a duplicate stores one, so the bound covers a join's fixed filters and a modest set of
+  tenants; a value that never repeats, such as a timestamp, never hits whatever the bound. It is not a property: an
+  evicted answer costs one more scan and never a wrong one.
+
+What a user sees break: a `SUM` window over a `Float` or `BigInteger`, or a window declared with another type; a
+hand-built source with a wrong key or an ungrouped field over a to-many; a source that filters or ranks by its own
+discriminator or depth; and a longer first audit, since it reads the whole target.
+→ `api/13` R-AGG-16, `api/17` R-SRC-02, R-SRC-04, R-SRC-06, R-SRC-07, R-SRC-09, R-SRC-28, AC-AGG-33, AC-SRC-88..92.
 
 ## 2. Open questions
 

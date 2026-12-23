@@ -1214,13 +1214,13 @@ public final class ModelQuery<E, K, M> {
             SourceRenderer.CteHandle handle = source.register(query, cb, options, renderer, modelName(), checks,
                     bodies);
             JoinContext joins = JoinContext.sourceOf(
-                    renderer.from(query, handle), source.model(), source.keyColumns(), cb, query, options);
+                    renderer.from(query, handle), source.model(), source, cb, query, options);
             bodies.forEach(joins::addBodyParameters);
             return new SourceStatement(joins, List.of(), checks);
         }
         if (!source.recurses()) {
             JoinContext joins = JoinContext.sourceOf(renderer.cte(query, source.body(cb, options, renderer, bodies)),
-                    source.model(), source.keyColumns(), cb, query, options);
+                    source.model(), source, cb, query, options);
             bodies.forEach(joins::addBodyParameters);
             return new SourceStatement(joins, List.of(), List.of());
         }
@@ -1228,7 +1228,7 @@ public final class ModelQuery<E, K, M> {
         RecursiveCte cte = renderer.recursive(query, spec);
         List<Selection<?>> checks = SourceQuery.recursionChecks(
                 modelName(), source, spec, cte.depthKey(), cte.cycleKey(), cte.duplicateKey());
-        JoinContext joins = JoinContext.sourceOf(cte.root(), source.model(), source.keyColumns(), cb, query,
+        JoinContext joins = JoinContext.sourceOf(cte.root(), source.model(), source, cb, query,
                 options);
         bodies.forEach(joins::addBodyParameters);
         // The extra level the recursion produced and the row that closed a cycle are both hidden here, in the same
@@ -2422,8 +2422,9 @@ public final class ModelQuery<E, K, M> {
          * @throws ModelQueryDefinitionException {@code MQ1407} for {@code having(...)} on an ungrouped query
          * @throws ModelQueryDefinitionException {@code MQ1402} for {@code keyset()} or {@code primaryKeyFirst(...)} on
          *     a grouped query
-         * @throws ModelQueryDefinitionException {@code MQ1901} for {@code keyset()} or {@code primaryKeyFirst(...)}
-         *     over a non-unique source (R-SRC-09)
+         * @throws ModelQueryDefinitionException {@code MQ1901} for {@code keyset()}, {@code primaryKeyFirst(...)} or
+         *     an order-sensitive window over a non-unique source, and {@code MQ1412} for a {@code firstBy} over one
+         *     (R-SRC-09, R-AGG-16)
          * @throws ModelQueryDefinitionException {@code MQ1905} for {@link #joinSource} on a query rooted at a source
          * @throws ModelQueryDefinitionException {@code MQ1910} for a {@link #joinSource} binding whose {@code on}
          *     pairs miss or exceed the source's key, over a non-unique or recursive source, or a join bound twice
@@ -2501,6 +2502,14 @@ public final class ModelQuery<E, K, M> {
                 }
             }
             boolean grouped = isGrouped(selection);
+            if (source != null) {
+                // By the rows this query reads, the source's own: which of two tied rows comes first is not decided.
+                selection.fields().forEach(field -> source.checkTies(field, grouped));
+                orderBy.forEach(order -> source.checkTies(order.column(), grouped));
+                if (having != null) {
+                    having.aggregates().forEach(aggregate -> source.checkTies(aggregate, grouped));
+                }
+            }
             if (!grouped && having != null) {
                 throw new ModelQueryDefinitionException(MqCode.MQ1407, model + ": having(...) needs a grouped query; "
                         + "add groupBy(...) or select an aggregate, or filter rows with where(...)");

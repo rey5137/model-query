@@ -173,8 +173,13 @@ stays allowed as a group key; `@GroupBy` on the whole-entity form is `MQ3028` at
 `AggregateField<M, C>` of the value's own type (R-AGG-03): the `value` of the first row of each group in the order
 given, `NULL` for a group with no row. The engine appends the root's id ascending after the caller's keys (every id
 component, by attribute name, as R-COL-32 does for `Correlated.first`), so ties pick the same row on every vendor.
-Over a source root it appends the source's key fields ascending instead, in key order (R-SRC-02). Null precedence
-follows R-COL-12, so say `nullsFirst()` or `nullsLast()`.
+Over a source root it appends the source's key fields ascending instead, in key order (R-SRC-02). Over a source
+without a unique key (R-SRC-09) that breaks no tie, so `firstBy` is `MQ1412` (D-377), filtered or not and wherever it is
+read: selected, in `having`, in `orderBy` or as a window's term. The rows it reads decide, not the query or source
+that declares it, so in a grouped source the inner source must be unique. It is raised at `build()` of the query or
+source, or while the statement is built for one only an `Agg.of` function renders; the message names the source and
+the way out: `@Discriminator`, `tree(...)` or grouping it first. A root that is neither an entity nor a source is
+`MQ1412` too (D-400). Null precedence follows R-COL-12, so say `nullsFirst()` or `nullsLast()`.
 The value is read, not compared: its `ColumnConverter` (if any) is applied to the result as for any column read, with
 no converter restriction. Equality and `hashCode` include the orders, so two `firstBy` over one value in different
 orders are two fields (give them an `as(...)` name, since both render the same default name). An order key that is
@@ -307,6 +312,7 @@ generated `GROUP_KEYS` `SelectSet`, and `QProductSales.query()` comes pre-config
 | AC-AGG-30 | `firstBy` whose value or order key reads a to-many join an earlier column created is `MQ1412`, as one that adds the join is, whatever the column order (R-AGG-16). |
 | AC-AGG-31 | INNER entity-join counts over the table, its id column and an INNER to-one descendant render `count(*)` when the attached root is eligible, for column and source anchors, including composite and embedded ids. LEFT, filtered LEFT, customizer and distinct counts keep their identity forms and unmatched rows count 0. Every INNER claim agrees with native `count(id)`, grouped and ungrouped, on every Tier-1 vendor and both Hibernate lines (R-AGG-19, D-199). `RowCountTest.ac_agg_31_entity_join_counts_match_native_ids_for_both_anchors_and_every_join_kind`, `ac_agg_31_inner_entity_joins_with_composite_and_embedded_ids_count_one_identity`, `RowCountEligibilityTest.ac_agg_31_an_entity_join_and_its_descendants_follow_the_recorded_kind_and_attached_root` and `HibernateEntityJoinTest.ac_agg_31_inner_entity_and_inner_descendant_count_rows`. |
 | AC-AGG-32 | A filtered COUNT over empty root and joined-entity inputs returns 0 on every Tier-1 vendor and both Hibernate lines; a filtered SUM over the same input stays NULL. Filtered COUNT wraps the provider or CASE count in `coalesce(<count>, 0)` (R-AGG-17, R-AGG-19, D-199). `RowCountTest.ac_agg_32_filtered_counts_over_empty_roots_and_entity_joins_are_zero_and_sums_stay_null` and `RowCountEligibilityTest.ac_agg_32_filtered_counts_over_empty_roots_and_entity_joins_are_zero_with_either_renderer`. |
+| AC-AGG-33 | `firstBy` over a non-unique source is `MQ1412` before any statement: plain, filtered, rounded, or read only by `having`, `orderBy` or a window, in an outer query and in a source over the source. Over a tree, a grouped, a discriminated or an `intersect` source with a unique side it builds, and ties pick the lowest source key. A branch and a query that joins a source are judged by their own rows. A root that is neither an entity nor a source is `MQ1412` (R-AGG-16, D-377, D-400). `SourceTiesTest.ac_agg_33_*`, `JoinContextWrapTest.ac_agg_33_*` and `FirstByTest.ac_agg_33_*`. |
 
 **AC-AGG-09.** Grouped reads, including a keyless export, check a key join even when `HAVING` erases the sole
 group (R-SRC-27). Run `KeyJoinExecutionTest.ac_agg_09_*`.

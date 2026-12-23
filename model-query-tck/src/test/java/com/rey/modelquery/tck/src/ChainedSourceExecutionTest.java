@@ -234,36 +234,40 @@ class ChainedSourceExecutionTest {
     @TckTest
     void ac_src_29_a_source_over_a_recursive_walk_carries_non_uniqueness_unless_grouped(TckDatabase db) {
         SourceQuery<FolderNode> walk = walk(TckFixture.FOLDER_TREE_ROOT, 3);
-        SourceQuery<RankedFolderNode> ungrouped = QRankedFolderNode.source(walk).build();
+        SourceQuery<PeerRankedFolder> ungrouped = QPeerRankedFolder.source(walk).build();
         assertThat(ungrouped.unique()).isFalse();
+        // The same walk under ROW_NUMBER, whose numbers would follow ties the key does not break (AC-SRC-88)
+        assertThat(assertCode(() -> QRankedFolderNode.source(walk).build(), MqCode.MQ1901))
+                .hasMessageContaining("ROW_NUMBER").hasMessageContaining("tree(...)");
 
         // Build-time MQ1901 on keyset and primaryKeyFirst
-        assertThat(assertCode(() -> QRankedFolderRow.query(ungrouped).select(QRankedFolderRow.ALL)
-                .orderBy(QRankedFolderRow.ID.asc()).keyset().build(), MqCode.MQ1901))
+        assertThat(assertCode(() -> QPeerRankedFolderRow.query(ungrouped).select(QPeerRankedFolderRow.ALL)
+                .orderBy(QPeerRankedFolderRow.ID.asc()).keyset().build(), MqCode.MQ1901))
                 .isInstanceOf(ModelQueryDefinitionException.class)
                 .hasMessageContaining("tree(...)");
-        assertThat(assertCode(() -> QRankedFolderRow.query(ungrouped).select(QRankedFolderRow.ALL)
-                .orderBy(QRankedFolderRow.ID.asc()).primaryKeyFirst(PrimaryKeyFirst.whenOffsetAbove(0)).build(),
+        assertThat(assertCode(() -> QPeerRankedFolderRow.query(ungrouped).select(QPeerRankedFolderRow.ALL)
+                .orderBy(QPeerRankedFolderRow.ID.asc()).primaryKeyFirst(PrimaryKeyFirst.whenOffsetAbove(0)).build(),
                 MqCode.MQ1901))
                 .isInstanceOf(ModelQueryDefinitionException.class)
                 .hasMessageContaining("tree(...)");
 
-        ModelQuery<RankedFolderNode, Long, RankedFolderRow> plain = QRankedFolderRow.query(ungrouped)
-                .select(QRankedFolderRow.ALL)
-                .orderBy(QRankedFolderRow.RANK.asc())
+        ModelQuery<PeerRankedFolder, Long, PeerRankedFolderRow> plain = QPeerRankedFolderRow.query(ungrouped)
+                .select(QPeerRankedFolderRow.ALL)
+                .orderBy(QPeerRankedFolderRow.RANK.asc(), QPeerRankedFolderRow.ID.asc())
                 .build();
 
-        if (refused(db, RankedFolderNode.class, plain)) {
+        if (refused(db, PeerRankedFolder.class, plain)) {
             return;
         }
-        SqlSnapshots.capture(db, ds -> withExecutor(ds, RankedFolderNode.class, executor -> {
-            List<RankedFolderRow> list = executor.list(plain, Limit.unlimited());
-            assertThat(rankedFolders(list)).containsExactly(
-                    "4|2|node-4|2|1", "5|2|node-5|2|2", "6|3|node-6|2|3",
-                    "2|1|node-2|1|4", "3|1|node-3|1|5", "1|null|node-1|0|6");
+        SqlSnapshots.capture(db, ds -> withExecutor(ds, PeerRankedFolder.class, executor -> {
+            List<PeerRankedFolderRow> list = executor.list(plain, Limit.unlimited());
+            assertThat(peerRankedFolders(list)).containsExactly(
+                    "4|2|node-4|2|1", "5|2|node-5|2|1", "6|3|node-6|2|1",
+                    "2|1|node-2|1|4", "3|1|node-3|1|4", "1|null|node-1|0|6");
             assertThat(executor.count(plain)).isEqualTo(6L);
-            Slice<RankedFolderRow> page = executor.page(plain, PageSpec.ofOffset(0, 2), CountMode.COUNT);
-            assertThat(rankedFolders(page.content())).containsExactly("4|2|node-4|2|1", "5|2|node-5|2|2");
+            Slice<PeerRankedFolderRow> page = executor.page(plain, PageSpec.ofOffset(0, 2), CountMode.COUNT);
+            assertThat(peerRankedFolders(page.content())).containsExactly(
+                    "4|2|node-4|2|1", "5|2|node-5|2|1");
             assertThat(page.total()).hasValue(6L);
 
             // Call-time MQ2212 before any statement on key-identifying reads
@@ -444,13 +448,13 @@ class ChainedSourceExecutionTest {
             List<String> sql = SqlSnapshots.capture(db, ds -> {
                 try (SessionFactory sf = JoinTestSupport.sessionFactory(ds)) {
                     sf.inSession(em -> {
-                        var executor = ModelQueryExecutor.create(em, RankedFolderNode.class, selected);
+                        var executor = ModelQueryExecutor.create(em, PeerRankedFolder.class, selected);
                         for (SourceQuery<FolderNode> walk : List.of(checkedTree(3, 1L), walk(1L, 3),
                                 checkedTree(2, TckFixture.FOLDER_CHAIN_ROOT),
                                 checkedTree(5, TckFixture.FOLDER_CYCLE_ROOT),
                                 walk(TckFixture.FOLDER_CHAIN_ROOT, 2), walk(TckFixture.FOLDER_CYCLE_ROOT, 5))) {
-                            var query = QRankedFolderRow.query(QRankedFolderNode.source(walk).build())
-                                    .select(QRankedFolderRow.ALL).orderBy(QRankedFolderRow.ID.asc()).build();
+                            var query = QPeerRankedFolderRow.query(QPeerRankedFolder.source(walk).build())
+                                    .select(QPeerRankedFolderRow.ALL).orderBy(QPeerRankedFolderRow.ID.asc()).build();
                             assertCode(() -> executor.list(query, Limit.unlimited()), MqCode.MQ4018);
                             assertCode(() -> executor.stream(query, Limit.unlimited(), stream -> stream.toList()),
                                     MqCode.MQ4018);
@@ -710,13 +714,13 @@ class ChainedSourceExecutionTest {
         // The whole chain, so no node is past maxDepth
         SourceQuery<FolderNode> chain = walk(TckFixture.FOLDER_CHAIN_ROOT, TckFixture.FOLDER_CHAIN_NODES);
         var walked = QFolderRow.query(chain).select(QFolderRow.ALL).orderBy(QFolderRow.ID.asc()).build();
-        var rankedWalk = QRankedFolderRow.query(QRankedFolderNode.source(chain).build()).select(QRankedFolderRow.ALL)
-                .orderBy(QRankedFolderRow.ID.asc()).build();
+        var rankedWalk = QPeerRankedFolderRow.query(QPeerRankedFolder.source(chain).build())
+                .select(QPeerRankedFolderRow.ALL).orderBy(QPeerRankedFolderRow.ID.asc()).build();
 
         assertReadsAsDefault(db, RankedOrderSource.class, ranked, "PAID", "SHIPPED", new BigDecimal("50.00"));
         assertReadsAsDefault(db, FolderNode.class, walked, TckFixture.FOLDER_CHAIN_ROOT);
-        if (!refused(db, RankedFolderNode.class, rankedWalk)) {
-            assertReadsAsDefault(db, RankedFolderNode.class, rankedWalk, TckFixture.FOLDER_CHAIN_ROOT);
+        if (!refused(db, PeerRankedFolder.class, rankedWalk)) {
+            assertReadsAsDefault(db, PeerRankedFolder.class, rankedWalk, TckFixture.FOLDER_CHAIN_ROOT);
         }
     }
 
@@ -784,6 +788,11 @@ class ChainedSourceExecutionTest {
     private static List<String> activities(List<RankedActivityRow> rows) {
         return rows.stream().map(r -> r.branch() + "|" + normalised(r.id()) + "|"
                 + normalised(r.label()) + "|" + normalised(r.rank())).toList();
+    }
+
+    private static List<String> peerRankedFolders(List<PeerRankedFolderRow> rows) {
+        return rows.stream().map(r -> normalised(r.id()) + "|" + normalised(r.parentId()) + "|" + r.name() + "|"
+                + normalised(r.level()) + "|" + normalised(r.rank())).toList();
     }
 
     private static List<String> rankedFolders(List<RankedFolderRow> rows) {

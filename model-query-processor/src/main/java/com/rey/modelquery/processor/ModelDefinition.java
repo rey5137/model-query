@@ -235,10 +235,14 @@ record ModelDefinition(
         return fields.stream().filter(field -> (field.column() || field.computed()) && field.groupBy()).toList();
     }
 
-    /** The constant usable for a window term, or null when the writer must read the underlying path directly. */
+    /**
+     * The constant usable for a window term, or null when the writer must read the underlying path directly. A term of
+     * an ungrouped model is an attribute of the root, which a {@code @Discriminator} field of that name is not.
+     */
     ModelField windowField(String term) {
         if (groupKeys().isEmpty()) {
-            return fields.stream().filter(f -> f.column() && f.converter() == null && f.attribute().equals(term))
+            return fields.stream().filter(f -> f.column() && !f.discriminated() && f.converter() == null
+                            && f.attribute().equals(term))
                     .findFirst().orElse(null);
         }
         return aggregates().stream().filter(f -> f.name().equals(term)).findFirst()

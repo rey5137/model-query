@@ -189,10 +189,10 @@ public final class JoinContext {
     /** For a {@link #rootedAt} context, the context its root was joined in; {@code null} everywhere else. */
     private JoinContext rootedIn;
     /**
-     * For a {@link #sourceOf} context, the CTE columns of the source's key, in key order; empty everywhere else. A
-     * {@code firstBy} over the source root appends them to break ties (R-AGG-16).
+     * For a {@link #sourceOf} context, the source its root reads; {@code null} everywhere else. A {@code firstBy} over
+     * the source root appends its key to break ties, and is refused when the key does not (R-AGG-16).
      */
-    private List<String> sourceKey = List.of();
+    private SourceQuery<?> source;
     /**
      * The to-many joins this context itself made, in resolution order: a source's {@code where} predicate that
      * crosses one is {@code MQ1906} (R-SRC-03). A nested {@code exists} joins on a context of its own, so the paths
@@ -273,20 +273,20 @@ public final class JoinContext {
      * A read context over {@code cte}, the root of a source's columns, for the source model {@code model}: its
      * {@link TableField#source} root resolves to it and its columns read the CTE's field-named elements (R-SRC-10).
      * The {@code model} is the context's root type, so a column's {@code MQ1003} check passes for the source root;
-     * {@code key} names the CTE columns of the source's key ({@link SourceQuery#keyColumns()}).
+     * {@code source} is what the CTE holds.
      */
-    static JoinContext sourceOf(Root<?> cte, Class<?> model, List<String> key, CriteriaBuilder cb,
+    static JoinContext sourceOf(Root<?> cte, Class<?> model, SourceQuery<?> source, CriteriaBuilder cb,
             CommonAbstractCriteria query, RenderOptions options) {
         JoinContext ctx = new JoinContext(cte, model, cb, query, JoinKey.root(model), Set.of(), options,
                 new HashSet<>());
         ctx.readsToOneLeft = true;
-        ctx.sourceKey = List.copyOf(key);
+        ctx.source = Objects.requireNonNull(source, "source");
         return ctx;
     }
 
-    /** The CTE columns of the key of the source this context's root reads, in key order; empty for any other root. */
-    List<String> sourceKey() {
-        return sourceKey;
+    /** The source this context's root reads, or {@code null} for any other root. */
+    SourceQuery<?> source() {
+        return source;
     }
 
     JoinContext rootedAt(From<?, ?> join, Class<?> entity) {
@@ -1198,7 +1198,7 @@ public final class JoinContext {
     @SuppressWarnings("unchecked") // The entity class matches the root model and resolution is identical.
     private <E> Root<E> ownRoot(TableField<E, E> table, String label) {
         Class<E> entity = table.rootEntity();
-        if (entity == null || table.isJoinedEntity() || table.isSource() || !sourceKey.isEmpty()
+        if (entity == null || table.isJoinedEntity() || table.isSource() || source != null
                 || !(root instanceof Root<?> outerRoot) || !entity.equals(rootType)
                 || !entity.equals(outerRoot.getModel().getJavaType()) || table.resolve(this) != outerRoot) {
             throw cannotWrap(label, table.describe() + " is not the statement's own entity root");

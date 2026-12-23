@@ -31,6 +31,7 @@ import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -91,7 +92,7 @@ class WindowFieldTest {
 
     /** A window over the source's statuses, ordered as {@code window}'s own {@code orderBy} says. */
     private static WindowField<Source, Long> window(WindowFunction function, WindowFrame frame) {
-        return WindowField.of(Source.class, function, Long.class, TOTAL, List.of(STATUS), List.of(PLACED_AT.asc()),
+        return WindowField.of(Source.class, function, Long.class, ID, List.of(STATUS), List.of(PLACED_AT.asc()),
                 frame).named("w");
     }
 
@@ -186,6 +187,82 @@ class WindowFieldTest {
             assertThat(WindowField.of(Source.class, fn, primitive, argument, List.of(), List.of(ID.asc()), frame)
                     .type()).isEqualTo(floating ? Double.class : Long.class);
         }
+    }
+
+    private static void wrongType(String returned, String declared, ThrowingCallable definition) {
+        assertThatExceptionOfType(ModelQueryDefinitionException.class).isThrownBy(definition)
+                .withMessageContaining("returns " + returned + ", field is " + declared)
+                .satisfies(error -> assertThat(error.code()).isEqualTo(MqCode.MQ3032));
+    }
+
+    private static <C> WindowField<Source, C> over(WindowFunction fn, Class<C> type, SelectField<Source, ?> argument) {
+        boolean offset = fn == LAG || fn == LEAD;
+        return WindowField.of(Source.class, fn, type, argument, List.of(), List.of(ID.asc()),
+                offset ? NONE : ROWS_UNBOUNDED_PRECEDING_TO_CURRENT_ROW);
+    }
+
+    private static <C extends Number> ColumnField<Source, Entity, C> number(Class<C> type) {
+        return ColumnField.of(Source.class, ROOT, "number", type);
+    }
+
+    @Test
+    void ac_src_89_a_value_function_or_an_extremum_returns_its_arguments_type() {
+        for (var fn : List.of(LAG, LEAD, FIRST_VALUE, LAST_VALUE, WindowFunction.NTH_VALUE, MIN, MAX)) {
+            wrongType("Long", "String", () -> over(fn, String.class, ID));
+            wrongType("Long", "Integer", () -> over(fn, int.class, ID));
+            wrongType("Long", "Integer", () -> over(fn, Integer.class, Agg.<Source>count(ROOT)));
+            assertThat(over(fn, Long.class, ID).type()).isEqualTo(Long.class);
+            assertThat(over(fn, long.class, ID).type()).isEqualTo(Long.class);
+            assertThat(over(fn, Long.class, Agg.<Source>count(ROOT)).type()).isEqualTo(Long.class);
+        }
+    }
+
+    @Test
+    void ac_src_89_a_sum_returns_what_the_processor_gives_it() {
+        wrongType("Long", "Integer", () -> over(SUM, Integer.class, number(Integer.class)));
+        wrongType("Long", "Short", () -> over(SUM, Short.class, number(Short.class)));
+        wrongType("Long", "BigDecimal", () -> over(SUM, BigDecimal.class, ID));
+        wrongType("BigDecimal", "Double", () -> over(SUM, Double.class, TOTAL));
+        for (var narrow : List.of(Integer.class, Short.class, Byte.class, Long.class)) {
+            assertThat(over(SUM, long.class, number(narrow)).type()).isEqualTo(Long.class);
+        }
+        assertThat(over(SUM, BigDecimal.class, TOTAL).type()).isEqualTo(BigDecimal.class);
+        assertThat(over(SUM, Double.class, number(Double.class)).type()).isEqualTo(Double.class);
+        for (var other : List.of(STATUS, number(Float.class), number(java.math.BigInteger.class))) {
+            assertThatExceptionOfType(ModelQueryDefinitionException.class)
+                    .isThrownBy(() -> over(SUM, other.type(), other))
+                    .withMessageContaining("Source.SUM over " + other.type().getSimpleName() + " is not supported")
+                    .satisfies(error -> assertThat(error.code()).isEqualTo(MqCode.MQ3032));
+        }
+    }
+
+    @Test
+    void ac_src_89_a_converted_argument_is_read_as_either_of_its_types() {
+        ColumnField<Source, Entity, String> cents = ColumnField.of(Source.class, ROOT, "cents", String.class,
+                Integer.class, new OrderedColumnConverter<String, Integer>() {
+                    @Override
+                    public String toModel(Integer attribute) {
+                        return attribute.toString();
+                    }
+
+                    @Override
+                    public Integer toAttribute(String model) {
+                        return Integer.valueOf(model);
+                    }
+                });
+        for (var argument : List.of(cents, Agg.firstBy(cents, ID.asc()))) {
+            assertThat(over(LAG, String.class, argument).type()).isEqualTo(String.class);
+            assertThat(over(LAG, Integer.class, argument).type()).isEqualTo(Integer.class);
+            wrongType("String", "Long", () -> over(LAG, Long.class, argument));
+        }
+        assertThat(over(SUM, Long.class, cents).type()).isEqualTo(Long.class);
+        wrongType("Long", "Integer", () -> over(SUM, Integer.class, cents));
+    }
+
+    @Test
+    void ac_src_89_a_window_without_an_argument_is_still_checked_where_it_is_rendered() {
+        assertThat(over(LAG, Long.class, null).type()).isEqualTo(Long.class);
+        assertThat(over(SUM, Long.class, null).type()).isEqualTo(Long.class);
     }
 
     @Test
@@ -344,11 +421,12 @@ class WindowFieldTest {
         assertThatIllegalArgumentException().isThrownBy(() -> window(WindowFunction.NTH_VALUE, NONE).withNth(-1));
         assertThatIllegalArgumentException().isThrownBy(() -> lag.withFallback(ID).withFallback(0L));
         assertThatIllegalArgumentException().isThrownBy(() -> lag.withFallback(0L).withFallback(ID));
-        assertThatIllegalArgumentException().isThrownBy(() -> window(LAG, NONE).withFallback(1L));
         assertThatIllegalArgumentException().isThrownBy(() -> lag.withFallback((Long) null));
-        var mismatch = WindowField.of(Source.class, LAG, Long.class, STATUS, List.of(), List.of(ID.asc()), NONE);
-        assertThatIllegalArgumentException().isThrownBy(() -> mismatch.withFallback(ID));
-        assertThatIllegalArgumentException().isThrownBy(() -> mismatch.withFallback(1L));
+        // A fallback of the declared type, not the argument's, is never reached (AC-SRC-89).
+        wrongType("BigDecimal", "Long", () -> WindowField.of(Source.class, LAG, Long.class, TOTAL, List.of(STATUS),
+                List.of(PLACED_AT.asc()), NONE));
+        wrongType("String", "Long", () -> WindowField.of(Source.class, LAG, Long.class, STATUS, List.of(),
+                List.of(ID.asc()), NONE));
         refuseLiteral(String.class, "converted", "missing");
     }
 

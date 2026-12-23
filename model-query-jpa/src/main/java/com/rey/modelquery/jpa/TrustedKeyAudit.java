@@ -10,7 +10,11 @@ public enum TrustedKeyAudit {
     @Incubating
     NONE,
 
-    /** Audit the key once per factory, join definition and effective target filter. */
+    /**
+     * Audit the whole target once per factory and join definition, before the first statement that carries the join. A
+     * clean answer serves every target filter. Where the target has a duplicate, a filtered read is audited under its
+     * own filter, so a duplicate the filter leaves out does not fail it.
+     */
     @Incubating
     FIRST_USE
 }

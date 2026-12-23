@@ -1572,13 +1572,13 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     @Incubating
     private void auditTrustedKey(TrustedKey key) {
         var factory = em.getEntityManagerFactory();
-        TrustedKeys.audit(factory, key, () -> {
+        TrustedKeys.audit(factory, key, scanned -> {
             // The result outlives this transaction, so resource-local audits use their own persistence context.
             var scanning = factory.createEntityManager();
             try {
-                var audit = key.audit(scanning.getCriteriaBuilder());
-                var query = create(key, scanning, audit.query(), null, null, audit.joins()).setMaxResults(1);
-                return rows(key, query).stream().findFirst().map(row -> Arrays.toString(row.toArray()));
+                var audit = scanned.audit(scanning.getCriteriaBuilder());
+                var query = create(scanned, scanning, audit.query(), null, null, audit.joins()).setMaxResults(1);
+                return rows(scanned, query).stream().findFirst().map(row -> Arrays.toString(row.toArray()));
             } finally {
                 scanning.close();
             }

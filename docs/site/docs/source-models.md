@@ -139,7 +139,8 @@ A source over a polymorphic entity root can also declare treated columns and `@S
 `@Window` puts a window function in the source's CTE, so an outer model reads its value as a plain column. The field's
 type is the function's result type (`Long` for `ROW_NUMBER`, `RANK`, `DENSE_RANK` and `COUNT`, the argument's type
 for `LAG`, `LEAD`, `FIRST_VALUE`, `LAST_VALUE`, `MIN` and `MAX`, and `@Aggregate`'s rule for `SUM` and `AVG`).
-A mismatch is `MQ3032`.
+A mismatch is `MQ3032`, at compile time and when a hand-written `WindowField.of(...)` is constructed. There an argument
+with a converter may be declared as its model type or its attribute's.
 
 <!-- from WindowFieldExecutionTest#ac_src_05_every_window_function_reads_the_values_its_hand_written_sql_reads -->
 
@@ -215,9 +216,10 @@ A converter known only to the provider fails at rendering (`MQ1508`).
 ### Ties and frames
 
 For `ROW_NUMBER`, `NTILE`, `LAG`, `LEAD`, `FIRST_VALUE`, `LAST_VALUE`, `NTH_VALUE` and aggregates under `ROWS`,
-the engine appends missing source key columns in ascending order. Positions are stable only when the resulting
-order uniquely identifies each row in its partition. If two `UNION ALL` branches can share a key and sort value,
-add tie-breakers to `orderBy`, such as a branch identifier when keys are unique within each branch.
+the engine appends missing source key columns in ascending order, so tied rows keep their positions on every run.
+Over a source whose key does not identify a row, such as a `UNION ALL` without a discriminator, that settles nothing,
+and these functions are `MQ1901` when the query or source is built. Give the branches a `@Discriminator`, walk with
+`tree(...)`, or group the source first. See [Non-unique sources](#non-unique-sources).
 
 `RANK`, `DENSE_RANK`, `PERCENT_RANK`, `CUME_DIST` and other aggregates keep the written order so peers stay together.
 
@@ -305,6 +307,29 @@ alone cannot prove a unique application key. Reusing a discriminator value acros
 construction, except for a distinct `union` of one ungrouped, window-free branch model with the same
 discriminator value.
 
+The discriminator is a constant of its branch, not an attribute of the entity. Filter it in the query over the source.
+A branch whose own `where`, `having` or window reads it is `MQ1904`. To filter the entity's own attribute of that name,
+declare a `@FilterColumn` for it. A `@Window` term of an ungrouped branch already names the entity's attribute.
+
+The select list is not checked. An aggregate or an expression over the discriminator, such as `Agg.max(KIND)` or
+`Expr.concat(KIND, NAME)`, reads the entity's attribute of that name instead of the constant, or fails when there is
+none. An expression over a `@Depth` field does the same. Build such a value in the query over the source.
+
+### Keys of hand-built sources
+
+The processor checks a generated source's key. A source built with `SourceQuery.builder(...)` is checked when it is
+built or combined:
+
+- A grouped source's key is every group key and nothing else, in any order (`MQ1904`).
+- An ungrouped source over another source keeps the inner key's fields, in order (`MQ1904`).
+- Both sides of a set operation have the same key fields, in order (`MQ1904`).
+- A field of an ungrouped source can't cross a to-many join (`MQ1906`, before any statement), because the row would
+  repeat once per joined line. Group the source, or read the lines in the outer query.
+
+The key of an ungrouped source over an **entity** is not checked: use the entity's id or a column that is unique in the
+rows the source reads. With any other key, joining the source repeats rows, and keyset pages and exports can skip or
+repeat them.
+
 ### Combine filters on one model
 
 Build each branch from the same plain model. A paid order in the first ten ids has identical projected values in
@@ -385,6 +410,11 @@ On a query over one, every feature that identifies a row by its key is refused b
 |---|---|---|
 | `keyset()`, `primaryKeyFirst(...)` | the outer `build()` | `MQ1901` |
 | `export`, `byKeys`, `one(q, key)`, a fetch plan with a child, join plan or enricher | the executor call | `MQ2212` |
+| A window that [breaks ties by the key](#ties-and-frames), such as `ROW_NUMBER` or `LAG` | `build()` of the query or source over it | `MQ1901` |
+| [`Agg.firstBy`](grouped-queries.md#first-value-in-a-group) | `build()` of the query or source over it | `MQ1412` |
+
+The last two could pick a different row on each run. A window over the groups of a grouped source is fine, because
+each group is one row, and so are `RANK`, `DENSE_RANK`, `PERCENT_RANK` and `CUME_DIST`.
 
 `list`, `count`, `first`, `stream` and offset `page` work. On a non-unique source the key cannot break ties, so offset
 paging appends every selected outer column, ascending, as tie-breakers after the definition's `orderBy` and the key: two
@@ -426,9 +456,11 @@ reads wrong at the call site rather than at run time. A recursive model must cal
 before `build()`:
 without it the source would quietly return the seed rows alone, which is `MQ1902`, as is a `maxDepth` below 1 or above
 `Integer.MAX_VALUE - 2`. The walk joins each level to the one before by those two columns, so they must be [stored
-alike](filters.md#columns-stored-alike), or the step is `MQ1902` too. A recursive source takes no `@Window`,
-`@Aggregate` or `@GroupBy` — every database forbids all three in the recursive term — and exactly one `@Depth`, an
-`Integer` (`MQ3037`).
+alike](filters.md#columns-stored-alike), or the step is `MQ1902` too. The level is not an attribute of the entity, so
+filter it in the query over the source; the source's own `where` on it is `MQ1902`.
+
+A recursive source takes no `@Window`, `@Aggregate` or `@GroupBy` — every database forbids all three in the recursive
+term — and exactly one `@Depth`, an `Integer` (`MQ3037`).
 
 The CTE steps to level `maxDepth + 1`, and the cycle clause marks the row that closes a cycle; the outer query filters
 both out. The statement reads the smallest key past `maxDepth` and the smallest marked key from its own first row and
@@ -965,10 +997,13 @@ Duplicate target keys can duplicate or skip rows. Inspection records the mode an
 To audit trusted joins, set `ModelQueryConfig#trustedKeyAudit(TrustedKeyAudit.FIRST_USE)` in plain JPA or
 [`modelquery.entity-joins.trusted-key-audit=first-use` in the Spring starter](spring.md#properties). The default is
 `NONE`. Before the first statement carrying a trusted join, after support preflight, the audit scans the entire
-target with the bound target-side filter, ignoring `when` and rows with NULL key parts. The audit caches clean or
-duplicate results per factory, definition instance and bound target filter. A duplicate raises `MQ2213` with the
-join, key attributes and duplicate tuple, including when a later read uses the cached result. Later writes can
-invalidate a clean result. The scan uses a separate entity manager and one extra connection for its statement.
+target, ignoring the join's filter, `when` and rows with NULL key parts. A clean result is kept per factory and
+definition instance and holds for every filter value. If the target has a duplicate, a read with a `joinFilter` scans
+again with its own filter, so a duplicate outside the filter does not fail it. The last 64 such results per definition
+are kept. On a large target, index the key columns: the first scan reads all of them. A duplicate raises `MQ2213` with
+the join, key attributes and duplicate tuple, including when a later read uses the cached result. Later writes can
+invalidate a clean result, also for a filter first used after them. Each scan uses a separate entity manager and one
+extra connection for its statement.
 With resource-local transactions it sees committed data outside the caller's transaction. Under JTA it joins the
 caller's global transaction and can see the caller's changes. The portability dry run skips audit SQL and leaves
 the audit cache empty.
@@ -1148,7 +1183,8 @@ The error names the matching constant to use. For example, select `QRankedOrderS
 read, and use `QRankedOrderSource.ID` in the source body's filters.
 
 Key-based features follow the source's uniqueness, just as with a separate outer model. A non-unique source
-refuses keyset and primary-key-first paging with `MQ1901`, and key-identifying execution with `MQ2212`.
+refuses keyset and primary-key-first paging with `MQ1901`, and key-identifying execution with `MQ2212`; the
+[table above](#non-unique-sources) lists the rest.
 Grouping or a checked tree can establish uniqueness. Key predicates stay above the full source as described
 [above](#sources-over-sources), and direct reads have no fetch plans because a source cannot declare `@Child`.
 

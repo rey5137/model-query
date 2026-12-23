@@ -17,6 +17,7 @@ import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.NullOrdering;
 import com.rey.modelquery.core.SelectSet;
+import com.rey.modelquery.core.SourceQuery;
 import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
@@ -32,8 +33,11 @@ import com.rey.modelquery.tck.col.OrderEntity;
 import com.rey.modelquery.tck.col.OrderItemEntity;
 import com.rey.modelquery.tck.flt.OperatorProviderSupport;
 import com.rey.modelquery.tck.harness.TckDatabase;
+import com.rey.modelquery.tck.harness.TckFixture;
 import com.rey.modelquery.tck.harness.TckTest;
 import com.rey.modelquery.tck.sql.SqlSnapshots;
+import com.rey.modelquery.tck.src.FolderNode;
+import com.rey.modelquery.tck.src.QFolderNode;
 import com.rey.modelquery.tck.vnd.VendorAggregates;
 import jakarta.persistence.Query;
 import java.time.Duration;
@@ -51,9 +55,9 @@ import org.junit.jupiter.api.Assumptions;
  * {@code Agg.firstBy} on every target: the same value on PostgreSQL and H2 under ties and NULL keys, a converted value
  * read through its converter, an empty group, a filtered one whose first row fails the filter, and the refusals before
  * any statement: a vendor without the feature ({@code MQ4015}), a provider without the renderer ({@code MQ4014}) and a
- * value read through a to-many join ({@code MQ1412}) (spec api/13 R-AGG-16, AC-AGG-18, AC-AGG-19). The rows are
- * {@code first_by_rows}: group 1 holds a tie on its greatest key and a NULL key, group 2 only NULL keys, group 3 a
- * NULL value.
+ * value read through a to-many join ({@code MQ1412}) (spec api/13 R-AGG-16, AC-AGG-18, AC-AGG-19, AC-AGG-33). The
+ * rows are {@code first_by_rows}: group 1 holds a tie on its greatest key and a NULL key, group 2 only NULL keys,
+ * group 3 a NULL value.
  */
 class FirstByTest {
 
@@ -285,7 +289,60 @@ class FirstByTest {
         assertThat(sql).noneMatch(s -> s.contains("first_by_rows"));
     }
 
+    // ---- AC-AGG-33
+
+    /** A level of {@code folder_nodes} and the first of its nodes. */
+    record LevelPick(Integer level, Long node) {}
+
+    private static final TableField<FolderNode, FolderNode> FOLDERS = TableField.source(FolderNode.class);
+    private static final ColumnField<LevelPick, FolderNode, Integer> LEVEL =
+            ColumnField.over(LevelPick.class, FOLDERS, QFolderNode.LEVEL).named("level");
+    private static final ColumnField<LevelPick, FolderNode, Long> NODE =
+            ColumnField.over(LevelPick.class, FOLDERS, QFolderNode.ID).named("node");
+    private static final ColumnField<LevelPick, FolderNode, Long> PARENT =
+            ColumnField.over(LevelPick.class, FOLDERS, QFolderNode.PARENT_ID).named("parent");
+
+    private static ModelQuery<FolderNode, ?, LevelPick> levels(SourceQuery<FolderNode> walk,
+            AggregateField<LevelPick, Long> first) {
+        return ModelQuery.builder(FOLDERS, row -> new LevelPick(row.get(LEVEL), row.get(first)), walk)
+                .select(SelectSet.of(LEVEL, first)).groupBy(LEVEL).orderBy(LEVEL.asc()).build();
+    }
+
+    @TckTest
+    void ac_agg_33_a_first_by_over_a_source_ties_by_its_key_and_is_refused_where_the_key_repeats(TckDatabase db) {
+        assumeFirstBy(db);
+        var seed = QFolderNode.source().where(f -> f.eq(QFolderNode.ID, TckFixture.FOLDER_TREE_ROOT));
+        var tree = seed.tree(step -> step.childKey(QFolderNode.PARENT_ID).parentKey(QFolderNode.ID), 3).build();
+        var walk = seed.recursive(step -> step.childKey(QFolderNode.PARENT_ID).parentKey(QFolderNode.ID), 3).build();
+        var first = Agg.firstBy(NODE, PARENT.desc().nullsLast());
+        // No build sees the aggregate inside a function, so its rendering refuses it.
+        var hidden = Agg.<LevelPick, Long>of("hidden", Long.class, (ctx, cb) -> first.expression(ctx));
+
+        assertThatThrownBy(() -> levels(walk, first)).isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                e -> assertThat(e.code()).isEqualTo(MqCode.MQ1412)).hasMessageContaining("tree(...)");
+        List<String> sql = SqlSnapshots.capture(db, ds -> onFolders(ds, executor ->
+                assertThatThrownBy(() -> executor.list(levels(walk, hidden), Limit.unlimited()))
+                        .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                                e -> assertThat(e.code()).isEqualTo(MqCode.MQ1412))));
+        assertThat(sql).noneMatch(s -> s.contains("folder_nodes"));
+
+        // Nodes 2 and 3 tie on parent 1, and node 6 has the greatest parent of its level.
+        onFolders(JoinTestSupport.dataSource(db), executor -> {
+            for (var field : List.of(first, hidden)) {
+                assertThat(executor.list(levels(tree, field), Limit.unlimited())).containsExactly(
+                        new LevelPick(0, 1L), new LevelPick(1, 2L), new LevelPick(2, 6L));
+            }
+        });
+    }
+
     // ---- support
+
+    private static void onFolders(DataSource ds, Consumer<ModelQueryExecutor<FolderNode>> work) {
+        try (SessionFactory sf = JoinTestSupport.sessionFactory(ds)) {
+            sf.inSession(em -> work.accept(
+                    ModelQueryExecutor.create(em, FolderNode.class, ModelQueryConfig.defaults())));
+        }
+    }
 
     private static void assumeFirstBy(TckDatabase db) {
         Assumptions.assumeTrue(VendorAggregates.servesFirstBy(db), "MySQL has no array aggregate: MQ4015 (AC-AGG-19)");

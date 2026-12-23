@@ -111,7 +111,8 @@ public final class ModelQueryConfig {
 
     /**
      * Returns a configuration that audits trusted key joins as specified (R-SRC-28).
-     * A first-use audit reads on a separate entity manager and uses one extra connection for one statement.
+     * Each scan of a first-use audit reads on a separate entity manager and uses one extra connection for its
+     * statement.
      * Under JTA it participates in the caller's global transaction.
      */
     @Incubating

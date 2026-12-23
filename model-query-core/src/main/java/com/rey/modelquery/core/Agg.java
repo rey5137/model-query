@@ -51,7 +51,7 @@ public final class Agg {
         boolean joined = table.isJoinedSource();
         boolean source = table.isSource();
         String owner = "count(" + table.describe() + ")";
-        return new AggregateField<>(AggregateField.Kind.COUNT, table.key(), name, "", Long.class, null, null,
+        return new AggregateField<>(AggregateField.Kind.COUNT, table.key(), name, "", Long.class, null, null, null,
                 (ctx, cb) -> joined ? ctx.joinedSourceKey(table.key(), owner)
                         : source ? cb.literal(1) : table.resolve(ctx));
     }
@@ -145,15 +145,17 @@ public final class Agg {
 
     /**
      * The value of {@code value} on the first row of each group in the order {@code order}, {@code more}, with the
-     * root's id appended ascending so a tie picks the same row everywhere (R-AGG-16). It is the value's own type and
+     * root's id appended ascending so a tie picks the same row everywhere (R-AGG-16); over a source, the source's key,
+     * which must be unique ({@link SourceQuery#unique()}). It is the value's own type and
      * its converter applies; a group with no row is {@code NULL}. A filtered one ({@link AggregateField#filter}) uses
      * the database's {@code FILTER}, and the provider must render it. Null precedence follows R-COL-12: say
      * {@code nullsFirst()} or {@code nullsLast()}.
      *
      * @throws ModelQueryDefinitionException {@code MQ1412} for an order key that is itself an aggregate or window;
      *     when the query is built, also a value or order key read through a to-many join, whose rows the root's id
-     *     does not order. At build time too, {@code MQ4015} when the target's vendor has no form of it and
-     *     {@code MQ4014} when the provider cannot render it
+     *     does not order, and the rows of a source without a unique key: give its branches a {@code @Discriminator},
+     *     use {@code tree(...)} or group it first. At build time too, {@code MQ4015} when the target's vendor has no
+     *     form of it and {@code MQ4014} when the provider cannot render it
      */
     @Incubating
     @SafeVarargs
@@ -238,7 +240,7 @@ public final class Agg {
         Objects.requireNonNull(value, "value");
         if (value instanceof ColumnField<?, ?, ?> column) {
             return new AggregateField<>(AggregateField.Kind.COUNT, column.table().key(), column.name(), "",
-                    Long.class, null, null, (ctx, cb) -> column.expression(ctx));
+                    Long.class, null, column, null, (ctx, cb) -> column.expression(ctx));
         }
         ExpressionField<M, ?> expression = (ExpressionField<M, ?>) value;
         return expressionOver(AggregateField.Kind.COUNT, expression, Long.class);
@@ -339,7 +341,7 @@ public final class Agg {
 
     private static <M, C> AggregateField<M, C> over(AggregateField.Kind kind, ColumnField<M, ?, ?> column,
             Class<C> type) {
-        return new AggregateField<>(kind, column.table().key(), column.name(), "", type, null, null,
+        return new AggregateField<>(kind, column.table().key(), column.name(), "", type, null, column, null,
                 (ctx, cb) -> column.path(ctx));
     }
 
@@ -347,14 +349,14 @@ public final class Agg {
     private static <M, C> AggregateField<M, C> extreme(AggregateField.Kind kind, ColumnField<M, ?, C> column) {
         Objects.requireNonNull(column, "column");
         return new AggregateField<>(kind, column.table().key(), column.name(), "", column.type(),
-                column, null, (ctx, cb) -> column.path(ctx));
+                column, column, null, (ctx, cb) -> column.path(ctx));
     }
 
     /** An aggregate over an expression, keyed structurally by the expression (R-AGG-13). */
     private static <M, C> AggregateField<M, C> expressionOver(AggregateField.Kind kind,
             ExpressionField<M, ?> expression, Class<C> type) {
         checkCorrelated(expression);
-        return new AggregateField<>(kind, null, "", "", type, null, expression,
+        return new AggregateField<>(kind, null, "", "", type, null, null, expression,
                 (ctx, cb) -> expression.expression(ctx));
     }
 

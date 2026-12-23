@@ -419,7 +419,7 @@ class TreatSourceTest {
         var high = SourceQuery.builder(Body.class, root, SelectSet.of(innerStatus, innerNumber),
                 PrimaryKey.of(innerStatus), inner).where(f -> f.gt(innerStatus, "s2")).build();
         // The compared rows hold no id: a base payment, a bank and a card without a number are one row.
-        var byNumber = SourceQuery.builder(Body.class, root, SelectSet.of(innerNumber), PrimaryKey.of(innerNumber),
+        var byNumber = SourceQuery.builder(Body.class, root, SelectSet.of(innerNumber), PrimaryKey.of(innerStatus),
                 inner).build();
         s.seeded(db, executor -> {
             List<String> all = List.of("s1:null", "s2:1111", "s3:null", "s4:null", "s5:5555");
@@ -571,15 +571,16 @@ class TreatSourceTest {
         // the grouped branch can't select.
         var needsAnchor = SourceQuery.builder(Body.class, s.root, SelectSet.of(status, number), PrimaryKey.of(status))
                 .build();
-        var grouped = SourceQuery.builder(Body.class, cards, SelectSet.of(cardStatus, cardNumber),
-                PrimaryKey.composite(cardStatus, cardNumber), SelectSet.of(cardStatus, cardNumber)).build();
+        var least = Agg.min(cardNumber).named("reference");
+        var grouped = SourceQuery.builder(Body.class, cards, SelectSet.of(cardStatus, least),
+                PrimaryKey.of(cardStatus), SelectSet.of(cardStatus)).build();
         var refused = ModelQuery.builder(root, row -> "refused", needsAnchor.unionAll(grouped))
                 .select(SelectSet.of(outerStatus, outerReference)).build();
         // A treated branch that selects its root id needs no anchor, so it combines with a grouped one.
         var selectsId = SourceQuery.builder(Body.class, s.root, SelectSet.of(id, status, number), PrimaryKey.of(id))
                 .build();
-        var groupedById = SourceQuery.builder(Body.class, cards, SelectSet.of(cardId, cardStatus, cardNumber),
-                PrimaryKey.of(cardId), SelectSet.of(cardId, cardStatus, cardNumber)).build();
+        var groupedById = SourceQuery.builder(Body.class, cards, SelectSet.of(cardId,
+                Agg.min(cardStatus).named("status"), least), PrimaryKey.of(cardId), SelectSet.of(cardId)).build();
         var admitted = ModelQuery.builder(root, row -> row.get(outerStatus) + ":" + row.get(outerReference),
                         selectsId.unionAll(groupedById)).select(SelectSet.of(outerStatus, outerReference))
                 .orderBy(outerStatus.asc()).build();

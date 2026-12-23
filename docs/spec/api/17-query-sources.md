@@ -67,6 +67,19 @@ field with `MQ3019` (R-PROC-21). A grouped source may instead map an inner sourc
 that column. Its nullability is checked at execution (`MQ2201`/`MQ2202`, R-SRC-16, D-302). A source model's fields
 may not read through a to-many join, which is `MQ3031` too.
 
+A hand-built `SourceQuery` is checked for its key as well (D-389, D-400). A discriminator the source fixes is a
+constant, so the first two rules leave it out:
+
+- **Grouped:** the key's columns are the group keys, all of them and nothing else, in any order, else `MQ1904` at
+  `build()`. The discriminator is not a group key.
+- **Ungrouped over a source:** the key reads the inner source's key fields, in order, else `MQ1904` at `build()`.
+- **Combined:** both sides have the same key properties in the same order, else `MQ1904` where the operation is built.
+- **To-many:** a field of an ungrouped source that crosses a to-many join is `MQ1906` when its body is built for a
+  statement, before any runs, since the row would repeat once per joined line. A grouped source may aggregate over one.
+- **Ungrouped over an entity:** the key is not checked. It is the caller's promise that no two rows share it, by the
+  id or another unique column. A wrong one repeats outer rows where the source is joined, and skips or repeats rows in
+  keyset pages and exports.
+
 **R-SRC-03** What that uniqueness buys, and what keeps it:
 
 - **A to-many filter inside a source is an explicit `exists`.** A `where` predicate whose path crosses a to-many join
@@ -216,6 +229,16 @@ for the operation's `SourceFeature` is `MQ4015`, before any statement (R-SRC-11)
   `except` L. The `MQ1904` clash check compares the two sides' sets, and uniqueness needs them disjoint; the clash check
   is skipped for a distinct `union` whose leaves all read one model. Two sides whose fields differ in order, property,
   type or converter are `MQ1904` where `combine` is built, since their rows would not compare as the same shape.
+  In the source that fixes it, the discriminator is a constant and no attribute of the root. Its own `where`, `having`
+  or a window's argument, fallback, partition or order that reads it is `MQ1904` at `build()`, wherever the column
+  sits: under `not` or `or`, on the right-hand side, in an expression, in an aggregate's argument, order or filter, or
+  lifted into an `exists` (D-389). Filter it in the query over the source. A column of that name on another table stays
+  allowed, and so does another constant over the entity's own attribute (a `@FilterColumn`'s), also as an aggregate's
+  argument. A `@Window` term of an ungrouped model is an attribute of the root (R-PROC-36), so it reads that attribute
+  even when the discriminator has its name. Known limits (D-400): a custom predicate, a custom operator's own SQL and an
+  `Agg.of` are opaque, and a selected aggregate or expression over the constant, such as `Agg.max(KIND)` or
+  `Expr.concat(KIND, NAME)`, isn't refused. Each reads the entity's attribute, or fails when there is none. A selected
+  expression over the `@Depth` field does the same.
 - **By one branch model (D-309).** A distinct `union` of one model with the same discriminator value, if any,
   needs identical columns for each key the branches share. Only then does SQL collapse overlapping rows.
   Compare the projected field definitions in order across all leaves, recursively through inner sources.
@@ -238,6 +261,14 @@ identifies a row by its key is refused before any statement:
 | `keyset()`, `primaryKeyFirst(...)` | the outer `build()` | `MQ1901` |
 | `export`, `byKeys`, `one(q, key)`, a fetch plan with a child, join plan or enricher | the executor call | `MQ2212` |
 | `joinSource` (R-SRC-21) | the outer `build()` | `MQ1910` |
+| an order-sensitive window (R-SRC-04) | `build()` of the query or source over it | `MQ1901` |
+| `Agg.firstBy` (`api/13` R-AGG-16) | `build()` of the query or source over it | `MQ1412` |
+
+The last two pick a value by the order of the rows, which the key can't settle between tied rows (D-377). What counts is
+the source whose rows the function reads. An ungrouped source over a non-unique one has its rows, so it is refused
+too. A window over the groups of a grouped source is allowed, since the groups are unique, while a `firstBy` inside
+that source reads the inner rows and is refused. A branch reads its own rows, whatever the combination's key. The
+message names the source and the way out: `@Discriminator`, `tree(...)` for a walk, or grouping first.
 
 `list`, `count`, `first`, `stream` and offset `page` work. For a recursive source, the `MQ1901` and `MQ2212` messages
 name `tree(...)` as the opt-in for a checked recursive walk.
@@ -287,12 +318,15 @@ so an outer model reads its value as a plain column (R-GEN-38, R-PROC-36):
   hashing and outer source reads. `ROW_NUMBER`, `RANK`,
   `DENSE_RANK`, `NTILE` and `COUNT` return `Long`. `PERCENT_RANK`, `CUME_DIST` and `AVG` return `Double`.
   Every non-aggregate and every aggregate with a `ROWS` frame requires a written order. A partition or the
-  source key cannot supply it. An aggregate with no frame or a `RANGE` frame may omit the order. A wrong fixed
-  type or missing required order raises `ModelQueryDefinitionException` with `MQ3032` at construction
-  (R-PROC-36 conditions 3 and 4).
+  source key cannot supply it. An aggregate with no frame or a `RANGE` frame may omit the order. `LAG`, `LEAD`,
+  `FIRST_VALUE`, `LAST_VALUE`, `NTH_VALUE`, `MIN` and `MAX` return the argument's type, boxed. `SUM` returns `Long` over
+  an `Integer`, `Short`, `Byte` or `Long`, and a `BigDecimal` or `Double` as it is; it takes no other type. An argument
+  with a `ColumnConverter` counts as its model type or its attribute's (D-400). A wrong type or a missing required
+  order raises `ModelQueryDefinitionException` with `MQ3032` at construction (R-PROC-36 conditions 3 and 4).
 - **The determinism.** Append missing source key columns ascending (R-SRC-02) for `ROW_NUMBER`, `NTILE`, `LAG`,
   `LEAD`, `FIRST_VALUE`, `LAST_VALUE`, `NTH_VALUE` and aggregates under `ROWS`. Keep the written order for `RANK`,
-  `DENSE_RANK`, `PERCENT_RANK`, `CUME_DIST` and other aggregates so peers stay together.
+  `DENSE_RANK`, `PERCENT_RANK`, `CUME_DIST` and other aggregates so peers stay together. The functions that need the
+  key are `MQ1901` over the rows of a non-unique source, and the others stay allowed (R-SRC-09, D-377).
 - **The frame.** Render only the frames allowed by R-PROC-36. At construction `WindowSpec` rejects missing or
   extraneous arguments, invalid integer terms, misplaced fallbacks and incompatible frames.
 - **The rendering.** `WindowSpec` retains its integer term (zero when absent) and fallback expression (null when
@@ -342,7 +376,9 @@ SourceQuery<CategoryNode> tree = QCategoryNode.source()
 - **`MQ1902`, before any statement:** a `maxDepth` below 1 or above `Integer.MAX_VALUE - 2` (whose `maxDepth + 2`
   ceiling check would overflow), `recursive(...)` or `tree(...)` on a source whose model declares no `@Depth`, a
   `@Depth` model built without its step, and a step whose two keys do not store their values alike, since the CTE joins
-  each level to the one before by them (`api/10` R-COL-14, D-397).
+  each level to the one before by them (`api/10` R-COL-14, D-397). So is the source's own `where` that reads the
+  `@Depth` field, which is the level of the walk and no attribute of the root, by the rules R-SRC-06 gives for a
+  discriminator (D-389). Filter the level in the query over the source.
 - **`MQ3037`, where the model is written:** a recursive source has no `@Window`, `@Aggregate` or `@GroupBy` (every
   database forbids all three in the recursive term), exactly one `@Depth`, and it is an `Integer`. A `@Depth` outside a
   `@SourceModel`, or on a branch or a shape, is `MQ3037` and `MQ3034` (`processor/30`, `processor/32`).
@@ -355,7 +391,7 @@ SourceQuery<CategoryNode> tree = QCategoryNode.source()
 
 - **The width.** A recursive CTE's rows are as wide as the non-recursive case: the source's fields, with the `@Depth`
   field carrying the level. A `@Window` or `@Aggregate` over a recursive result uses a source over that source
-  (R-SRC-16, D-150).
+  (R-SRC-16, D-150). An order-sensitive window or a `firstBy` there needs a `tree(...)` (R-SRC-09).
 - **The depth limit is loud.** The `with recursive` CTE steps to level `maxDepth + 1` and the cycle clause marks the
   row that closes a cycle; the outer query filters on `level <= maxDepth and not mark` (a statement that joins the
   walk puts that filter in the join's `on`, R-SRC-22), so neither reaches a result.
@@ -943,17 +979,21 @@ Duplicate trusted keys can duplicate or skip rows.
   for example `DECLARED, TRUST (unguarded)`.
 - **First-use audit.** `ModelQueryConfig#trustedKeyAudit(TrustedKeyAudit)` defaults to `NONE`. `FIRST_USE`
   scans each trusted join before a model statement carrying it, after any statement-check support preflight.
-  It groups the target by the paired attributes, excluding rows with any null key part, applies the effective
-  bound target-side `joinFilter` with the join's comparison, and fetches at most one group with a count above one.
-  The scan covers the whole filtered target even when the join has a `when`. The answer is cached per persistence
-  factory, join definition instance and effective bound target filter. The cache holds the join definition
-  weakly and expunges collected definitions as the cache is accessed. A later request may scan again if a
-  cached signature's opaque filter operand has been collected. A failed statement leaves the audit open for
-  retry. A duplicate raises `MQ2213` naming the join, key attributes and duplicate tuple, including on later
-  reads using the cached result. Later writes can invalidate a clean result.
+  It groups the target by the paired attributes, excluding rows with any null key part, and fetches at most one
+  group with a count above one. It scans the whole target first, without the `joinFilter` and even when the join has
+  a `when`. A clean answer holds under every filter, so it is one scan per persistence factory and join definition
+  instance whatever values the reads bind. Only when the whole target has a duplicate does a filtered read scan again,
+  with its own effective bound target-side `joinFilter` and the join's comparison; a duplicate its filter leaves out
+  does not fail it, and a read without a filter fails on the first answer (D-389).
+  Filtered answers are cached per effective filter, 64 per factory and join definition; the least recently used goes
+  first and is scanned again when next read (D-400). The cache holds the join definition weakly and expunges collected
+  definitions as the cache is accessed. A later request may scan again if a cached signature's opaque filter operand
+  has been collected. A failed scan of either kind leaves its answer open for retry. A duplicate raises `MQ2213`
+  naming the join, key attributes and duplicate tuple, including on later reads using the cached result. Later writes
+  can invalidate a clean result, also for a filter first used after them.
 - **Transaction visibility.** The scan uses its own entity manager. With resource-local transactions it reads
   committed data outside the caller's transaction. Under JTA it joins the caller's global transaction and can
-  see the caller's changes. It takes one extra connection for one statement and adds no `jakarta.transaction`
+  see the caller's changes. Each scan takes one extra connection for one statement and adds no `jakarta.transaction`
   dependency.
 - **Integrations.** Spring binds `modelquery.entity-joins.trusted-key-audit` (R-SPR-08). The portability dry run
   retains the setting and answers scans as clean through the internal `jpa.vendor.TrustedKeyScans.offline` seam.
@@ -1037,7 +1077,7 @@ Duplicate trusted keys can duplicate or skip rows.
 | AC-SRC-71 | LEFT and INNER key joins match native SQL on every R-SRC-24 statement on Tier 1 and both lines. |
 | AC-SRC-72 | Recognised keys resolve. R-SRC-26 rejects invalid evidence, pairs and validation settings. |
 | AC-SRC-73 | Row guards and statement checks validate key joins as detailed below (R-SRC-27). |
-| AC-SRC-74 | Trusted joins retain the id-join SQL shape and log once per definition, including across factories. Inspection records evidence, when available, and unguarded validation. First-use audits cache clean and duplicate outcomes per factory, definition and bound target filter. They exclude null keys, cover the whole filtered target even with a `when`, and run after support preflight. The resource-local scan sees only committed data, and the offline dry run reaches the model statement without a scan or cache entry (R-SRC-28). |
+| AC-SRC-74 | Trusted joins retain the id-join SQL shape and log once per definition, including across factories. Inspection records evidence, when available, and unguarded validation. First-use audits cache clean and duplicate outcomes per factory and definition, and per bound target filter where the whole target has a duplicate. They exclude null keys, cover the whole target even with a `when`, and run after support preflight. The resource-local scan sees only committed data, and the offline dry run reaches the model statement without a scan or cache entry (R-SRC-28). |
 | AC-SRC-75 | A catalog-proved key on PostgreSQL or MySQL needs neither check (R-SRC-27, R-VND-34). |
 | AC-SRC-76 | Ties keep positions and peers. Check boxed reads, fixed types, written orders and withers (R-SRC-04). |
 | AC-SRC-77 | Stream group counts over single and chained sources, including zero groups (R-EXE-03/15, D-299, D-307). |
@@ -1050,6 +1090,11 @@ Duplicate trusted keys can duplicate or skip rows.
 | AC-SRC-85 | A source join's outer column read through a treat is `MQ1910` when the query is built, and a nested join anchored below a treated or downcast `@Join` is `MQ3044`, as detailed below (R-SRC-21, `processor/30` R-PROC-44, D-379, D-399). |
 | AC-SRC-86 | A joined source's treated body is checked as a root source's and reads every row, as detailed below (R-SRC-20, R-SRC-21, D-399). |
 | AC-SRC-87 | A set operation that compares rows needs the hidden anchor only for a plain branch's own treated node, as detailed below (R-SRC-20, D-399). |
+| AC-SRC-88 | An order-sensitive window over the rows of a non-unique source is `MQ1901` when the query or source over it is built, as detailed below (R-SRC-04, R-SRC-09, D-377). |
+| AC-SRC-89 | A hand-written window whose type is not what its function returns over the argument is `MQ3032` at construction, as detailed below (R-SRC-04, D-400). |
+| AC-SRC-90 | A hand-built source with a wrong key is `MQ1904`, and an ungrouped one with a field over a to-many join `MQ1906` before any statement, as detailed below (R-SRC-02, D-389, D-400). |
+| AC-SRC-91 | A source's own clause that reads its discriminator is `MQ1904`, and one that reads its depth `MQ1902`, at `build()`, as detailed below (R-SRC-06, R-SRC-07, D-389). |
+| AC-SRC-92 | One audit scan of a clean target serves every filter, and a duplicate fails only the reads whose filter keeps it, as detailed below (R-SRC-28, D-389, D-400). |
 
 - **AC-SRC-07** Each operator renders the SQL written, pinned per vendor. For equal rows with a NULL non-key
   column, `union` keeps one, `unionAll` both, `intersect` one and `except` neither. Direct `count` equals the list
@@ -1087,6 +1132,23 @@ Duplicate trusted keys can duplicate or skip rows.
   treated branches that select the root id, with the right rows on every Tier-1 vendor and strategy. A branch that needs
   the anchor is `MQ4016` under `union`, `intersect` and `except` at any depth, one that reads the id through the treat
   included. Tests: `ac_src_87_*`.
+- AC-SRC-88 runs every function and frame over a `unionAll` with repeated keys: the ones R-SRC-04 appends the key for
+  are refused and the peer ones build. Over a plain `recursive(...)` the message names `tree(...)`. A window over the
+  groups of such a source, one in a branch and one over a unique source build. Tests: `ac_src_88_*`.
+- AC-SRC-89 refuses a type other than the argument's for `LAG`, `LEAD`, `FIRST_VALUE`, `LAST_VALUE`, `NTH_VALUE`, `MIN`
+  and `MAX`, a wrong `SUM` type, and a `SUM` over a `String`, `Float` or `BigInteger`. Primitives count as their boxes,
+  and a converted argument passes as either of its types. Tests: `ac_src_89_*`.
+- AC-SRC-90 refuses a grouped key with a column missing or too many, a chained key that misses, reorders or replaces an
+  inner key column, and each set operation over sides keyed differently, nested ones included. A grouped key in another
+  order builds. A grouped source over a to-many and an ungrouped one over a to-one return the rows of hand-written SQL.
+  Tests: `ac_src_90_*`.
+- AC-SRC-91 reads the constant in each place R-SRC-06 lists, in `where`, `having` and a window. An outer filter on it, a
+  column of that name in a sub-select, the entity's own attribute under another constant, also inside an aggregate, and
+  a generated window over an attribute of the discriminator's name read what they name.
+  Tests: `ac_src_91_*`.
+- AC-SRC-92 reads through 1,000 filter values with one scan and no filtered entry. Over a target with a duplicate it
+  caches 64 filtered answers and scans an evicted one again. Concurrent first reads of one join scan once and don't
+  block another join. Tests: `ac_src_92_*`.
 
 Compare AC-SRC-77..80 with independently ordered SQL on both Hibernate lines and each Tier-1 vendor. Exercise
 each admitted R-SRC-12 read, including offset pages with and without counts, the inline request, streams, every
@@ -1158,8 +1220,8 @@ Run `KeyJoinExecutionTest.ac_src_73_*`, `ac_exe_03_*`, `ac_exe_04_*`, `ac_exe_18
 `ac_fch_03_*`, `ac_agg_09_*`, `ac_agg_10_*` and `TreatCellsTest.ac_src_73_*`.
 
 AC-SRC-74 covers collection of a short-lived join whose filter operand refers to it, while equal filters on a
-live definition continue to reuse each answer. A failed audit statement is retried and the successful answer
-is reused.
+live definition continue to reuse each answer. A failed audit statement, of the whole target or of the filtered one,
+is retried and the successful answer is reused.
 
 AC-SRC-75 compares the proved SQL and JDBC calls with `TRUST` and exercises the reference switch. A catalog probe
 of a partial, expression or prefix index, or an index over a different set of columns, keeps both check forms.

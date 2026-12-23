@@ -182,7 +182,10 @@ aggregated root.
 `firstBy` renders `array_agg(v order by k, id)[1]`, so it runs on **PostgreSQL and H2**. On MySQL and `OTHER` it is
 `MQ4015` before any statement, since there is no array aggregate there. A filtered `firstBy` needs the native `FILTER`
 (`MQ4014` without it), because an array aggregate keeps the `NULL` of a skipped row. An order key that is an aggregate
-or window field, and a value or order key read through a to-many join, is `MQ1412`.
+or window field, and a value or order key read through a to-many join, is `MQ1412`. So is a `firstBy` over a source
+whose key does not identify a row, because tied rows could give another value on each run: give the source's branches a
+`@Discriminator`, walk with `tree(...)`, or group it first
+(see [Non-unique sources](source-models.md#non-unique-sources)).
 
 ### The ranked-source route
 
@@ -190,7 +193,8 @@ For MySQL, or when you want one statement shape on every vendor, pick the first 
 a `ROW_NUMBER` window partitioned by the group and ordered by your key, read that source through a source over it
 filtered on `rank = 1`, and [join it](source-models.md#joining-a-source) to the outer query. It runs on every Tier-1
 vendor, but it is a different statement shape with its own cost (the window is computed for every row; on H2 a joined
-window source is slow), so it is a choice you make, never an automatic fallback.
+window source is slow), so it is a choice you make, never an automatic fallback. The rows it ranks need a unique key as
+well: `ROW_NUMBER` over a non-unique source is `MQ1901`.
 
 The three new `@Aggregate` members in one model (adapted from `AggregateModelTest`):
 

@@ -74,6 +74,11 @@ public record WindowSpec(WindowFunction function, Expression<?> argument, List<E
      * would turn {@code RANK} into {@code ROW_NUMBER}.
      */
     public boolean orderSensitive() {
+        return orderSensitive(function, frame);
+    }
+
+    /** {@link #orderSensitive()} of a window that is not resolved yet. */
+    static boolean orderSensitive(WindowFunction function, WindowFrame frame) {
         return switch (function) {
             case ROW_NUMBER, LAG, LEAD, FIRST_VALUE, LAST_VALUE, NTILE, NTH_VALUE -> true;
             case RANK, DENSE_RANK, PERCENT_RANK, CUME_DIST -> false;

@@ -210,9 +210,13 @@ public enum MqCode {
     /** An exact average over an input with no exact rendering, or a round scale outside 0 to 30 (R-AGG-18). */
     MQ1411("An exact average takes a BigDecimal, Long, Integer or Short input, and a round scale is 0 to 30"),
 
-    /** An aggregate's {@code filter} that cannot be placed: repeated, on {@code Agg.of} or correlated (R-AGG-17). */
+    /**
+     * An aggregate's {@code filter} that cannot be placed: repeated, on {@code Agg.of} or correlated (R-AGG-17). Also a
+     * {@code firstBy} whose ties no key breaks: a value or order key read through a to-many join, or rows of a source
+     * without a unique key (R-AGG-16).
+     */
     MQ1412("An aggregate filter is repeated, sits on Agg.of, or reads a correlated value or a to-many path; "
-            + "a firstBy value or order key is read through a to-many join"),
+            + "a firstBy value or order key is read through a to-many join, or its rows have no unique key"),
 
     /** An expression reads a column with a {@code ColumnConverter} (R-COL-17). */
     MQ1501("An expression reads a column with a ColumnConverter, which the database computes over without applying it"),
@@ -433,18 +437,21 @@ public enum MqCode {
 
     /**
      * {@code keyset()} or {@code primaryKeyFirst(...)} over a non-unique source, whose key a keyset cursor cannot
-     * identify a row by (R-SRC-09). Raised at the outer {@code build()}.
+     * identify a row by (R-SRC-09). Raised at the outer {@code build()}. Also a window over such a source whose value
+     * depends on the order of tied rows, such as {@code ROW_NUMBER} or {@code LAG}, raised at {@code build()} of the
+     * query or source that declares it (R-SRC-04).
      */
-    MQ1901("keyset() or primaryKeyFirst(...) over a non-unique source"),
+    MQ1901("keyset(), primaryKeyFirst(...) or an order-sensitive window over a non-unique source"),
 
     /**
      * A recursive source built wrongly: a {@code maxDepth} below 1 or above {@code Integer.MAX_VALUE - 2},
      * {@code recursive(...)} or {@code tree(...)} on a model with no {@code @Depth}, a {@code @Depth} model built
-     * without the step, or a step whose two keys do not store their values alike (R-SRC-07, R-PROC-37, R-COL-14).
-     * Raised where the source is built, before any statement.
+     * without the step, a {@code where} that reads the source's own {@code @Depth} field, or a step whose two keys do
+     * not store their values alike (R-SRC-07, R-PROC-37, R-COL-14). Raised where the source is built, before any
+     * statement.
      */
-    MQ1902("recursive(...) or tree(...): maxDepth is out of range, the step and @Depth do not match, or the step's "
-            + "keys are not stored alike"),
+    MQ1902("recursive(...) or tree(...): maxDepth is out of range, the step and @Depth do not match, the source "
+            + "filters by its own depth, or the step's keys are not stored alike"),
 
     /**
      * A row lock on a query that reads a source: the source's rows come from a CTE, which a locking clause cannot
@@ -456,9 +463,12 @@ public enum MqCode {
      * Two branches of one {@code union} or {@code unionAll} carry the same discriminator value, which would make the
      * combined rows ambiguous by key; raised where the operation is built (R-SRC-06). {@code intersect} and
      * {@code except} don't check the values. Also a recursive source on either side of any set operation, which a
-     * recursive model cannot be a branch of (R-SRC-07).
+     * recursive model cannot be a branch of (R-SRC-07), and sides with different fields or keys. Raised where a source
+     * is built for a key that is not its full group set or the inner source's key (R-SRC-02), and for a clause that
+     * reads its own discriminator (R-SRC-06).
      */
-    MQ1904("Two branches of one union or unionAll carry the same discriminator value, or a branch is recursive"),
+    MQ1904("Two branches of one union or unionAll carry the same discriminator value, a branch is recursive or does "
+            + "not match the other, or a source has a wrong key or reads its own discriminator"),
 
     /**
      * A hand-written {@code ColumnField} or {@code TableField.join} over a source root, which the processor's metamodel
@@ -469,9 +479,11 @@ public enum MqCode {
     /**
      * A source's {@code where} predicate whose path crosses a to-many join, which no join inside a CTE can express:
      * two conditions on one joined line would match different lines, so the predicate is refused and the user points
-     * it at {@code Filters.exists(path, inner)} (R-SRC-03).
+     * it at {@code Filters.exists(path, inner)} (R-SRC-03). Also a field of an ungrouped source that crosses one, which
+     * would repeat the source's row once per joined line (R-SRC-02).
      */
-    MQ1906("A source where predicate crosses a to-many join; use Filters.exists"),
+    MQ1906("A source where predicate crosses a to-many join, use Filters.exists; or an ungrouped source's field does, "
+            + "group the source"),
 
     /** A source root with a missing or mismatched inner source, or an entity root given one (R-SRC-16). */
     @Incubating
@@ -665,7 +677,10 @@ public enum MqCode {
     @Incubating
     MQ2703("A tree source's walk reaches a node key twice"),
 
-    /** A hand-written window violates the same result type or order rule as a generated one (R-PROC-36, R-SRC-04). */
+    /**
+     * A hand-written window violates the same result type or order rule as a generated one: a type that is not the
+     * function's result over its argument, or a missing required order (R-PROC-36, R-SRC-04).
+     */
     @Incubating
     MQ3032("Invalid window result type or missing required order"),
 

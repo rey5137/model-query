@@ -6,6 +6,7 @@ import static com.rey.modelquery.tck.src.KeyJoinFixture.seed;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 import com.rey.modelquery.annotations.JoinKind;
 import com.rey.modelquery.annotations.KeyJoinValidation;
@@ -1432,9 +1433,10 @@ class KeyJoinExecutionTest {
                 statements.clear();
                 factory.inSession(session -> assertThat(ModelQueryExecutor.create(session, OrderLine.class, config)
                         .first(query)).isPresent());
-                assertThat(statements).hasSize(request == 0 ? 2 : 1);
+                assertThat(statements).hasSize(request == 0 ? 3 : 1);
                 if (request == 0) {
-                    assertThat(statements.get(0)).contains("group by", "having");
+                    assertThat(statements.get(0)).contains("group by", "having").doesNotContain(".id<");
+                    assertThat(statements.get(1)).contains(".id<", "group by", "having");
                 }
             }
 
@@ -1473,13 +1475,14 @@ class KeyJoinExecutionTest {
 
             statements.clear();
             assertThatCode(() -> auditTrustedKey(audit, executor, cleanKey)).doesNotThrowAnyException();
-            assertThat(statements).singleElement().asString().contains("group by", "having")
-                    .containsPattern("\\bin \\(\\(*select\\b");
+            assertThat(statements).hasSize(2).allSatisfy(sql -> assertThat(sql).contains("group by", "having"));
+            assertThat(statements.get(0)).doesNotContainPattern("\\bin \\(\\(*select\\b");
+            assertThat(statements.get(1)).containsPattern("\\bin \\(\\(*select\\b");
             for (int request = 0; request < 2; request++) {
                 assertThatThrownBy(() -> auditTrustedKey(audit, executor, duplicateKey))
                         .isInstanceOfSatisfying(ModelQueryExecutionException.class,
                                 failure -> assertThat(failure.code()).isEqualTo(MqCode.MQ2213));
-                assertThat(statements).hasSize(2);
+                assertThat(statements).hasSize(3);
             }
         }
     }
@@ -1512,11 +1515,13 @@ class KeyJoinExecutionTest {
                 var factory = recordingFactory(scratch.database(), statements)) {
             seed(factory);
             duplicateTargetNames(factory);
-            var join = EntityJoin.ofKey("trustedComposite", Sku.class, JoinKind.LEFT, Uniqueness.ASSERTED,
-                    KeyJoinValidation.TRUST, List.of(EntityJoin.onKey(CODE, "name"), EntityJoin.onKey(ID, "region")))
-                    .when(ID, -1L);
+            // The answer is kept per join instance, so the second one is scanned after the rows change.
+            Supplier<EntityJoin<Row, Sku>> joins = () -> EntityJoin.ofKey("trustedComposite", Sku.class,
+                    JoinKind.LEFT, Uniqueness.ASSERTED, KeyJoinValidation.TRUST,
+                    List.of(EntityJoin.onKey(CODE, "name"), EntityJoin.onKey(ID, "region"))).when(ID, -1L);
+            var all = queryBuilder(joins.get()).build();
+            var join = joins.get();
             var targetId = ColumnField.of(Row.class, join.root(), "id", Long.class);
-            var all = queryBuilder(join).build();
             var upper = QueryParam.of("upper", Long.class);
             var filtered = queryBuilder(join).joinFilter(join, f -> f.compare(targetId, Op.LTE, Expr.param(upper)));
             var clean = filtered.bind(upper, 103L).build();
@@ -1545,8 +1550,9 @@ class KeyJoinExecutionTest {
                 assertThat(statements).singleElement().asString().contains("mq_sku_order_lines");
                 statements.clear();
                 assertThat(executor.first(clean)).isPresent();
-                assertThat(statements).hasSize(2);
-                assertThat(statements.get(0)).contains(".id<", "group by", "having");
+                assertThat(statements).hasSize(3);
+                assertThat(statements.get(0)).contains("group by", "having").doesNotContain(".id<");
+                assertThat(statements.get(1)).contains(".id<", "group by", "having");
             });
             for (var request : List.of(duplicate, rebuiltDuplicate)) {
                 statements.clear();
@@ -1563,6 +1569,76 @@ class KeyJoinExecutionTest {
                     assertThat(statements).isEmpty();
                 }
             }
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("targets")
+    void ac_src_92_one_unfiltered_scan_of_a_clean_target_serves_every_bound_filter(TckTarget target)
+            throws SQLException {
+        var statements = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = recordingFactory(scratch.database(), statements)) {
+            seed(factory);
+            var join = byTargetName(KeyJoinValidation.TRUST);
+            var targetId = ColumnField.of(Row.class, join.root(), "id", Long.class);
+            var config = ModelQueryConfig.defaults().trustedKeyAudit(TrustedKeyAudit.FIRST_USE);
+            statements.clear();
+            for (long upper = 101; upper <= 105; upper++) {
+                long bound = upper;
+                var query = queryBuilder(join).joinFilter(join, f -> f.lte(targetId, bound)).build();
+                factory.inSession(session -> assertThat(ModelQueryExecutor.create(session, OrderLine.class, config)
+                        .first(query)).isPresent());
+            }
+            var scans = statements.stream().filter(sql -> sql.contains("having")).toList();
+            assertThat(scans).singleElement().asString().contains("from mq_skus", ".name is not null", "group by")
+                    .doesNotContain(".id<", "mq_sku_order_lines");
+            assertThat(statements).hasSize(6).first().isEqualTo(scans.get(0));
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("targets")
+    void ac_src_92_a_duplicate_fails_only_the_reads_whose_filter_keeps_it(TckTarget target) throws SQLException {
+        var statements = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = recordingFactory(scratch.database(), statements)) {
+            seed(factory);
+            duplicateTargetNames(factory);
+            var join = byTargetName(KeyJoinValidation.TRUST);
+            var targetId = ColumnField.of(Row.class, join.root(), "id", Long.class);
+            var config = ModelQueryConfig.defaults().trustedKeyAudit(TrustedKeyAudit.FIRST_USE);
+            // 103 and 104 share a name: a filter leaving 104 out leaves one row per name.
+            var outside = queryBuilder(join).joinFilter(join, f -> f.notIn(targetId, List.of(104L))).build();
+            var inside = queryBuilder(join).joinFilter(join, f -> f.notIn(targetId, List.of(101L))).build();
+            for (int request = 0; request < 2; request++) {
+                statements.clear();
+                factory.inSession(session -> assertThat(ModelQueryExecutor.create(session, OrderLine.class, config)
+                        .list(outside, Limit.unlimited())).extracting(Row::id, Row::targetId)
+                        .containsExactly(tuple(1L, null), tuple(2L, 103L), tuple(3L, null), tuple(4L, null),
+                                tuple(5L, null)));
+                assertThat(statements).hasSize(request == 0 ? 3 : 1);
+                if (request == 0) {
+                    assertThat(statements.get(0)).contains("having").doesNotContain("not in");
+                    assertThat(statements.get(1)).contains("having", "not in");
+                }
+            }
+            for (int request = 0; request < 2; request++) {
+                statements.clear();
+                factory.inSession(session -> assertThatThrownBy(() ->
+                        ModelQueryExecutor.create(session, OrderLine.class, config).list(inside, Limit.unlimited()))
+                        .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                failure -> assertThat(failure.code()).isEqualTo(MqCode.MQ2213))
+                        .hasMessageContaining("skuByName").hasMessageContaining("stored:B"));
+                assertThat(statements).hasSize(request == 0 ? 1 : 0);
+            }
+            // With no filter the unfiltered answer, already known, is the answer.
+            statements.clear();
+            factory.inSession(session -> assertThatThrownBy(() -> ModelQueryExecutor.create(session, OrderLine.class,
+                    config).list(queryBuilder(join).build(), Limit.unlimited()))
+                    .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                            failure -> assertThat(failure.code()).isEqualTo(MqCode.MQ2213)));
+            assertThat(statements).isEmpty();
         }
     }
 

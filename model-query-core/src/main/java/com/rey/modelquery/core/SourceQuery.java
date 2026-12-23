@@ -113,6 +113,10 @@ public final class SourceQuery<S> {
      * Starts an ungrouped source of {@code model}: the entity the model is read from, the fields it carries and the
      * key that identifies a row. Only {@code where} is added afterwards; a source with no predicate reads every row.
      *
+     * <p>{@code key} is not checked: it is the caller's promise that no two rows of the source share it, as for the
+     * entity's id or another unique column (R-SRC-02). A wrong one repeats outer rows where the source is joined, and
+     * skips or repeats rows in keyset pages and exports.
+     *
      * @throws ModelQueryDefinitionException {@code MQ1203} when {@code root} is a join or a joined source's root;
      *     {@code MQ1907} for a source root without an inner source; {@code MQ1908} for a correlated field
      */
@@ -123,7 +127,8 @@ public final class SourceQuery<S> {
 
     /**
      * Starts a grouped source of {@code model}, as {@link #builder} does: {@code groupKeys} are the source's
-     * {@code GROUP_KEYS}, which are also its key (R-SRC-02).
+     * {@code GROUP_KEYS}, which are also its key (R-SRC-02): {@link Builder#build()} throws {@code MQ1904} for a key
+     * that is not all of them.
      *
      * @throws ModelQueryDefinitionException {@code MQ1203} when {@code root} is a join or a joined source's root;
      *     {@code MQ1907} for a source root without an inner source; {@code MQ1908} for a correlated field
@@ -134,7 +139,8 @@ public final class SourceQuery<S> {
     }
 
     /**
-     * Starts an ungrouped source over {@code inner}, whose shape must match {@code root} (R-SRC-16).
+     * Starts an ungrouped source over {@code inner}, whose shape must match {@code root} (R-SRC-16). {@code key} reads
+     * the inner source's key in order, or {@link Builder#build()} throws {@code MQ1904} (R-SRC-02).
      *
      * @throws ModelQueryDefinitionException {@code MQ1203} when {@code root} is a join or a joined source's root;
      *     {@code MQ1907} for a missing or mismatched inner source, or an entity root; {@code MQ1908} for a correlated
@@ -147,7 +153,8 @@ public final class SourceQuery<S> {
     }
 
     /**
-     * Starts a grouped source over {@code inner}, unique by {@code groupKeys} even when the inner is not.
+     * Starts a grouped source over {@code inner}, unique by {@code groupKeys} even when the inner is not. {@code key}
+     * is all of them, or {@link Builder#build()} throws {@code MQ1904} (R-SRC-02).
      *
      * @throws ModelQueryDefinitionException {@code MQ1203} when {@code root} is a join or a joined source's root;
      *     {@code MQ1907} for a missing or mismatched inner source, or an entity root; {@code MQ1908} for a correlated
@@ -317,7 +324,11 @@ public final class SourceQuery<S> {
         /**
          * The {@code WHERE} predicate: {@code filters} receives an empty {@link Filters}, and every filter it adds is
          * ANDed. It runs once, here, like {@link ModelQuery.Builder#where}. Replaces any predicate set before. A
-         * path crossing a to-many join is refused where the source is built (R-SRC-03).
+         * path crossing a to-many join is refused where the source's body is built for a statement (R-SRC-03).
+         *
+         * <p>The source's discriminator and depth fields are constants and no attributes of the entity, so
+         * {@link #build()} refuses a predicate that reads one ({@code MQ1904}, {@code MQ1902}): filter it in the query
+         * over the source (R-SRC-06). A custom predicate is opaque and not checked.
          */
         public Builder<E, M, S> where(UnaryOperator<Filters<M>> filters) {
             return new Builder<>(model, root, fields, key, groupKeys,
@@ -354,9 +365,13 @@ public final class SourceQuery<S> {
          * Builds the immutable source.
          *
          * @throws ModelQueryDefinitionException {@code MQ1407} for {@code having(...)} on an ungrouped source, and
-         *     {@code MQ1902} for a recursive source built without its step; {@code MQ1907} for an invalid inner source;
-         *     {@code MQ1908} for a correlated field; {@code MQ1512} when the body reads a {@link QueryParam} this
-         *     builder doesn't bind; {@code MQ1513} for two params with one name
+         *     {@code MQ1902} for a recursive source built without its step, or a clause of the body that reads the
+         *     depth field; {@code MQ1904} for one that reads the discriminator, a grouped source whose key is not its
+         *     full group set, or an ungrouped one over a source whose key is not the inner key in order (R-SRC-02,
+         *     R-SRC-06); {@code MQ1907} for an invalid inner source;
+         *     {@code MQ1412} for a {@code firstBy} and {@code MQ1901} for an order-sensitive window over an inner
+         *     source without a unique key (R-SRC-09); {@code MQ1908} for a correlated field; {@code MQ1512} when the
+         *     body reads a {@link QueryParam} this builder doesn't bind; {@code MQ1513} for two params with one name
          */
         @SuppressWarnings("unchecked")
         public SourceQuery<S> build() {
@@ -400,6 +415,15 @@ public final class SourceQuery<S> {
                 throw new ModelQueryDefinitionException(MqCode.MQ1904, model.getSimpleName() + ": the discriminator "
                         + discriminator.field().name() + " is not one of the source key's columns");
             }
+            checkConstantReads();
+            checkKey();
+            if (inner != null) {
+                boolean grouped = groupKeys != null && !groupKeys.fields().isEmpty();
+                fields.fields().forEach(field -> inner.checkTies(field, grouped));
+                if (having != null) {
+                    having.aggregates().forEach(aggregate -> inner.checkTies(aggregate, grouped));
+                }
+            }
             // The body's own params only: an inner source's body binds its own (R-COL-40).
             String owner = model.getSimpleName();
             var reads = new ParamReads(shape == null ? owner : owner + " (branch of " + shape.getSimpleName() + ")");
@@ -419,10 +443,54 @@ public final class SourceQuery<S> {
                     (PrimaryKey<S, ?>) key, (SelectSet<S>) groupKeys, where, having, settings.discriminator(),
                     recursion, inner, settings.bindings());
         }
+
+        /** Refuses a clause of this source that reads its discriminator or depth field: {@link SourceConstants}. */
+        private void checkConstantReads() {
+            var constants = new SourceConstants(model, settings.discriminator(), settings.depth());
+            constants.conditions("where(...)", where);
+            if (having != null) {
+                constants.conditions("having(...)", having.filters());
+            }
+            fields.fields().forEach(field -> {
+                if (field instanceof WindowField<?, ?> window) {
+                    constants.window(window);
+                }
+            });
+        }
+
+        /**
+         * {@code MQ1904} for a grouped source whose key is not its full group set, or an ungrouped source over a
+         * source whose key is not the inner key's columns in order (R-SRC-02, D-389). A discriminator is a constant
+         * in every row, so it is left out of the comparison as the processor leaves it out. The key of an
+         * ungrouped source over an entity is not checked, since nothing here knows the entity's id.
+         */
+        private void checkKey() {
+            List<ColumnField<?, ?, ?>> columns = keyWithout(key, settings.discriminator());
+            if (groupKeys != null && !groupKeys.fields().isEmpty()) {
+                if (!Set.copyOf(columns).equals(Set.copyOf(groupKeys.fields()))) {
+                    throw new ModelQueryDefinitionException(MqCode.MQ1904, model.getSimpleName() + ": the key "
+                            + columns + " is not the group set " + groupKeys.fields() + "; a group is one row, so "
+                            + "the key of a grouped source is every group key and nothing else");
+                }
+            } else if (inner != null && !(columns.stream().allMatch(column -> column.table().key().equals(root.key()))
+                    && columns.stream().map(ColumnField::name).toList().equals(inner.keyColumns()))) {
+                throw new ModelQueryDefinitionException(MqCode.MQ1904, model.getSimpleName() + ": the key " + columns
+                        + " does not read the key of the inner source " + inner.shape.getSimpleName() + ", "
+                        + inner.key.columns() + ", in order; an ungrouped source keeps the inner source's rows, so it "
+                        + "keeps their key; group the source to key it by other columns");
+            }
+        }
+    }
+
+    /** {@code key}'s columns without {@code discriminator}'s, a constant that identifies no row on its own. */
+    private static List<ColumnField<?, ?, ?>> keyWithout(PrimaryKey<?, ?> key, Discriminator discriminator) {
+        return key.columns().stream()
+                .filter(column -> discriminator == null || !discriminator.field().equals(column))
+                .<ColumnField<?, ?, ?>>map(column -> column).toList();
     }
 
     /** The field a branch fixes to a constant, and the constant (R-PROC-38). */
-    private record Discriminator(ColumnField<?, ?, ?> field, String value) {}
+    record Discriminator(ColumnField<?, ?, ?> field, String value) {}
 
     /** The recursion of a source: the {@code @Depth} column the level is aliased by, its step, and its depth limit. */
     private record Recursion(ColumnField<?, ?, ?> depth, RecursiveKeys<?, ?> keys, int maxDepth, boolean tree) {}
@@ -469,24 +537,37 @@ public final class SourceQuery<S> {
      *
      * @throws ModelQueryDefinitionException {@code MQ1904} when both sides are a {@code union} or {@code unionAll} and
      *     two of their branches can carry the same discriminator value (R-SRC-06), unless every branch reads one
-     *     model and the operation is a {@code union}, or either side is recursive
-     *     (R-SRC-07)
+     *     model and the operation is a {@code union}, when the sides are keyed differently (R-SRC-02), or when either
+     *     side is recursive (R-SRC-07)
      */
     public SourceQuery<S> union(SourceQuery<S> other) {
         return combine(SetOperation.UNION, other);
     }
 
-    /** This source combined with {@code other} into one {@code union all}, which keeps duplicates (R-SRC-05). */
+    /**
+     * This source combined with {@code other} into one {@code union all}, which keeps duplicates (R-SRC-05).
+     *
+     * @throws ModelQueryDefinitionException {@code MQ1904} as for {@link #union}, also when every branch reads one
+     *     model
+     */
     public SourceQuery<S> unionAll(SourceQuery<S> other) {
         return combine(SetOperation.UNION_ALL, other);
     }
 
-    /** This source combined with {@code other} into one {@code intersect} (R-SRC-05). */
+    /**
+     * This source combined with {@code other} into one {@code intersect} (R-SRC-05).
+     *
+     * @throws ModelQueryDefinitionException {@code MQ1904} when the sides are keyed differently or either is recursive
+     */
     public SourceQuery<S> intersect(SourceQuery<S> other) {
         return combine(SetOperation.INTERSECT, other);
     }
 
-    /** This source combined with {@code other} into one {@code except}, the left rows the right one has not. */
+    /**
+     * This source combined with {@code other} into one {@code except}, the left rows the right one has not.
+     *
+     * @throws ModelQueryDefinitionException {@code MQ1904} when the sides are keyed differently or either is recursive
+     */
     public SourceQuery<S> except(SourceQuery<S> other) {
         return combine(SetOperation.EXCEPT, other);
     }
@@ -513,6 +594,12 @@ public final class SourceQuery<S> {
             throw new ModelQueryDefinitionException(MqCode.MQ1904, "the branches of " + shape.getSimpleName()
                     + " must carry the same fields in the same order: " + model.getSimpleName() + " and "
                     + right.model.getSimpleName() + " differ");
+        }
+        if (!keyColumns().equals(right.keyColumns())) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1904, "the branches of " + shape.getSimpleName()
+                    + " must have the same key in the same order: " + model.getSimpleName() + " is keyed by "
+                    + key.columns() + " and " + right.model.getSimpleName() + " by " + right.key.columns()
+                    + ", so the combined rows would have no common key");
         }
         if ((operation == SetOperation.UNION || operation == SetOperation.UNION_ALL)
                 && !(operation == SetOperation.UNION && sameModel(allBranches(this, right)))) {
@@ -598,8 +685,8 @@ public final class SourceQuery<S> {
      * Whether every row this source produces has a key no other row shares (R-SRC-05, R-SRC-06, R-SRC-08). A plain or
      * windowed source over an entity is unique by construction (R-SRC-02); an ungrouped source over a source
      * inherits its uniqueness, and grouping makes it unique by its group set (R-SRC-16). A combined one is unique
-     * where the rules of R-SRC-05
-     * hold; a tree is checked for uniqueness, while a plain recursive source can emit a node twice (R-SRC-08).
+     * where the rules of R-SRC-05 hold; a tree is checked for uniqueness, while a plain recursive source can emit a
+     * node twice (R-SRC-08).
      * Everything non-unique is refused for the features that identify a row by its key (R-SRC-09).
      *
      * <p>Engine-facing: {@code core} raises {@code MQ1901} from it at the outer {@code build()}, and {@code jpa}
@@ -622,6 +709,32 @@ public final class SourceQuery<S> {
                     && (disjoint(operation.left, operation.right)
                             || operation.operation == SetOperation.UNION && sameProjection(branches(this)));
         };
+    }
+
+    /**
+     * Refuses {@code field} of a query or source over this one when its value depends on which of two rows with equal
+     * order keys comes first, and this source's key does not tell those rows apart: {@code MQ1412} for a
+     * {@code firstBy}, {@code MQ1901} for an order-sensitive window (R-AGG-16, R-SRC-09, D-377).
+     *
+     * @param grouped whether the reader groups the rows, so that its windows run over groups, one per key
+     */
+    void checkTies(SelectField<?, ?> field, boolean grouped) {
+        if (field instanceof AggregateField<?, ?> aggregate) {
+            aggregate.checkTies(this);
+        } else if (field instanceof WindowField<?, ?> window) {
+            if (!grouped && window.orderSensitive() && !unique()) {
+                throw new ModelQueryDefinitionException(MqCode.MQ1901, "the window " + window.name() + " ("
+                        + window.function() + "): " + tiesUnbroken());
+            }
+            window.readFields().forEach(read -> checkTies(read, grouped));
+        }
+    }
+
+    /** Why a value picked by the order of this non-unique source's rows is refused, and what to do instead. */
+    String tiesUnbroken() {
+        return "it reads the source " + model.getSimpleName() + ", whose rows have no unique key, so tied rows could "
+                + "give another value on each run; " + (recursive() ? "use tree(...) for a checked recursive walk"
+                        : "make the branches disjoint with @Discriminator") + ", or group the source first";
     }
 
     /**
@@ -1014,7 +1127,7 @@ public final class SourceQuery<S> {
      * @param bodies where the context of each body rendered is added, for the statement that registers the CTE to bind
      *     the parameters it rendered (R-FLT-08)
      * @throws ModelQueryDefinitionException {@code MQ1906} when a {@code where} predicate's path crosses a to-many
-     *     join, which no join inside the CTE can express (R-SRC-03)
+     *     join, which no join inside the CTE can express, or an ungrouped source's field does (R-SRC-02, R-SRC-03)
      */
     CriteriaQuery<Tuple> body(CriteriaBuilder cb, RenderOptions options, SourceRenderer renderer,
             List<JoinContext> bodies) {
@@ -1041,7 +1154,7 @@ public final class SourceQuery<S> {
                     Objects.requireNonNull(top, "top"), cb, options, renderer, outerModel, checks, bodies);
             CriteriaQuery<Tuple> query = cb.createTupleQuery();
             Root<Tuple> from = renderer.from(query, handle);
-            JoinContext joins = JoinContext.sourceOf(from, root.rootEntity(), inner.keyColumns(), cb, query, own);
+            JoinContext joins = JoinContext.sourceOf(from, root.rootEntity(), inner, cb, query, own);
             bodies.add(joins);
             List<Predicate> guards = inner.recurses() ? inner.walkGuards(cb, from) : List.of();
             return select(query, joins, cb, renderer, null, guards, Optional.empty());
@@ -1111,7 +1224,7 @@ public final class SourceQuery<S> {
      *
      * @param level the expression the {@code @Depth} column takes, or {@code null} for a source that does not recurse
      * @throws ModelQueryDefinitionException {@code MQ1906} when a {@code where} predicate's path crosses a to-many
-     *     join, which no join inside the CTE can express (R-SRC-03)
+     *     join, which no join inside the CTE can express, or an ungrouped source's field does (R-SRC-02, R-SRC-03)
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     private CriteriaQuery<Tuple> select(CriteriaBuilder cb, RenderOptions options, SourceRenderer renderer,
@@ -1133,6 +1246,13 @@ public final class SourceQuery<S> {
         query.multiselect(selections);
         if (grouped()) {
             query.groupBy(groupKeys.fields().stream().<Expression<?>>map(key -> key.expression(joins)).toList());
+        }
+        // A group reads every line of its rows, but an ungrouped row read once per line would repeat its key.
+        if (!grouped() && !joins.toManyJoins().isEmpty()) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1906, model.getSimpleName()
+                    + ": a field crosses the to-many join " + joins.toManyJoins().get(0).getAttribute().getName()
+                    + ", so a row of the source would repeat once per joined line; group the source, or read the "
+                    + "lines in an outer query");
         }
         int joined = joins.toManyJoins().size();
         List<List<Predicate>> predicates = ConditionGroup.clausePredicates(

@@ -50,6 +50,18 @@ public final class TrustedKey {
         return join;
     }
 
+    /** Whether the join filters its target, so a scan of the filtered target may answer otherwise (R-SRC-28). */
+    @Incubating
+    public boolean filtered() {
+        return !filters.isEmpty();
+    }
+
+    /** This key on its whole target, without the {@code joinFilter}: the scan that comes first (R-SRC-28). */
+    @Incubating
+    public TrustedKey unfiltered() {
+        return filtered() ? new TrustedKey(model, join, resolved, List.of(), options) : this;
+    }
+
     /** The effective target predicate for a first-use audit, with weak references to opaque operands (R-SRC-28). */
     @Incubating
     public List<?> filterSignature() {

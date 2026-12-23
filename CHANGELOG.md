@@ -97,8 +97,29 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 - **Breaking change** — The preflight refuses with `MQ4016` a `TABLE_PER_CLASS` root when Hibernate reads a null id from
   one of its tables, since that table's rows would be lost.
 
+- **Breaking change** — Over a source without a unique key, such as a `unionAll` without a `@Discriminator` or a plain
+  `recursive(...)`, `Agg.firstBy` now fails with `MQ1412` and a window that depends on the order of tied rows
+  (`ROW_NUMBER`, `NTILE`, `LAG`, `LEAD`, `FIRST_VALUE`, `LAST_VALUE`, `NTH_VALUE` and aggregates under `ROWS`) with
+  `MQ1901`, before any statement; they could pick another row on each run. Add a `@Discriminator`, use `tree(...)`, or
+  group the source first. `RANK`, `DENSE_RANK`, `PERCENT_RANK` and `CUME_DIST` still work.
+- **Breaking change** — `WindowField.of` fails with `MQ3032` when `LAG`, `LEAD`, `FIRST_VALUE`, `LAST_VALUE`,
+  `NTH_VALUE`, `MIN` or `MAX` is declared with a type other than its argument's, or `SUM` with one other than `Long`
+  over an integer type, `BigDecimal` or `Double`. A `SUM` over any other type, such as `Float` or `BigInteger`, is
+  refused, as the processor does. Generated windows are unchanged.
+- **Breaking change** — A hand-built `SourceQuery` is checked for its key and fails with `MQ1904` when a grouped
+  source's key is not its full group set, when an ungrouped source over a source is not keyed by the inner key in
+  order, or when the sides of a set operation have different keys. An ungrouped source with a field across a to-many
+  join, which repeated its rows, fails with `MQ1906`. The key of an ungrouped source over an entity is not checked.
+- **Breaking change** — A source whose own `where`, `having` or window reads its discriminator fails with `MQ1904`,
+  and one whose `where` reads its `@Depth` field with `MQ1902`; it read an entity attribute of that name. Filter them
+  in the query over the source.
+- The `FIRST_USE` audit of trusted keys scans the whole target first instead of the filtered one, so the first scan can
+  take longer. A clean result now also covers filters first used after later writes.
+
 ### Fixed
 
+- The `FIRST_USE` audit of trusted keys no longer scans once per filter value: a target without duplicates is scanned
+  once per join definition and `EntityManagerFactory`. The results it keeps for a target with duplicates are bounded.
 - A query that reads a subtype's column may now also join an untreated `TABLE_PER_CLASS` association or entity, and test
   `exists` over a to-many association, an element collection or a to-one of a `SINGLE_TABLE` subtype. The Hibernate
   preflight refused these with `MQ4016` although their rows were right.
