@@ -284,7 +284,7 @@ The processor reports these as compiler errors (a few as warnings) pointing at t
 | `MQ3014` | `converter` is not a `ColumnConverter` between the field type and the attribute type. |
 | `MQ3015` | Two generated constants would have the same name, or a constant clashes with a reserved one. |
 | `MQ3016` | A warning, not an error: a column on a to-one association selects the whole entity and has no converter. The message shows the `@Column(attribute = …)` id form that reads only the foreign key. |
-| `MQ3017` | The model's `root`, or the root of a model it nests, is not a class, and no annotation processor generated it. A root another processor generates is fine: the model waits for it. Also reported on a `@BindQueryModel` binding whose root, or a nested model's root, is never generated. |
+| `MQ3017` | A class the model names (its `root`, a `shape`, a `@JoinSource` source, a `@JoinEntity` entity, a converter, a `treat` type or another class in its annotations), or one that a source model it reads or a model it nests names, does not exist, and no annotation processor generated it. A class another processor generates is fine: the model waits for it. Also reported on a `@BindQueryModel` binding in the same situation. |
 | `MQ3018` | A `@Computed` or `@Aggregate(expression)` class is not a usable `ExpressionDefinition<Model, FieldType>`: its type arguments are not the model and the field's boxed type, or it has neither a public `INSTANCE` nor a visible no-arg constructor. |
 | `MQ3019` | `@Computed` combined with `@PrimaryKey`, `@Column`, `@Join`, `@Child`, `@Aggregate` or `@Transient`, or on a primitive field. |
 | `MQ3020` | `@Selected` field that is not exactly `SelectSet<Model>`, or a second `@Selected` field in the model. |
@@ -301,14 +301,14 @@ The processor reports these as compiler errors (a few as warnings) pointing at t
 | `MQ3031` | A source model's `@PrimaryKey` is neither the root entity's id nor the full `@GroupBy` set, a group key is nullable in its mapping, or a `@FilterColumn` path crosses a to-many join. Filter it with `Filters.exists(...)` instead. |
 | `MQ3032` | Invalid `@Window`. Check term paths, grouped keys or aggregates, required or forbidden arguments, result type, order and frame. Check for missing, misplaced or nonpositive `buckets`, `nth` or `offset`, conflicting or misplaced fallbacks, invalid literals, fallback type or mapping mismatches and visible converters with a fallback. |
 | `MQ3033` | `@Window` on a model that is not a `@SourceModel`. |
-| `MQ3034` | A branch does not map its shape: a field of another name, type or mapping, a missing or extra field, a `@PrimaryKey` that is not the shape's, or a `@Discriminator` that is missing, doubled or misplaced. |
+| `MQ3034` | A `shape` that is no `@SourceModel`, leads back to the model or is itself a branch; or a branch that does not map its shape: a field of another name, type, converter or [stored form](filters.md#columns-stored-alike), a missing or extra field, a `@PrimaryKey` that is not the shape's, or a `@Discriminator` that is missing, doubled or misplaced. |
 | `MQ3035` | `@Join` on a model rooted at a source, which has no associations: an outer model reads its source's columns by field name. |
 | `MQ3036` | An outer model's `@PrimaryKey` is not exactly its source's key. |
 | `MQ3037` | A recursive source is not well written: a `@Depth` that is not one `Integer`, a second one, a `@Depth` outside a `@SourceModel`, or `@Window`, `@Aggregate` or `@GroupBy` beside it. |
 | `MQ3038` | A model's `root` is neither an `@Entity` nor a `@SourceModel`, or both. |
 | `MQ3039` | A `@Child` model has a source root or a source join. |
 | `MQ3040` | `generateChanges` on a model rooted at a source. A write needs an entity root; read the source through an outer model instead ([Source models](source-models.md)). |
-| `MQ3044` | `@JoinSource` or `@SourceColumn` written wrongly: `on` misses or exceeds the source's key, pairs a key twice or mismatches a type, an unknown root attribute, source field or join, a class that is no `@SourceModel`, a repeated join name, a key field with a converter, a `@SourceColumn` beside `@PrimaryKey` or an annotation that makes the field no column, a model that is not a `@QueryModel` rooted at an entity, or a nested `@Join` model's own joins that sit below a `@Join(entityJoin)` naming a join anchored on a joined source, are `INNER` below a `LEFT` `@Join`, anchored on a `@FilterColumn`, read an entity join through an association or `treat`, or clash with a declared join's constant or name. |
+| `MQ3044` | `@JoinSource` or `@SourceColumn` written wrongly: `on` misses or exceeds the source's key, pairs a key twice or mismatches a type, an unknown root attribute, source field or join, a class that is no `@SourceModel`, a repeated join name, a key field with a converter, a pair whose columns are not [stored alike](filters.md#columns-stored-alike), a `@SourceColumn` beside `@PrimaryKey` or an annotation that makes the field no column, a model that is not a `@QueryModel` rooted at an entity, or a nested `@Join` model's own joins that sit below a `@Join(entityJoin)` naming a join anchored on a joined source, are `INNER` below a `LEFT` `@Join`, anchored on a `@FilterColumn`, read an entity join through an association or `treat`, or clash with a declared join's constant or name. |
 | `MQ3045` | `@Aggregate` with `orderBy` but not `FIRST_BY` (or `FIRST_BY` without one), an unknown or malformed `orderBy` key, a `filter` class that is no public `FilterDefinition` of the model with an `INSTANCE` or no-arg constructor, a `scale` outside 0 to 30 or on a field that is not a `BigDecimal`, or an `AVG` field typed `BigDecimal` over a `Double` or `Float` attribute. |
 | `MQ3046` | Invalid `@JoinEntity`, joined-entity column or joined-entity aggregate; see the checks below. |
 | `MQ3047` | Invalid `@Join(entityJoin)`: named join not found, entity mismatch with nested root, `type`, `attribute` or `treat` written with `entityJoin`, or an `INNER` join below a `LEFT` entity join ([Source models](source-models.md)). |
@@ -344,7 +344,8 @@ The processor reports these as compiler errors (a few as warnings) pointing at t
 | `MQ3506` | `@ExcludeFromInserts` on a model without `generateInserts`, on an update or insert model, or on a field `generateInserts` already leaves out. |
 
 `MQ3046` rejects an invalid entity or name, constant collision, partial, extra, repeated, non-id or association-id
-pairs, converted anchor, boxed-type mismatch, unknown source field, a `source` that names no `@JoinSource` of this
+pairs, converted anchor, boxed-type mismatch, an anchor not [stored alike](filters.md#columns-stored-alike) with the id or key
+attribute it equals, unknown source field, a `source` that names no `@JoinSource` of this
 model, duplicate join name, unknown `@Column.entityJoin`, `@FilterColumn.entityJoin` or `@Aggregate.entityJoin`, both or
 neither of `field` and `column` on one pair, pairs mixing the two, a `column` with a `source` or a `field` without one,
 an anchor over a joined source, a refused chain (an anchor over an entity join declared after it, itself, one anchored

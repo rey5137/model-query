@@ -34,13 +34,13 @@ import javax.lang.model.util.Types;
  */
 final class EntityMetamodel {
 
-    private static final String JPA = "jakarta.persistence.";
+    static final String JPA = "jakarta.persistence.";
     private static final String ACCESS = JPA + "Access";
     private static final String PROPERTY = "PROPERTY";
     private static final List<String> MANAGED = List.of(JPA + "Entity", JPA + "MappedSuperclass", JPA + "Embeddable");
-    private static final List<String> IDS = List.of(JPA + "Id", JPA + "EmbeddedId");
+    static final List<String> IDS = List.of(JPA + "Id", JPA + "EmbeddedId");
     private static final List<String> EMBEDDED = List.of(JPA + "Embedded", JPA + "EmbeddedId");
-    private static final List<String> TO_ONE = List.of(JPA + "ManyToOne", JPA + "OneToOne");
+    static final List<String> TO_ONE = List.of(JPA + "ManyToOne", JPA + "OneToOne");
     private static final List<String> TO_MANY = List.of(JPA + "OneToMany", JPA + "ManyToMany");
     private static final String ELEMENT_COLLECTION = JPA + "ElementCollection";
     private static final String EMBEDDABLE = JPA + "Embeddable";
@@ -439,7 +439,7 @@ final class EntityMetamodel {
      * The constant {@code annotation}'s {@code member} holds on {@code element}, its default included, or {@code null}
      * when the element carries neither annotation.
      */
-    private String annotationConstant(Element element, String annotation, String member) {
+    String annotationConstant(Element element, String annotation, String member) {
         for (AnnotationMirror mirror : element.getAnnotationMirrors()) {
             if (!isNamed(mirror, annotation)) {
                 continue;
@@ -652,7 +652,7 @@ final class EntityMetamodel {
     }
 
     /** Whether {@code @Access} on {@code element} asks for property access; {@code null} when it carries none. */
-    private static Boolean propertyAccess(Element element) {
+    static Boolean propertyAccess(Element element) {
         for (AnnotationMirror mirror : element.getAnnotationMirrors()) {
             if (isNamed(mirror, ACCESS)) {
                 // The value is an enum constant, read as its element; @Access has no other member.
@@ -674,7 +674,7 @@ final class EntityMetamodel {
         return false;
     }
 
-    private static boolean hasAny(Element element, List<String> annotations) {
+    static boolean hasAny(Element element, List<String> annotations) {
         for (AnnotationMirror mirror : element.getAnnotationMirrors()) {
             for (String annotation : annotations) {
                 if (isNamed(mirror, annotation)) {
@@ -686,7 +686,7 @@ final class EntityMetamodel {
     }
 
     /** The value written for {@code mirror}'s member {@code name}, or {@code null} when it takes its default. */
-    private static Object value(AnnotationMirror mirror, String name) {
+    static Object value(AnnotationMirror mirror, String name) {
         return mirror.getElementValues().entrySet().stream()
                 .filter(entry -> entry.getKey().getSimpleName().contentEquals(name))
                 .map(entry -> entry.getValue().getValue())
@@ -767,11 +767,11 @@ final class EntityMetamodel {
         return null;
     }
 
-    private static String conversionPath(AnnotationMirror mirror) {
+    static String conversionPath(AnnotationMirror mirror) {
         return value(mirror, "attributeName") instanceof String name ? name : "";
     }
 
-    private List<AnnotationMirror> conversions(Element member) {
+    List<AnnotationMirror> conversions(Element member) {
         var result = new ArrayList<AnnotationMirror>();
         for (AnnotationMirror mirror : member.getAnnotationMirrors()) {
             if (isNamed(mirror, JPA + "Convert")) {

@@ -9,6 +9,7 @@ import com.rey.modelquery.annotations.ExcludeFromInserts;
 import com.rey.modelquery.annotations.GroupBy;
 import com.rey.modelquery.annotations.Join;
 import com.rey.modelquery.annotations.PrimaryKey;
+import com.rey.modelquery.annotations.SourceModel;
 import com.rey.modelquery.annotations.Transient;
 import com.rey.modelquery.processor.EntityMetamodel.Resolution;
 import com.rey.modelquery.processor.ModelDefinition.AggregateDefinition;
@@ -18,6 +19,9 @@ import com.rey.modelquery.processor.ModelDefinition.JoinDefinition;
 import com.rey.modelquery.processor.ModelDefinition.ModelField;
 import com.rey.modelquery.processor.ModelDefinition.WindowDefinition;
 import com.rey.modelquery.processor.ModelDefinition.WindowOrder;
+import com.rey.modelquery.processor.StoredForms.Side;
+import com.rey.modelquery.processor.StoredForms.Stored;
+import com.rey.modelquery.processor.StoredForms.WindowMapping;
 import java.lang.annotation.Annotation;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -100,6 +104,7 @@ final class ModelValidator {
     private final NestedModels nestedModels;
     private final BuiltInConverters builtIns;
     private final WriteChecks writeChecks;
+    private final StoredForms storedForms;
     private final ChildChecks childChecks;
     private final SourceModelChecks sourceChecks;
     private final TreatChecks treatChecks;
@@ -116,11 +121,12 @@ final class ModelValidator {
         this.nestedModels = nestedModels;
         this.builtIns = builtIns;
         this.writeChecks = new WriteChecks(types, metamodel);
+        this.storedForms = new StoredForms(types, metamodel, builtIns);
         this.childChecks = new ChildChecks(types, metamodel, nestedModels);
         this.sourceChecks = new SourceModelChecks(metamodel, sources);
         this.treatChecks = new TreatChecks(types, metamodel);
-        this.joinSourceChecks = new JoinSourceChecks(types, metamodel);
-        this.entityJoinChecks = new EntityJoinChecks(types, metamodel, builtIns, keys);
+        this.joinSourceChecks = new JoinSourceChecks(types, metamodel, storedForms);
+        this.entityJoinChecks = new EntityJoinChecks(types, metamodel, builtIns, keys, storedForms);
         this.nestedJoinChecks = new NestedJoinChecks(metamodel, nestedModels, builtIns);
         this.inheritedFieldChecks = new InheritedFieldChecks(metamodel, compiled);
     }
@@ -154,6 +160,9 @@ final class ModelValidator {
             return;
         }
         // Invalid declarations cannot choose the metamodel for the dependent attribute checks.
+        if (!shapeOk(model, diagnostics)) {
+            return;
+        }
         if (!treatChecks.check(model, diagnostics)) {
             return;
         }
@@ -571,6 +580,33 @@ final class ModelValidator {
     }
 
     /**
+     * {@code MQ3034} for a written {@code shape} that is no source model, leads back to the model or is itself a
+     * branch (R-PROC-38). Nothing else of the model is checked then.
+     */
+    private static boolean shapeOk(ModelDefinition model, Diagnostics diagnostics) {
+        TypeMirror written = model.writtenShape();
+        if (written == null) {
+            return true;
+        }
+        Element shape = written instanceof DeclaredType declared ? declared.asElement() : null;
+        String problem = null;
+        if (shape == null || !QueryModelReader.isSourceModel(shape)) {
+            problem = display(written) + " is not a @SourceModel";
+        } else if (!model.branch()) {
+            problem = shape.equals(model.type()) ? "names the model itself"
+                    : shape.getSimpleName() + " leads back to " + model.name() + "; shapes cannot form a cycle";
+        } else if (QueryModelReader.shape(QueryModelReader.mirror(shape, SourceModel.class))
+                instanceof DeclaredType outer) {
+            problem = shape.getSimpleName() + " is itself a branch; name the shape "
+                    + outer.asElement().getSimpleName();
+        }
+        if (problem != null) {
+            diagnostics.error(model.type(), DiagnosticCode.MQ3034, model.name() + ": shape " + problem);
+        }
+        return problem == null;
+    }
+
+    /**
      * {@code MQ3034} for a {@code @Discriminator} that is not part of its model's key: the merged rows are keyed by
      * the shape's own key, which carries the discriminator (R-SRC-06).
      */
@@ -667,41 +703,45 @@ final class ModelValidator {
     }
 
     /**
-     * {@code MQ3034} for a branch column that stores other values than its shape's (R-PROC-38): the converter class,
-     * the {@code EnumType} and the temporal type. An {@code ORDINAL} enum and a {@code STRING} one, or a converted
-     * column and a raw one, would otherwise compile and produce rows that compare unequal.
+     * {@code MQ3034} for a branch column, or a {@code MIN}, {@code MAX} or {@code FIRST_BY} over one, that stores
+     * other values than its shape's (R-PROC-38, R-COL-14): the converters, the {@code EnumType} and the temporal type.
+     * An {@code ORDINAL} enum and a {@code STRING} one, or a converted column and a raw one, would otherwise compile
+     * and produce rows that compare unequal.
      */
     private void checkBranchStorage(ModelDefinition model, ModelDefinition shape, ModelField field, ModelField other,
             String where, Diagnostics diagnostics) {
-        if (field.converter() == null ? other.converter() != null
-                : other.converter() == null || !types.isSameType(field.converter(), other.converter())) {
-            diagnostics.error(field.element(), DiagnosticCode.MQ3034, where + "branch " + model.name()
-                    + " converts it with " + converterName(field.converter()) + ", the shape " + shape.name()
-                    + " with " + converterName(other.converter()) + "; a set operation compares the stored values");
-        }
-        EntityAttribute mine = metamodel.resolve(model.root(), field.attribute()).attribute();
-        EntityAttribute theirs = metamodel.resolve(shape.root(), other.attribute()).attribute();
-        if (mine == null || theirs == null) {
-            // The attribute check reports the path itself, on the model whose field names it.
+        Side mine = storedForms.side(model, field);
+        Side theirs = storedForms.side(shape, other);
+        // Core compares the branches' column converters whatever the other side is, and reads none off an aggregate.
+        String converter = columnConverter(field, mine);
+        String shapeConverter = columnConverter(other, theirs);
+        boolean converted = !Objects.equals(converter, shapeConverter);
+        if (!converted && !mine.unlike(theirs)) {
             return;
         }
-        // @Enumerated defaults to ORDINAL, so writing it out is not a difference.
-        String mineEnum = mine.enumType() == null ? "ORDINAL" : mine.enumType();
-        String theirsEnum = theirs.enumType() == null ? "ORDINAL" : theirs.enumType();
-        if (!mineEnum.equals(theirsEnum)) {
-            diagnostics.error(field.element(), DiagnosticCode.MQ3034, where + model.root().getSimpleName() + "."
-                    + field.attribute() + " stores it as @Enumerated(" + mineEnum + "), and "
-                    + shape.root().getSimpleName() + "." + other.attribute() + " as @Enumerated(" + theirsEnum
-                    + "); a set operation compares the stored values");
+        Stored stored = mine.stored();
+        Stored expected = theirs.stored();
+        String problem;
+        if (converted || !Objects.equals(mine.converter(), theirs.converter())) {
+            problem = "branch " + model.name() + " converts it with "
+                    + converterName(converted ? converter : mine.converter()) + ", the shape " + shape.name()
+                    + " with " + converterName(converted ? shapeConverter : theirs.converter());
+        } else if (!Objects.equals(stored.converter(), expected.converter())) {
+            problem = mine.column() + " is " + mine.describe() + ", and " + theirs.column() + " " + theirs.describe();
+        } else if (!Objects.equals(stored.enumeration(), expected.enumeration())) {
+            problem = mine.column() + " stores it as @Enumerated(" + stored.enumeration() + "), and "
+                    + theirs.column() + " as @Enumerated(" + expected.enumeration() + ")";
+        } else {
+            problem = mine.column() + " stores it as @Temporal(" + stored.temporal() + "), and " + theirs.column()
+                    + " as @Temporal(" + expected.temporal() + ")";
         }
-        if (!Objects.equals(mine.temporal(), theirs.temporal())) {
-            diagnostics.error(field.element(), DiagnosticCode.MQ3034, where + model.root().getSimpleName() + "."
-                    + field.attribute() + " stores it as @Temporal("
-                    + (mine.temporal() == null ? "the default" : mine.temporal()) + "), and "
-                    + shape.root().getSimpleName() + "." + other.attribute() + " as @Temporal("
-                    + (theirs.temporal() == null ? "the default" : theirs.temporal())
-                    + "); a set operation compares the stored values");
-        }
+        diagnostics.error(field.element(), DiagnosticCode.MQ3034,
+                where + problem + "; a set operation compares the stored values");
+    }
+
+    /** The converter of the column {@code field} is generated as, {@code null} for an aggregate or a window. */
+    private static String columnConverter(ModelField field, Side side) {
+        return field.aggregate() == null && field.window() == null ? side.converter() : null;
     }
 
     /**
@@ -723,9 +763,9 @@ final class ModelValidator {
         }
     }
 
-    /** {@code value} as a diagnostic names a converter: its simple name, or {@code null} for no converter. */
-    private static String converterName(TypeMirror converter) {
-        return converter == null ? "no converter" : display(converter);
+    /** The converter of the qualified name {@code converter} as a diagnostic names it: its simple name. */
+    private static String converterName(String converter) {
+        return converter == null ? "no converter" : simpleName(converter);
     }
 
     /** {@code names} as a diagnostic lists a key: {@code 'a', 'b'}. */
@@ -887,12 +927,13 @@ final class ModelValidator {
             if (!types.isSameType(argument, fallback)) {
                 diagnostics.error(field.element(), DiagnosticCode.MQ3032,
                         where + "fallback must have the argument's type " + display(argument));
-            } else if (!windowMapping(model, window.argument()).compatible(windowMapping(model, fallbackPath))) {
+            } else if (!storedForms.window(model, window.argument())
+                    .compatible(storedForms.window(model, fallbackPath))) {
                 diagnostics.error(field.element(), DiagnosticCode.MQ3032,
                         where + "fallback requires matching enum and temporal mappings and no converters");
             }
         } else if (values.size() > 1 || argument != null && !values.isEmpty()
-                && (!windowMapping(model, window.argument()).equals(WindowMapping.PLAIN)
+                && (!storedForms.window(model, window.argument()).equals(WindowMapping.PLAIN)
                         || !literal(qualified(argument), values.get(0)))) {
             diagnostics.error(field.element(), DiagnosticCode.MQ3032,
                     where + "fallbackValue takes at most one literal of an unmapped argument's type");
@@ -901,64 +942,6 @@ final class ModelValidator {
 
     private static boolean invalidWindowTerm(boolean required, Integer value) {
         return required ? value == null || value < 1 : value != null;
-    }
-
-    private record WindowMapping(boolean converted, String enumeration, String temporal) {
-        static final WindowMapping PLAIN = new WindowMapping(false, null, null);
-        static final WindowMapping CONVERTED = new WindowMapping(true, null, null);
-
-        boolean compatible(WindowMapping other) {
-            return !converted && equals(other);
-        }
-    }
-
-    private WindowMapping windowMapping(ModelDefinition model, String path) {
-        // Ungrouped terms read the root attribute before any projection conversion.
-        return fieldMapping(model, model.groupKeys().isEmpty() ? null : model.windowField(path), path);
-    }
-
-    private WindowMapping fieldMapping(ModelDefinition model, ModelField field, String path) {
-        if (field != null) {
-            if (field.aggregate() != null) {
-                var aggregate = field.aggregate();
-                if (!Set.of("MIN", "MAX", "FIRST_BY").contains(aggregate.fn())
-                        || aggregate.expression() != null) {
-                    return WindowMapping.PLAIN;
-                }
-                path = aggregate.attribute();
-            } else if (field.window() != null) {
-                var window = field.window();
-                return switch (window.function()) {
-                    case "LAG", "LEAD", "FIRST_VALUE", "LAST_VALUE", "NTH_VALUE", "MIN", "MAX" ->
-                            windowMapping(model, window.argument());
-                    default -> WindowMapping.PLAIN;
-                };
-            } else if (field.column()) {
-                if (field.converter() != null) {
-                    return WindowMapping.CONVERTED;
-                }
-                path = field.attribute();
-            } else {
-                return WindowMapping.PLAIN;
-            }
-        }
-        if (model.readsSource()) {
-            ModelField inner = model.sourceField(path);
-            return inner == null ? WindowMapping.PLAIN : fieldMapping(model.source(), inner, path);
-        }
-        EntityAttribute attribute = metamodel.resolve(model.root(), path).attribute();
-        if (attribute == null) {
-            return WindowMapping.PLAIN;
-        }
-        if (field != null && builtIns.between(field.type(), attribute.type()) != null) {
-            return WindowMapping.CONVERTED;
-        }
-        String enumeration = attribute.enumType();
-        if (enumeration == null && attribute.type() instanceof DeclaredType type
-                && type.asElement().getKind() == javax.lang.model.element.ElementKind.ENUM) {
-            enumeration = "ORDINAL";
-        }
-        return new WindowMapping(metamodel.converted(model.root(), path), enumeration, attribute.temporal());
     }
 
     private static boolean literal(String type, String value) {

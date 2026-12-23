@@ -230,7 +230,7 @@ key or an `@Aggregate` field.
 
 A set operation combines branches of one **shape**. A branch is a source model that names the shared shape with
 `@SourceModel(shape = ...)` and maps the shape's fields onto its own root: same names, in the same order, with the same
-Java type, converter, enum and temporal mapping, or `MQ3034`.
+Java type, converter and [stored form](filters.md#columns-stored-alike), or `MQ3034`. The shape is not itself a branch.
 
 <!-- from
 SetOperationExecutionTest#ac_src_07_a_union_renders_the_distinct_sql_and_removes_the_rows_both_branches_yield -->
@@ -601,7 +601,7 @@ joins of one source model (a high band and a low band, say) stay apart by name.
   converter or the two attribute types differ (`Long` against `Integer`; `int` against `Integer` is fine), since the join
   compares database values. For the same reason the two columns must be
   [stored alike](filters.md#columns-stored-alike): a `STRING` enum against an `ORDINAL` one, or two different `@Convert`
-  classes, is `MQ1910` too.
+  classes, is `MQ1910` too, and `MQ3044` when the processor reads it from `@JoinSource`.
 - **What `on` reads.** An outer column reads the root, a to-one path from it, or a column-anchored entity join the query
   binds ([below](#joining-an-entity)) and its to-one paths; every statement creates such a source after the entity
   joins, whatever the binding order. A column of another joined source or of a source-anchored entity join, an entity

@@ -841,7 +841,7 @@ final class QModelWriter {
      * {@code SourceQuery<Shape>} that combines with its shape's other branches (R-PROC-38, R-SRC-06).
      */
     private static MethodSpec source(ModelDefinition model, ClassName modelName, ClassName entity, boolean grouped) {
-        ClassName shapeName = ClassName.get(model.branch() ? model.shape().type() : model.type());
+        ClassName shapeName = ClassName.get(model.branch() ? model.branchOf() : model.type());
         CodeBlock.Builder body = CodeBlock.builder().add("return $T.builder($T.class, ROOT, ALL, KEY", SOURCE_QUERY,
                 modelName);
         if (grouped) {

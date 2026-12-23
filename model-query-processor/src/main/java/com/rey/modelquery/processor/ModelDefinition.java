@@ -39,7 +39,8 @@ record ModelDefinition(
         TypeElement type, TypeElement root, String generatedName, boolean selectSets, boolean singleGroup,
         List<ModelField> fields, List<FilterColumnDefinition> filterColumns, Kind kind,
         boolean generateChanges, boolean generateInserts, Element origin, ModelDefinition source,
-        ModelDefinition shape, List<JoinSourceDefinition> joinSources, List<EntityJoinDefinition> entityJoins) {
+        TypeMirror writtenShape, TypeElement branchOf, ModelDefinition shape, List<JoinSourceDefinition> joinSources,
+        List<EntityJoinDefinition> entityJoins) {
 
     ModelDefinition {
         fields = List.copyOf(fields);
@@ -83,9 +84,11 @@ record ModelDefinition(
     /**
      * Whether this source model is a <em>branch</em>: it names its shape through {@code @SourceModel(shape)}, so its
      * fields are checked against the shape's and its {@code source()} builds a {@code SourceQuery<Shape>} (R-PROC-38).
+     * {@link #branchOf()} is the shape then; {@link #shape()} is {@code null} as well when the shape was already being
+     * read, which only a cycle the validator reports does.
      */
     boolean branch() {
-        return shape != null;
+        return branchOf != null;
     }
 
     /**

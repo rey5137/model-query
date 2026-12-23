@@ -75,11 +75,21 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
   provider annotation or a converter declared `autoApply` is still allowed. The library reads annotations only: an
   attribute without any is refused against an annotated one even when `orm.xml` or a converter registered with the
   provider stores both alike. Put the matching annotation on it, or `@Converter(autoApply = true)` on the converter.
+- **Breaking change** — The annotation processor applies the same rule, built-in converters included: a model no longer
+  compiles when a `@JoinSource` pair (`MQ3044`), a `@JoinEntity` anchor (`MQ3046`) or a set-operation branch column,
+  `MIN`, `MAX` or `FIRST_BY` (`MQ3034`) is stored unlike the column it is matched with. A branch may now leave out the
+  `TIMESTAMP` its shape spells out, and a provider-mapped attribute is no longer compared.
+- **Breaking change** — A `shape` that names a branch or a class that is no `@SourceModel` no longer compiles
+  (`MQ3034`); nothing else is reported on that model until it is fixed.
 
 ### Fixed
 
 - `in` and `notIn` over a sub-select of a column whose converter changes the attribute type now run. Hibernate
   refused the statement.
+- A model that names a class another annotation processor generates, as a source root, `@JoinSource` source, `shape`,
+  `@JoinEntity` entity, converter or `treat` type, now waits for it instead of generating wrong code or failing. A
+  class that never appears is `MQ3017`.
+- A `shape` or `@JoinSource` that leads back to its own model is now a diagnostic; it crashed the compiler.
 - A stream cancelled by the query timeout now fails with `QueryTimeoutException`, as other reads do, instead of the
   provider's own exception.
 - A persistence unit with a functional unique index, such as `@Index(columnList = "(lower(email))", unique = true)`,

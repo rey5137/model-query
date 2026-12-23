@@ -4,6 +4,7 @@ import com.rey.modelquery.annotations.Incubating;
 import com.rey.modelquery.processor.ModelBindings.Binding;
 import com.rey.modelquery.processor.ModelBindings.Origin;
 import com.rey.modelquery.processor.ModelDefinition.Kind;
+import com.rey.modelquery.processor.NestedModels.Unresolved;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -64,8 +65,8 @@ public final class ModelQueryProcessor extends AbstractProcessor {
     /** Gradle's option naming a dynamic processor aggregating. */
     private static final String GRADLE_AGGREGATING = "org.gradle.annotation.processing.aggregating";
 
-    private static final String ROOT_UNRESOLVED =
-            "root does not name a class, and no annotation processor generated one";
+    private static final String UNRESOLVED = "does not name a class, and no annotation processor generated one";
+    private static final String ROOT_UNRESOLVED = "root " + UNRESOLVED;
 
     /** What the first round decided: the JSpecify annotations to write, or none; {@code null} before it. */
     private Nullness nullness;
@@ -314,16 +315,15 @@ public final class ModelQueryProcessor extends AbstractProcessor {
         TypeElement type = bound.type();
         ModelDefinition model = bound.model();
         var diagnostics = new Diagnostics(processingEnv.getMessager());
-        TypeElement unresolved = model == null ? type : round.nestedModels().unresolved(model);
+        Unresolved unresolved = model == null
+                ? new Unresolved(type, "root", false) : round.nestedModels().unresolved(model);
         if (unresolved != null) {
             if (!round.last()) {
                 deferredBindings.add(new DeferredBinding(Origin.of(binding.origin()), binding.kind(),
                         binding.model().toString()));
                 return;
             }
-            diagnostics.error(binding.origin(), DiagnosticCode.MQ3017, type.getSimpleName() + ": "
-                    + (unresolved == type ? ROOT_UNRESOLVED : "nests " + unresolved.getSimpleName() + ", whose "
-                            + ROOT_UNRESOLVED));
+            diagnostics.error(binding.origin(), DiagnosticCode.MQ3017, unresolvedDetail(type, unresolved));
             return;
         }
         if (InheritedFieldChecks.unresolvedBase(type)) {
@@ -340,6 +340,14 @@ public final class ModelQueryProcessor extends AbstractProcessor {
         boundModels.put(key(binding), ModelBindings.name(binding.origin()));
         ModelBindings.checkExpressions(binding, type, diagnostics);
         validateAndWrite(model, diagnostics, round);
+    }
+
+    /** {@code MQ3017}'s detail for {@code type}, which names or reads the class {@code unresolved} does not find. */
+    private static String unresolvedDetail(TypeElement type, Unresolved unresolved) {
+        String names = unresolved.member() + " " + UNRESOLVED;
+        return type.getSimpleName() + ": " + (unresolved.owner().equals(type) ? names
+                : (unresolved.nested() ? "nests " : "reads ") + unresolved.owner().getSimpleName() + ", whose "
+                        + names);
     }
 
     /**
@@ -378,16 +386,16 @@ public final class ModelQueryProcessor extends AbstractProcessor {
         ModelDefinition model = round.reader().read(type, kind);
         String generator = "@" + QueryModelReader.annotation(kind).getSimpleName() + " " + type.getQualifiedName();
         files(model).forEach(file -> annotatedFiles.put(file, generator));
-        TypeElement unresolved = model == null ? type : round.nestedModels().unresolved(model);
+        Unresolved unresolved = model == null
+                ? new Unresolved(type, "root", false) : round.nestedModels().unresolved(model);
         if (unresolved != null) {
             if (!round.last()) {
                 deferred.add(new Deferred(type.getQualifiedName().toString(), kind));
                 return;
             }
             // An unresolved class reads as an error value, which keeps no name; javac reports the name on its own.
-            new Diagnostics(processingEnv.getMessager()).error(type, DiagnosticCode.MQ3017, type.getSimpleName()
-                    + ": " + (unresolved == type ? ROOT_UNRESOLVED
-                            : "nests " + unresolved.getSimpleName() + ", whose " + ROOT_UNRESOLVED));
+            new Diagnostics(processingEnv.getMessager()).error(type, DiagnosticCode.MQ3017,
+                    unresolvedDetail(type, unresolved));
             return;
         }
         if (InheritedFieldChecks.unresolvedBase(type)) {

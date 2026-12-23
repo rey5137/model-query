@@ -29,7 +29,7 @@ final class SourceModelChecks {
             // roots at the shape (D-152, R-GEN-40).
             diagnostics.error(model.type(), DiagnosticCode.MQ3041, model.name() + ": root "
                     + model.source().name() + " is a branch and cannot be read directly; root at the shape "
-                    + model.source().shape().name() + " instead");
+                    + model.source().branchOf().getSimpleName() + " instead");
             return false;
         }
         if (model.sourceModel() && model.readsSource()) {
@@ -41,9 +41,10 @@ final class SourceModelChecks {
                 return false;
             }
         }
-        if (model.branch() && model.shape().readsSource()) {
+        TypeElement shapeSource = model.branch() ? QueryModelReader.sourceRoot(model.branchOf()) : null;
+        if (shapeSource != null) {
             diagnostics.error(model.type(), DiagnosticCode.MQ3041, model.name() + ": the shape "
-                    + model.shape().name() + " is a source over " + model.shape().source().name()
+                    + model.branchOf().getSimpleName() + " is a source over " + shapeSource.getSimpleName()
                     + "; a source over a source cannot be a shape");
             return false;
         }
@@ -168,6 +169,6 @@ final class SourceModelChecks {
 
     private List<ModelDefinition> branches(ModelDefinition shape) {
         return sources.stream().filter(model -> model.branch()
-                && model.shape().type().equals(shape.type())).toList();
+                && model.branchOf().equals(shape.type())).toList();
     }
 }

@@ -27,6 +27,9 @@ import org.junit.jupiter.api.Test;
  */
 class RoundDeferralTest {
 
+    private static final String NEVER_GENERATED =
+            "does not name a class, and no annotation processor generated one";
+
     /** The entity the test processor generates in the first round, which the models are rooted at. */
     private static final String SHIPMENT = """
             package gen;
@@ -447,5 +450,344 @@ class RoundDeferralTest {
 
         assertThat(errors(compilation)).singleElement().asString()
                 .startsWith("MQ3048: BasedView.carrier: inherited from BaseView");
+    }
+
+    private static final JavaFileObject PAYMENT = source("models.PaymentEntity", """
+            package models;
+
+            import jakarta.persistence.Entity;
+            import jakarta.persistence.Id;
+
+            @Entity
+            public class PaymentEntity {
+                @Id
+                private Long id;
+                private Long amount;
+            }
+            """);
+
+    private static final String GENERATED_TOTALS = """
+            package gen;
+
+            import com.rey.modelquery.annotations.PrimaryKey;
+            import com.rey.modelquery.annotations.SourceModel;
+            import models.PaymentEntity;
+
+            @SourceModel(root = PaymentEntity.class)
+            public record Totals(@PrimaryKey Long id, Long amount) {}
+            """;
+
+    /** A source model rooted at the generated entity, so its root chain cannot be read until it exists. */
+    private static final JavaFileObject TOTALS_OF_SHIPMENTS = source("models.Totals", """
+            package models;
+
+            import com.rey.modelquery.annotations.PrimaryKey;
+            import com.rey.modelquery.annotations.SourceModel;
+            import gen.ShipmentEntity;
+
+            @SourceModel(root = ShipmentEntity.class)
+            public record Totals(@PrimaryKey Long id, String carrier) {}
+            """);
+
+    private static final JavaFileObject TOTALS_VIEW = source("models.TotalsView", """
+            package models;
+
+            import com.rey.modelquery.annotations.PrimaryKey;
+            import com.rey.modelquery.annotations.QueryModel;
+
+            @QueryModel(root = Totals.class)
+            public record TotalsView(@PrimaryKey Long id, String carrier) {}
+            """);
+
+    private static final JavaFileObject JOINING_VIEW = source("models.JoiningView", """
+            package models;
+
+            import com.rey.modelquery.annotations.JoinSource;
+            import com.rey.modelquery.annotations.PrimaryKey;
+            import com.rey.modelquery.annotations.QueryModel;
+            import com.rey.modelquery.annotations.SourceColumn;
+            import gen.Totals;
+
+            @QueryModel(root = PaymentEntity.class)
+            @JoinSource(name = "totals", source = Totals.class,
+                    on = @JoinSource.On(column = "id", key = "id"))
+            public record JoiningView(@PrimaryKey Long id,
+                    @SourceColumn(join = "totals", field = "amount") Long total) {}
+            """);
+
+    private static final String GENERATED_SHAPE = """
+            package gen;
+
+            import com.rey.modelquery.annotations.PrimaryKey;
+            import com.rey.modelquery.annotations.SourceModel;
+            import models.PaymentEntity;
+
+            @SourceModel(root = PaymentEntity.class)
+            public record Feed(@PrimaryKey Long id, Long amount) {}
+            """;
+
+    private static final JavaFileObject BRANCH = source("models.Branch", """
+            package models;
+
+            import com.rey.modelquery.annotations.PrimaryKey;
+            import com.rey.modelquery.annotations.SourceModel;
+            import gen.Feed;
+
+            @SourceModel(root = PaymentEntity.class, shape = Feed.class)
+            public record Branch(@PrimaryKey Long id, Long amount) {}
+            """);
+
+    private static final JavaFileObject ENTITY_JOINING_VIEW = source("models.EntityJoiningView", """
+            package models;
+
+            import com.rey.modelquery.annotations.Column;
+            import com.rey.modelquery.annotations.JoinEntity;
+            import com.rey.modelquery.annotations.PrimaryKey;
+            import com.rey.modelquery.annotations.QueryModel;
+            import gen.ShipmentEntity;
+
+            @QueryModel(root = PaymentEntity.class)
+            @JoinEntity(name = "shipment", entity = ShipmentEntity.class,
+                    on = @JoinEntity.On(column = "id", id = "id"))
+            public record EntityJoiningView(@PrimaryKey Long id,
+                    @Column(entityJoin = "shipment", attribute = "carrier") String carrier) {}
+            """);
+
+    private static Compilation generating(String name, String text, JavaFileObject... sources) {
+        return javac()
+                .withProcessors(new ModelQueryProcessor(), new SourceGenerator(name, text))
+                .compile(sources);
+    }
+
+    @Test
+    void ac_diag_06_a_source_root_chain_ending_at_a_generated_entity_is_generated_in_a_later_round() {
+        Compilation compilation = javac()
+                .withProcessors(new ModelQueryProcessor(), new ShipmentGenerator())
+                .compile(TOTALS_VIEW, TOTALS_OF_SHIPMENTS);
+
+        assertThat(compilation).succeededWithoutWarnings();
+        assertThat(compilation).generatedSourceFile("models.QTotalsView")
+                .contentsAsUtf8String()
+                .contains("ColumnField.over(");
+        assertThat(compilation).generatedSourceFile("models.QTotalsView")
+                .contentsAsUtf8String()
+                .contains("SourceQuery<Totals>");
+    }
+
+    @Test
+    void ac_diag_06_a_join_source_another_processor_generates_is_joined_in_a_later_round() {
+        Compilation compilation = generating("gen.Totals", GENERATED_TOTALS, PAYMENT, JOINING_VIEW);
+
+        assertThat(compilation).succeededWithoutWarnings();
+        assertThat(compilation.generatedSourceFile("models.QJoiningView")).isPresent();
+    }
+
+    @Test
+    void ac_diag_06_a_shape_another_processor_generates_is_kept_in_a_later_round() {
+        Compilation compilation = generating("gen.Feed", GENERATED_SHAPE, PAYMENT, BRANCH);
+
+        assertThat(compilation).succeededWithoutWarnings();
+        assertThat(compilation).generatedSourceFile("models.QBranch")
+                .contentsAsUtf8String().contains(".shape(");
+    }
+
+    @Test
+    void ac_diag_06_a_joined_entity_another_processor_generates_is_joined_in_a_later_round() {
+        Compilation compilation = javac()
+                .withProcessors(new ModelQueryProcessor(), new ShipmentGenerator())
+                .compile(PAYMENT, ENTITY_JOINING_VIEW);
+
+        assertThat(compilation).succeededWithoutWarnings();
+        assertThat(compilation.generatedSourceFile("models.QEntityJoiningView")).isPresent();
+    }
+
+    @Test
+    void ac_diag_07_a_source_root_chain_ending_at_no_class_is_mq3017_on_each_model_reading_it() {
+        var processor = new ProcessorHarness.Recording();
+
+        Compilation compilation = processor.compile(TOTALS_VIEW, TOTALS_OF_SHIPMENTS);
+
+        assertThat(errors(compilation)).contains(
+                "MQ3017: Totals: root " + NEVER_GENERATED,
+                "MQ3017: TotalsView: reads Totals, whose root " + NEVER_GENERATED);
+        assertThat(processor.messages()).hasSize(2);
+        assertThat(processor.originating()).isEmpty();
+    }
+
+    @Test
+    void ac_diag_07_a_join_source_that_never_exists_is_mq3017() {
+        var processor = new ProcessorHarness.Recording();
+
+        Compilation compilation = processor.compile(PAYMENT, JOINING_VIEW);
+
+        assertThat(errors(compilation))
+                .contains("MQ3017: JoiningView: @JoinSource source " + NEVER_GENERATED);
+        assertThat(processor.messages()).hasSize(1);
+        assertThat(processor.originating()).isEmpty();
+    }
+
+    @Test
+    void ac_diag_07_a_shape_that_never_exists_is_mq3017() {
+        var processor = new ProcessorHarness.Recording();
+
+        Compilation compilation = processor.compile(PAYMENT, BRANCH);
+
+        assertThat(errors(compilation)).contains("MQ3017: Branch: shape " + NEVER_GENERATED);
+        assertThat(processor.messages()).hasSize(1);
+        assertThat(processor.originating()).isEmpty();
+    }
+
+    @Test
+    void ac_diag_07_a_joined_entity_that_never_exists_is_mq3017() {
+        var processor = new ProcessorHarness.Recording();
+
+        Compilation compilation = processor.compile(PAYMENT, ENTITY_JOINING_VIEW);
+
+        assertThat(errors(compilation))
+                .contains("MQ3017: EntityJoiningView: @JoinEntity entity " + NEVER_GENERATED);
+        assertThat(processor.messages()).hasSize(1);
+        assertThat(processor.originating()).isEmpty();
+    }
+
+    @Test
+    void ac_diag_07_a_bound_model_reading_a_source_that_never_exists_is_mq3017_on_its_binding() {
+        var processor = new ProcessorHarness.Recording();
+
+        Compilation compilation = processor.compile(PAYMENT,
+                source("models.BoundView", """
+                        package models;
+
+                        import com.rey.modelquery.annotations.JoinSource;
+                        import com.rey.modelquery.annotations.PrimaryKey;
+                        import com.rey.modelquery.annotations.SourceColumn;
+                        import gen.Totals;
+
+                        @JoinSource(name = "totals", source = Totals.class,
+                                on = @JoinSource.On(column = "id", key = "id"))
+                        public record BoundView(@PrimaryKey Long id,
+                                @SourceColumn(join = "totals", field = "amount") Long total) {}
+                        """),
+                source("persistence.Models", """
+                        package persistence;
+
+                        import com.rey.modelquery.annotations.BindQueryModel;
+                        import models.BoundView;
+                        import models.PaymentEntity;
+
+                        @BindQueryModel(model = BoundView.class, root = PaymentEntity.class)
+                        final class Models {}
+                        """));
+
+        assertThat(errors(compilation)).contains("MQ3017: BoundView: @JoinSource source " + NEVER_GENERATED);
+        assertThat(processor.messages())
+                .extracting(message -> message.element().toString())
+                .containsExactly("persistence.Models");
+    }
+
+    @Test
+    void ac_diag_06_a_column_converter_another_processor_generates_is_applied_in_a_later_round() {
+        Compilation compilation = generating("gen.Cents", """
+                package gen;
+
+                import com.rey.modelquery.core.ColumnConverter;
+
+                public class Cents implements ColumnConverter<String, Long> {
+                    @Override
+                    public String toModel(Long attribute) {
+                        return attribute == null ? null : attribute.toString();
+                    }
+
+                    @Override
+                    public Long toAttribute(String model) {
+                        return model == null ? null : Long.valueOf(model);
+                    }
+                }
+                """, PAYMENT, source("models.CentsView", """
+                package models;
+
+                import com.rey.modelquery.annotations.Column;
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import com.rey.modelquery.annotations.QueryModel;
+                import gen.Cents;
+
+                @QueryModel(root = PaymentEntity.class)
+                public record CentsView(@PrimaryKey Long id, @Column(converter = Cents.class) String amount) {}
+                """));
+
+        assertThat(compilation).succeededWithoutWarnings();
+        assertThat(compilation).generatedSourceFile("models.QCentsView")
+                .contentsAsUtf8String().contains("Cents");
+    }
+
+    @Test
+    void ac_diag_06_a_treat_subtype_another_processor_generates_is_read_in_a_later_round() {
+        Compilation compilation = generating("gen.CardPayment", """
+                package gen;
+
+                import jakarta.persistence.Entity;
+
+                @Entity
+                public class CardPayment extends models.Payment {
+                    String last4;
+                }
+                """, source("models.Payment", """
+                package models;
+
+                import jakarta.persistence.Entity;
+                import jakarta.persistence.Id;
+                import jakarta.persistence.Inheritance;
+
+                @Entity
+                @Inheritance
+                public class Payment {
+                    @Id
+                    Long id;
+                }
+                """), source("models.PaymentView", """
+                package models;
+
+                import com.rey.modelquery.annotations.Column;
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import com.rey.modelquery.annotations.QueryModel;
+                import gen.CardPayment;
+
+                @QueryModel(root = Payment.class)
+                public record PaymentView(@PrimaryKey Long id, @Column(treat = CardPayment.class) String last4) {}
+                """));
+
+        assertThat(compilation).succeededWithoutWarnings();
+        assertThat(compilation).generatedSourceFile("models.QPaymentView")
+                .contentsAsUtf8String().contains("CardPayment.class");
+    }
+
+    @Test
+    void ac_diag_06_a_class_of_the_wrong_kind_reports_its_own_code_and_is_not_deferred() {
+        var processor = new ProcessorHarness.Recording();
+
+        Compilation compilation = processor.compile(PAYMENT, source("models.NoSource", """
+                package models;
+
+                import com.rey.modelquery.annotations.JoinSource;
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import com.rey.modelquery.annotations.QueryModel;
+
+                @QueryModel(root = PaymentEntity.class)
+                @JoinSource(name = "other", source = String.class, on = @JoinSource.On(column = "id", key = "id"))
+                public record NoSource(@PrimaryKey Long id) {}
+                """), source("models.NoEntity", """
+                package models;
+
+                import com.rey.modelquery.annotations.JoinEntity;
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import com.rey.modelquery.annotations.QueryModel;
+
+                @QueryModel(root = PaymentEntity.class)
+                @JoinEntity(name = "other", entity = String.class, on = @JoinEntity.On(column = "id", id = "id"))
+                public record NoEntity(@PrimaryKey Long id) {}
+                """));
+
+        assertThat(errors(compilation)).containsExactlyInAnyOrder(
+                "MQ3044: NoSource join 'other': String is not a @SourceModel",
+                "MQ3046: NoEntity entity join 'other': entity must name a JPA @Entity");
     }
 }

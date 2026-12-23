@@ -4939,6 +4939,30 @@ and copies. Rejected: refusing unknown pairs, which would break every query over
 works today; a window keeps refusing them (D-290).
 → `api/10` R-COL-14, `api/17` R-SRC-07, AC-FLT-46, AC-WRT-49, AC-SRC-84.
 
+**D-398 — How the processor answers the stored-alike rule and waits for classes (M52.10, 2026-12-23, extends D-389
+and D-397).** The processor reads R-COL-14 from annotations and gives the answer `core` gives, for `@JoinSource.On`
+pairs (`MQ3044`), `@JoinEntity` anchors (`MQ3046`) and set-operation branches (`MQ3034`, also a `MIN`, `MAX` or
+`FIRST_BY` over an attribute).
+- What it cannot tell about passes for branches too, where the combined sources themselves are not checked at run
+  time. A date without `@Temporal` counts as D-397 counts it, so a branch may leave out the `TIMESTAMP` its shape
+  spells out; an enum or attribute with a provider's mapping is no longer compared. A window still refuses what it
+  refused (D-290).
+- A built-in converter counts as the model converter: an `Instant` or `Date` read over a `Timestamp` attribute differs
+  from one read without it.
+- Generation waits for every class literal of the library's annotations, `converter`, `treat` and expression classes
+  included, through source roots, shapes, joined sources and nested models. A literal naming a class of the wrong kind
+  is not waited for: its own code reports it at once.
+- A `shape` that is no `@SourceModel`, leads back to the model or is itself a branch is `MQ3034`, and nothing else is
+  then checked on that model, since every other branch check would compare against the wrong fields.
+
+What a user sees break: a model that compiled stops compiling when a `@JoinSource` pair, a `@JoinEntity` anchor or a
+branch column differs in `@Convert`, `EnumType` or temporal type, or in a built-in converter; and when its `shape` is a
+branch or no source model. A model that joins itself or cycles through `shape` now gets a diagnostic instead of
+crashing `javac`. The way out of a storage refusal is the matching annotation (D-397). Rejected: refusing what the
+processor cannot tell about, for the reason D-397 gives; and reporting every other check beside a bad `shape`.
+→ `processor/30` R-PROC-38, R-PROC-44, R-PROC-46, `processor/32` R-DIAG-03, AC-PROC-34, AC-PROC-46, AC-PROC-69,
+AC-DIAG-06, AC-DIAG-07.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

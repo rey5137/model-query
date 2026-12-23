@@ -241,7 +241,8 @@ expression, for any function (R-PROC-47, D-202). For key joins, `MQ3046` covers 
 unrecognised pairs, converted anchors, unequal boxed types, and a checked declared key with missing or incomplete
 uniqueness evidence. For missing or multiple modes the message is “keyValidation must name exactly one of CHECK
 or TRUST”. The messages “uniqueness requires key pairs” and “keyValidation requires key pairs” cover settings
-on id joins, including an explicitly empty `keyValidation` (R-PROC-46).
+on id joins, including an explicitly empty `keyValidation` (R-PROC-46). A pair not stored alike (`api/10`
+R-COL-14) is `MQ3044` on a source join, `MQ3046` on an entity join and `MQ3034` on a branch (D-398).
 `MQ3032` includes invalid window terms, arguments, result types, orders, offsets, bucket counts, positions
 and fallbacks (R-PROC-36, D-290). At runtime, `WindowField.of` raises `ModelQueryDefinitionException` with
 `MQ3032` for a wrong fixed result type or a missing required written order (`api/17` R-SRC-04).

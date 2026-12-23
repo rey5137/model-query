@@ -1,9 +1,9 @@
 package com.rey.modelquery.processor;
 
 import com.rey.modelquery.annotations.Incubating;
-
 import com.rey.modelquery.processor.ModelDefinition.EntityJoinDefinition;
 import com.rey.modelquery.processor.ModelDefinition.EntityJoinOn;
+import com.rey.modelquery.processor.StoredForms.Side;
 import java.util.HashSet;
 import java.util.Set;
 import javax.lang.model.SourceVersion;
@@ -19,11 +19,14 @@ final class EntityJoinChecks {
 
     private final Types types;
     private final EntityMetamodel metamodel;
+    private final StoredForms storedForms;
     private final BuiltInConverters builtIns;
     @Incubating
     private final EntityKeyDiscovery keys;
 
-    EntityJoinChecks(Types types, EntityMetamodel metamodel, BuiltInConverters builtIns, EntityKeyDiscovery keys) {
+    EntityJoinChecks(Types types, EntityMetamodel metamodel, BuiltInConverters builtIns, EntityKeyDiscovery keys,
+            StoredForms storedForms) {
+        this.storedForms = storedForms;
         this.types = types;
         this.metamodel = metamodel;
         this.builtIns = builtIns;
@@ -206,14 +209,34 @@ final class EntityJoinChecks {
             return;
         }
         var attribute = metamodel.resolve(source.root(), field.attribute()).attribute();
+        Side anchor = storedForms.side(source, field);
         if (field.converter() != null || attribute != null
-                && builtIns.between(field.type(), attribute.type()) != null) {
+                && builtIns.between(field.type(), attribute.type()) != null || anchor.converter() != null) {
             error(model, join.name(), "anchor field '" + pair.field() + "' has a converter", diagnostics);
         } else if (id != null && !types.isSameType(ProcessorTypes.boxed(types, field.type()),
                 ProcessorTypes.boxed(types, id.type()))) {
             String target = join.keyJoin() ? "key attribute '" + pair.attribute() + "'" : "id";
             error(model, join.name(), "anchor field '" + pair.field() + "' and " + target
                     + " have different boxed types", diagnostics);
+        } else if (id != null) {
+            checkStored(model, join, pair, "anchor field '" + pair.field() + "'", anchor, diagnostics);
+        }
+    }
+
+    /** {@code MQ3046} for an anchor and the target attribute it equals that are not stored alike (R-COL-14). */
+    private void checkStored(ModelDefinition model, EntityJoinDefinition join, EntityJoinOn pair, String named,
+            Side anchor, Diagnostics diagnostics) {
+        TypeElement entity = (TypeElement) ((DeclaredType) join.entity()).asElement();
+        boolean key = join.keyJoin();
+        String path = key ? pair.attribute() : pair.id();
+        if (path.isEmpty()) {
+            path = metamodel.id(entity).attributes().iterator().next();
+        }
+        Side target = storedForms.attribute(entity, path);
+        if (anchor.stored().differs(target.stored())) {
+            error(model, join.name(), named + " is " + anchor.describe() + ", " + (key ? "key attribute " : "id ")
+                    + target.column() + " is " + target.describe() + "; they do not store their values alike",
+                    diagnostics);
         }
     }
 
@@ -236,6 +259,13 @@ final class EntityJoinChecks {
             error(model, join.name(), "anchor column '" + pair.column() + "' and " + target
                     + " have different boxed types",
                     diagnostics);
+        } else if (id != null) {
+            var column = resolution.anchor();
+            TypeElement from = column.entityJoin().isEmpty() ? model.root() : model.entityRoot(column.entityJoin());
+            if (from != null) {
+                checkStored(model, join, pair, "anchor column '" + pair.column() + "'",
+                        storedForms.attribute(from, column.attribute()), diagnostics);
+            }
         }
     }
 

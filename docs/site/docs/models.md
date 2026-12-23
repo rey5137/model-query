@@ -401,7 +401,7 @@ uniqueness, cost and the runtime rules.
   `BigDecimal` is the exact average (`Agg.avgExact`).
 
 The processor refuses a misdeclared `@JoinSource` or `@SourceColumn` with `MQ3044` (a mismatched type is `MQ3002`, a `@Column` beside it `MQ3014`; including a `@SourceColumn` beside
-`@PrimaryKey`, and a nested model's own joins that cannot be re-registered), a `@Child` model rooted at
+`@PrimaryKey`, a pair of `on` columns not [stored alike](filters.md#columns-stored-alike), and a nested model's own joins that cannot be re-registered), a `@Child` model rooted at
 or joining a source with `MQ3039`, and a
 misdeclared `orderBy`, `filter` or `scale` with `MQ3045`; see [Diagnostics](diagnostics.md).
 
@@ -658,7 +658,8 @@ a nested model's type and the types enclosing it (`MQ3024`). A `@Join` or `@Chil
 annotated `@QueryModel`, on the classpath or in the compilation, or bound in the same compilation (`MQ3026`), and its
 `QModel` lands in the annotated model's package or the nested binding's. An annotated model may nest a bound one too,
 with `modelquery.aggregating` set (below). A binding whose root, or a nested model's root, names no class yet is retried by name
-in each later round, and is `MQ3017` on the binding if the class is never generated:
+in each later round, and is `MQ3017` on the binding if the class is never generated. The same holds for any
+other class the model or a source it reads names:
 
 ```java
 @BindQueryModel(model = CustomerView.class, root = CustomerEntity.class)

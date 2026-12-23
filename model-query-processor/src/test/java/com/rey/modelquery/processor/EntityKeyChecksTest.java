@@ -341,4 +341,174 @@ class EntityKeyChecksTest {
                 """, "column = \"code\", attribute = \"key.part.code\"",
                 "uniqueness = Uniqueness.ASSERTED, " + CHECK, "KeyTarget"), "must be a basic non-id attribute");
     }
+
+    private static Compilation storedDifferently(String root, String target, String pairs) {
+        return compile(source("shop.Status", """
+                package shop;
+                public enum Status { A, B }
+                """), source("shop.Upper", """
+                package shop;
+                import jakarta.persistence.*;
+                public class Upper implements AttributeConverter<String, String> {
+                    public String convertToDatabaseColumn(String value) { return value; }
+                    public String convertToEntityAttribute(String column) { return column; }
+                }
+                """), source("shop.OrderLine", """
+                package shop;
+                import jakarta.persistence.*;
+                @Entity public class OrderLine { @Id Long id; %s }
+                """.formatted(root)), source("shop.KeyTarget", """
+                package shop;
+                import jakarta.persistence.*;
+                @Entity public class KeyTarget { %s }
+                """.formatted(target)), source("shop.KeyView", """
+                package shop;
+                import com.rey.modelquery.annotations.*;
+                @QueryModel(root = OrderLine.class)
+                @FilterColumn(name = "code", path = "code")
+                @JoinEntity(name = "target", entity = KeyTarget.class, %s)
+                public record KeyView(@PrimaryKey Long id) {}
+                """.formatted(pairs)));
+    }
+
+    private static final String KEY_PAIR = "keyValidation = KeyJoinValidation.TRUST, on = @JoinEntity.On(" + CODE
+            + ")";
+
+    @Test
+    void ac_proc_69_a_key_pair_of_an_ordinal_and_a_string_enum_is_mq3046() {
+        rejected(storedDifferently("Status code;",
+                "@Id Long id; @Enumerated(EnumType.STRING) @Column(unique = true) Status code;", KEY_PAIR),
+                "anchor column 'code' is Status stored as its ORDINAL, key attribute KeyTarget.code is Status stored "
+                        + "as its STRING; they do not store their values alike");
+    }
+
+    @Test
+    void ac_proc_69_a_key_pair_of_a_converted_and_a_plain_column_is_mq3046() {
+        rejected(storedDifferently("@Convert(converter = Upper.class) String code;",
+                "@Id Long id; @Column(unique = true) String code;", KEY_PAIR),
+                "anchor column 'code' is String stored through @Convert shop.Upper, key attribute KeyTarget.code is "
+                        + "plain String; they do not store their values alike");
+    }
+
+    @Test
+    void ac_proc_69_an_id_pair_of_two_temporal_types_is_mq3046() {
+        rejected(storedDifferently("java.util.Date code;", "@Id @Temporal(TemporalType.DATE) java.util.Date id;",
+                "on = @JoinEntity.On(column = \"code\", id = \"id\")"),
+                "anchor column 'code' is Date stored as a TIMESTAMP, id KeyTarget.id is Date stored as a DATE");
+    }
+
+    @Test
+    void ac_proc_69_a_pair_stored_alike_by_default_is_accepted() {
+        assertThat(storedDifferently("java.util.Date code;",
+                "@Id @Temporal(TemporalType.TIMESTAMP) java.util.Date id;",
+                "on = @JoinEntity.On(column = \"code\", id = \"id\")")).succeededWithoutWarnings();
+    }
+
+    private static Compilation anchoredOnASource(String grouped, String target) {
+        return compile(source("shop.Status", """
+                package shop;
+                public enum Status { A, B }
+                """), source("shop.OrderLine", """
+                package shop;
+                import jakarta.persistence.*;
+                @Entity public class OrderLine { @Id Long id; @Basic(optional = false) %s Status code; }
+                """.formatted(grouped)), source("shop.KeyTarget", """
+                package shop;
+                import jakarta.persistence.*;
+                @Entity public class KeyTarget { @Id %s Status id; }
+                """.formatted(target)), source("shop.Groups", """
+                package shop;
+                import com.rey.modelquery.annotations.*;
+                @SourceModel(root = OrderLine.class)
+                public record Groups(@PrimaryKey @GroupBy Status code) {}
+                """), source("shop.KeyView", """
+                package shop;
+                import com.rey.modelquery.annotations.*;
+                @QueryModel(root = OrderLine.class)
+                @JoinSource(name = "groups", source = Groups.class,
+                        on = @JoinSource.On(column = "code", key = "code"))
+                @JoinEntity(name = "target", entity = KeyTarget.class, source = "groups",
+                        on = @JoinEntity.On(field = "code", id = "id"))
+                public record KeyView(@PrimaryKey Long id) {}
+                """));
+    }
+
+    @Test
+    void ac_proc_69_a_field_anchor_takes_its_source_columns_stored_form() {
+        rejected(anchoredOnASource("@Enumerated(EnumType.STRING)", ""),
+                "anchor field 'code' is Status stored as its STRING, id KeyTarget.id is Status stored as its ORDINAL");
+        assertThat(anchoredOnASource("@Enumerated(EnumType.STRING)", "@Enumerated(EnumType.STRING)"))
+                .succeededWithoutWarnings();
+    }
+
+    private static Compilation anchoredOnAnEarlierEntityJoin(String middle) {
+        return compile(source("shop.Status", """
+                package shop;
+                public enum Status { A, B }
+                """), source("shop.OrderLine", """
+                package shop;
+                import jakarta.persistence.*;
+                @Entity public class OrderLine { @Id Long id; Long orderId; }
+                """), source("shop.Order", """
+                package shop;
+                import jakarta.persistence.*;
+                @Entity public class Order { @Id Long id; @Basic(optional = false) %s Status code; }
+                """.formatted(middle)), source("shop.KeyTarget", """
+                package shop;
+                import jakarta.persistence.*;
+                @Entity public class KeyTarget { @Id Status id; }
+                """), source("shop.KeyView", """
+                package shop;
+                import com.rey.modelquery.annotations.*;
+                @QueryModel(root = OrderLine.class)
+                @FilterColumn(name = "orderId", path = "orderId")
+                @JoinEntity(name = "order", entity = Order.class,
+                        on = @JoinEntity.On(column = "orderId", id = "id"))
+                @FilterColumn(name = "code", entityJoin = "order", path = "code")
+                @JoinEntity(name = "target", entity = KeyTarget.class,
+                        on = @JoinEntity.On(column = "code", id = "id"))
+                public record KeyView(@PrimaryKey Long id) {}
+                """));
+    }
+
+    @Test
+    void ac_proc_69_a_column_anchor_takes_the_stored_form_of_an_earlier_entity_joins_column() {
+        rejected(anchoredOnAnEarlierEntityJoin("@Enumerated(EnumType.STRING)"),
+                "anchor column 'code' is Status stored as its STRING, id KeyTarget.id is Status stored as its ORDINAL");
+        assertThat(anchoredOnAnEarlierEntityJoin("")).succeededWithoutWarnings();
+    }
+
+    private static Compilation anchoredThroughAToOne(String code) {
+        return compile(source("shop.Status", """
+                package shop;
+                public enum Status { A, B }
+                """), source("shop.Owner", """
+                package shop;
+                import jakarta.persistence.*;
+                @Entity public class Owner { @Id Long id; @Basic(optional = false) %s Status code; }
+                """.formatted(code)), source("shop.OrderLine", """
+                package shop;
+                import jakarta.persistence.*;
+                @Entity public class OrderLine { @Id Long id; @ManyToOne(optional = false) Owner owner; }
+                """), source("shop.KeyTarget", """
+                package shop;
+                import jakarta.persistence.*;
+                @Entity public class KeyTarget { @Id Status id; }
+                """), source("shop.KeyView", """
+                package shop;
+                import com.rey.modelquery.annotations.*;
+                @QueryModel(root = OrderLine.class)
+                @FilterColumn(name = "code", path = "owner.code")
+                @JoinEntity(name = "target", entity = KeyTarget.class,
+                        on = @JoinEntity.On(column = "code", id = "id"))
+                public record KeyView(@PrimaryKey Long id) {}
+                """));
+    }
+
+    @Test
+    void ac_proc_69_a_column_anchor_through_a_to_one_takes_its_stored_form() {
+        rejected(anchoredThroughAToOne("@Enumerated(EnumType.STRING)"),
+                "anchor column 'code' is Status stored as its STRING, id KeyTarget.id is Status stored as its ORDINAL");
+        assertThat(anchoredThroughAToOne("")).succeededWithoutWarnings();
+    }
 }

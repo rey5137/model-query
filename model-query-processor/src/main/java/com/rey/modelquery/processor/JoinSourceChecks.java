@@ -7,6 +7,7 @@ import com.rey.modelquery.processor.EntityMetamodel.Walk;
 import com.rey.modelquery.processor.ModelDefinition.JoinOn;
 import com.rey.modelquery.processor.ModelDefinition.JoinSourceDefinition;
 import com.rey.modelquery.processor.ModelDefinition.ModelField;
+import com.rey.modelquery.processor.StoredForms.Side;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -17,20 +18,20 @@ import javax.lang.model.util.Types;
 
 /**
  * The checks of {@code @JoinSource} and {@code @SourceColumn} (R-PROC-44): {@code MQ3044} for a join that misses or
- * exceeds the source's key, mismatches a type, names an unknown field or a class that is no source model, and for a column
- * naming an unknown join or field; {@code MQ3002} for a column of another type than the source field's;
- * {@code MQ3014} for a converter of its own.
- *
- * <p>Whether a source is unique when the query is built is the caller's: a {@code SourceQuery} over a set operation
- * or a plain recursive walk is {@code MQ1910} at build time, since the generated {@code query(...)} receives it
- * (D-190).
+ * exceeds the source's key, mismatches a type or how it is stored, names an unknown field or a class that is no
+ * source model, and for a column naming an unknown join or field; {@code MQ3002} for a column of another type than
+ * the source field's; {@code MQ3014} for a converter of its own. <p>Whether a source is unique when the query is
+ * built is the caller's: a {@code SourceQuery} over a set operation or a plain recursive walk is {@code MQ1910} at
+ * build time, since the generated {@code query(...)} receives it (D-190).
  */
 final class JoinSourceChecks {
 
     private final Types types;
     private final EntityMetamodel metamodel;
+    private final StoredForms storedForms;
 
-    JoinSourceChecks(Types types, EntityMetamodel metamodel) {
+    JoinSourceChecks(Types types, EntityMetamodel metamodel, StoredForms storedForms) {
+        this.storedForms = storedForms;
         this.types = types;
         this.metamodel = metamodel;
     }
@@ -81,7 +82,7 @@ final class JoinSourceChecks {
         }
         if (source.branch()) {
             error(model, join, source.name() + " is a branch and builds a fragment of its shape; join the shape "
-                    + source.shape().name() + " instead", diagnostics);
+                    + source.branchOf().getSimpleName() + " instead", diagnostics);
             return;
         }
         Set<String> key = new LinkedHashSet<>();
@@ -102,7 +103,8 @@ final class JoinSourceChecks {
             } else if (!paired.add(pair.key())) {
                 error(model, join, "on pairs the key field '" + pair.key() + "' twice", diagnostics);
             }
-            checkOuter(model, join, pair, keyField, diagnostics);
+            checkOuter(model, join, pair, keyField,
+                    keyField == null ? null : storedForms.side(source, keyField), diagnostics);
         }
         Set<String> missing = new LinkedHashSet<>(key);
         missing.removeAll(paired);
@@ -112,9 +114,12 @@ final class JoinSourceChecks {
         }
     }
 
-    /** The outer {@code column} of {@code pair} is a basic attribute of the root, of the key field's type (INV-3). */
+    /**
+     * The outer {@code column} of {@code pair} is a basic attribute of the root, of the key field's type and stored as
+     * it is (INV-3, R-COL-14).
+     */
     private void checkOuter(ModelDefinition model, JoinSourceDefinition join, JoinOn pair, ModelField keyField,
-            Diagnostics diagnostics) {
+            Side key, Diagnostics diagnostics) {
         String toMany = toMany(metamodel.walk(model.root(), pair.column()), pair.column());
         if (toMany != null) {
             error(model, join, toMany, diagnostics);
@@ -129,15 +134,23 @@ final class JoinSourceChecks {
         if (attribute.kind() == EntityAttribute.Kind.TO_ONE || attribute.kind() == EntityAttribute.Kind.COLLECTION) {
             error(model, join, "on(column = \"" + pair.column() + "\") is an association on "
                     + model.root().getSimpleName() + "; join a basic attribute", diagnostics);
-        } else if (keyField != null && keyField.converter() != null) {
+        } else if (key != null && key.converter() != null) {
             error(model, join, "on(key = \"" + pair.key() + "\") is converted by "
-                    + ModelValidator.display(keyField.converter()) + "; the join would compare the database value, "
-                    + "so join on a key field with no converter", diagnostics);
+                    + key.converter().substring(key.converter().lastIndexOf('.') + 1)
+                    + "; the join would compare the database value, so join on a key field "
+                    + "with no converter", diagnostics);
         } else if (keyField != null && !types.isSameType(ProcessorTypes.boxed(types, attribute.type()),
                 ProcessorTypes.boxed(types, keyField.type()))) {
             error(model, join, "on(column = \"" + pair.column() + "\") is "
                     + ModelValidator.display(attribute.type()) + ", the key field " + keyField.name() + " is "
                     + ModelValidator.display(keyField.type()), diagnostics);
+        } else if (key != null) {
+            Side outer = storedForms.attribute(model.root(), pair.column());
+            if (outer.unlike(key)) {
+                error(model, join, "on(column = \"" + pair.column() + "\") is " + outer.describe() + ", the key field "
+                        + keyField.name() + " is " + key.describe() + "; they do not store their values alike",
+                        diagnostics);
+            }
         }
     }
 

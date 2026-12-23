@@ -390,4 +390,319 @@ class SetOperationModelTest {
         assertThat(errors(compilation)).contains(message(DiagnosticCode.MQ3034, "NumericKind.id: @Discriminator "
                 + "fixes a String constant, so the field is a String (R-SRC-06)"));
     }
+
+    private static JavaFileObject shaped(String name, String shape) {
+        return source("shop." + name, """
+                package shop;
+
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import com.rey.modelquery.annotations.SourceModel;
+
+                @SourceModel(root = OrderEntity.class, shape = %s.class)
+                public record %s(@PrimaryKey Long id) {}
+                """.formatted(shape, name));
+    }
+
+    @Test
+    void ac_proc_34_a_shape_naming_itself_is_mq3034() {
+        Compilation compilation = compile(ORDER_ENTITY, STATUS, shaped("Feed", "Feed"));
+
+        assertThat(errors(compilation))
+                .containsExactly(message(DiagnosticCode.MQ3034, "Feed: shape names the model itself"));
+    }
+
+    @Test
+    void ac_proc_34_shapes_naming_each_other_are_mq3034_on_each() {
+        Compilation compilation = compile(ORDER_ENTITY, STATUS, shaped("First", "Second"), shaped("Second", "First"));
+
+        assertThat(errors(compilation)).containsExactlyInAnyOrder(
+                message(DiagnosticCode.MQ3034, "First: shape Second leads back to First; shapes cannot form a cycle"),
+                message(DiagnosticCode.MQ3034, "Second: shape First leads back to Second; shapes cannot form a cycle"));
+    }
+
+    @Test
+    void ac_proc_34_a_shape_that_is_no_source_model_is_mq3034() {
+        Compilation compilation = compile(ORDER_ENTITY, STATUS, shaped("Feed", "OrderEntity"));
+
+        assertThat(errors(compilation))
+                .containsExactly(message(DiagnosticCode.MQ3034, "Feed: shape OrderEntity is not a @SourceModel"));
+    }
+
+    @Test
+    void ac_proc_34_a_shape_that_is_itself_a_branch_is_mq3034() {
+        Compilation compilation = compile(ORDER_ENTITY, STATUS, shaped("Feed", "Middle"), shaped("Middle", "Base"),
+                source("shop.Base", """
+                        package shop;
+
+                        import com.rey.modelquery.annotations.PrimaryKey;
+                        import com.rey.modelquery.annotations.SourceModel;
+
+                        @SourceModel(root = OrderEntity.class)
+                        public record Base(@PrimaryKey Long id) {}
+                        """));
+
+        assertThat(errors(compilation)).containsExactly(
+                message(DiagnosticCode.MQ3034, "Feed: shape Middle is itself a branch; name the shape Base"));
+    }
+
+    @Test
+    void ac_proc_34_a_shape_rooted_back_at_its_branch_is_reported_on_both_and_crashes_nothing() {
+        Compilation compilation = compile(ORDER_ENTITY, STATUS, source("shop.Outer", """
+                package shop;
+
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import com.rey.modelquery.annotations.SourceModel;
+
+                @SourceModel(root = Inner.class)
+                public record Outer(@PrimaryKey Long id) {}
+                """), source("shop.Inner", """
+                package shop;
+
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import com.rey.modelquery.annotations.SourceModel;
+
+                @SourceModel(root = OrderEntity.class, shape = Outer.class)
+                public record Inner(@PrimaryKey Long id) {}
+                """), source("shop.OuterView", """
+                package shop;
+
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import com.rey.modelquery.annotations.QueryModel;
+
+                @QueryModel(root = Outer.class)
+                public record OuterView(@PrimaryKey Long id) {}
+                """));
+
+        assertThat(errors(compilation)).containsExactlyInAnyOrder(
+                message(DiagnosticCode.MQ3041,
+                        "Outer: root Inner is a branch and cannot be read directly; root at the shape Outer instead"),
+                message(DiagnosticCode.MQ3041,
+                        "Inner: the shape Outer is a source over Inner; a source over a source cannot be a shape"));
+    }
+
+    private static JavaFileObject events(String name, String member) {
+        return source("shop." + name, """
+                package shop;
+
+                import jakarta.persistence.*;
+
+                @Entity
+                public class %s {
+                    @Id Long id;
+                    @Basic(optional = false) %s
+                }
+                """.formatted(name, member));
+    }
+
+    private static JavaFileObject events(String name, String member, String idMapping) {
+        return source("shop." + name, """
+                package shop;
+
+                import jakarta.persistence.*;
+
+                @Entity
+                public class %s {
+                    @Id %s Status id;
+                    %s
+                }
+                """.formatted(name, idMapping, member));
+    }
+
+    private static Compilation storedPair(String shapeMember, String branchMember, String declaration) {
+        String fields = """
+                @PrimaryKey @Discriminator("%s") String kind,
+                @PrimaryKey @GroupBy Long id, %s""";
+        String model = """
+                package shop;
+
+                import com.rey.modelquery.annotations.*;
+
+                @SourceModel(root = %s.class%s)
+                public record %s(%s) {}
+                """;
+        return compile(STATUS, events("Placed", shapeMember), events("Returned", branchMember),
+                source("shop.Upper", """
+                        package shop;
+
+                        import jakarta.persistence.*;
+
+                        public class Upper implements AttributeConverter<String, String> {
+                            public String convertToDatabaseColumn(String value) { return value; }
+                            public String convertToEntityAttribute(String column) { return column; }
+                        }
+                        """),
+                source("shop.Shape", model.formatted("Placed", "", "Shape",
+                        fields.formatted("PLACED", declaration))),
+                source("shop.Branch", model.formatted("Returned", ", shape = Shape.class", "Branch",
+                        fields.formatted("RETURNED", declaration))),
+                source("org.hibernate.annotations.JdbcTypeCode", """
+                        package org.hibernate.annotations;
+
+                        public @interface JdbcTypeCode { int value(); }
+                        """));
+    }
+
+    @Test
+    void ac_proc_34_an_entity_converter_the_shape_lacks_is_mq3034() {
+        Compilation compilation = storedPair("String code;", "@Convert(converter = Upper.class) String code;",
+                "@PrimaryKey @GroupBy String code");
+
+        assertThat(errors(compilation)).containsExactly(message(DiagnosticCode.MQ3034, "Branch.code: Returned.code "
+                + "is String stored through @Convert shop.Upper, and Placed.code plain String; a set operation "
+                + "compares the stored values"));
+    }
+
+    @Test
+    void ac_proc_34_an_aggregate_over_attributes_stored_differently_is_mq3034() {
+        Compilation compilation = storedPair("@Enumerated(EnumType.STRING) Status status;", "Status status;",
+                "@Aggregate(fn = AggregateFunction.MAX, attribute = \"status\") Status last");
+
+        assertThat(errors(compilation)).containsExactly(message(DiagnosticCode.MQ3034, "Branch.last: Returned.status "
+                + "stores it as @Enumerated(ORDINAL), and Placed.status as @Enumerated(STRING); a set operation "
+                + "compares the stored values"));
+    }
+
+    @Test
+    void ac_proc_34_a_temporal_default_the_shape_spells_out_is_accepted() {
+        assertThat(storedPair("@Temporal(TemporalType.TIMESTAMP) java.util.Date day;", "java.util.Date day;",
+                "@PrimaryKey @GroupBy java.util.Date day")).succeededWithoutWarnings();
+    }
+
+    @Test
+    void ac_proc_34_a_mapping_the_processor_cannot_tell_about_is_accepted() {
+        assertThat(storedPair("@org.hibernate.annotations.JdbcTypeCode(1) Status status;",
+                "@Enumerated(EnumType.STRING) Status status;", "@PrimaryKey @GroupBy Status status"))
+                .succeededWithoutWarnings();
+    }
+
+    private static Compilation toOneBranches(String shapeId, String branchId) {
+        String model = """
+                package shop;
+
+                import com.rey.modelquery.annotations.*;
+
+                @SourceModel(root = %s.class%s)
+                public record %s(@PrimaryKey @Discriminator("%s") String kind, @PrimaryKey @GroupBy Long id,
+                        @PrimaryKey @GroupBy @Column(attribute = "owner") Status owner) {}
+                """;
+        return compile(STATUS, events("Placed", "@ManyToOne PlacedOwner owner;"),
+                events("Returned", "@ManyToOne ReturnedOwner owner;"),
+                events("PlacedOwner", "", shapeId), events("ReturnedOwner", "", branchId),
+                source("shop.Shape", model.formatted("Placed", "", "Shape", "PLACED")),
+                source("shop.Branch", model.formatted("Returned", ", shape = Shape.class", "Branch", "RETURNED")));
+    }
+
+    @Test
+    void ac_proc_34_a_to_one_column_is_stored_as_its_targets_id() {
+        assertThat(errors(toOneBranches("@Enumerated(EnumType.STRING)", ""))).anySatisfy(error -> assertThat(error)
+                .startsWith("MQ3034: Branch.owner: ").contains("@Enumerated(ORDINAL)", "@Enumerated(STRING)"));
+        assertThat(toOneBranches("", "")).succeededWithoutWarnings();
+    }
+
+    @Test
+    void ac_proc_34_a_built_in_converter_one_branch_lacks_is_mq3034() {
+        Compilation compilation = storedPair("java.time.Instant at;", "java.sql.Timestamp at;",
+                "@PrimaryKey @GroupBy java.time.Instant at");
+
+        assertThat(errors(compilation)).containsExactly(message(DiagnosticCode.MQ3034, "Branch.at: branch Branch "
+                + "converts it with InstantTimestampConverter, the shape Shape with no converter; a set operation "
+                + "compares the stored values"));
+    }
+
+    private static Compilation computedAgainstColumn(String shapeMember, String branchMember) {
+        String model = """
+                package shop;
+
+                import com.rey.modelquery.annotations.*;
+
+                @SourceModel(root = %s.class%s)
+                public record %s(@PrimaryKey @Discriminator("%s") String kind, @PrimaryKey Long id,
+                        %s) {}
+                """;
+        String definition = """
+                package shop;
+
+                import com.rey.modelquery.core.ColumnField;
+                import com.rey.modelquery.core.Expr;
+                import com.rey.modelquery.core.ExpressionDefinition;
+                import com.rey.modelquery.core.ExpressionField;
+                import com.rey.modelquery.core.TableField;
+
+                public final class %1$sDef implements ExpressionDefinition<%1$s, Long> {
+                    public static final %1$sDef INSTANCE = new %1$sDef();
+
+                    @Override
+                    public ExpressionField<%1$s, Long> expression() {
+                        return Expr.times(ColumnField.of(%1$s.class, TableField.root(%2$s.class), "amount",
+                                Long.class), 2L);
+                    }
+                }
+                """;
+        return compile(events("Placed", "Long amount;"), events("Returned", "Long amount;"),
+                source("shop.ShapeDef", definition.formatted("Shape", "Placed")),
+                source("shop.BranchDef", definition.formatted("Branch", "Returned")),
+                source("shop.Twice", """
+                        package shop;
+
+                        import com.rey.modelquery.core.ColumnConverter;
+
+                        public final class Twice implements ColumnConverter<Long, Long> {
+                            public static final Twice INSTANCE = new Twice();
+                            @Override public Long toModel(Long value) { return value; }
+                            @Override public Long toAttribute(Long value) { return value; }
+                        }
+                        """),
+                source("shop.Shape", model.formatted("Placed", "", "Shape", "PLACED", shapeMember)),
+                source("shop.Branch",
+                        model.formatted("Returned", ", shape = Shape.class", "Branch", "RETURNED", branchMember)));
+    }
+
+    private static final String COMPUTED = "@Computed(%sDef.class) Long total";
+    private static final String CONVERTED = "@Column(attribute = \"amount\", converter = Twice.class) Long total";
+
+    @Test
+    void ac_proc_34_a_converted_column_against_a_computed_shape_field_is_mq3034() {
+        assertThat(errors(computedAgainstColumn(COMPUTED.formatted("Shape"), CONVERTED)))
+                .containsExactly(message(DiagnosticCode.MQ3034,
+                "Branch.total: branch Branch converts it with Twice, the shape Shape with no converter; a set "
+                        + "operation compares the stored values"));
+    }
+
+    @Test
+    void ac_proc_34_a_computed_branch_field_against_a_converted_shape_column_is_mq3034() {
+        assertThat(errors(computedAgainstColumn(CONVERTED, COMPUTED.formatted("Branch"))))
+                .containsExactly(message(DiagnosticCode.MQ3034,
+                "Branch.total: branch Branch converts it with no converter, the shape Shape with Twice; a set "
+                        + "operation compares the stored values"));
+    }
+
+    @Test
+    void ac_proc_34_a_cycle_of_derived_ids_is_unknown_and_crashes_nothing() {
+        String model = """
+                package shop;
+
+                import com.rey.modelquery.annotations.*;
+
+                @SourceModel(root = Holder.class%s)
+                public record %s(@PrimaryKey @Discriminator("%s") String kind, @PrimaryKey @GroupBy Long id,
+                        @PrimaryKey @GroupBy @Column(attribute = "a") Long aId) {}
+                """;
+        Compilation compilation = compile(source("shop.Holder", """
+                        package shop;
+                        import jakarta.persistence.*;
+                        @Entity public class Holder { @Id Long id; @ManyToOne A a; }
+                        """), source("shop.A", """
+                        package shop;
+                        import jakarta.persistence.*;
+                        @Entity public class A { @Id @OneToOne B b; }
+                        """), source("shop.B", """
+                        package shop;
+                        import jakarta.persistence.*;
+                        @Entity public class B { @Id @OneToOne A a; }
+                        """),
+                source("shop.Shape", model.formatted("", "Shape", "PLACED")),
+                source("shop.Branch", model.formatted(", shape = Shape.class", "Branch", "RETURNED")));
+
+        assertThat(errors(compilation)).anySatisfy(error -> assertThat(error).startsWith("MQ3002: "));
+    }
 }

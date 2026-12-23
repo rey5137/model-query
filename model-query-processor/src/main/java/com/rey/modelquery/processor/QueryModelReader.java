@@ -124,8 +124,10 @@ final class QueryModelReader {
     }
 
     private ModelDefinition read(TypeElement type, Kind kind, AnnotationMirror annotation, Element origin,
-            Set<TypeElement> roots) {
-        roots.add(type);
+            Set<TypeElement> path) {
+        // The models being read on the way here: one of them is not read again, so no cycle of root, shape and
+        // @JoinSource recurses for ever. The validator reports each cycle on its own models.
+        path.add(type);
         if (!(explicit(annotation, kind == Kind.ELEMENT ? "value" : ROOT) instanceof DeclaredType rootType)
                 || rootType.getKind() != TypeKind.DECLARED) {
             return null;
@@ -195,20 +197,42 @@ final class QueryModelReader {
         }
         // Both kinds of read may be rooted at a source (R-PROC-39, R-PROC-40). Writes still need an entity.
         TypeElement rootElement = (TypeElement) rootType.asElement();
-        // Stop at a repeated root; the root-kind check reports MQ3038 before checking any fields.
         ModelDefinition source = (kind == Kind.QUERY || kind == Kind.SOURCE) && isSourceModel(rootElement)
-                && !roots.contains(rootElement)
-                ? read(rootElement, Kind.SOURCE, mirror(rootElement, annotation(Kind.SOURCE)), rootElement, roots)
-                : null;
+                ? source(rootElement, path) : null;
         // The shape a source model names is another source model of the compilation, read the same way (R-PROC-38);
-        // its own checks report one that is not a source model.
-        ModelDefinition shape = kind == Kind.SOURCE && shape(annotation) instanceof DeclaredType shapeType
-                && shapeType.getKind() == TypeKind.DECLARED
-                ? read((TypeElement) shapeType.asElement(), Kind.SOURCE) : null;
-        return new ModelDefinition(
+        // the validator reports a written one that is none, names a branch or cycles.
+        TypeMirror writtenShape = kind == Kind.SOURCE ? shape(annotation) : null;
+        TypeElement branchOf = writtenShape instanceof DeclaredType shapeType
+                && isSourceModel(shapeType.asElement()) && !shapeCycles(type, (TypeElement) shapeType.asElement())
+                ? (TypeElement) shapeType.asElement() : null;
+        ModelDefinition shape = branchOf == null ? null : source(branchOf, path);
+        var definition = new ModelDefinition(
                 type, rootElement, prefix + type.getSimpleName() + suffix, selectSets, singleGroup, fields,
-                filterColumns(type), kind, generateChanges, generateInserts, origin, source, shape,
-                kind == Kind.UPDATE || kind == Kind.INSERT ? List.of() : joinSources(type), entityJoins(type));
+                filterColumns(type), kind, generateChanges, generateInserts, origin, source, writtenShape, branchOf,
+                shape, kind == Kind.UPDATE || kind == Kind.INSERT ? List.of() : joinSources(type, path),
+                entityJoins(type));
+        path.remove(type);
+        return definition;
+    }
+
+    /** The source model {@code type}, or {@code null} when it is already being read or its root names no class. */
+    private ModelDefinition source(TypeElement type, Set<TypeElement> path) {
+        return path.contains(type)
+                ? null : read(type, Kind.SOURCE, mirror(type, annotation(Kind.SOURCE)), type, path);
+    }
+
+    /** Whether the chain of shapes from {@code shape} comes back to {@code type}. */
+    private static boolean shapeCycles(TypeElement type, TypeElement shape) {
+        var seen = new HashSet<TypeElement>();
+        TypeElement next = shape;
+        while (next != null && isSourceModel(next) && seen.add(next)) {
+            if (next.equals(type)) {
+                return true;
+            }
+            next = shape(mirror(next, annotation(Kind.SOURCE))) instanceof DeclaredType declared
+                    ? (TypeElement) declared.asElement() : null;
+        }
+        return false;
     }
 
     /** What {@code @SourceColumn} says of {@code field}, or {@code null} when it carries none. */
@@ -272,7 +296,7 @@ final class QueryModelReader {
     }
 
     /** The {@code @JoinSource}s of {@code type}, written once or repeated inside a {@code @JoinSources}. */
-    private List<JoinSourceDefinition> joinSources(TypeElement type) {
+    private List<JoinSourceDefinition> joinSources(TypeElement type, Set<TypeElement> path) {
         var mirrors = new ArrayList<AnnotationMirror>();
         AnnotationMirror single = mirror(type, JoinSource.class);
         if (single != null) {
@@ -289,7 +313,7 @@ final class QueryModelReader {
             TypeMirror source = type(mirror, "source");
             // A class that is no source model is left for the validator to report (MQ3044).
             ModelDefinition sourceModel = source instanceof DeclaredType declared && isSourceModel(declared.asElement())
-                    ? read((TypeElement) declared.asElement(), Kind.SOURCE) : null;
+                    ? source((TypeElement) declared.asElement(), path) : null;
             var on = new ArrayList<JoinOn>();
             if (explicit(mirror, "on") instanceof List<?> pairs) {
                 for (Object pair : pairs) {
@@ -309,7 +333,7 @@ final class QueryModelReader {
     /**
      * The class {@code @SourceModel(shape)} names, or {@code null} for {@code void.class} and for a model without it.
      */
-    private static TypeMirror shape(AnnotationMirror annotation) {
+    static TypeMirror shape(AnnotationMirror annotation) {
         return type(annotation, "shape");
     }
 
@@ -381,6 +405,12 @@ final class QueryModelReader {
     /** Whether {@code element} is a source model, which an outer model may name as its {@code root} (R-PROC-39). */
     static boolean isSourceModel(Element element) {
         return mirror(element, SourceModel.class) != null;
+    }
+
+    /** The source model the source model {@code type} is rooted at, or {@code null} when its root is none. */
+    static TypeElement sourceRoot(TypeElement type) {
+        return explicit(mirror(type, SourceModel.class), ROOT) instanceof DeclaredType root
+                && isSourceModel(root.asElement()) ? (TypeElement) root.asElement() : null;
     }
 
     /** Whether {@code element} is a JPA entity, read by name so the processor needs no JPA dependency (INV-7). */

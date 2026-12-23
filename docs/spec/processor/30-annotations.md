@@ -118,7 +118,8 @@ the select there.
 or component) declare a joined source (`api/17` R-SRC-21). `@JoinSource` has a `name` (a Java identifier, unique in
 the model), the `@SourceModel` class `source`, a `type` (`JoinKind`, default `LEFT`) and one `@On(column, key)` per
 pair: `column` is an attribute path of the model's root, `key` a field of the source. The pairs must be exactly the
-source's key fields, each once, with the same type on both sides. A `@SourceColumn(join, field)` reads one field of
+source's key fields, each once, with the same type on both sides, and the two columns of a pair stored alike as
+`api/10` R-COL-14 says, read from the annotations (D-398). A `@SourceColumn(join, field)` reads one field of
 the named join and has the source field's type; it takes no `@Column` and no converter. The processor refuses with
 `MQ3044` a join that misses or exceeds the key, pairs a key twice, mismatches a type, names an unknown root attribute
 or source field, names a class that is no `@SourceModel`, or repeats a name; a `@SourceColumn` naming an unknown join or
@@ -169,7 +170,8 @@ converted to the column's boxed type; one that does not parse is refused, and a 
 
 Id pairs cover every id attribute exactly once, including flattened `@EmbeddedId` paths such as `key.part`;
 `id = ""` names the sole basic id of a single-id entity. Anchor and id types agree after boxing (`int` and `Integer`
-agree, INV-3). The annotation types, nested `On` and `When` and their members are incubating.
+agree, INV-3), and each anchor, a field or a column, is stored as the id or key attribute it equals is (`api/10`
+R-COL-14, D-398). The annotation types, nested `On` and `When` and their members are incubating.
 
 A key join supplies `On.attribute` on every pair and leaves `On.id` empty. The same source and column anchors
 apply. `keyValidation` must contain exactly one explicit `CHECK` or `TRUST` value. Using `uniqueness` or
@@ -210,7 +212,8 @@ reserved or other generated constants, unknown entity-join names in a column
 `entityJoin` member, to-many paths below the entity, a nested `@Join` or `@PrimaryKey` on a joined-entity column, and
 `@JoinEntity` on a `@SourceModel`. A nonempty `entityJoin` combined with `treat` is also `MQ3046`, as is a `when`
 column that is converted or enum-typed, a value that does not bind or parse as the column's boxed type, and a second
-`when`. Joined-entity aggregate refusals are specified by R-PROC-47 (D-202). Existing attribute, type, converter
+`when`. So is an anchor not stored as the attribute it is paired with; a `when` term compares with a constant and has
+no such check. Joined-entity aggregate refusals are specified by R-PROC-47 (D-202). Existing attribute, type, converter
 and alias checks continue to apply.
 
 **R-PROC-47** *(D-199, D-202, `@Incubating`)* **Joined-entity aggregates.** `@Aggregate.entityJoin` defaults to `""`,
@@ -636,13 +639,15 @@ are the nodes of a tree or graph, and the level of a row is what the CTE assigns
 
 **R-PROC-38** *(D-143)* **A branch of a set operation.** `@SourceModel(shape = Shape.class)` makes the model a branch
 of `Shape`, the shared shape of a set operation (`api/17` §4, R-SRC-05, R-SRC-06). `shape` must name a `@SourceModel`
-of the compilation, and `MQ3034` covers the rest:
+of the compilation that neither leads back to the model nor is itself a branch; otherwise it is `MQ3034`, and nothing
+else is then checked on the model (D-389, D-398). `MQ3034` also covers the rest:
 
 1. the branch's fields match the shape's one for one, by name, in declaration order and by Java type (INV-3), and the
    branch has neither a field the shape has none of nor the shape one it has none of;
-2. and by what the database stores: the same converter class, the same `@Enumerated` type — an omitted one reading as
-   `ORDINAL` — and the same temporal type, on the attributes the two models name. An `ORDINAL` enum and a `STRING` one,
-   or a converted column and a raw one, would otherwise compile and produce rows that compare unequal;
+2. and by what the database stores: the same model converter, a built-in one included, and attributes stored alike as
+   `api/10` R-COL-14 says, read from the annotations, for a column and for a `MIN`, `MAX` or `FIRST_BY` over one; what
+   the annotations cannot settle passes (D-398). An `ORDINAL` enum and a `STRING` one, or a converted column and a raw
+   one, would otherwise compile and produce rows that compare unequal;
 3. the branch's `@PrimaryKey` fields are the shape's, by name and in order, since the branches are matched by the
    shape's key;
 4. the branch declares the shape's `@Discriminator` fields, and no other; a `@Discriminator` is part of its model's key

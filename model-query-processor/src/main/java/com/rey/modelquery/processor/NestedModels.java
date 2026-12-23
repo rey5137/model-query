@@ -12,9 +12,14 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.AnnotationValue;
+import javax.lang.model.element.Element;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.ElementFilter;
 
 /**
  * Reads the models that {@code @Join} fields nest and {@code @Child} fields hold, and lays out the constants an outer
@@ -24,6 +29,8 @@ import javax.lang.model.type.TypeMirror;
  * binding's package (R-PROC-31).
  */
 final class NestedModels {
+
+    private static final String ANNOTATIONS = QueryModel.class.getPackageName() + ".";
 
     private final QueryModelReader reader;
     private final Map<String, Binding> bound;
@@ -80,23 +87,111 @@ final class NestedModels {
     }
 
     /**
-     * The first model that {@code model}'s {@code @Join} and {@code @Child} fields nest, at any depth, whose
-     * {@code root} does not name a class yet, or {@code null} when every one does (D-107).
+     * The first class {@code model}'s validity reads that does not exist yet, or {@code null} when every one does
+     * (D-107): a class literal of its annotations, its root, a source model it reads or a model it nests, at any depth.
+     * A literal that names a class of the wrong kind is resolved, and reported by its own check.
      */
-    TypeElement unresolved(ModelDefinition model) {
-        return unresolved(model, new HashSet<>());
+    Unresolved unresolved(ModelDefinition model) {
+        return unresolved(model.type(), model, new HashSet<>());
     }
 
-    private TypeElement unresolved(ModelDefinition model, Set<TypeElement> seen) {
+    /**
+     * A class literal or a model's root that names no class yet.
+     *
+     * @param owner the model that names it
+     * @param member the annotation member that names it, as a message words it
+     * @param nested whether {@code owner} is a model that another nests, rather than a source model another reads
+     */
+    record Unresolved(TypeElement owner, String member, boolean nested) {
+    }
+
+    private Unresolved unresolved(TypeElement type, ModelDefinition model, Set<TypeElement> seen) {
+        if (!seen.add(type)) {
+            return null;
+        }
+        var annotated = new ArrayList<Element>(List.of(type));
+        annotated.addAll(ElementFilter.fieldsIn(type.getEnclosedElements()));
+        var mirrors = new ArrayList<AnnotationMirror>();
+        annotated.forEach(element -> mirrors.addAll(element.getAnnotationMirrors()));
+        Binding binding = bound.get(type.getQualifiedName().toString());
+        if (binding != null) {
+            mirrors.add(binding.annotation());
+        }
+        var named = new ArrayList<TypeElement>();
+        for (AnnotationMirror mirror : mirrors) {
+            String member = unresolvedLiteral(mirror, named);
+            if (member != null) {
+                return new Unresolved(type, member, false);
+            }
+        }
+        named.add(model.root());
+        // A shape and a joined source are read for this model's checks, and so is a source model it is rooted at.
+        for (TypeElement read : named) {
+            if (QueryModelReader.isSourceModel(read)) {
+                Unresolved found = below(read, false, seen);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
         for (ModelField field : model.fields()) {
             TypeMirror nested = field.join() != null ? field.join().nested()
                     : field.child() != null ? field.child().model() : null;
-            if (nested instanceof DeclaredType declared && declared.asElement() instanceof TypeElement type
-                    && isModel(type) && seen.add(type)) {
-                ModelDefinition below = model(type);
-                TypeElement found = below == null ? type : unresolved(below, seen);
+            if (nested instanceof DeclaredType declared && declared.asElement() instanceof TypeElement below
+                    && isModel(below)) {
+                Unresolved found = below(below, true, seen);
                 if (found != null) {
                     return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    private Unresolved below(TypeElement type, boolean nested, Set<TypeElement> seen) {
+        // A source model is read here only: it is no model a @Join or @Child may nest (MQ3005, MQ3401).
+        boolean source = QueryModelReader.isSourceModel(type) && type.getAnnotation(QueryModel.class) == null
+                && type.getAnnotation(ElementModel.class) == null;
+        ModelDefinition model = source ? reader.read(type, Kind.SOURCE) : model(type);
+        if (model == null) {
+            return new Unresolved(type, "root", nested);
+        }
+        Unresolved found = unresolved(type, model, seen);
+        return found == null || !found.owner().equals(type) ? found
+                : new Unresolved(type, found.member(), nested);
+    }
+
+    /**
+     * The member of a model-query annotation, {@code mirror} or one inside it, whose class literal names no class, or
+     * {@code null}. Adds to {@code named} the classes the others name.
+     */
+    private static String unresolvedLiteral(AnnotationMirror mirror, List<TypeElement> named) {
+        Element annotation = mirror.getAnnotationType().asElement();
+        if (!((TypeElement) annotation).getQualifiedName().toString().startsWith(ANNOTATIONS)) {
+            return null;
+        }
+        for (var entry : mirror.getElementValues().entrySet()) {
+            String member = entry.getKey().getSimpleName().toString();
+            String declared = entry.getKey().getReturnType().toString();
+            Object written = entry.getValue().getValue();
+            List<?> values = written instanceof List<?> list
+                    ? list.stream().map(each -> ((AnnotationValue) each).getValue()).toList() : List.of(written);
+            for (Object value : values) {
+                if (value instanceof AnnotationMirror inner) {
+                    String found = unresolvedLiteral(inner, named);
+                    if (found != null) {
+                        return found;
+                    }
+                } else if (declared.startsWith("java.lang.Class")) {
+                    // javac gives a literal it cannot resolve as a string, or as a type of kind ERROR.
+                    if (!(value instanceof TypeMirror literal) || literal.getKind() == TypeKind.ERROR) {
+                        String simple = annotation.getSimpleName().toString();
+                        return simple.endsWith("Model") && (member.equals("root") || member.equals("shape"))
+                                ? member : "@" + simple + " " + member;
+                    }
+                    if (literal instanceof DeclaredType type) {
+                        named.add((TypeElement) type.asElement());
+                    }
                 }
             }
         }

@@ -577,4 +577,232 @@ class JoinSourceModelTest {
                         + "'shift'; rename the field or set @Join(prefix)",
                 message("UnreconciledDay join 'root': constant ROOT is also generated for the generated class"));
     }
+
+    private static JavaFileObject selfJoining(String name, String joined) {
+        return source("shop." + name, """
+                package shop;
+
+                import com.rey.modelquery.annotations.GroupBy;
+                import com.rey.modelquery.annotations.JoinSource;
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import com.rey.modelquery.annotations.SourceModel;
+
+                @SourceModel(root = SaleEntity.class)
+                @JoinSource(name = "other", source = %s.class,
+                        on = @JoinSource.On(column = "storeId", key = "storeId"))
+                public record %s(@PrimaryKey @GroupBy Long storeId) {}
+                """.formatted(joined, name));
+    }
+
+    private static final String ON_A_SOURCE = ": @JoinSource and @SourceColumn belong to a @QueryModel rooted at an "
+            + "entity";
+
+    @Test
+    void ac_proc_46_a_source_joining_itself_is_mq3044() {
+        Compilation compilation = compile(SALE_ENTITY, selfJoining("MonthlySales", "MonthlySales"));
+
+        assertThat(errors(compilation)).containsExactly(message("MonthlySales" + ON_A_SOURCE));
+    }
+
+    @Test
+    void ac_proc_46_sources_joining_each_other_are_mq3044_on_each() {
+        Compilation compilation = compile(SALE_ENTITY, DAY_ENTITY, selfJoining("First", "Second"),
+                selfJoining("Second", "First"), day("""
+                        @QueryModel(root = DayEntity.class)
+                        @JoinSource(name = "sales", source = First.class,
+                                on = @JoinSource.On(column = "id", key = "storeId"))
+                        public record UnreconciledDay(@PrimaryKey Long id) {}
+                        """));
+
+        assertThat(errors(compilation)).containsExactlyInAnyOrder(message("First" + ON_A_SOURCE),
+                message("Second" + ON_A_SOURCE));
+    }
+
+    @Test
+    void ac_proc_46_a_cycle_through_root_shape_and_join_source_crashes_nothing() {
+        Compilation compilation = compile(SALE_ENTITY, source("shop.Outer", """
+                package shop;
+
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import com.rey.modelquery.annotations.SourceModel;
+
+                @SourceModel(root = Middle.class)
+                public record Outer(@PrimaryKey Long storeId) {}
+                """), source("shop.Middle", """
+                package shop;
+
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import com.rey.modelquery.annotations.SourceModel;
+
+                @SourceModel(root = SaleEntity.class, shape = Inner.class)
+                public record Middle(@PrimaryKey @com.rey.modelquery.annotations.GroupBy Long storeId) {}
+                """), selfJoining("Inner", "Outer"));
+
+        assertThat(errors(compilation)).containsExactlyInAnyOrder(
+                message("Inner" + ON_A_SOURCE),
+                DiagnosticCode.MQ3041.code() + ": Outer: root Middle is a branch and cannot be read directly; root "
+                        + "at the shape Inner instead");
+    }
+
+    @Test
+    void ac_proc_46_a_key_read_through_a_built_in_converter_is_mq3044() {
+        Compilation compilation = compile(source("shop.LogEntity", """
+                package shop;
+
+                import jakarta.persistence.Basic;
+                import jakarta.persistence.Entity;
+                import jakarta.persistence.Id;
+                import java.sql.Timestamp;
+
+                @Entity
+                public class LogEntity {
+                    @Id
+                    Long id;
+                    @Basic(optional = false)
+                    Timestamp at;
+                }
+                """), source("shop.ReadingEntity", """
+                package shop;
+
+                import jakarta.persistence.Entity;
+                import jakarta.persistence.Id;
+                import java.time.Instant;
+
+                @Entity
+                public class ReadingEntity {
+                    @Id
+                    Long id;
+                    Instant at;
+                }
+                """), source("shop.Logs", """
+                package shop;
+
+                import com.rey.modelquery.annotations.GroupBy;
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import com.rey.modelquery.annotations.SourceModel;
+
+                @SourceModel(root = LogEntity.class)
+                public record Logs(@PrimaryKey @GroupBy java.time.Instant at) {}
+                """), source("shop.LogView", """
+                package shop;
+
+                import com.rey.modelquery.annotations.JoinSource;
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import com.rey.modelquery.annotations.QueryModel;
+
+                @QueryModel(root = ReadingEntity.class)
+                @JoinSource(name = "logs", source = Logs.class, on = @JoinSource.On(column = "at", key = "at"))
+                public record LogView(@PrimaryKey Long id) {}
+                """));
+
+        assertThat(errors(compilation)).containsExactly(message("LogView join 'logs': on(key = \"at\") is converted "
+                + "by InstantTimestampConverter; the join would compare the database value, so join on a key field "
+                + "with no converter"));
+    }
+
+    @Test
+    void ac_proc_46_a_key_of_a_source_over_a_source_keeps_the_mapping_below() {
+        Compilation compilation = compile(source("shop.Status", """
+                package shop;
+
+                public enum Status { A, B }
+                """), source("shop.Rows", """
+                package shop;
+
+                import jakarta.persistence.Basic;
+                import jakarta.persistence.Entity;
+                import jakarta.persistence.EnumType;
+                import jakarta.persistence.Enumerated;
+                import jakarta.persistence.Id;
+
+                @Entity
+                public class Rows {
+                    @Id
+                    Long id;
+                    @Basic(optional = false)
+                    @Enumerated(EnumType.STRING)
+                    Status status;
+                }
+                """), source("shop.Outer", """
+                package shop;
+
+                import jakarta.persistence.Entity;
+                import jakarta.persistence.Id;
+
+                @Entity
+                public class Outer {
+                    @Id
+                    Long id;
+                    Status status;
+                }
+                """), source("shop.Inner", """
+                package shop;
+
+                import com.rey.modelquery.annotations.GroupBy;
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import com.rey.modelquery.annotations.SourceModel;
+
+                @SourceModel(root = Rows.class)
+                public record Inner(@PrimaryKey @GroupBy Status status) {}
+                """), source("shop.Above", """
+                package shop;
+
+                import com.rey.modelquery.annotations.GroupBy;
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import com.rey.modelquery.annotations.SourceModel;
+
+                @SourceModel(root = Inner.class)
+                public record Above(@PrimaryKey @GroupBy Status status) {}
+                """), source("shop.OuterView", """
+                package shop;
+
+                import com.rey.modelquery.annotations.JoinSource;
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import com.rey.modelquery.annotations.QueryModel;
+
+                @QueryModel(root = Outer.class)
+                @JoinSource(name = "above", source = Above.class,
+                        on = @JoinSource.On(column = "status", key = "status"))
+                public record OuterView(@PrimaryKey Long id) {}
+                """));
+
+        assertThat(errors(compilation)).containsExactly(message("OuterView join 'above': on(column = \"status\") is "
+                + "Status stored as its ORDINAL, the key field status is Status stored as its STRING; they do not "
+                + "store their values alike"));
+    }
+
+    private static Compilation nestingASource(String member) {
+        return compile(source("shop.Line", """
+                package shop;
+                import jakarta.persistence.*;
+                @Entity public class Line {
+                    @Id Long id;
+                    @ManyToOne Line parent;
+                    @OneToMany java.util.List<Line> lines;
+                }
+                """), source("shop.LineSource", """
+                package shop;
+                import com.rey.modelquery.annotations.*;
+                @SourceModel(root = Line.class)
+                public record LineSource(@PrimaryKey @GroupBy Long id) {}
+                """), source("shop.LineView", """
+                package shop;
+                import com.rey.modelquery.annotations.*;
+                import java.util.*;
+                @QueryModel(root = Line.class)
+                public record LineView(@PrimaryKey Long id, %s) {}
+                """.formatted(member)));
+    }
+
+    @Test
+    void ac_proc_46_a_join_that_nests_a_source_model_is_mq3005() {
+        assertThat(ProcessorHarness.errors(nestingASource("@Join Optional<LineSource> parent"))).singleElement()
+                .asString().startsWith("MQ3005: LineView.parent: ");
+    }
+
+    @Test
+    void ac_proc_46_a_child_that_holds_a_source_model_is_mq3401() {
+        assertThat(ProcessorHarness.errors(nestingASource("@Child(through = \"lines\") List<LineSource> lines")))
+                .singleElement().asString().startsWith("MQ3401: LineView.lines: ");
+    }
 }
