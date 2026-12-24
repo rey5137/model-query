@@ -347,10 +347,11 @@ public sealed interface Filters<M> permits FilterGroup {
 
     /**
      * {@code (branch1) OR (branch2) ...}, each branch an AND group. A branch whose filters were all skipped is dropped,
-     * and with every branch dropped the {@code or} is skipped rather than matching nothing (R-FLT-01). A join first
-     * needed inside a branch is LEFT, so a row without the joined row can still match another branch; a path joined
-     * INNER elsewhere in the query keeps that join (R-FLT-10). Two or three branches take this overload or the next;
-     * a branch list built at run time takes {@link #or(List)}.
+     * and with every branch dropped the {@code or} is skipped rather than matching nothing (R-FLT-01). An INNER
+     * join first needed inside a branch is LEFT, so a row without the joined row can still match another branch; a path
+     * joined INNER elsewhere in the query keeps that join, and one declared RIGHT that a branch reads itself stays
+     * RIGHT (R-FLT-10). Two or three branches take this overload or the next; a branch list built at run time takes
+     * {@link #or(List)}.
      */
     Filters<M> or(UnaryOperator<Filters<M>> first, UnaryOperator<Filters<M>> second);
 

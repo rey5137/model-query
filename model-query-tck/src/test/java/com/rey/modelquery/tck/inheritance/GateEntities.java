@@ -21,6 +21,7 @@ import java.io.Serializable;
 import java.util.List;
 import java.util.Objects;
 import org.hibernate.annotations.DiscriminatorOptions;
+import org.hibernate.annotations.Formula;
 import org.hibernate.annotations.SQLRestriction;
 
 /**
@@ -343,6 +344,30 @@ public final class GateEntities {
         @ManyToOne @JoinColumn(name = "country_id") public AddressCountry country;
         @ManyToOne @JoinColumn(name = "region_id") public AddressCountry region;
         @OneToMany(mappedBy = "payment") public List<AddressItem> items;
+    }
+
+    /** A subtype's embeddable that holds a formula beside a to-one, and a to-one only a deeper subtype declares. */
+    @Entity(name = "GateLoudPayment")
+    public static class LoudPayment {
+        @Id public Long id;
+        public String status;
+    }
+
+    @Entity(name = "GateLoudCard")
+    public static class LoudCard extends LoudPayment {
+        @Embedded public LoudAddress address;
+    }
+
+    @Entity(name = "GateLoudGold")
+    public static class LoudGold extends LoudCard {
+        @ManyToOne public AddressCountry issuer;
+    }
+
+    @Embeddable
+    public static class LoudAddress {
+        public String zip;
+        @Formula("upper(zip)") public String loud;
+        @ManyToOne public AddressCountry country;
     }
 
     @Entity(name = "GateAddressBank")

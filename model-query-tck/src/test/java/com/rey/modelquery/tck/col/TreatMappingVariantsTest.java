@@ -367,6 +367,25 @@ class TreatMappingVariantsTest {
                         .also(GateEntities.AddressCountry.class).also(GateEntities.AddressItem.class).as(strategy);
     }
 
+    /**
+     * An {@code INNER} join changes the count, which so refuses it as {@code list} does, where the renderer can't read
+     * the columns it goes through: of a to-one whose embeddable also holds a formula, and of one that only a deeper
+     * subtype declares, which 6.6 would join from the treated type (R-VND-26, D-407).
+     */
+    @TckTest
+    void ac_exe_38_an_inner_join_beside_a_formula_or_of_a_deeper_subtype_is_counted_as_listed(TckDatabase db) {
+        var mapping = new Mapping<>("loud", GateEntities.LoudPayment.class, GateEntities.LoudCard.class,
+                GateEntities.LoudGold.class).also(GateEntities.AddressCountry.class)
+                        .also(GateEntities.AddressItem.class).also(GateEntities.AddressPayment.class);
+        TableField<?, ?> card = mapping.root.treat(mapping.card);
+        var soft = new SoftAssertions();
+        assertCountsRefused(db, soft, mapping, Map.of(
+                "INNER address.country", TableField.join(TableField.join(card, "address", JoinType.INNER), "country",
+                        JoinType.INNER),
+                "INNER issuer", TableField.join(card, "issuer", JoinType.INNER)));
+        soft.assertAll();
+    }
+
     /** Two subtypes below the treat map {@code owner} to different entities: 6.6 joins the one it finds first. */
     @TckTest
     void ac_exe_38_a_join_through_an_attribute_two_deeper_subtypes_map_differently_is_refused(TckDatabase db) {

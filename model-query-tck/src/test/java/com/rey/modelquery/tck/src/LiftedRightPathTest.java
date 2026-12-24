@@ -9,14 +9,11 @@ import com.rey.modelquery.annotations.JoinKind;
 import com.rey.modelquery.core.ChunkOptions;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.Correlated;
-import com.rey.modelquery.core.CountMode;
 import com.rey.modelquery.core.EntityJoin;
-import com.rey.modelquery.core.ExportOptions;
 import com.rey.modelquery.core.Expr;
 import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.Filters;
 import com.rey.modelquery.core.InsertColumns;
-import com.rey.modelquery.core.KeysetSpec;
 import com.rey.modelquery.core.LikeMode;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelDelete;
@@ -29,9 +26,7 @@ import com.rey.modelquery.core.Op;
 import com.rey.modelquery.core.OrderField;
 import com.rey.modelquery.core.OrderedColumnField;
 import com.rey.modelquery.core.Outer;
-import com.rey.modelquery.core.PageSpec;
 import com.rey.modelquery.core.PrimaryKey;
-import com.rey.modelquery.core.PrimaryKeyFirst;
 import com.rey.modelquery.core.SelectField;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.SourceQuery;
@@ -40,7 +35,6 @@ import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.jpa.DifferentialHooks;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
-import com.rey.modelquery.tck.col.CountJoins;
 import com.rey.modelquery.tck.col.CustomerEntity;
 import com.rey.modelquery.tck.col.JoinTestSupport;
 import com.rey.modelquery.tck.col.OrderEntity;
@@ -59,16 +53,12 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.sql.SQLException;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
 import java.util.function.ToLongFunction;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
-import java.util.stream.LongStream;
 import javax.sql.DataSource;
 import org.assertj.core.api.Assertions;
 import org.assertj.core.api.SoftAssertions;
@@ -110,7 +100,7 @@ class LiftedRightPathTest {
     private static final String LEFT_JOINED =
             "select o.id from orders o left join customers r on r.id = o.referrer_id";
 
-    private static final int PAGE = 7;
+    private static final int PAGE = Reads.PAGE;
 
     /** A native condition over {@code o} and {@code r}, and the filter that says it. */
     private record Case(String condition, UnaryOperator<Filters<Object>> where) {}
@@ -325,7 +315,7 @@ class LiftedRightPathTest {
         String select = "select n.id, case when c.name = 'node-1' or c.name = 'node-10' then 'top' else 'other' end "
                 + "from folder_nodes n left join folder_nodes a on a.id = n.parent_id left join folder_nodes b on "
                 + "b.id = a.parent_id left join folder_nodes c on c.id = b.parent_id";
-        var reads = new Reads<>(FolderEntity.class, root, folderId, "n.id", 1, 1005);
+        var reads = new Reads<>(FolderEntity.class, root, folderId, "n.id", 1, 1005, FolderEntity.class);
         var soft = new SoftAssertions();
         reads.assertEvery(db, soft, List.of(folderId, cased), f -> f, "1 = 1", select);
         reads.assertEvery(db, soft, List.of(folderId, cased), f -> f.like(firstName, "node-", LikeMode.STARTS_WITH),
@@ -368,7 +358,8 @@ class LiftedRightPathTest {
         assertThat(expected).hasSizeGreaterThan(PAGE);
         for (boolean forward : new boolean[] {true, false}) {
             List<String> pages = SqlSnapshots.capture(db, ds -> withExecutor(ds, OrderItemEntity.class,
-                    x -> assertThat(keysetPages(x, query, forward)).as("forward %s", forward).isEqualTo(expected)));
+                    x -> assertThat(Reads.keysetPages(x, query, forward, PAGE)).as("forward %s", forward)
+                            .isEqualTo(expected)));
             // The ids are equal through either join, so only the SQL shows which one a bound reads.
             assertThat(pages).hasSizeGreaterThan(1);
             for (String page : pages.subList(1, pages.size())) {
@@ -744,7 +735,7 @@ class LiftedRightPathTest {
                 .joinEntity(join).where(where).orderBy(order.toArray(OrderField[]::new)).build();
         List<String> expected = SourceJoinExecutionTest.rows(db, sql);
         assertThat(expected).isNotEmpty();
-        assertCountJoins(db, query);
+        Reads.assertCountJoins(db, query, FolderEntity.class);
         withExecutor(db, OrderEntity.class, x -> {
             assertThat(x.list(query, Limit.unlimited())).extracting(String::valueOf).as(sql)
                     .containsExactlyInAnyOrderElementsOf(expected);
@@ -757,84 +748,6 @@ class LiftedRightPathTest {
             String sql) throws SQLException {
         new Reads<>(OrderEntity.class, ORDERS, ID, "o.id", 990, 1030)
                 .assertEvery(db, soft, select, f -> f, "1 = 1", sql);
-    }
-
-    /** The reads of {@code root}, {@code key} its id in native SQL; the paged ones take {@code from} to {@code to}. */
-    private record Reads<E>(Class<E> type, TableField<E, E> root, OrderedColumnField<Object, E, Long> id, String key,
-            long from, long to) {
-
-        /** {@code sql}'s rows where {@code condition}, which {@code where} says, by every read. */
-        @SuppressWarnings("unchecked")
-        void assertEvery(TckDatabase db, SoftAssertions soft, List<SelectField<Object, ?>> select,
-                UnaryOperator<Filters<Object>> where, String condition, String sql) throws SQLException {
-            String whole = sql + " where " + condition;
-            List<String> all = SourceJoinExecutionTest.rows(db, whole + " order by " + key);
-            String window = whole + " and " + key + " between " + from + " and " + to + " order by " + key;
-            List<String> rows = SourceJoinExecutionTest.rows(db, window);
-            assertThat(rows).as(window).hasSizeGreaterThan(PAGE);
-            Supplier<ModelQuery.Builder<E, Long, Object>> builder = () -> ModelQuery.builder(root,
-                            row -> (Object) SourceJoinExecutionTest.text(select.stream().map(row::get).toArray()))
-                    .select(SelectSet.of(select.toArray(SelectField[]::new))).primaryKey(PrimaryKey.of(id))
-                    .orderBy(id.asc());
-            UnaryOperator<Filters<Object>> few = f -> where.apply(f).gte(id, from).lte(id, to);
-            var every = builder.get().where(where).build();
-            var plain = builder.get().where(few).build();
-            var keyFirst = builder.get().where(few).primaryKeyFirst(PrimaryKeyFirst.whenOffsetAbove(0L)).build();
-            var keyset = builder.get().where(few).keyset().build();
-            assertCountJoins(db, every);
-            withExecutor(db, type, x -> {
-                soft.assertThat(x.list(every, Limit.unlimited())).as("list of %s", whole).isEqualTo(all);
-                soft.assertThat(x.count(every)).as("count of %s", whole).isEqualTo(all.size());
-                soft.assertThat(x.count(plain)).as("count of %s", window).isEqualTo(rows.size());
-                for (var query : List.of(plain, keyFirst)) {
-                    for (var mode : CountMode.values()) {
-                        var page = x.page(query, PageSpec.of(1, PAGE), mode);
-                        if (mode == CountMode.ONLY_COUNT) {
-                            soft.assertThat(page.total()).as("%s of %s", mode, window).hasValue(rows.size());
-                            continue;
-                        }
-                        soft.assertThat(page.content()).as("%s of %s", mode, window)
-                                .isEqualTo(rows.subList(PAGE, Math.min(2 * PAGE, rows.size())));
-                        if (mode == CountMode.COUNT || mode == CountMode.INLINE_COUNT) {
-                            soft.assertThat(page.total()).as("%s of %s", mode, window).hasValue(rows.size());
-                        }
-                    }
-                }
-                for (boolean forward : new boolean[] {true, false}) {
-                    soft.assertThat(keysetPages(x, keyset, forward)).as("keyset, forward %s, of %s", forward, window)
-                            .isEqualTo(rows);
-                }
-                for (var query : List.of(plain, keyFirst, keyset)) {
-                    var exported = new ArrayList<Object>();
-                    x.export(query, ExportOptions.of(PAGE), page -> page, exported::add);
-                    soft.assertThat(exported).as("export of %s", window).isEqualTo(rows);
-                }
-                soft.assertThat(List.copyOf(x.byKeys(plain, LongStream.rangeClosed(from, to).boxed().toList())
-                        .values())).as("byKeys of %s", window).containsExactlyInAnyOrderElementsOf(rows);
-                soft.assertThat(x.first(plain)).as("first of %s", window).contains(rows.get(0));
-            });
-        }
-    }
-
-    /** A keyset walk's rows from the first page on, or from the last page back, in the query's order. */
-    private static <E> List<Object> keysetPages(ModelQueryExecutor<E> x, ModelQuery<E, Long, Object> query,
-            boolean forward) {
-        var rows = new ArrayList<Object>();
-        Optional<KeysetSpec> next = Optional.of(forward ? KeysetSpec.first(PAGE) : KeysetSpec.last(PAGE));
-        while (next.isPresent()) {
-            var page = x.page(query, next.get());
-            rows.addAll(forward ? rows.size() : 0, page.content());
-            next = forward ? page.nextCursor().map(cursor -> KeysetSpec.after(cursor, PAGE))
-                    : page.previousCursor().map(cursor -> KeysetSpec.before(cursor, PAGE));
-        }
-        return rows;
-    }
-
-    /** The count that a treated root would take keeps these joins too, since a treat changes none of them. */
-    private static void assertCountJoins(TckDatabase db, ModelQuery<?, ?, ?> query) {
-        try (var sf = JoinTestSupport.sessionFactory(JoinTestSupport.dataSource(db), FolderEntity.class)) {
-            CountJoins.assertAsListed(sf, query);
-        }
     }
 
     private static <E> void withExecutor(TckDatabase db, Class<E> root, Consumer<ModelQueryExecutor<E>> work) {

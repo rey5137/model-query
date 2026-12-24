@@ -5347,6 +5347,103 @@ D-138 and D-223, extends D-389).**
 - Breaks: assertions that named no field fail, and report lines gain the mark.
 → `api/16` R-INS-06, R-INS-07, R-INS-12, R-INS-15, AC-INS-36–42.
 
+**D-419 — Every read of a path agrees, by enumeration (M52.28, 2026-12-25).** M52.24 to M52.27 each fixed a combination
+of join type and reading site that no test had, and in most of them `list` was as wrong as the count beside it.
+- **What is enumerated** (R-QA-19). Five kinds of path: a to-one, an embeddable, an entity join, a treat of the root and
+  a treat of a path, the treats on `SINGLE_TABLE` and `JOINED`. Each step is `INNER`, `LEFT` or `RIGHT`, over one to
+  three steps. Twelve sites read a path: the selection, a `CASE`, the order, a selected lift, a filter, an `or` beside
+  a root column, one beside a to-many column, an `exists`, two that nest one, a custom predicate in a to-many `exists`,
+  and an `exists` whose correlation lifts the path. A query has each site alone, each pair on the whole path, and each
+  with each on every prefix. In a case that reads a treat, two sites are narrower: the `CASE` has the path in a result
+  only, not in a condition, and the `or` beside a to-many column asks for that by `exists`, since a statement with a
+  treat joins the to-many itself. The rows are a few by hand: each step finds a target, none and one its `on(...)`
+  refuses, and some targets are no row's.
+- **What each case compares.** `count`, every `CountMode` with and without primary-key-first, both keyset walks, each
+  export, `byKeys` and `first` return `list`'s rows, and a root-id count makes `list`'s joins, except beside an
+  untreated `or` with a to-many column, whose semi-join such a count joins instead. Where the order is by a treated path
+  the keyset reads are `MQ4016`, whose condition is an `or` that R-VND-26 doesn't admit. `list` itself is held to other
+  queries: `exists` and `notExists` split the rows; an `exists` of an `or` is the `or` of two; an `or` is the union of
+  its branches, for a path without a `RIGHT` step; a selected value changes no key; the order of two terms changes
+  nothing; an `INNER` or `RIGHT` step lists what a `LEFT` one does where the target is there. It is sorted as asked, by
+  the ordered columns selected beside it, nulls last. The rows that a `RIGHT` join adds have no root to compare by, so
+  the test works them out from the fixture's own rows. 24 shapes also list the rows of SQL written by hand, on every
+  vendor, those with an order in that order.
+- **An `or` over a `RIGHT` path.** Declaring a step `RIGHT` is the caller's choice of join, and an `or` or `not` turns
+  only `INNER` into `LEFT` for a path that one of its terms reads itself. So a row without a target is not listed,
+  whichever branch it matches. A lifted one is `LEFT` (R-FLT-27), so such a row stays. R-FLT-10 says so now.
+- **Refusals and floor.** A kind states which shapes are refused, by which code and rule, and every read of such a query
+  is refused with that code. An entity join's refusal comes when the query is built, before any read. One read may
+  run where `list` is `MQ4016`: a count selects and orders nothing (R-EXE-05), so it runs where the treat is refused
+  only in a selected `CASE`, or in a selected lift whose path is `LEFT` at every step, and then it returns the rows
+  that the joins it keeps leave. That is 1,399 of a treated path's refused cases and 258 of a treated root's, for each
+  strategy. The number of cases that run has a floor, and the refusals of each code and the cases of each known defect
+  an exact count, so neither a new refusal nor an exclusion passes unseen.
+- **Counts**, the same on Hibernate 6.6 and 7.4, two to three minutes on H2. The last column is defects 1
+  and 2 below. Such a case runs too, and must list every right row and at least one more, each with the target that the
+  defect wrongly finds; a count is above the right one, by no more than the roots with such a target. Defects 3 to 5 are
+  pinned as expected results inside agreeing cases and stand under "Agree". So the fix of any of the five shows:
+
+| Kind | Agree | Refused | Wrong by a known defect |
+|---|---|---|---|
+| To-one | 9,501 | 0 | 87 |
+| Embeddable | 9,588 | 0 | 0 |
+| Entity join | 15,943 | `MQ1302` 270, `MQ1304` 3,030, `MQ1311` 2,220, `MQ1911` 569 | 0 |
+| Treat of the root, for each strategy | 1,890 | `MQ4016` 3,990 | 0 |
+| Treat of a path, `SINGLE_TABLE` | 2,070 | `MQ4016` 19,764 | 0 |
+| Treat of a path, `JOINED` | 1,924 | `MQ4016` 19,764 | 146, and the count of 109 of the refused |
+
+- **What is left out, by rule and never by a seed.** Of the 27 lists of three join types, the 14 with at least two
+  `INNER` or two `LEFT` run; a to-one and an embeddable path without a condition stop at two steps. A query has at most
+  two sites, the first on the whole path, and a pair on the same step runs in one order, except that the term-order
+  relation runs both. Entity joins are at step one, step two and both, not at step three or three in a row, with a
+  condition at step one only. Treats are at the root, step one and step two, with a condition at the first two only; no
+  path has two, none is of a to-many or below an entity join, and none has an embeddable below it
+  (`TreatMappingVariantsTest` has those). `TABLE_PER_CLASS` is out, and so are sites of `ne`, `notIn` and `isNull`.
+- **Proof on the old code**, H2, Hibernate 6.6, each commit with this suite copied in, as first run: before `list`'s
+  order, the rows a `RIGHT` join adds and every read of a refused case were checked. Cases that listed wrong rows, apart
+  from those that failed to run (an `exists` rendered as `from  where`, a failed assertion inside Hibernate, a
+  lifted entity join's `ClassCastException`) and 223 refused by another code than today's:
+
+| Code before | Wrong rows | Failed to run | What the commit fixed |
+|---|---|---|---|
+| M52.24 | 4,305 | 7,079 | an `or` beside a to-many column drops a row whose to-one below an entity join is null |
+| M52.25 | 3,894 | 7,079 | `exists`, `notExists` and an `or` with one, on or over a path below an entity join, lose rows |
+| M52.26 | 729 | 6,335 | a lift of a `RIGHT` path, selected or in an `exists` or `notExists`, drops and adds rows; counts and pages beside one differ from `list` |
+
+  A commit's own part is the difference between its row and the next, counted in cases: M52.24 left 411 fewer with wrong
+  rows, M52.25 3,165 fewer and 744 fewer that failed to run. Today's code has none beside the known defects, so M52.26
+  and M52.27 account for the last row.
+
+  Two gaps closed on the way. The defect of M52.24 failed no relation until an `or` was compared with its branches,
+  and no site had the `notExists` of M52.26's report until a filter's `exists` lifted the path. No case with a treat
+  failed on any of the three.
+- **Proof of the order and of the added rows**, on today's code, over the to-one and the entity join paths. With the
+  order by a path turned descending, 4,282 of the 4,404 cases that have one fail and no other does; the rest list a
+  single code, which either order sorts alike. With each to-one's `RIGHT` join rendered `INNER`, 3,413 cases fail, among
+  them every selection, `CASE`, order and filter that stands alone over a `RIGHT` step.
+- **Open.** The suite found five defects in today's code, on both Hibernate lines. None is fixed here. The test
+  pins each by a named rule and an exact number of cases:
+  1. **A condition lost** (`losesCondition`). A custom predicate inside a to-many `exists` that reads an `INNER` to-one
+     of the root lists that join in the sub-query's `from` without its `on(...)` condition, so too many rows match.
+     A `LEFT` first step keeps the condition. Another site hides the loss where it drops the rows without that target
+     from the query itself: any site but an `or`, and an `or` through a `RIGHT` step. 87 cases.
+  2. **Other subtypes kept** (`keepsOthers`). On `JOINED`, a `RIGHT` join to a treat keeps the rows whose target is of
+     another subtype, since Hibernate joins the subtype's table `LEFT` after it. A filter on the treat, or a later
+     `INNER` or `RIGHT` step, drops them. 146 cases list them, some also as rows without a root, and the count that runs
+     where `list` is refused includes them in 109.
+  3. **A refusal without a rule** (the `lone` cases). On `JOINED`, an `exists` of a to-one below a treated root is
+     `MQ4016` as a branch of an `or`, though it runs alone, and `SINGLE_TABLE` runs both. 390 cases have one.
+  4. **A step joined twice** (`joinedTwice`). Where an `or` and a lift read a `RIGHT` step below an `INNER` one, `list`
+     joins the step twice, and a root-id count once. The lift reads a `LEFT` join of its own, not the `RIGHT` one that
+     R-FLT-27 has it share. Rows with a root are right. In a row that the `RIGHT` join adds the lifted column is null: a
+     selected count of its matches is 0, and `exists` drops the row. 28 cases, in 26 of which an added row is wrong. A
+     `notExists` in place of the `exists` is right: it shares the join, and lists only the added rows without a match.
+  5. **An added row dropped.** An `or` beside a to-many column is a semi-join (R-EXE-16), which finds a row by its
+     root's id. A row that a `RIGHT` join adds has none, so it is dropped even where the branch on the path is true: 826
+     cases without a treat. Rows with a root are right.
+
+→ `delivery/60` R-QA-19, AC-QA-13, `reference/91`.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

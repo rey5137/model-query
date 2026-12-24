@@ -130,6 +130,16 @@ pinned seeds on all R-QA-08 targets and both the pinned and regression seeds on 
 rotating seeds at S and one at M and prints them in the run summary. Run the Part A shape assertions for all ten
 rotating scale-S seeds. Pin the seed of a nightly mismatch with its fix.
 
+**R-QA-19** *(D-419)* Beside the seeded runs and outside their budget, a plain TCK test on H2 enumerates the reads of a
+path: each kind of path (to-one, embeddable, entity join, treat of the root and of a path), join type per step, depth of
+one to three and pair of reading sites, less what D-419 leaves out by rule. Every read returns `list`'s rows, and `list`
+satisfies relations between queries and is sorted as asked, since all reads can be wrong alike. The rows a `RIGHT` join
+adds are worked out from the fixture. State each refusal by shape, code and rule, and hold every read to it. Give the
+cases that agree a floor and the refusals an exact count. A few shapes also match SQL written by hand on every vendor.
+Set a known defect's cases apart only by a named rule that D-419 lists, and there hold the wrong rows to what the defect
+says: defects 1 and 2 list every right row and some they should not. Defects 3 to 5 are pinned as expected results
+inside cases that agree. The number of cases of each of the five is exact.
+
 **R-QA-17** Apply RFC 0029 Part C to every optimisation. Its adoption decision records the reference switch, the
 catalogue with path assertions and fault tests, the benchmark result, and the supported reference path (R-REL-16).
 The catalogue must pass on pinned seeds across the R-QA-08 targets. State thresholds before running the TCK
@@ -181,3 +191,4 @@ Hibernate 6.6 is informational. Optimisations remain subject to R-QA-17.
 | AC-QA-10 | ArchUnit rejects a public switch member, an external dependency on it, or a fault name (R-QA-14/15). The public-member check covers the `RenderOptions.childKeyWithoutJoin` field and `RenderOptions.withChildKeyWithoutJoin` copy method. |
 | AC-QA-11 | Seeded chains of depth 1–3, joins and walks satisfy R-QA-12/16, including eligible count windows. |
 | AC-QA-12 | Startup rejects unresolved paths and cold/warm violations before timing and reports paired P and s2/s1. |
+| AC-QA-13 | Every read of an enumerated path returns `list`'s rows, `list` holds the relations of D-419, refusals are the stated ones, and the written shapes match native SQL on every Tier-1 vendor, on both Hibernate lines (R-QA-19). |

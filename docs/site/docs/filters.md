@@ -71,8 +71,9 @@ The available filters:
   runs, instead of failing in the database. A keyset export page or write round binds the previous row's sort keys on
   top of the query's own, so a query that fits the first page can pass the limit on a later one; that `MQ1307` says
   how many of the binds are the cursor's.
-- **A join first needed inside `or` or `not` is a LEFT join**, so one branch cannot remove rows another branch should
-  match.
+- **An `INNER` join first needed inside `or` or `not` is a LEFT join**, so one branch cannot remove rows another branch
+  should match. A path declared `RIGHT` that a branch reads itself stays `RIGHT` and lists no row without a target;
+  declare it `LEFT` to keep them.
 - **Filter-only to-many joins render as a semi-join.** When a statement's `where` makes a to-many join that nothing
   else in the statement keeps, its terms that join or nest a sub-query render inside one correlated sub-query over a
   second root of the same entity: `exists (select 1 from <entity> r2 <joins> where r2 = r and <terms>)` (`R-EXE-16`,

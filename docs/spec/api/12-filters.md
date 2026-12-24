@@ -228,7 +228,9 @@ lists in both copies of the child filter, including any padding already counted 
 
 **R-FLT-10** *(was R14)* A join first needed inside `or` or `not` is resolved as LEFT. An INNER join created for one
 branch would remove rows another branch should match. If the same path is already joined as INNER elsewhere in the
-query, that join is reused, because those rows are already required.
+query, that join is reused, because those rows are already required. *(D-419)* A path declared `RIGHT` that a
+term of the `or`/`not` reads itself keeps its type, so a row without a target is not listed, whichever branch it
+matches: declare the path `LEFT` to keep it. A lifted one is `LEFT` (R-FLT-27).
 
 `notExists(subSelect, correlation)` is a negation like `not(g -> g.exists(subSelect, correlation))`: its lifted
 outer joins follow this LEFT rule, including through nested path-exists scopes (R-FLT-27).
