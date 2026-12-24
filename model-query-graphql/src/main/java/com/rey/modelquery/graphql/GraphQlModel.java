@@ -15,6 +15,7 @@ import com.rey.modelquery.jpa.ModelQueryExecutor;
 import graphql.schema.DataFetchingEnvironment;
 import graphql.schema.GraphQLArgument;
 import graphql.schema.GraphQLEnumType;
+import graphql.schema.GraphQLEnumValueDefinition;
 import graphql.schema.GraphQLList;
 import graphql.schema.GraphQLNonNull;
 import graphql.schema.GraphQLObjectType;
@@ -24,6 +25,7 @@ import graphql.schema.GraphQLType;
 import graphql.schema.GraphQLTypeUtil;
 import graphql.schema.SelectedField;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -33,6 +35,7 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * An immutable mapping from a schema object to a model's indexed fields (R-GQL-01, R-GQL-11).
@@ -121,17 +124,19 @@ public final class GraphQlModel<E, K, M> {
      * Reads one Relay page of the application's keyset query, selecting the fields of all edge nodes (R-GQL-04..07).
      * Supply exactly one of {@code first} or {@code last} in {@code 1..maxSize}, optionally with {@code after}
      * or {@code before}, respectively. The keyset look-ahead limits the size to {@code Integer.MAX_VALUE - 1}
-     * (R-PAG-16). Only selected cursors and totals request additional work.
+     * (R-PAG-16). Only selected cursors and totals request additional work. The connection reads only {@code edges},
+     * {@code pageInfo}, {@code totalCount} and, under {@code edges}, {@code cursor} and {@code node}; selecting
+     * any other field, whether or not it has its own data fetcher, is refused before any SQL (R-GQL-05).
      *
      * @throws ModelQueryDefinitionException for invalid connection arguments (MQ1322) or selection (MQ1323)
      */
     @Incubating
     public GraphQlConnection<M> connection(DataFetchingEnvironment env, ModelQueryExecutor<E> executor,
             ModelQuery<E, K, M> application, int maxSize) {
-        Integer first = env.getArgument("first");
-        Integer last = env.getArgument("last");
-        String after = env.getArgument("after");
-        String before = env.getArgument("before");
+        Integer first = argument(env, "first", Integer.class, "Int");
+        Integer last = argument(env, "last", Integer.class, "Int");
+        String after = argument(env, "after", String.class, "String");
+        String before = argument(env, "before", String.class, "String");
         if ((first == null) == (last == null) || first != null && before != null || last != null && after != null) {
             throw new ModelQueryDefinitionException(MqCode.MQ1322, "Choose first with optional after or last with "
                     + "optional before");
@@ -146,6 +151,7 @@ public final class GraphQlModel<E, K, M> {
                 ? (after == null ? KeysetSpec.first(size) : KeysetSpec.after(after, size))
                 : (before == null ? KeysetSpec.last(size) : KeysetSpec.before(before, size));
         var selection = env.getSelectionSet();
+        checkConnectionFields(selection.getImmediateFields());
         boolean edgeCursor = selection.contains("edges/cursor");
         if (edgeCursor || selection.containsAnyOf("pageInfo/startCursor", "pageInfo/endCursor")) {
             spec = spec.withRowCursors();
@@ -165,6 +171,37 @@ public final class GraphQlModel<E, K, M> {
                 cursors.isEmpty() ? Optional.empty() : Optional.of(cursors.get(cursors.size() - 1)));
         var total = selection.contains("totalCount") ? OptionalLong.of(executor.count(query)) : OptionalLong.empty();
         return new GraphQlConnection<>(edges, info, total);
+    }
+
+    private static <T> T argument(DataFetchingEnvironment env, String name, Class<T> type, String graphQlType) {
+        Object value = env.getArgument(name);
+        if (value != null && !type.isInstance(value)) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1322,
+                    "Connection argument " + name + " must be " + graphQlType);
+        }
+        return type.cast(value);
+    }
+
+    // Anything else, nodes included, would be answered from rows the adapter never projected (R-GQL-05).
+    private static void checkConnectionFields(List<SelectedField> fields) {
+        for (var field : fields) {
+            switch (field.getName()) {
+                case "edges" -> {
+                    for (var edge : field.getSelectionSet().getImmediateFields()) {
+                        if (!Set.of("cursor", "node", "__typename").contains(edge.getName())) {
+                            throw unreadField("edges/" + edge.getName());
+                        }
+                    }
+                }
+                case "pageInfo", "totalCount", "__typename" -> { }
+                default -> throw unreadField(field.getName());
+            }
+        }
+    }
+
+    private static ModelQueryDefinitionException unreadField(String path) {
+        return new ModelQueryDefinitionException(MqCode.MQ1323, path
+                + ": a connection reads only edges { cursor node }, pageInfo and totalCount");
     }
 
     private ModelQuery<E, K, M> select(List<SelectedField> selection, ModelQuery<E, K, M> application) {
@@ -394,7 +431,13 @@ public final class GraphQlModel<E, K, M> {
     private String scalarMismatch(Class<?> javaType, GraphQLType type) {
         if (type instanceof GraphQLEnumType enumeration && javaType.isEnum()
                 && enumeration.getName().equals(javaType.getSimpleName())) {
-            return null;
+            // A constant the schema lacks would fail only when a row holds it. Extra schema values are harmless.
+            var values = enumeration.getValues().stream().map(GraphQLEnumValueDefinition::getName)
+                    .collect(Collectors.toSet());
+            var missing = Arrays.stream(javaType.getEnumConstants()).map(c -> ((Enum<?>) c).name())
+                    .filter(name -> !values.contains(name)).toList();
+            return missing.isEmpty() ? null : GraphQLTypeUtil.simplePrint(type) + " over " + javaType.getSimpleName()
+                    + ": missing values " + String.join(", ", missing);
         }
         if (type instanceof GraphQLScalarType scalar) {
             String name = scalar.getName();

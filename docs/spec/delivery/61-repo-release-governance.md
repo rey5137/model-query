@@ -57,7 +57,9 @@ source tree ships in 0.1 and CI builds it (D-76); it is published to GitHub Page
   `com.rey.modelquery.jackson.internal` is not API (D-362). Compile against Jackson 2.18 and run the second
   verification line against the current Jackson 2 release (D-361).
 - `graphql` depends only on the public API of `jpa` and graphql-java. It imports neither `org.hibernate` nor
-  `org.springframework`. No production module depends on it (D-327, `integration/51` R-GQL-09).
+  `org.springframework`. No production module depends on it (D-327, `integration/51` R-GQL-09). Besides the public
+  types of `jpa` and `core` it reads the `@EngineFacing` members R-GQL-09 lists and no `jpa.vendor` type, so it runs
+  at `jpa`'s exact version (D-417).
 - Only `spring-*` modules import `org.springframework.*`.
 - `jakarta.validation` is an optional dependency of `jpa` only, used by `@ValidChanges` (`Future`, M6; `api/14`
   R-WRT-22). Generated change sets reference it only when it is on the model module's classpath.

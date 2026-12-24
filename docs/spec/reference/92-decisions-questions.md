@@ -5299,6 +5299,20 @@ D-406, D-154, D-156).**
 - Breaks: models that carry such a pair, name or shape stop compiling.
 → `processor/30` R-PROC-04, R-PROC-20, R-PROC-51, `processor/32`, AC-PROC-82–84, AC-GEN-59, AC-GEN-60.
 
+**D-417 — GraphQL connections, errors, enums and seams, and a null set on a join (M52.17, 2026-12-24).**
+- **Connection selection** (amends R-GQL-05). Fields the connection does not read, `nodes` included, are `MQ1323`
+  before SQL: the adapter would answer them from rows it never projected. `nodes` is not mapped; a later release may.
+  A field with its own data fetcher is refused too, since the adapter can't tell that it reads no node.
+- **Arguments** (amends R-GQL-04). Another scalar type is `MQ1322`, not a `ClassCastException`. No startup check.
+- **Logging** (amends R-GQL-08). `handler()` logs internal errors once; `toError` does not.
+- **Seams** (amends R-GQL-09). `graphql` reads a listed set of `@EngineFacing` members, so it runs at `jpa`'s exact
+  version; ArchUnit enforces the list.
+- **Enums** (amends R-GQL-03). Every Java constant must be an SDL value.
+- **Null set on a join** (R-JSN-05). No code change: `FieldIndex.selectedIn` already refuses a `null` set for a
+  root, a join and a child, and a model with a child must declare `@Selected`. AC-JSN-09 pins it.
+- Breaks: connection selections and SDL enums that were accepted now fail.
+→ `integration/51` R-GQL-03–05, 08, 09, AC-GQL-20–22, `integration/52` AC-JSN-09, `SPEC.md` INV-7, `delivery/61`.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

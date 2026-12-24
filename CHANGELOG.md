@@ -27,6 +27,13 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Changed
 
+- **Breaking:** a GraphQL connection now refuses, with `MQ1323` before SQL, a selected field it does not read, such
+  as `nodes` or an extra field under `edges`. These answered from rows holding only keys, or failed later.
+- **Breaking:** `GraphQlModel.check` and selection now refuse an SDL enum that lacks a constant of its Java enum.
+- A GraphQL connection argument of another scalar type is `MQ1322`, not a `ClassCastException`.
+- `ModelQueryGraphQlErrors.handler()` logs each internal error once at `ERROR`; before, the failure was dropped.
+  `toError` logs nothing.
+- `model-query-graphql` reads a few `@EngineFacing` members, so use it at the same version as `model-query-jpa`.
 - **Breaking:** an annotation that was silently ignored is now a compile error, for example `@Join` with `@Column`,
   `@Transient` with `@Column` (`MQ3204`), a `@Window` column with `@Column` (`MQ3032`), or `@Discriminator` outside a
   `@SourceModel` (`MQ3034`). Delete the ignored annotation.

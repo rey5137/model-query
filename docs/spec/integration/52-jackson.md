@@ -185,3 +185,4 @@ the configured mapper (a `ContextResolver<ObjectMapper>`) registers the module t
 | AC-JSN-06 | Counters prove no skipped read. Real audit agent retains derived getter read behaviour. |
 | AC-JSN-07 | M50.3. Jackson 2 and 3 alone and together, Boot 3.4 and 4 HTTP responses, unregistered types unchanged |
 | AC-JSN-08 | Concurrent reuse, changing rows, nested recovery, repeat refusals, late setup, retry, replaced factory |
+| AC-JSN-09 | A joined model with `@Selected` and a `null` set is a mapping exception naming model and path (D-417). |

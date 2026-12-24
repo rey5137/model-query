@@ -188,6 +188,16 @@ class LayeringTest {
                 "org.hibernate.SessionFactory", "org.springframework.fixturestub.Stub");
     }
 
+    @Test
+    void ac_rel_02_graphqlUsesOnlyItsListedEngineSeams() {
+        proves(LayeringRules::graphqlUsesOnlyItsEngineSeams,
+                F + "graphql.BadGraphQlSeams",
+                "EngineOnly.seam()",
+                F + "core.EngineOnly$Internal",
+                F + "jpa.JpaWithProtectedPart$Part",
+                F + "jpa.vendor.VendorResolver");
+    }
+
     private static JavaClasses importAuditClasses() {
         // Import the reactor output without putting the audit's session listener on the TCK runtime classpath.
         java.nio.file.Path classes = java.nio.file.Path.of("../model-query-select-audit/target/classes");

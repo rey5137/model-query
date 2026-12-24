@@ -15,6 +15,7 @@ import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.TableField;
+import com.rey.modelquery.core.ValueChildField;
 import graphql.GraphQL;
 import graphql.schema.DataFetchingEnvironment;
 import graphql.schema.GraphQLSchema;
@@ -190,6 +191,115 @@ class GraphQlModelTest {
         rejects(MODEL, schema("buyer: [Buyer] lines: Line", "sku: String"),
                 "Order.buyer: expected a join object", "Order.lines: expected a list of Line, found Line");
         rejects(GraphQlModel.of("Missing", FIELDS), schema("id: ID", "sku: String"), "Missing: missing object type");
+    }
+
+    record Tagged(Long id, State state, List<State> history) {}
+
+    enum Bodied {
+        PLAIN, SPECIAL {
+            @Override
+            public String toString() {
+                return "special";
+            }
+        }
+    }
+
+    private static final class States implements ValueChildField<Tagged, State> {
+        @Override
+        public String name() {
+            return "history";
+        }
+
+        @Override
+        public ColumnField<Tagged, ?, ?> key() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public TableField<?, ?> owner() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public String attribute() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Class<State> elementType() {
+            return State.class;
+        }
+
+        @Override
+        public boolean isOrdered() {
+            return false;
+        }
+
+        @Override
+        public boolean ordersByValue() {
+            return false;
+        }
+
+        @Override
+        public Tagged with(Tagged parent, List<State> values) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    @Test
+    void ac_gql_22_a_value_childs_enum_elements_must_be_declared_too() {
+        var fields = FieldIndex.builder(Tagged.class).valueChild(new States()).build();
+        var schema = new SchemaGenerator().makeExecutableSchema(new SchemaParser().parse("""
+                type Query { tagged: Tagged }
+                enum State { OPEN }
+                type Tagged { history: [State!]! }
+                """), RuntimeWiring.newRuntimeWiring().build());
+        rejects(GraphQlModel.<Tagged, Long, Tagged>of("Tagged", fields), schema,
+                "Tagged.history: State over State: missing values CLOSED");
+    }
+
+    @Test
+    void ac_gql_22_an_sdl_enum_must_declare_every_java_constant() {
+        var table = TableField.root(Tagged.class);
+        var state = ColumnField.of(Tagged.class, table, "state", State.class);
+        var fields = FieldIndex.builder(Tagged.class)
+                .select(state)
+                .select(ColumnField.of(Tagged.class, table, "history", Bodied.class))
+                .build();
+        var model = GraphQlModel.<Tagged, Long, Tagged>of("Tagged", fields);
+        var matching = new SchemaGenerator().makeExecutableSchema(new SchemaParser().parse("""
+                type Query { tagged: Tagged }
+                enum State { OPEN CLOSED RETIRED }
+                enum Bodied { PLAIN SPECIAL }
+                type Tagged { state: State history: Bodied }
+                """), RuntimeWiring.newRuntimeWiring().build());
+        model.check(matching);
+        var missing = new SchemaGenerator().makeExecutableSchema(new SchemaParser().parse("""
+                type Query { tagged: Tagged }
+                enum State { OPEN }
+                enum Bodied { OTHER }
+                type Tagged { state: State history: Bodied }
+                """), RuntimeWiring.newRuntimeWiring().build());
+        rejects(model, missing, "Tagged.state: State over State: missing values CLOSED",
+                "Tagged.history: Bodied over Bodied: missing values PLAIN, SPECIAL");
+
+        var requests = new ArrayList<DataFetchingEnvironment>();
+        var graph = GraphQL.newGraphQL(new SchemaGenerator().makeExecutableSchema(new SchemaParser().parse("""
+                type Query { tagged: Tagged }
+                enum State { OPEN }
+                type Tagged { state: State }
+                """), RuntimeWiring.newRuntimeWiring().type("Query", type -> type.dataFetcher("tagged", env -> {
+                    requests.add(env);
+                    return null;
+                })).build())).build();
+        assertThat(graph.execute("{ tagged { state } }").getErrors()).isEmpty();
+        var id = ColumnField.of(Tagged.class, table, "id", Long.class);
+        var query = ModelQuery.builder(table, row -> new Tagged(row.get(id), row.get(state), List.of()))
+                .select(SelectSet.of(id, state)).primaryKey(PrimaryKey.of(id)).build();
+        assertThatThrownBy(() -> model.select(requests.get(0), query))
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        error -> assertThat(error.code()).isEqualTo(MqCode.MQ1323))
+                .hasMessageContaining("missing values CLOSED");
     }
 
     @Test

@@ -25,6 +25,9 @@ in graphql-java. Built-in pairs include Java `Long` for `ID` and `Integer` for `
 
 Call `model.check(schema)` at startup after building the executable schema. It collects mismatches in one
 `MQ4020`, including a child field missing from or different from the indexed field of that name.
+An SDL enum matches a Java enum of the same simple name only when it declares every Java constant. It may declare
+more values. The diagnostic names the missing constants.
+
 Map a to-one relationship as a nullable join with a presence key. A to-one child, a connection
 over a child and child arguments other than `first` are unsupported. Unmappable selections fail with
 `MQ1323` before SQL. Check column nullability separately.
@@ -56,8 +59,18 @@ an invalid page to exercise the error handler. Use a request-scoped executor wit
             .dataFetcher("lines", env -> executor.list(model.select(env, list), Limit.unlimited()))
             .dataFetcher("page", env -> model.connection(env, executor, page, 100))).build();
     var schema = new SchemaGenerator().makeExecutableSchema(new SchemaParser().parse(SDL), wiring);
-    var resolver = DataFetcherExceptionResolver.forSingleError((ex, env) ->
-            ex instanceof ModelQueryException mq ? ModelQueryGraphQlErrors.toError(mq, env) : null);
+    var resolver = DataFetcherExceptionResolver.forSingleError((ex, env) -> {
+        if (!(ex instanceof ModelQueryException mq)) {
+            return null;
+        }
+        var error = ModelQueryGraphQlErrors.toError(mq, env);
+        // toError logs nothing, and the client gets only the code of an internal error.
+        if ("INTERNAL_ERROR".equals(error.getErrorType().toString())) {
+            System.getLogger("graphql").log(System.Logger.Level.ERROR,
+                    mq.code().code() + " at " + env.getExecutionStepInfo().getPath(), ex);
+        }
+        return error;
+    });
     var source = GraphQlSource.builder(schema).exceptionResolvers(List.of(resolver)).build();
     var service = new DefaultExecutionGraphQlService(source);
     var request = new DefaultExecutionGraphQlRequest(DOCUMENT, null, Map.of(), Map.of(), "1", Locale.ROOT);
@@ -115,6 +128,10 @@ from 1 through that maximum, capped at `Integer.MAX_VALUE - 1`. Invalid combinat
 | `last: 10` | Final ten rows, in query order, without a boundary |
 | `last: 10, before: $start` | Ten rows immediately preceding `startCursor` |
 
+A connection reads only `edges`, `pageInfo`, `totalCount` and, under `edges`, `cursor` and `node`. Selecting
+any other field there, such as `nodes`, gives `MQ1323` before SQL, even when that field has its own data fetcher.
+An argument of another scalar type, such as `first: Long`, gives `MQ1322`.
+
 Treat cursors as opaque. A malformed cursor gives `MQ2208` and a cursor for another order gives `MQ2209`.
 A number in a request filter or a cursor may have at most 1,000 digits and a scale from -1,000 to 1,000.
 The adapter encodes row cursors only when you select `edges { cursor }`, `pageInfo { startCursor }` or
@@ -135,3 +152,7 @@ See `RequestFiltersTest` for both branch orders and typed values.
 The plain handler and Spring resolver above put the MQ code in `extensions.code`. Request filter errors,
 `MQ1322`, `MQ1323`, `MQ2208` and `MQ2209` produce `BAD_REQUEST` with a client message. Other MQ exceptions
 produce `INTERNAL_ERROR` with only the code. Leave unrelated exceptions to the framework.
+
+The handler logs each internal error once at `ERROR`, through `System.Logger` under the name
+`com.rey.modelquery.graphql.ModelQueryGraphQlErrors`, with the code, the field's result path and the exception.
+`toError` logs nothing, so a Spring resolver must log internal errors itself, as the example above does.

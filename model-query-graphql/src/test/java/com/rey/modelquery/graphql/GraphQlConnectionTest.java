@@ -22,6 +22,7 @@ import graphql.schema.idl.SchemaParser;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
@@ -63,8 +64,8 @@ class GraphQlConnectionTest {
     private GraphQlConnection<Order> read(String arguments, String selection, int maxSize) {
         var registry = new SchemaParser().parse("""
                 type Query { orders(first: Int, last: Int, after: String, before: String): Connection }
-                type Connection { edges: [Edge!]!, pageInfo: PageInfo!, totalCount: Int }
-                type Edge { cursor: String!, node: Order! }
+                type Connection { edges: [Edge!]!, pageInfo: PageInfo!, totalCount: Int, nodes: [Order!], extra: Int }
+                type Edge { cursor: String!, node: Order!, foo: String }
                 type Order { id: ID! }
                 type PageInfo { startCursor: String, endCursor: String, hasNextPage: Boolean! }
                 """);
@@ -121,6 +122,40 @@ class GraphQlConnectionTest {
             assertThat(spec.rowCursorsRequested()).isTrue();
         });
         assertThat(counts).isZero();
+    }
+
+    @Test
+    void ac_gql_20_a_field_the_connection_does_not_read_is_refused_before_execution() {
+        for (var refused : List.of(
+                Map.entry("nodes { id }", "nodes"), Map.entry("edges: nodes { id }", "nodes"),
+                Map.entry("totalCount extra", "extra"), Map.entry("edges { node { id } foo }", "edges/foo"),
+                Map.entry("... on Connection { e: edges { bar: foo } }", "edges/foo"))) {
+            assertThatThrownBy(() -> read("(first: 2)", refused.getKey()))
+                    .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                            error -> assertThat(error.code()).isEqualTo(MqCode.MQ1323))
+                    .hasMessageContaining(refused.getValue() + ": a connection reads only");
+        }
+        assertThat(pages).isEmpty();
+        assertThat(counts).isZero();
+        read("(first: 2)", "__typename edges { __typename cursor n: node { id } } pageInfo { hasNextPage } "
+                + "totalCount");
+        assertThat(pages).hasSize(1);
+    }
+
+    @Test
+    void ac_gql_20_an_argument_of_another_scalar_is_refused_naming_it() {
+        for (String name : List.of("first", "last", "after", "before")) {
+            Object value = name.equals("first") || name.equals("last") ? 1L : 1;
+            var env = (DataFetchingEnvironment) Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[] {DataFetchingEnvironment.class},
+                    (proxy, method, args) -> method.getName().equals("getArgument") && args[0].equals(name)
+                            ? value : null);
+            assertThatThrownBy(() -> MODEL.connection(env, executor(), QUERY, 2))
+                    .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                            error -> assertThat(error.code()).isEqualTo(MqCode.MQ1322))
+                    .hasMessageContaining("argument " + name + " must be");
+        }
+        assertThat(pages).isEmpty();
     }
 
     @Test

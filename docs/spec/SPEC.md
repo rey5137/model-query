@@ -97,7 +97,8 @@ These hold for the life of the library. A change that breaks one is an architect
 **Module boundaries (INV-7)**
 
 `annotations` ← `core` ← `jpa` ← (`hibernate`, `spring-data`) ← `spring-boot-starter`.
-The `jackson` leaf uses `core` plus optional Jackson (D-353). The `graphql` leaf uses `jpa` plus graphql-java (D-327).
+The `jackson` leaf uses `core` plus optional Jackson (D-353). The `graphql` leaf uses `jpa` plus graphql-java (D-327):
+public types of `jpa` and `core`, and the `@EngineFacing` members R-GQL-09 lists, so at `jpa`'s exact version (D-417).
 `processor` depends only on `annotations`, `test` only on `core` (D-98), `portability` on `jpa` only (public types,
 plus the not-API `jpa.vendor` members of D-139, including `InlineCountFallback.observe` and `ChildStatements.run`, so
 at `jpa`'s exact version), no module depending on it (D-133; test scope is the consumer's POM choice), and

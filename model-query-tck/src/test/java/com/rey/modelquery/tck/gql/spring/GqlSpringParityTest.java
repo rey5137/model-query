@@ -58,8 +58,18 @@ class GqlSpringParityTest {
             var plain = GraphQL.newGraphQL(schema).defaultDataFetcherExceptionHandler(ModelQueryGraphQlErrors.handler())
                     .build().execute(DOCUMENT);
 
-            var resolver = DataFetcherExceptionResolver.forSingleError((ex, env) ->
-                    ex instanceof ModelQueryException mq ? ModelQueryGraphQlErrors.toError(mq, env) : null);
+            var resolver = DataFetcherExceptionResolver.forSingleError((ex, env) -> {
+                if (!(ex instanceof ModelQueryException mq)) {
+                    return null;
+                }
+                var error = ModelQueryGraphQlErrors.toError(mq, env);
+                // toError logs nothing, and the client gets only the code of an internal error.
+                if ("INTERNAL_ERROR".equals(error.getErrorType().toString())) {
+                    System.getLogger("graphql").log(System.Logger.Level.ERROR,
+                            mq.code().code() + " at " + env.getExecutionStepInfo().getPath(), ex);
+                }
+                return error;
+            });
             var source = GraphQlSource.builder(schema).exceptionResolvers(List.of(resolver)).build();
             var service = new DefaultExecutionGraphQlService(source);
             var request = new DefaultExecutionGraphQlRequest(DOCUMENT, null, Map.of(), Map.of(), "1", Locale.ROOT);

@@ -6,6 +6,7 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.members;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
+import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.AccessTarget;
 import com.tngtech.archunit.core.domain.JavaAccess;
 import com.tngtech.archunit.core.domain.JavaClass;
@@ -19,6 +20,7 @@ import com.tngtech.archunit.lang.CompositeArchRule;
 import java.util.Arrays;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * The INV-7 dependency rules (delivery/61 R-REL-03). Every rule is parameterised by the root package, so the same
@@ -56,6 +58,14 @@ final class LayeringRules {
             "com.rey.modelquery.core.FetchPlan.valueLoads", VALUE_LOAD + ".field", VALUE_LOAD + ".maxPerParent",
             VALUE_LOAD + ".toString", "com.rey.modelquery.core.FetchPlan.mapLoads", MAP_LOAD + ".field",
             MAP_LOAD + ".maxPerParent", MAP_LOAD + ".toString", "com.rey.modelquery.core.Outer.reference");
+
+    /**
+     * The {@code @EngineFacing} members {@code graphql} may call: to project the application's fetch plan and read its
+     * children's loads, caps and correlation (R-GQL-09, D-417).
+     */
+    private static final Set<String> GRAPHQL_READS = Set.of("com.rey.modelquery.core.FetchPlan.childLoads",
+            "com.rey.modelquery.core.FetchPlan.joinPlans", "com.rey.modelquery.core.FetchPlan.enrichers",
+            CHILD_LOAD + ".correlated", CHILD_LOAD + ".field", CHILD_LOAD + ".query", CHILD_LOAD + ".maxPerParent");
 
     private final String root;
     private final boolean allowEmptyShould;
@@ -242,18 +252,18 @@ final class LayeringRules {
         return noClasses()
                 .that()
                 .resideInAPackage(pkg("test"))
-                .should(useEngineFacing())
+                .should(useEngineFacing(ENGINE_READS, LOADS))
                 .as("test uses no @EngineFacing member or type")
                 .allowEmptyShould(allowEmptyShould);
     }
 
-    private static ArchCondition<JavaClass> useEngineFacing() {
+    private static ArchCondition<JavaClass> useEngineFacing(Set<String> members, Set<String> types) {
         return new ArchCondition<>("use an @EngineFacing member or type") {
             @Override
             public void check(JavaClass origin, ConditionEvents events) {
                 for (JavaAccess<?> access : origin.getAccessesFromSelf()) {
                     AccessTarget target = access.getTarget();
-                    if (ENGINE_READS.contains(target.getFullName().replaceFirst("\\(.*", ""))) {
+                    if (members.contains(target.getFullName().replaceFirst("\\(.*", ""))) {
                         continue;
                     }
                     boolean member = target.resolveMember().map(m -> m.isAnnotatedWith(ENGINE_FACING)).orElse(false);
@@ -263,7 +273,7 @@ final class LayeringRules {
                 }
                 origin.getDirectDependenciesFromSelf().stream()
                         .filter(dependency -> dependency.getTargetClass().isAnnotatedWith(ENGINE_FACING))
-                        .filter(dependency -> !LOADS.contains(dependency.getTargetClass().getName()))
+                        .filter(dependency -> !types.contains(dependency.getTargetClass().getName()))
                         .forEach(dependency ->
                                 events.add(SimpleConditionEvent.satisfied(dependency, dependency.getDescription())));
             }
@@ -314,7 +324,7 @@ final class LayeringRules {
                     if (!isCheckSite(call.getOrigin().getName())
                             || !CHECK_SITE_OWNERS.contains(call.getOriginOwner().getName())) {
                         // A noClasses() rule negates this condition, so a bad call is the satisfied event, as in
-                        // useEngineFacing() above.
+                        // useEngineFacing(...) above.
                         events.add(SimpleConditionEvent.satisfied(call, call.getDescription()));
                     }
                 }
@@ -399,26 +409,31 @@ final class LayeringRules {
                 .should()
                 .dependOnClassesThat(resideInAnyPackage("org.hibernate..", "org.springframework..", "org.junit..",
                         "org.assertj..", pkg("hibernate"), pkg("spring"), pkg("test"), pkg("processor"))
-                        .or(describe("are non-public jpa types",
-                                c -> c.getPackageName().startsWith(root + ".jpa")
-                                        && !c.getModifiers().contains(JavaModifier.PUBLIC)))
+                        .or(nonPublicJpaTypes())
                         // jpa.vendor is not API (delivery/61 R-REL-10, D-139): only the members in use, via
                         // VendorResolver.productNameOf, resolve and withSupplied, ResolvedVendor.profile(),
                         // InlineCountFallback.observe (D-222), ChildStatements.run (D-224) and
                         // TrustedKeyScans.offline (D-277)
-                        .or(describe("are jpa.vendor types outside D-139",
-                                c -> c.getPackageName().startsWith(root + ".jpa.vendor")
-                                        && !c.getName().equals(root + ".jpa.vendor.VendorResolver")
-                                        && !c.getName().equals(root + ".jpa.vendor.ResolvedVendor")
-                                        && !c.getName().equals(root + ".jpa.vendor.InlineCountFallback")
-                                        && !c.getName().equals(root + ".jpa.vendor.TrustedKeyScans")
-                                        && !c.getName().equals(root + ".jpa.vendor.ChildStatements"))))
+                        .or(jpaVendorTypesExcept("VendorResolver", "ResolvedVendor", "InlineCountFallback",
+                                "TrustedKeyScans", "ChildStatements")))
                 .as("portability depends on jpa only")
                 .allowEmptyShould(allowEmptyShould);
         ArchRule members = noClasses().that().resideInAPackage(pkg("portability"))
                 .should(useVendorMembersOutsideD139())
                 .allowEmptyShould(allowEmptyShould);
         return CompositeArchRule.of(dependencies).and(members).as("portability depends on jpa only");
+    }
+
+    private DescribedPredicate<JavaClass> nonPublicJpaTypes() {
+        return describe("are non-public jpa types",
+                c -> c.getPackageName().startsWith(root + ".jpa") && !c.getModifiers().contains(JavaModifier.PUBLIC));
+    }
+
+    private DescribedPredicate<JavaClass> jpaVendorTypesExcept(String... allowed) {
+        Set<String> names = Arrays.stream(allowed).map(name -> root + ".jpa.vendor." + name)
+                .collect(Collectors.toSet());
+        return describe("are jpa.vendor types outside " + Arrays.toString(allowed),
+                c -> c.getPackageName().startsWith(root + ".jpa.vendor") && !names.contains(c.getName()));
     }
 
     /** The optional JSON adapter is a leaf on core (INV-7, R-JSN-01). */
@@ -444,6 +459,20 @@ final class LayeringRules {
         return noClasses().that().resideInAPackage(pkg("graphql"))
                 .should().dependOnClassesThat().resideInAnyPackage("org.hibernate..", "org.springframework..")
                 .allowEmptyShould(allowEmptyShould);
+    }
+
+    /**
+     * {@code graphql} uses the public types of {@code jpa} and {@code core} and no {@code jpa.vendor} type, and no
+     * {@code @EngineFacing} member or type beyond those it reads off a fetch plan (R-GQL-09, INV-7, D-417).
+     */
+    ArchRule graphqlUsesOnlyItsEngineSeams() {
+        ArchRule types = noClasses().that().resideInAPackage(pkg("graphql"))
+                .should().dependOnClassesThat(nonPublicJpaTypes().or(jpaVendorTypesExcept()))
+                .allowEmptyShould(allowEmptyShould);
+        ArchRule seams = noClasses().that().resideInAPackage(pkg("graphql"))
+                .should(useEngineFacing(GRAPHQL_READS, Set.of(CHILD_LOAD)))
+                .allowEmptyShould(allowEmptyShould);
+        return CompositeArchRule.of(types).and(seams).as("graphql uses only its listed engine seams");
     }
 
     /**

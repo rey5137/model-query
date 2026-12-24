@@ -37,8 +37,8 @@ class GqlConnectionTest {
             GraphQlModel.of("Line", QGqlLine.fields());
     private static final String SDL = """
             type Query { lines(first: Int, after: String, last: Int, before: String): Connection }
-            type Connection { edges: [Edge!]!, pageInfo: PageInfo!, totalCount: Int }
-            type Edge { cursor: String!, node: Line! }
+            type Connection { edges: [Edge!]!, pageInfo: PageInfo!, totalCount: Int, nodes: [Line!] }
+            type Edge { cursor: String!, node: Line!, extra: Int }
             type Line { id: ID!, quantity: Int!, sku: String! }
             type PageInfo {
               hasNextPage: Boolean!
@@ -212,6 +212,22 @@ class GqlConnectionTest {
             var foreign = new Requests(session, sql, lines(12, true)).page("last:2").edges().get(0).cursor();
             requests.rejects("first:1 after:\"" + foreign + "\"", MqCode.MQ2209);
             requests.rejects("last:1 before:\"" + foreign + "\"", MqCode.MQ2209);
+        });
+    }
+
+    @TckTest
+    void ac_gql_20_unread_connection_fields_fail_before_sql(TckDatabase db) {
+        withSession(db, (session, sql) -> {
+            var requests = new Requests(session, sql, lines(12, false));
+            for (String fields : List.of("nodes { id }", "edges: nodes { id }", "edges { extra }")) {
+                var response = requests.execute("first:2", fields + " totalCount");
+                assertThat(response.getErrors()).singleElement().isInstanceOfSatisfying(
+                        ExceptionWhileDataFetching.class,
+                        error -> assertThat(error.getException()).isInstanceOfSatisfying(
+                                ModelQueryDefinitionException.class,
+                                e -> assertThat(e.code()).isEqualTo(MqCode.MQ1323)));
+                assertThat(sql).isEmpty();
+            }
         });
     }
 

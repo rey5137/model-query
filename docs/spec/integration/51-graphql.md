@@ -46,6 +46,8 @@ Selecting such a registration gives `MQ1323` before SQL (D-339).
 - Report fields absent from the index and scalar type mismatches. Built-ins pair String with String, Int with
   int/Integer/short, Float with double/float, Boolean with Boolean, ID with String/Long/Integer/UUID and enums by
   name. Register other pairs with `scalar(javaType, graphQlType)`.
+  *Amended by D-417:* an SDL enum matches a Java enum when the simple names are equal and every Java constant's name
+  is an SDL value; more SDL values are fine. The mismatch names the missing constants. Value children follow suit.
 - Reject a non-null object over any model join (all are optional under R-PROC-08), an object without a presence
   key, a list over a scalar or join, and a non-list or connection over a child. Hand-built mappings opt into these
   nullable join semantics. The index cannot establish that a custom mapper always returns an object (D-335).
@@ -58,6 +60,9 @@ neither argument, `after` with `last` and `before` with `first` with `MQ1322` be
 both sizes even where Relay permits them. Apply keyset restrictions unchanged, including grouping, null keys and
 to-many selections. Malformed cursors give `MQ2208` and another order gives `MQ2209` (R-PAG-19).
 
+*Amended by D-417:* a `first` or `last` that is not an `Integer`, or an `after` or `before` that is not a `String`,
+is also `MQ1322`, naming the argument.
+
 **R-GQL-05** Apply `select` to `edges { node }` and execute one keyset page. The same application restrictions,
 load projection and refusals apply (R-GQL-01). Correlated children and maps remain unselectable and never run.
 Use `KeysetSpec.last(size)` for `last` without `before` (R-PAG-29).
@@ -65,6 +70,10 @@ Request `withRowCursors()` only for a selected `edges { cursor }` or either
 `pageInfo` end (`startCursor`, `endCursor`). Take the ends from the first and last row cursors, empty on an empty
 page (R-PAG-28, D-337). Unselected edge cursors are null. Run `count` only for a selected `totalCount`.
 Typed client filters use `RequestFilters.bindValues` (R-FLT-33, D-332).
+*Amended by D-417:* before any SQL, refuse with `MQ1323` every selected field directly under the connection other
+than `edges`, `pageInfo`, `totalCount` and `__typename`, and every field under `edges` other than `cursor`, `node`
+and `__typename`, by schema field name and whatever its data fetcher. The message names the field path and what is
+read. `nodes` is not mapped; a later release may map it. `pageInfo` sub-fields are not checked.
 
 **R-GQL-06** Traverse in keyset order in either direction, visiting each row once. A deleted boundary retains its
 position (R-PAG-24). Resume beyond that position even if the row no longer exists.
@@ -77,6 +86,9 @@ in `extensions.code`. Classify `RequestFilters.requestErrors()`, `MQ1322`, `MQ13
 `BAD_REQUEST` with the message and R-FLT-31 truncation. Return `INTERNAL_ERROR` with only the code for other MQ
 errors. Delegate other exceptions to graphql-java's default handler. `toError(exception, env)` provides the same
 mapping for a Spring for GraphQL `DataFetcherExceptionResolver`.
+*Amended by D-417:* the handler logs an error whose code is not one of the request codes above exactly once, at
+`ERROR`, through a `System.Logger` named after the class, with the code, the field's result path and the data
+fetcher's exception. A request code logs nothing. `toError` never logs, so a resolver logs internal codes itself.
 
 Cursor opacity is a client convention. Clients can recover hidden order values from a cursor. Keep sensitive keys
 out of the ordering and authorize every request independently of the cursor.
@@ -85,6 +97,9 @@ out of the ordering and authorize every request independently of the cursor.
 
 **R-GQL-09** ArchUnit forbids imports from `org.springframework` and `org.hibernate` in `model-query-graphql`
 (D-327, INV-7, R-REL-03).
+*Amended by D-417:* the module uses the public types of `jpa` and `core`, no `jpa.vendor` type, and of the
+`@EngineFacing` surface only `FetchPlan.childLoads`, `joinPlans` and `enrichers` and `ChildLoad` with `correlated`,
+`field`, `query` and `maxPerParent`, so it runs at `jpa`'s exact version.
 
 **R-GQL-10** Compile against graphql-java 26.x. The nightly runs the GraphQL TCK against the graphql-java version
 used by the current Spring for GraphQL release.
@@ -124,3 +139,6 @@ AC-GQL-11 uses the AC-FLT-40 type matrix and the binding rules in R-FLT-31 and R
 | AC-GQL-17 | Child `first` obeys R-GQL-01 bounds, defaults and nulls. R-GQL-02 refusals give `MQ1323` before SQL. |
 | AC-GQL-18 | `check` accepts `first: Int` and `Int!` on child lists. Other child arguments join one `MQ4020`. |
 | AC-GQL-19 | Keyed and `through` child fields resolve entity joins with and without `first` (R-GQL-03, D-358). |
+| AC-GQL-20 | Unread connection and `edges` fields are `MQ1323` and wrong argument types `MQ1322`, with no SQL. |
+| AC-GQL-21 | The handler logs an internal error once with the fetcher's exception; request codes and `toError` none. |
+| AC-GQL-22 | An SDL enum lacking a Java constant is `MQ4020`, `MQ1323` when selected, naming it. |

@@ -31,11 +31,16 @@ import graphql.schema.DataFetcher;
 import graphql.schema.idl.RuntimeWiring;
 import graphql.schema.idl.SchemaGenerator;
 import graphql.schema.idl.SchemaParser;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import org.junit.jupiter.api.Test;
 
 class GqlErrorsTest {
@@ -139,6 +144,59 @@ class GqlErrorsTest {
         assertHidden(execute(env -> {
             throw new IllegalStateException(new RuntimeException(failure));
         }));
+    }
+
+    private static List<LogRecord> logged(Runnable request) {
+        var records = new ArrayList<LogRecord>();
+        var capture = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                records.add(record);
+            }
+
+            @Override
+            public void flush() {}
+
+            @Override
+            public void close() {}
+        };
+        var logger = Logger.getLogger(ModelQueryGraphQlErrors.class.getName());
+        logger.addHandler(capture);
+        logger.setUseParentHandlers(false);
+        try {
+            request.run();
+        } finally {
+            logger.removeHandler(capture);
+            logger.setUseParentHandlers(true);
+        }
+        return records;
+    }
+
+    @Test
+    void ac_gql_21_an_internal_failure_is_logged_once_with_the_fetchers_exception() {
+        var failure = new ModelQueryExecutionException(MqCode.MQ2210, "private column name");
+        var wrapper = new IllegalStateException(new RuntimeException(failure));
+        for (RuntimeException raised : List.of(failure, wrapper)) {
+            var records = logged(() -> execute(env -> {
+                throw raised;
+            }));
+            assertThat(records).singleElement().satisfies(record -> {
+                assertThat(record.getLevel()).isEqualTo(Level.SEVERE);
+                assertThat(record.getMessage()).contains("MQ2210", "/items");
+                assertThat(record.getThrown()).isSameAs(raised);
+            });
+        }
+    }
+
+    @Test
+    void ac_gql_21_request_codes_and_to_error_log_nothing() {
+        var request = new ModelQueryDefinitionException(MqCode.MQ1323, "selected field");
+        var internal = new ModelQueryExecutionException(MqCode.MQ2210, "private column name");
+        assertThat(logged(() -> execute(env -> {
+            throw request;
+        }))).isEmpty();
+        assertThat(logged(() -> execute(env -> DataFetcherResult.newResult()
+                .error(ModelQueryGraphQlErrors.toError(internal, env)).build()))).isEmpty();
     }
 
     private static void assertHidden(GraphQLError error) {

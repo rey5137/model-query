@@ -7,6 +7,7 @@ import com.fasterxml.jackson.annotation.JsonAnyGetter;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIdentityInfo;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonIncludeProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonTypeId;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
@@ -262,6 +263,37 @@ public class SelectionJsonTest {
                 .model(QCover.fields().only(List.of("id"))).build());
         assertThatThrownBy(() -> narrowed.writeValueAsString(new Cover())).isInstanceOf(JsonMappingException.class)
                 .hasMessageContaining("Cover.name").hasMessageContaining("unresolved");
+    }
+
+    @Test
+    void ac_jsn_09_a_joined_model_with_a_null_set_is_refused_naming_model_and_path() {
+        var json = mapper();
+        var keys = SelectSet.of(QBook.AUTHOR_ID, QBook.AUTHOR_NAME);
+        assertThatThrownBy(() -> json.writeValueAsString(book(keys, author(null))))
+                .isInstanceOf(JsonMappingException.class)
+                .hasMessageContaining("Author.picked: null @Selected set")
+                .hasMessageContaining("Book[\"author\"]");
+    }
+
+    @JsonIncludeProperties("reviews")
+    interface OnlyReviews {}
+
+    record Cabinet(Author author, SelectSet<Cabinet> picked) {}
+
+    @Test
+    void ac_jsn_09_a_joined_model_with_a_child_and_no_selected_member_is_refused_before_its_child() {
+        var table = TableField.<TaggedCardEntity, TaggedCardEntity>join(TableField.root(TaggedCardEntity.class),
+                "holder", jakarta.persistence.criteria.JoinType.LEFT).named("author")
+                .presentBy(com.rey.modelquery.core.PrimaryKey.of(QAuthor.ID));
+        var id = QAuthor.ID.withTable(Cabinet.class, table);
+        var bare = FieldIndex.builder(Author.class).select(QAuthor.ID).child(QAuthor.REVIEWS).build();
+        var fields = FieldIndex.builder(Cabinet.class).select(id).nestedIndex("author", () -> bare)
+                .selected("picked", Cabinet::picked).build();
+        var json = new ObjectMapper().registerModule(ModelQueryJacksonModule.builder().model(fields).build())
+                .addMixIn(Author.class, OnlyReviews.class);
+        assertThatThrownBy(() -> json.writeValueAsString(new Cabinet(author(null), SelectSet.of(id))))
+                .isInstanceOf(JsonMappingException.class)
+                .hasMessageContaining("Author.reviews: child requires @Selected");
     }
 
     record Edition(Review review, SelectSet<Edition> picked) {}
