@@ -1348,6 +1348,8 @@ A finding keeps the id given here, with its meaning in brackets.
 | M52.24 To-one below an entity join in a semi-join (`opus` / `high`) | A filter-only to-many `where` moved into `EXISTS` (R-EXE-16) renders a `LEFT` to-one below an entity join as an inner join, so a row whose to-one is null is lost without an error | The rows equal the plain join's on both Hibernate lines and every vendor, for `list`, count, paging, export, update and delete; other semi-joins keep their SQL |
 | M52.25 Sub-queries reading a to-one below an entity join (`opus` / `high`) | `exists(path)`/`notExists(path)` whose path starts below an entity join, and an `INNER` to-one below one that a nested sub-query reads, put an inner join on the statement, so rows are lost without an error, with and without a semi-join; the per-parent reference of a correlated child loses the same rows when its correlation joins no collection | The rows equal native SQL's on both Hibernate lines and every vendor, under `or`, `not` and `notExists` too, for reads, counts, paging and export; other sub-queries keep their SQL |
 | M52.26 Lifted columns and a repeated `exists` path (`opus` / `high`) | `outer.column(...)` on a column of the entity join itself throws `ClassCastException` on Hibernate 6.6 when the joined entity is the query's root type, and runs on 7.4 with rows nobody checked; a lifted path declared `RIGHT` from the query root loses rows without an error; an `exists` nested on exactly the enclosing path that filters on an embeddable's attribute is invalid SQL | The lift of an entity join's own column is `MQ1311` on both lines, by definition (R-FLT-17); a lifted `RIGHT` path is read as `LEFT` from every root; the nested `exists` returns native SQL's rows; both Hibernate lines and every vendor; other sub-queries keep their SQL |
+| M52.27 A built statement gains no join (`opus` / `high`) | A count, page or export check resolves columns again after the build and can add a join `list` does not have; the treated-root count keeps its own copy of the reads; three lifts still depend on which term resolves first (D-406) | Creating a join or treat after the build throws, except through one named extension; the treated-root count's row-changing joins are a subset of `list`'s; no result depends on term order; D-407 |
+| M52.28 Every read agrees, by enumeration (`opus` / `high`) | No test combines join types with the places a path is read, and none finds a wrong `list` | Every combination of path kind, join type, depth and two reading sites returns the same rows by every read and holds the listed relations; run on the code before M52.24 to M52.26, it finds their defects |
 | M52.15 Write guards (`opus` / `high`) | 5-L1 (conflict keys compared before conversion), 5-L2 (one foreign key set twice), 5-L3 (NULL `@Version` stays NULL), 9-L3 (`Date` assignment refused) | Converted duplicate keys are `MQ1808`; one foreign key set twice is refused; `Date` assignments run through every write path |
 | M52.16 Annotation pairs and model shape | 4-M3 (`@Discriminator` outside a source model), 13-M2 (annotation pairs silently ignored), 13-L2 (generated class name unchecked), 13-L3 (model type kinds only javac refuses), 4-L3 (two models generate one name) | One matrix row per pair and per shape, class and record; no uncoded processor failure |
 | M52.17 GraphQL and Jackson | 3-M1 (connection `nodes` returns key-only rows), 3-M2 (error handler drops internal failures), 3-M3 (`graphql` uses engine members unlisted), 3-L1 (enum check compares names only), 6-L4 (null selection on a join-scoped model) | `nodes` is `MQ1323` with no SQL; an internal failure is logged once with its cause; the ArchUnit allowlist has a bad fixture |
@@ -1371,6 +1373,8 @@ One commit per slice, in table order (R-REL-04).
 - M52.24 was found while building M52.14 and follows it directly (`ModelQuery.semiJoin`, `JoinContext`).
 - M52.25 was found while building M52.24 and follows it directly, before M52.15 (`JoinContext`).
 - M52.26 was found while building M52.25 and follows it directly, before M52.15 (`JoinContext`).
+- M52.27 and M52.28 come from the count defects of M52.24 to M52.26 and follow M52.26 directly, before M52.15 (`JoinContext`).
+  Random nightly shapes, a nightly run without Hibernate's assertions and mutation tests of `JoinContext` wait until after 0.22.0.
 - Processor: M52.3, M52.10, M52.16, M52.21 in that order. M52.10 also needs M52.9's rule text (D-373).
 - M52.15 follows M52.9 (`InsertMetamodel`) and M52.7 (executor). M52.19 follows every slice that adds or removes a
   throw (M52.1 to M52.18).
@@ -1506,6 +1510,30 @@ Tests: `EntityJoinSemiJoinTest`, the `SubSelect` and path `exists` classes. Spec
 - Nested `exists` on the enclosing path: `exists(PATH, i -> i.exists(PATH, j -> j.eq(<embeddable attribute>, x)))` renders
   `from  where`, since the sub-query holds only a correlation. Below an entity join M52.25 fixed it with a root equal to the
   entity join. From the query root, weigh the same with the path's own entity, and what an enabled `@Filter` does to it.
+
+**M52.27** `core/JoinContext.java` (`finish`, `readAs`, `join`, `treat`, `resolvedType`), `core/ModelQuery.java` (`buildRootIdCount`),
+`jpa/DefaultModelQueryExecutor.java` (`toManyJoin` and its callers, each `built.joins()`). Tests: a structural test beside
+`LiftedRightPathTest`. Spec: D-407 amends D-406; R-FLT-27, R-EXE-05, `delivery/60` §Differential.
+- Trial first, never committed: once finished, creating a join or treat node throws. One TCK run lists every site that still does it.
+- Then an inspection (`toManyJoin`) looks up the recorded node and never resolves. A read a page or key needs after the build
+  goes through one named extension; any other creation throws. A snapshot that changes is a new case of the defect: explain it.
+- The treated-root count is still built apart from `list`: for each shape, its row-changing joins are a subset of the content
+  statement's, with equal types. A subset, since a count may omit a `LEFT` to-one (R-EXE-05).
+- D-406 leaves three places where a lift shares a `RIGHT` join only if that resolves first: a path `exists`, an `in(...)`
+  sub-select, an insert-select's source. Make each independent of the order, or refuse the shape.
+
+**M52.28** Tests only, a plain TCK test on H2 outside the differential seed budget (R-QA-16, D-351); a few shapes per vendor.
+- Enumerate, don't sample: path kind (to-one, entity join, treat of the root, treat of a path, embeddable) x join type per step x
+  depth 1 to 3 x two reading sites (selection, `or`, `CASE`, filter, order, lift, `exists`, nested `exists`), a site on a prefix of
+  the path included. The case id names the query. Split the cases over classes, so that they run within the build's caps.
+- Fixture: small, with a null, an unreferenced and a condition-refused target at each step; no `@Filter` or `@SQLRestriction`.
+- Agreement: every count mode, offset and keyset pages, primary-key-first and each export return `list`'s rows.
+- Relations, for a wrong `list`: a selected lift or `CASE` changes no key; `exists(P)` and `notExists(P)` split the rows;
+  `exists(P, or(a, b))` equals `or(exists(P, a), exists(P, b))`; `INNER` equals `LEFT` with the target not null; term order changes nothing.
+- A refusal is expected by its code, per shape, with a floor on the cases that run, so a new refusal can't pass unseen.
+- About a dozen shapes also compare with SQL written by hand (`LiftedRightPathTest`'s every-read helper, shared).
+- Proof: run the suite once on the commits before M52.24, M52.25 and M52.26; the slice's commit message names what each run found.
+- A defect it finds is fixed in its own slice, unless the fix is small.
 
 **M52.15** `core/InsertDraft.java:259`, `:274`; `core/WriteRendering.java:44`; `core/ModelUpdate.java:131`, `:586`,
 `:746`; `core/ModelInsert.java:204`, `:506`; `jpa/WriteAssignments.java:91`. Tests: `InsertDefinitionTest`, both
