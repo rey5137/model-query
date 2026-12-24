@@ -187,7 +187,8 @@ select o.id, o.number from orders o
   terms of its own is `exists (select 1 from <joined entity> j where ref is not null and j = copy and <inner>)`:
   `copy` is the statement's entity join, and `j` only gives the sub-query a `from`. An enabled Hibernate `@Filter` of
   the target hides it from the `exists` only where it hides it from a to-one join. A path declared `RIGHT` is read as
-  `INNER`, or as `LEFT` when `outer.column(...)` lifts it, as a `RIGHT` join on the statement would drop and add rows.
+  `INNER`, or as any lifted path is when `outer.column(...)` lifts it (`api/12` R-FLT-27, D-406), as a `RIGHT` join on
+  the statement would drop and add rows.
   A row whose to-one is null, or whose `LEFT` entity join found nothing, makes `exists` false and `notExists` true, in
   a semi-join or not. An `on(...)` condition stays in the join, so a target that fails it is absent too. An embeddable
   is there when its entity is. A to-many path below an entity join stays `MQ1911`.

@@ -122,7 +122,7 @@ public enum MqCode {
     /** An {@code Outer.column} resolved outside the correlation it was made in, or lifted through two levels. */
     MQ1310("An Outer.column was resolved outside the correlation it was made in, or lifted through two levels"),
 
-    /** A lifted path crosses a to-many join or starts at another root. */
+    /** A lifted path crosses a to-many join, starts at another root or is an entity join's own row. */
     MQ1311("A lifted column must follow a to-one path of the outer root"),
 
     /** {@code in} or {@code notIn} over a sub-select with an embeddable-valued column on either side. */

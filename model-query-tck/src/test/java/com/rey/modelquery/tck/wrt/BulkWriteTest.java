@@ -566,6 +566,22 @@ class BulkWriteTest {
     }
 
     @TckTest
+    void ac_flt_50_an_exists_nested_on_its_path_writes_the_rows_the_read_returns(TckDatabase db) {
+        // The nested sub-query reads orders again for its FROM: key-first where the database cannot read its target.
+        List<String> sql = assertWritesTheRowsTheReadReturns(db, "flt-50-nested-exists-update",
+                ModelQueryConfig.defaults(), f -> f.exists(ORDER_ITEMS, g -> g.gte(ITEM_QUANTITY, 3)
+                        .notExists(ORDER_ITEMS, h -> h.gte(ITEM_QUANTITY, 8))).lt(ID, 300L));
+
+        assertThat(writes(sql, "update")).isNotEmpty().allSatisfy(u -> {
+            if (targetTableInSubquery(db)) {
+                assertThat(u).contains("exists");
+            } else {
+                assertThat(u).doesNotContain("exists");
+            }
+        });
+    }
+
+    @TckTest
     void ac_flt_16_a_bulk_delete_whose_sub_select_reads_its_target_runs_key_first_on_mysql(TckDatabase db) {
         // The sub-select reads order_items, the delete's own table: where the database cannot read its target in a
         // sub-query it selects the matching keys first, then deletes by key with the root terms re-applied (R-WRT-11).

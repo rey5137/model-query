@@ -2,6 +2,7 @@ package com.rey.modelquery.tck.col;
 
 import static jakarta.persistence.criteria.JoinType.INNER;
 import static jakarta.persistence.criteria.JoinType.LEFT;
+import static jakarta.persistence.criteria.JoinType.RIGHT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
@@ -144,6 +145,29 @@ class LiftedColumnTest {
             }
         }));
         assertThat(actual).isEqualTo(expected);
+    }
+
+    /** Read as LEFT, a RIGHT join of the child's keeps the orders without a referrer and adds no customer (D-406). */
+    @TckTest
+    void ac_flt_50_a_through_child_s_lifted_right_path_keeps_its_orders(TckDatabase db) throws SQLException {
+        var name = ColumnField.of(OrderLines.class, TableField.join(ROOT, "referrer", RIGHT), "name", String.class);
+        var plan = FetchPlan.of(QLabelOrders.ALL).child(QLabelOrders.ORDERS, FetchPlan.of(QOrderLines.ALL),
+                c -> c.where(f -> f.notExists(CUSTOMERS_100,
+                        (s, outer) -> s.compare(CUSTOMER_NAME, Op.EQ, outer.column(name))))
+                        .orderBy(QOrderLines.ID.asc()));
+        var query = QLabelOrders.query().orderBy(QLabelOrders.ID.asc()).fetch(plan).build();
+        String from = " from order_labels ol join orders o on o.id=ol.order_id "
+                + "left join customers r on r.id=o.referrer_id where not " + MATCH + " order by ol.label_id,o.id";
+        var labels = ids(db, "select ol.label_id" + from);
+        var orders = ids(db, "select o.id" + from);
+        assertThat(orders).isNotEmpty();
+        withExecutor(JoinTestSupport.dataSource(db), LabelEntity.class, executor -> {
+            List<LabelOrders> loaded = executor.list(query, Limit.unlimited());
+            assertThat(loaded.stream().flatMap(label -> label.orders().stream().map(order -> label.id())))
+                    .containsExactlyElementsOf(labels);
+            assertThat(loaded.stream().flatMap(label -> label.orders().stream().map(OrderLines::id)))
+                    .containsExactlyElementsOf(orders);
+        });
     }
 
     // AC-FLT-28

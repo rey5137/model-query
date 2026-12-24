@@ -1,0 +1,6 @@
+select o1_0.id from mq_nes_owner o1_0 where exists(select 1 from mq_nes_pet p1_0 where exists(select 1 from mq_nes_owner o2_0 where o2_0.id=o1_0.id and p1_0.label=?) and o1_0.id=p1_0.owner_id) order by 1
+select o1_0.id from mq_nes_owner o1_0 where exists(select 1 from mq_nes_pet p1_0 where exists(select 1 from mq_nes_owner o2_0 join mq_nes_pet p2_0 on o2_0.id=p2_0.owner_id left join mq_nes_vet v1_0 on v1_0.id=p2_0.vet_id where o2_0.id=o1_0.id and p2_0.id=p1_0.id and (v1_0.name=? or p1_0.label=?)) and o1_0.id=p1_0.owner_id) order by 1
+select o1_0.id from mq_nes_owner o1_0 where exists(select 1 from mq_nes_pet p1_0 where exists(select 1 from mq_nes_toy t1_0 where t1_0.name=? and p1_0.id=t1_0.pet_id) and o1_0.id=p1_0.owner_id) order by 1
+select o1_0.id from mq_nes_owner o1_0 where exists(select 1 from mq_nes_pet p1_0 where exists(select 1) and o1_0.id=p1_0.owner_id) order by 1
+select o1_0.id from mq_nes_owner o1_0 where exists(select 1 from mq_nes_owner o2_0 where o2_0.id=o1_0.id and o1_0.label=?) order by 1
+select o1_0.id from mq_nes_owner o1_0 where exists(select 1 from mq_nes_tag t1_0 where exists(select 1 from mq_nes_owner o2_0 where o2_0.id=o1_0.id and t1_0.tag=?) and o1_0.id=t1_0.owner_id) order by 1

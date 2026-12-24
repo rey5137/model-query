@@ -1238,6 +1238,13 @@ public final class SourceQuery<S> {
 
     private CriteriaQuery<Tuple> select(CriteriaQuery<Tuple> query, JoinContext joins, CriteriaBuilder cb,
             SourceRenderer renderer, Expression<?> level, List<Predicate> guards, Optional<Selection<?>> anchor) {
+        joins.ownReads(probe -> {
+            fields.fields().forEach(field -> expression(cb, probe, renderer, field, level));
+            if (grouped()) {
+                groupKeys.fields().forEach(key -> key.expression(probe));
+            }
+            ConditionGroup.clausePredicates(List.of(where, having == null ? List.of() : having.filters()), probe);
+        });
         List<Selection<?>> selections = new ArrayList<>(fields.fields().size() + 1);
         for (SelectField<?, ?> field : fields.fields()) {
             selections.add(expression(cb, joins, renderer, field, level).alias(alias(field)));

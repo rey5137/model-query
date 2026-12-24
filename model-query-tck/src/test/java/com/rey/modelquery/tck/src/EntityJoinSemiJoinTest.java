@@ -705,6 +705,34 @@ class EntityJoinSemiJoinTest {
         assertEveryRead(db, besideAChild(List.of(NESTED)).get(0));
     }
 
+    @TckTest
+    void ac_flt_50_every_read_returns_the_rows_of_a_lifted_right_path(TckDatabase db) throws SQLException {
+        var id = ColumnField.of(Row.class, TableField.join(ORDERS, "referrer", RIGHT), "id", Long.class);
+        var customer = ColumnField.of(CustomerEntity.class, TableField.root(CustomerEntity.class), "id", Long.class);
+        var lifted = new Case("not exists (select 1 from customers x where x.id = o.referrer_id "
+                + "and x.name > 'Customer 0100')", f -> f.notExists(SubSelect.of(CUSTOMER_NAME).where(
+                        s -> s.gt(CUSTOMER_NAME, "Customer 0100")),
+                        (s, outer) -> s.compare(customer, Op.EQ, outer.column(id))));
+        assertEveryRead(db, lifted);
+        assertEveryRead(db, besideAChild(List.of(lifted)).get(0));
+    }
+
+    @TckTest
+    void ac_flt_50_every_read_returns_the_rows_of_an_exists_nested_on_its_path(TckDatabase db) throws SQLException {
+        var order = TableField.<OrderItemEntity, OrderEntity>join(ITEMS, "order", INNER);
+        var amount = ColumnField.of(Row.class, order, "summary.amount", BigDecimal.class);
+        var own = TableField.<OrderEntity, OrderSummary>join(ORDERS, "summary", INNER);
+        var ownAmount = ColumnField.of(Row.class, own, "amount", BigDecimal.class);
+        var above = new BigDecimal("50");
+        // The item's order is joined LEFT in the nested or, and the embeddable's path joins no table.
+        var nested = new Case("not " + ITEM + "i.quantity >= 5 and (i.quantity >= 9 or o.total <= 50)) "
+                + "and (o.total > 20)", f -> f.notExists(ITEMS, i -> i.gte(QUANTITY, 5).exists(ITEMS,
+                        j -> j.or(a -> a.gte(QUANTITY, 9), b -> b.lte(amount, above))))
+                        .exists(own, i -> i.exists(own, j -> j.gt(ownAmount, new BigDecimal("20")))));
+        assertEveryRead(db, nested);
+        assertEveryRead(db, besideAChild(List.of(nested)).get(0));
+    }
+
     private static void assertEveryRead(TckDatabase db, Case c) throws SQLException {
         UnaryOperator<Filters<Row>> where = c.where();
         for (var join : List.of(COPY, INNER_COPY, ABSENT)) {

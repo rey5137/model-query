@@ -38,6 +38,13 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
   `CASE`'s condition in the filter.
 - **Breaking:** under inline value handling on a Hibernate line with no operand binder (not 6.6 or 7.4), a value given
   to, or compared with, a `coalesce`, `nullIf`, `round` or `CASE` that reads a column is now `MQ1502`.
+- **Breaking:** `outer.column(...)` over a `joinEntity` join's own column is now `MQ1311` where it is written. When the
+  joined entity was the query's own root type, it failed with a `ClassCastException` on Hibernate 6.6 and ran unchecked
+  on 7.4. Lift a column of the query's root, or of a to-one path below the joined entity.
+- **Breaking:** a `joinFilter` on a path declared `LEFT` beside an `outer.column(...)` over the same path declared
+  `RIGHT` is now `MQ1912`; it returned wrong rows. Declare the lifted path `LEFT` too.
+- A bulk write with an `exists` nested on the enclosing `exists`' own path now selects its keys first on MySQL, which
+  cannot read the written table in a sub-query.
 - A binder that throws from `OperandBinder#converts` (`@Incubating`) is now `MQ1502`, the cause kept.
 - **Breaking:** a change set now checks constraints in validation groups, and the Spring Boot starter checks field
   constraints with the context's `Validator`, so a request that passed unchecked can now be rejected and its messages
@@ -149,6 +156,15 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
   `RIGHT` to-one path below one, no longer lose the rows whose to-one is null, or whose `LEFT` entity join found
   nothing. They were dropped even under `or` and `notExists`. A sub-query that reads the path as `INNER` while a
   `joinFilter` binds it as `LEFT` now fails with `MQ1912`; read the path as `LEFT`.
+- `outer.column(...)` over a path declared `RIGHT` no longer drops the outer rows without a target, nor adds a row for
+  each target without an outer row. The path is read as `LEFT`, unless the outer query reads the `RIGHT` join itself.
+- Counts, page totals, pages and exports no longer drop or add rows that `list` doesn't when a selected or ordered
+  correlated value lifts a `RIGHT` path, or an `INNER` one inside an `or`, beside a selected `LEFT` path or not, nor
+  when only an `or` inside a selected value, a `CASE` for example, reads an `INNER` path, also below a step that the
+  query reads outside the `or` too.
+- An `exists` nested on the enclosing `exists`' own path, and one on an embeddable, no longer fails with a SQL syntax
+  error when it reads an embeddable's attribute. One that read a `LEFT` path, in an `or` for example, no longer treats
+  the path as `INNER`, which lost rows.
 
 - A constraint in a validation group was never checked on a change set. `@ValidChanges` is now repeatable and generated
   once per distinct set of groups.

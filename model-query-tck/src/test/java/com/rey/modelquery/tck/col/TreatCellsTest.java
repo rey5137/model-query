@@ -45,6 +45,8 @@ import com.rey.modelquery.core.TreatUse;
 import com.rey.modelquery.hibernate.HibernateProviderSupport;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
+import com.rey.modelquery.tck.col.TreatTestSupport.CountingRenderer;
+import com.rey.modelquery.tck.col.TreatTestSupport.ServingProvider;
 import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckTest;
 import com.rey.modelquery.tck.inheritance.CellEntities;
@@ -66,6 +68,7 @@ import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import javax.sql.DataSource;
+import org.assertj.core.api.SoftAssertions;
 import org.hibernate.SessionFactory;
 import org.hibernate.Version;
 import org.hibernate.cfg.AvailableSettings;
@@ -187,6 +190,26 @@ class TreatCellsTest {
                             .isEqualTo(MqCode.MQ4016);
                 }
             });
+        }
+    }
+
+    /** A treated path the build read below a LEFT join is no new treat of the INNER one, in any read (D-406). */
+    @TckTest
+    void ac_flt_50_every_read_reuses_a_treat_the_build_read_left_in_every_strategy(TckDatabase db) {
+        for (Tree<?, ?, ?> tree : trees()) {
+            tree.seeded(db, new CountingRenderer(), tree::everyReadOfATreatedPathInAnOr);
+        }
+    }
+
+    /**
+     * A LEFT join below a treat of the row the enclosing {@code exists} found loses no row, of any subtype. Hibernate's
+     * own table refuses it as unmeasured; a renderer that admits it gets the rows.
+     */
+    @TckTest
+    void ac_flt_50_an_exists_nested_on_its_path_joins_left_below_a_treat_in_every_strategy(TckDatabase db) {
+        for (Tree<?, ?, ?> tree : trees()) {
+            tree.seeded(db, (em, renderer) -> assertTreatRefused(() -> tree.nestedLeftBelowATreat(em)));
+            tree.seeded(db, new CountingRenderer(), tree::nestedLeftBelowATreat);
         }
     }
 
@@ -1153,31 +1176,98 @@ class TreatCellsTest {
             }
         }
 
+        /** A card's number, and its owner, in an or(...) of a selected value whose payment a filter reads INNER. */
+        void everyReadOfATreatedPathInAnOr(EntityManager em) {
+            TableField<H, P> paid = TableField.join(holders, "payment", JoinType.INNER);
+            var paidStatus = ColumnField.of(String.class, paid, "status", String.class);
+            var cardNumber = ColumnField.of(String.class, paid.treat(card), "number", String.class);
+            var owner = ColumnField.of(String.class, TableField.<C, H>join(paid.treat(card), "owner", JoinType.INNER),
+                    "id", Long.class);
+            var soft = new SoftAssertions();
+            for (var or : List.<UnaryOperator<Filters<String>>>of(
+                    f -> f.or(a -> a.eq(cardNumber, "1111"), b -> b.eq(cardNumber, "2222")),
+                    f -> f.or(a -> a.eq(owner, 14L), b -> b.eq(owner, 99L)))) {
+                var cased = Expr.cases(String.class, String.class).when(or::apply, "known").otherwise("other");
+                var query = ModelQuery.builder(holders, row -> row.get(holderId) + row.get(cased))
+                        .select(SelectSet.of(holderId, cased)).primaryKey(PrimaryKey.of(holderId))
+                        .where(f -> f.like(paidStatus, "s", LikeMode.STARTS_WITH)).orderBy(holderId.asc()).keyset()
+                        .build();
+                var expected = List.of("10other", "11known", "12other", "13other", "15other");
+                var executor = executor(em, query);
+                soft.assertThat(executor.list(raw(query), Limit.of(20))).as(name).isEqualTo(expected);
+                soft.assertThat(executor.count(raw(query))).as(name).isEqualTo(5);
+                var second = executor.page(raw(query), PageSpec.of(1, 2), CountMode.COUNT);
+                soft.assertThat(second.content()).as(name).isEqualTo(expected.subList(2, 4));
+                soft.assertThat(second.total()).as(name).hasValue(5);
+                soft.assertThat(executor.page(raw(query), KeysetSpec.first(9)).content()).as(name).isEqualTo(expected);
+                var exported = new ArrayList<Object>();
+                executor.export(raw(query), ExportOptions.of(2), page -> page, exported::add);
+                soft.assertThat(exported).as(name).isEqualTo(expected);
+            }
+            soft.assertAll();
+        }
+
+        /** Holders by their payment, of which card 2 alone has an owner. */
+        void nestedLeftBelowATreat(EntityManager em) {
+            TableField<H, P> paid = TableField.join(holders, "payment", JoinType.INNER);
+            var owner = ColumnField.of(String.class, TableField.<C, H>join(paid.treat(card), "owner", JoinType.LEFT),
+                    "id", Long.class);
+            var innerOwner = ColumnField.of(String.class,
+                    TableField.<C, H>join(paid.treat(card), "owner", JoinType.INNER), "id", Long.class);
+            var paidStatus = ColumnField.of(String.class, paid, "status", String.class);
+            UnaryOperator<Filters<String>> either = f -> f.or(a -> a.eq(owner, 14L),
+                    b -> b.in(paidStatus, List.of("s1", "s3", "s4")));
+            var kept = holdersWhere(f -> f.exists(paid, i -> i.exists(paid, either)));
+            assertThat(executor(em, kept).list(raw(kept), Limit.of(9))).as(name)
+                    .containsExactly("10", "11", "12", "15");
+            assertThat(executor(em, kept).count(raw(kept))).as(name).isEqualTo(4);
+            var others = holdersWhere(f -> f.exists(paid, i -> i.notExists(paid, either)));
+            assertThat(executor(em, others).list(raw(others), Limit.of(9))).as(name).containsExactly("13");
+            // An INNER join below it keeps the holders of a card with an owner alone.
+            var owned = holdersWhere(f -> f.exists(paid, i -> i.exists(paid, j -> j.gt(innerOwner, 0L))));
+            assertThat(executor(em, owned).list(raw(owned), Limit.of(9))).as(name).containsExactly("11");
+        }
+
+        private ModelQuery<H, ?, String> holdersWhere(UnaryOperator<Filters<String>> where) {
+            return ModelQuery.builder(holders, row -> String.valueOf(row.get(holderId))).select(SelectSet.of(holderId))
+                    .primaryKey(PrimaryKey.of(holderId)).where(where).orderBy(holderId.asc()).build();
+        }
+
         // ---- schema and rows
 
         /** Creates the schema, writes the rows and runs {@code work} with Hibernate's own renderer. */
         void seeded(TckDatabase db, Work work) {
             try (SessionFactory schema = schema(db)) {
-                schema.inTransaction(em -> {
-                    Object owner = holder(14, null, null);
-                    em.persist(owner);
-                    Object p1 = row(payment, 1, "s1");
-                    Object p2 = row(card, 2, "s2", "number", "1111", "owner", owner, "code", "C2", "alpha", "A2");
-                    Object p3 = row(card, 3, "s3");
-                    Object p4 = row(bank, 4, "s4", "iban", "DE1", "code", "B4", "beta", "B4b");
-                    Object p5 = row(premium, 5, "s5", "number", "5555", "tier", "gold", "code", "C5");
-                    for (Object each : List.of(p1, p2, p3, p4, p5)) {
-                        em.persist(each);
-                    }
-                    em.persist(holder(10, p1, p2));
-                    em.persist(holder(11, p2, p2));
-                    em.persist(holder(12, p4, null));
-                    em.persist(holder(13, p5, p5));
-                    em.persist(holder(15, p3, null));
-                });
+                schema.inTransaction(this::insertRows);
                 TreatRenderer renderer = new HibernateProviderSupport().treats(schema).orElseThrow();
                 schema.inSession(em -> work.run(em, renderer));
             }
+        }
+
+        /** As {@link #seeded(TckDatabase, Work)}, with {@code renderer} instead of Hibernate's own. */
+        void seeded(TckDatabase db, TreatRenderer renderer, Consumer<EntityManager> work) {
+            try (SessionFactory schema = schema(db)) {
+                schema.inTransaction(this::insertRows);
+                ServingProvider.serving(schema, renderer, () -> schema.inSession(work::accept));
+            }
+        }
+
+        private void insertRows(EntityManager em) {
+            Object owner = holder(14, null, null);
+            em.persist(owner);
+            Object p1 = row(payment, 1, "s1");
+            Object p2 = row(card, 2, "s2", "number", "1111", "owner", owner, "code", "C2", "alpha", "A2");
+            Object p3 = row(card, 3, "s3");
+            Object p4 = row(bank, 4, "s4", "iban", "DE1", "code", "B4", "beta", "B4b");
+            Object p5 = row(premium, 5, "s5", "number", "5555", "tier", "gold", "code", "C5");
+            for (Object each : List.of(p1, p2, p3, p4, p5)) {
+                em.persist(each);
+            }
+            em.persist(holder(10, p1, p2));
+            em.persist(holder(11, p2, p2));
+            em.persist(holder(12, p4, null));
+            em.persist(holder(13, p5, p5));
+            em.persist(holder(15, p3, null));
         }
 
         /** {@code work} on a payment executor over an empty schema, capturing that it runs no statement. */

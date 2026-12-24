@@ -240,8 +240,10 @@ outer joins follow this LEFT rule, including through nested path-exists scopes (
 throws `MQ1302` naming the column. Aliased paths and `on(...)` conditions are carried into the sub-query. `path` must
 be a join, else `MQ1304`. A nested `exists` correlates to the enclosing `exists` path: on a path below it, to rows of
 that child; on exactly the same path, to the **same child row**, so its filters narrow the row the enclosing `exists`
-found rather than asking for another row of that path. A nested `exists` under an `exists` whose path holds a treat
-correlates on a treated node and is `MQ4016` (D-164).
+found rather than asking for another row of that path, whatever they read: an embeddable, a custom predicate, or a path
+below it joined `LEFT` *(D-406)*. An `exists` that joins no table, nested so or on an embeddable, has the enclosing
+query's root entity as its `from`, `exists (select 1 from orders o2 where o2.id = o.id and <inner>)`. A nested `exists`
+under an `exists` whose path holds a treat correlates on a treated node and is `MQ4016` (D-164).
 A wrapped term inside `exists` is `MQ1316` (R-SPR-20). Put an independent parent condition outside `exists`.
 
 **R-FLT-12** `exists` and sub-selects join nothing on the outer query, except a to-one path below an entity join, which
@@ -308,8 +310,9 @@ nested `exists(path, …)` inside the correlation may use it (exempt from `MQ130
 ```
 
 - The lifted column may sit on the outer root or a to-one join path below it (R-FLT-27, D-150), a `through` child's
-  join included as a base (D-100). A path starting at another root is `MQ1311` at definition; cardinality is checked
-  at first resolution.
+  join included as a base (D-100). A path starting at another root is `MQ1311` at definition, and so is an entity
+  join's own column, which no sub-query can correlate portably *(D-406)*: lift a column of a to-one path below the
+  entity join, or of the root. Cardinality is checked at first resolution.
 - The correlation must record at least one lifted column, else `MQ1309`, so R-FLT-01 skipping never empties it.
 - A lifted column resolved outside the correlation it was made in, or lifted through two sub-select levels, throws
   `MQ1310`.
@@ -358,10 +361,14 @@ nested `exists(path, …)` inside the correlation may use it (exempt from `MQ130
 sit on the outer root or a to-one path at any depth. A path crossing a to-many join is `MQ1311` at first resolution,
 before any statement executes (INV-5). A `through` child's join is the base, so only joins below that base are checked.
 The outer query's `JoinContext` resolves the path and reuses the join a selected column would use, including its
-`ON` and join type; joins needed only inside `or`/`not` or sub-select `notExists` are LEFT (R-FLT-10), including
-when the lift is inside nested path-exists scopes. The sub-query calls
-`Subquery#correlate(outerJoin)` and reads the column from the correlated join. It never joins off a correlated root
-or reads a bare outer join path: either can lose the outer `ON` (D-112, D-150).
+`ON` and join type, except that a `RIGHT` step is a `LEFT` join: a lift drops and adds no row of the outer query
+*(D-406)*. When the outer query's own selection, order, grouping or filters need that `RIGHT` join, the lift shares it,
+whichever comes first, and so it does when the outer query is itself a correlated sub-select. A count, a page or an
+export reads a selected or ordered value's path, of any depth, by the join `list` reads it by. Beside a `joinFilter`
+on the same path declared `LEFT`, a lifted `RIGHT` path is `MQ1912` (D-194). Joins needed only inside `or`/`not` or
+sub-select `notExists` are LEFT (R-FLT-10), including when the lift is inside nested path-exists scopes. The
+sub-query calls `Subquery#correlate(outerJoin)` and reads the column from the correlated join. It never joins off a
+correlated root or reads a bare outer join path: either can lose the outer `ON` (D-112, D-150).
 
 Equality with a NULL lifted value matches no row: correlated count is zero and exists is false.
 `isNull(outer.column(...))` matches as written. An outer root that is a source is allowed and renders
@@ -631,6 +638,7 @@ collection means "none"; negation includes NULLs; `like` input is escaped; long 
 | AC-FLT-47 | A `java.time` value that is an enum (`DayOfWeek`, `Month`) is `MQ1502`, with no operand binder and with one that declines the column, at the value and at a type-only check alike, while a `LocalDate` still binds (R-FLT-21, D-402). |
 | AC-FLT-48 | `named` on a lifted column keeps the lift, so a self-correlated `exists` over a renamed lift returns the rows the correlation chooses; `withTable` and re-rooting under a join throw `MQ1310` naming what to do (R-FLT-17, D-403). |
 | AC-FLT-49 | Under inline value handling, on both lines and Tier 1, a raw operand beside a nested `coalesce`, `nullIf`, `round`, `concat` or arithmetic expression over a converted `String`, `Boolean` or number, a `Boolean` and a `UUID` returns the default setting's rows and binds its values, in a `where` of a read and of an update. `eq`, `ne`, `in`, `notIn`, `like`, `between` and the null-safe forms comparing such an expression with no `CASE`, and a `having` over an aggregate of one, do the same. A value compared with, or beside, a `CASE`, or a `coalesce`, `nullIf`, `round` or aggregate over one, where a column the expression reads in a result or a fallback converts, is `MQ1502` on both lines: a `coalesce` of a converted column and a `CASE` over a plain one, a `CASE` in a `CASE`, a `CASE` with a raw first result, and a `having` over an aggregate of a `CASE` included. Over plain columns a `CASE` binds by class and returns the default rows, whatever its conditions read; a `Boolean` beside a `CASE` is `MQ1502` and a `String` beside a sub-query binds. With no operand binder a value over a nested expression reading a column is `MQ1502`, and a binder that throws from `converts` is `MQ1502` with the cause kept (R-COL-18, R-FLT-08, D-402). |
+| AC-FLT-50 | On every Tier-1 vendor and both Hibernate lines, a lift restricts no row of the enclosing query and a nested `exists` reads the enclosing row, compared with native SQL. An entity join's own column is `MQ1311` where it is lifted, by `column` and `reference`; a to-one and an embeddable below it lift. A lifted `RIGHT` path keeps every row and adds none, from the root, below an entity join, in either step of a two-level path, with an `on(...)`, in a `through` child, a correlated child and a correlated column, and shares the `RIGHT` join the statement, a source body or a correlated sub-select reads itself, in either order; a `joinFilter` beside it is `MQ1912`. An `exists` nested on the enclosing path, to-one, to-many, embeddable or element, at two and three levels, returns the rows of its terms on that row: an embeddable's attribute, a nested one, a custom predicate, `or`, `not`, no terms, an `on(...)`, a `LEFT`, `INNER` or `RIGHT` path below, a treat and a `LEFT` path below the treat, in a `through` child and with an enabled `@Filter`. `list`, `first`, `one`, `byKeys`, `stream`, `count`, offset, keyset and primary-key-first pages and exports agree, the count over a treated root included, also when the selection reads as `LEFT` a path that a lift or an `or` inside a selected value declares `RIGHT` or `INNER`, of one, two or three steps, whose first steps a filter or another selected column reads `INNER`, and `count`, offset and keyset pages and exports when it is a treat or below one, and a write changes the rows the read returns (R-FLT-11, R-FLT-17, R-FLT-27, D-406). |
 | AC-FLT-43 | `RequestFilters` with `ValueConverter.standard()` and with a lambda converter, no Spring on the class path (INV-8). |
 
 AC-FLT-15 includes compile-failure cases for a mismatched `C` and another model's lifted column, and cases for

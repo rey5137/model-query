@@ -213,6 +213,137 @@ class TreatStatementsTest {
         }
     }
 
+    /** A RIGHT join only a lift reads is LEFT in the count too; one the model reads is RIGHT for the lift (D-406). */
+    @TckTest
+    void ac_flt_50_the_treated_root_id_count_reads_a_lifted_right_path_as_list_does(TckDatabase db) {
+        @SuppressWarnings("unchecked")
+        Strategy<StPayment, StCard> s = (Strategy<StPayment, StCard>) STRATEGIES.get(0);
+        var name = ColumnField.of(String.class, TableField.join(s.root, "customer", JoinType.RIGHT), "name",
+                String.class);
+        var innerName = ColumnField.of(Inner.class, TableField.root(StCustomer.class), "name", String.class);
+        var named = Correlated.count(String.class, SubSelect.of(innerName),
+                (x, outer) -> x.compare(innerName, Op.EQ, outer.column(name)));
+        var lifted = ModelQuery.builder(s.root, row -> row.get(s.status) + row.get(named))
+                .select(SelectSet.of(s.status, named)).where(f -> f.isNull(s.number)).build();
+        var shared = ModelQuery.builder(s.root, row -> row.get(s.status) + row.get(named) + row.get(name))
+                .select(SelectSet.of(s.status, named, name)).where(f -> f.isNull(s.number)).build();
+        try (SessionFactory schema = s.schema(db)) {
+            schema.inTransaction(em -> {
+                s.insertRows(em);
+                StCustomer ann = customer(em, 1, "ann");
+                em.find(StPayment.class, 1L).customer = ann;
+                em.find(StPayment.class, 2L).customer = ann;
+                em.find(StPayment.class, 3L).customer = ann;
+            });
+            assertThat(statements(db, ds -> s.serving(ds, executor -> {
+                assertThat(executor.list(lifted, Limit.of(20))).containsExactlyInAnyOrder("s11", "s31", "s40");
+                assertThat(executor.count(lifted)).isEqualTo(3);
+                assertThat(executor.list(shared, Limit.of(20))).containsExactlyInAnyOrder("s11ann", "s31ann");
+                assertThat(executor.count(shared)).isEqualTo(2);
+            }))).hasSize(4);
+        }
+    }
+
+    /** A path an or(...) of a selected value reads is LEFT in the count too, lifted or the value's own (D-406). */
+    @TckTest
+    void ac_flt_50_the_treated_root_id_count_reads_an_inner_path_in_an_or_as_list_does(TckDatabase db) {
+        @SuppressWarnings("unchecked")
+        Strategy<StPayment, StCard> s = (Strategy<StPayment, StCard>) STRATEGIES.get(0);
+        var name = ColumnField.of(String.class, TableField.join(s.root, "customer", JoinType.INNER), "name",
+                String.class);
+        var innerName = ColumnField.of(Inner.class, TableField.root(StCustomer.class), "name", String.class);
+        var named = Correlated.count(String.class, SubSelect.of(innerName), (x, outer) -> x.or(
+                a -> a.compare(innerName, Op.EQ, outer.column(name)), b -> b.eq(innerName, "zed")));
+        var lifted = ModelQuery.builder(s.root, row -> row.get(s.status) + row.get(named))
+                .select(SelectSet.of(s.status, named)).where(f -> f.isNull(s.number)).build();
+        var cased = ModelQuery.builder(s.root, row -> row.get(s.status)).select(SelectSet.of(s.status,
+                Expr.cases(String.class, String.class).when(f -> f.or(a -> a.eq(name, "ann"), b -> b.eq(name, "bob")),
+                        "known").otherwise("other"))).where(f -> f.isNull(s.number)).build();
+        // Read outside the or(...) too, the path is INNER for both.
+        var shared = ModelQuery.builder(s.root, row -> row.get(s.status) + row.get(named) + row.get(name))
+                .select(SelectSet.of(s.status, name, named)).where(f -> f.isNull(s.number)).build();
+        var after = ModelQuery.builder(s.root, row -> row.get(s.status) + row.get(named) + row.get(name))
+                .select(SelectSet.of(s.status, named, name)).where(f -> f.isNull(s.number)).build();
+        try (SessionFactory schema = s.schema(db)) {
+            schema.inTransaction(em -> {
+                s.insertRows(em);
+                em.find(StPayment.class, 1L).customer = customer(em, 1, "ann");
+            });
+            assertThat(statements(db, ds -> s.serving(ds, executor -> {
+                assertThat(executor.list(lifted, Limit.of(20))).containsExactlyInAnyOrder("s11", "s30", "s40");
+                assertThat(executor.count(lifted)).isEqualTo(3);
+                assertThat(executor.list(cased, Limit.of(20))).containsExactlyInAnyOrder("s1", "s3", "s4");
+                assertThat(executor.count(cased)).isEqualTo(3);
+                for (var query : List.of(shared, after)) {
+                    assertThat(executor.list(query, Limit.of(20))).containsExactly("s11ann");
+                    assertThat(executor.count(query)).isEqualTo(1);
+                }
+            }))).hasSize(8);
+        }
+    }
+
+    /** A treat of the row the enclosing {@code exists} found reads it in the nested one (D-406). */
+    @TckTest
+    @SuppressWarnings("unchecked")
+    void ac_flt_50_an_exists_nested_on_its_path_reads_a_treat_of_the_row(TckDatabase db) {
+        Strategy<StPayment, StCard> s = (Strategy<StPayment, StCard>) STRATEGIES.get(0);
+        var path = TableField.<StItem, StPayment>join(TableField.join(s.root, "items", JoinType.INNER), "payment",
+                JoinType.INNER);
+        var number = ColumnField.of(String.class, path.treat(StCard.class), "number", String.class);
+        var status = ColumnField.of(String.class, path, "status", String.class);
+        try (SessionFactory schema = s.schema(db)) {
+            schema.inTransaction(em -> {
+                s.insertRows(em);
+                for (long id = 1; id <= 4; id++) {
+                    item(em, id, "a", id);
+                }
+            });
+            assertThat(statements(db, ds -> s.serving(ds, executor -> {
+                assertThat(executor.list(statusesWhere(s, f -> f.exists(path, i -> i.exists(path,
+                        j -> j.eq(number, "1111")))), Limit.of(9))).containsExactly("s2");
+                assertThat(executor.list(statusesWhere(s, f -> f.exists(path, i -> i.notExists(path,
+                        j -> j.or(a -> a.eq(number, "1111"), b -> b.eq(status, "s1"))))), Limit.of(9)))
+                        .containsExactlyInAnyOrder("s3", "s4");
+            }))).hasSize(2);
+        }
+    }
+
+    /** A LEFT path below a treat of the row the enclosing {@code exists} found keeps the row without a target. */
+    @TckTest
+    @SuppressWarnings("unchecked")
+    void ac_flt_50_an_exists_nested_on_its_path_joins_left_below_a_treat_of_the_row(TckDatabase db) {
+        Strategy<StPayment, StCard> s = (Strategy<StPayment, StCard>) STRATEGIES.get(0);
+        var path = TableField.<StItem, StPayment>join(TableField.join(s.root, "items", JoinType.INNER), "payment",
+                JoinType.INNER);
+        var name = ColumnField.of(String.class, TableField.join(path.treat(StCard.class), "customer", JoinType.LEFT),
+                "name", String.class);
+        var number = ColumnField.of(String.class, path.treat(StCard.class), "number", String.class);
+        var status = ColumnField.of(String.class, path, "status", String.class);
+        try (SessionFactory schema = s.schema(db)) {
+            schema.inTransaction(em -> {
+                s.insertRows(em);
+                for (long id = 1; id <= 5; id++) {
+                    item(em, id, "a", id);
+                }
+                StCustomer ann = customer(em, 1, "ann");
+                em.find(StPayment.class, 1L).customer = ann;
+                em.find(StPayment.class, 3L).customer = ann;
+            });
+            assertThat(statements(db, ds -> s.serving(ds, executor -> {
+                // Payment 1 has the customer but is no card; card 2 and bank 4 have no customer.
+                assertThat(executor.list(statusesWhere(s, f -> f.exists(path, i -> i.exists(path,
+                        j -> j.or(a -> a.eq(name, "ann"), b -> b.in(status, List.of("s2", "s4")))))), Limit.of(9)))
+                        .containsExactlyInAnyOrder("s2", "s3", "s4");
+                assertThat(executor.list(statusesWhere(s, f -> f.exists(path, i -> i.notExists(path,
+                        j -> j.or(a -> a.eq(name, "ann"), b -> b.in(status, List.of("s2", "s4")))))), Limit.of(9)))
+                        .containsExactlyInAnyOrder("s1", "s5");
+                assertThat(executor.list(statusesWhere(s, f -> f.exists(path, i -> i.exists(path,
+                        j -> j.isNull(name).or(a -> a.eq(number, "1111"), b -> b.eq(status, "s4"))))), Limit.of(9)))
+                        .containsExactlyInAnyOrder("s2", "s4");
+            }))).hasSize(3);
+        }
+    }
+
     private static StCustomer customer(EntityManager em, long id, String name) {
         var customer = new StCustomer();
         customer.id = id;

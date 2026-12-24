@@ -5146,7 +5146,64 @@ AC-SPR-34, AC-PROC-81.
 - **Effects.** An `INNER` path that a nested sub-query reads while a `joinFilter` binds the same path declared `LEFT` is
   now `MQ1912`, as it is inside an `or` (D-194); it lost rows silently before. An `exists(...)` over an embeddable below
   an entity join is true only when the entity is there; it was always true.
+*Amended by D-406:* every lifted path reads `RIGHT` as `LEFT`, not only one below an entity join, and shares a `RIGHT`
+join that the statement's own reads make.
 → `engine/20` R-EXE-16, `api/12` R-FLT-11, R-FLT-12, `reference/91`, AC-EXE-36.
+
+**D-406 — A lift never restricts the enclosing query, and a nested `exists` on its path reads that row (M52.26,
+2026-12-24, amends D-405, D-150, D-112).**
+- **An entity join's own column, cause.** Lifted by `outer.column(...)`, it needs `correlate(...)` of an entity join,
+  which portable JPA has not: Hibernate 6.6 threw `ClassCastException` and 7.4 ran it unchecked. The check compared
+  only the entity the path starts at, so it let through an entity join of the query's own root type.
+- **Choice.** `MQ1311` at definition, in `column` and `reference` alike. A path below the entity join still lifts, its
+  target's id and an embeddable of the entity join included: both are joins below it, which correlate right on both
+  lines, present or absent. A correlated child's lift keeps the plan's `MQ1711`.
+- **A lifted `RIGHT` path, cause.** The lift made the `RIGHT` join on the enclosing statement, which dropped the rows
+  without a target and added a row for each target that no row has. `notExists` kept 166 orders of 3500.
+- **Choice.** A lifted `RIGHT` step is a `LEFT` join, from every root. When the statement's own selection, order,
+  grouping or filters need that `RIGHT` join, the lift shares it, and the rows it adds, whichever resolves first. The
+  statement's own reads are learnt from a throwaway rendering, since a filter is a lambda, and only once a lift meets
+  a `RIGHT` step. The body of a source, and a correlated sub-select whose own sub-query lifts from it, follow the same
+  rule. A lift from the filters of a path `exists`, of an `in(...)` sub-select or of an insert-select's source shares a
+  `RIGHT` join only when it is resolved first; the two differ only for a row that the join adds.
+- **Every read joins what `list` does, cause.** Counts, keyset and offset pages and exports resolve a selected value's
+  columns again once the statement is built, to look for a to-many join. By its declared type, a path that a lift or an
+  `or(...)` inside the value read as `LEFT` was joined once more, as `RIGHT` or `INNER`: of 5000 orders, a count beside
+  a lift found 1666. So was one below a step that the statement also joins `INNER`, whose join the build had made below
+  the `LEFT` one, and a treat of it, which narrowed the `INNER` step to the subtype.
+- **Choice.** The build records the node each declared path and treat was read by, and a built statement resolves the
+  path to that node, looking for no join again. When the build made several, it is the one read outside every
+  `or(...)`, `not(...)` and lift, which a plain order column and its keyset bound read too; else the first. A path the
+  build never read is joined by its declared type. The count of a statement with a treated node, which is built afresh,
+  joins each path that a selected or ordered value reads as the selection joins it.
+- **New refusal.** A `joinFilter` on a path declared `LEFT` beside a lift of the same path declared `RIGHT` is
+  `MQ1912`, as an `INNER` path inside an `or` is (D-194): both are the filtered join under another key. It returned
+  wrong rows before.
+- **A nested `exists` on the enclosing path, cause.** Its sub-query held only a correlation. Hibernate renders no
+  `from` for one, and an empty one, which no database accepts, once a term reads an embeddable. It also renders every
+  join below a correlated join as `INNER`, so a `LEFT` path in an `or` dropped the enclosing row. An `exists` on an
+  embeddable had both defects from the query root, and one level below its entity.
+- **Choice, the `from`.** A sub-query with terms and nothing but correlations has the enclosing query's root entity
+  as a root, equal to the enclosing root: one primary-key lookup. An enabled `@Filter` cannot empty it, since it let
+  the enclosing root's row through already. For a `through` child it is the root the child is joined from. A sub-query
+  below an entity join keeps the entity join instead (D-405).
+- **Choice, an outer join.** A `LEFT` or `RIGHT` path below the row starts from the row found again: the root above,
+  joined along the enclosing path, and equal to the enclosing row. A row of an element collection has no id to be
+  found by, so its to-one is a `LEFT` join of the enclosing `exists`, which repeats no element, and is correlated.
+- **Choice, below a treat of the row.** The row found again is treated again, and its id is read untreated beside it
+  (`is not null`), as the hidden root id is (R-COL-35): read only as the subtype, Hibernate narrows the row to it and
+  drops a row of another type. Hibernate's own treat table still refuses such a read as `MQ4016`.
+- **Writes.** The nested sub-query now reads the write's target table, so such a write runs key-first where the
+  database cannot do that (R-WRT-11).
+- **Rejected.** For the `from`, the path's own entity equal to the enclosing row, as D-405 rejected it below an entity
+  join: an enabled `@Filter` of a child or a to-one hides that root's row, and not the join's, so the nested `exists`
+  was false for a row the enclosing one found. The terms in the enclosing sub-query, with no `exists` of their own: a
+  path that a custom predicate walks is an `INNER` join JPA makes unseen, and it would drop the enclosing row. Always
+  finding the row again: it costs a join per step where no term needs one. For the entity join's column, a second root
+  equal to the entity join: it would run, but a column of the query's root or of a to-one below says the same.
+- **Unchanged.** An `exists` with no terms, a nested one with a join of its own, and one whose path is a treat keep
+  their SQL.
+→ `api/12` R-FLT-11, R-FLT-17, R-FLT-27, `engine/20` R-EXE-16, `reference/90`, `reference/91`, AC-FLT-50.
 
 ## 2. Open questions
 

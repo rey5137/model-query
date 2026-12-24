@@ -252,7 +252,7 @@ public sealed interface Filters<M> permits FilterGroup {
      * @throws ModelQueryDefinitionException {@code MQ1309} when the correlation lifts no outer column
      * @throws ModelQueryDefinitionException {@code MQ1310} for a lifted column resolved outside its correlation
      * @throws ModelQueryDefinitionException {@code MQ1311} for an outer column that is not on the outer root or a
-     *         to-one path from it
+     *         to-one path from it, or that is an entity join's own column rather than one of a path below it
      * @throws ModelQueryDefinitionException {@code MQ1909} for a sub-select rooted at a source
      */
     <S> Filters<M> exists(SubSelect<S, ?> rows, BiFunction<Filters<S>, Outer<M, S>, Filters<S>> correlation);
@@ -390,7 +390,7 @@ public sealed interface Filters<M> permits FilterGroup {
      * {@code inner} must sit on {@code path} or below it, else {@code MQ1302}; an alias and an {@code on(...)}
      * condition on {@code path} are kept. Skipped when every filter of {@code inner} was skipped (R-FLT-01); use
      * {@link #exists(TableField)} for "has at least one". A nested {@code exists} on
-     * exactly the enclosing path tests the same child row, not another row of that path.
+     * exactly the enclosing path tests the same child row, not another row of that path, whatever its filters read.
      *
      * @throws ModelQueryDefinitionException {@code MQ1302} for a column of {@code inner} outside {@code path}
      * @throws ModelQueryDefinitionException {@code MQ1304} when {@code path} is a root rather than a join

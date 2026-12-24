@@ -591,6 +591,7 @@ public final class ModelQuery<E, K, M> {
         if (ranked != null) {
             built.joins().rankedKey(null);
         }
+        built.joins().finish();
         return built;
     }
 
@@ -729,6 +730,7 @@ public final class ModelQuery<E, K, M> {
         if (customizer != null) {
             customize(built, cb, Phase.MODEL);
         }
+        built.joins().finish();
         return built;
     }
 
@@ -813,6 +815,7 @@ public final class ModelQuery<E, K, M> {
         restrictions.addAll(render.apply(child, toMany));
         query.where(restrictions.toArray(Predicate[]::new));
         child.checkJoinFilters();
+        child.finish();
         return built;
     }
 
@@ -1273,6 +1276,7 @@ public final class ModelQuery<E, K, M> {
         List<Selection<?>> checks = walk.checks();
         CriteriaBuilder cb = joins.cb();
         joins.customized(customizer != null); // before any count is built (R-AGG-19)
+        joins.ownReads(probe -> ownReads(probe, parentKey == null || correlatedChild));
         // Joins resolve in one order in every phase: selection, ordering and grouping first, then every filter
         // outside or/not, then those inside. An or(...) then finds the INNER join the rest of the query needs and
         // reuses it, instead of joining the path LEFT and leaving the rest to join it again (R-FLT-10, D-26).
@@ -1333,6 +1337,18 @@ public final class ModelQuery<E, K, M> {
             joins.checkJoinFilters();
         }
         return built(query, joins, selection, parentKey, walk);
+    }
+
+    /**
+     * Renders on {@code probe}, a throwaway context, what this definition's statement reads on its own root, in the
+     * order {@link #assemble} resolves its joins; {@code splits} when the statement splits its {@code where}.
+     */
+    private void ownReads(JoinContext probe, boolean splits) {
+        modelColumns.forEach(column -> column.expression(probe));
+        orderBy.forEach(order -> order.column().expression(probe));
+        groupBy.forEach(key -> key.expression(probe));
+        List<Filter> terms = splits ? splitWhere(probe).root() : where;
+        ConditionGroup.clausePredicates(List.of(terms, having), probe);
     }
 
     /** The {@link BuiltQuery} of {@code query}, carrying {@code walk}'s checks, limit, key and join (R-SRC-14). */
@@ -1481,14 +1497,14 @@ public final class ModelQuery<E, K, M> {
         boolean readsToMany = false;
         var counted = new ArrayList<SelectField<M, ?>>(modelColumns);
         orderBy.forEach(order -> counted.add(order.column()));
-        // Every column the selection and order read, inside an expression or a window too, in content's order, so an
-        // or(...) filter reuses the INNER join they make as it does in content (R-FLT-10).
-        var columns = new LinkedHashSet<ColumnField<?, ?, ?>>();
-        counted.forEach(field -> readColumns(field, columns));
-        for (ColumnField<?, ?, ?> column : columns) {
-            TableField<?, ?> rowChanging = rowChangingPath(column.table());
+        // Every path the selection and order read, inside an expression or a window too, in content's order and joined
+        // as content joins it: a later or(...) filter reuses an INNER join (R-FLT-10), while one that only an or(...)
+        // of a selected value reads is LEFT, as is a RIGHT join that only a lift reads (R-FLT-27, D-406).
+        joins.ownReads(probe -> ownReads(probe, true));
+        for (var read : joins.reads(probe -> counted.forEach(field -> field.expression(probe)))) {
+            TableField<?, ?> rowChanging = rowChangingPath(read.table());
             if (rowChanging.parent() != null) {
-                readsToMany |= toMany(rowChanging.resolve(joins));
+                readsToMany |= toMany(joins.resolve(read, rowChanging));
             }
         }
         List<Predicate> restrictions = ConditionGroup.clausePredicates(List.of(where, having), joins).get(0);
@@ -1506,6 +1522,7 @@ public final class ModelQuery<E, K, M> {
         query.orderBy(List.<Order>of());
         selections.set(0, !readsToMany && hasToManyJoin(from) ? cb.countDistinct(id) : cb.count(id));
         query.multiselect(selections);
+        joins.finish();
         return built;
     }
 
@@ -1524,21 +1541,6 @@ public final class ModelQuery<E, K, M> {
             }
         }
         return narrowing ? table : untreated;
-    }
-
-    /**
-     * The columns {@code field} reads in the enclosing statement: a column itself, an expression's operands at any
-     * depth (a correlated value's lifted outer columns, not its inner ones), and a window's argument, partition and
-     * order keys; an aggregate reads none in an ungrouped statement.
-     */
-    private static void readColumns(SelectField<?, ?> field, Set<ColumnField<?, ?, ?>> columns) {
-        if (field instanceof ColumnField<?, ?, ?> column) {
-            columns.add(column.liftedFrom().orElse(column));
-        } else if (field instanceof ExpressionField<?, ?> expression) {
-            columns.addAll(expression.columns());
-        } else if (field instanceof WindowField<?, ?> window) {
-            window.readFields().forEach(read -> readColumns(read, columns));
-        }
     }
 
     private static boolean toMany(From<?, ?> from) {

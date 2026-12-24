@@ -36,6 +36,7 @@ import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -146,12 +147,43 @@ public final class JoinContext {
     /** In an {@code exists}, its path and the join it resolved to, for a nested {@code exists} to correlate with. */
     private TableField<?, ?> existsPath;
     private From<?, ?> existsFrom;
+    /** In an {@code exists}, the root of the statement or sub-select it is in, a join for a {@code through} child. */
+    private From<?, ?> enclosingRoot;
+    /** In an {@code exists} whose path joins no table, the enclosing query's node that holds the row it reads. */
+    private From<?, ?> correlatedRow;
+    /**
+     * That row once more, in the sub-query's own FROM, for an outer join: Hibernate renders every join below a
+     * correlated join as {@code INNER} (D-406). By {@link #root}, and by each treat of it that has such a join; empty
+     * until one needs it.
+     */
+    private final Map<From<?, ?>, From<?, ?>> rowAgain = new IdentityHashMap<>();
+    /** The node each treat this context made reads, by the treated node. */
+    private final Map<From<?, ?>, From<?, ?>> treatedOf = new IdentityHashMap<>();
+    /** The attributes from {@link #enclosingRoot} to {@link #root}. */
+    private List<String> rootPath = List.of();
     private int leftJoining;
     /**
-     * Whether a sub-query's lifted column resolves its path here and the path is below an entity join: a {@code RIGHT}
-     * join is then read as {@code LEFT}, since it would drop and add rows of this statement (R-FLT-17, D-405).
+     * Whether a sub-query's lifted column resolves its path here: a {@code RIGHT} join is then read as {@code LEFT},
+     * since it would drop and add rows of this statement (R-FLT-27, D-406).
      */
-    private boolean liftingBelowEntityJoin;
+    private boolean lifting;
+    /**
+     * Renders this statement's own reads, for {@link #resolveOwnReads} to learn their {@code RIGHT} joins before a
+     * lift makes one of them {@code LEFT}; {@code null} once asked, or for a context no lift shares joins with.
+     */
+    private Consumer<JoinContext> ownReads;
+    /**
+     * By declared key, the node each join path and treat was read by: outside every {@code or(...)}, {@code not(...)}
+     * and lift, where its declared type holds, or else where it was read first (D-406).
+     */
+    private final Map<JoinKey, Resolved> readAs = new HashMap<>();
+    /** The statement is built: a path resolved now is the node of {@link #readAs}, if the build read it (D-406). */
+    private boolean finished;
+    /** In the probe of {@link #reads}, each path read, in order; {@code null} everywhere else. */
+    private Set<Read> reads;
+
+    /** A join path or a treat read on a root: whether as {@code LEFT}, in an {@code or}/{@code not}, and by a lift. */
+    record Read(TableField<?, ?> table, boolean left, boolean lifted) {}
 
     /** The current {@code add(...)} predicate, whose reads no {@code TreatSite} records (D-156). */
     private Condition custom;
@@ -1338,24 +1370,139 @@ public final class JoinContext {
         ctx.enclosingLeftJoining = enclosingLeftJoining || leftJoining > 0;
         ctx.childCorrelation = childCorrelation;
         ctx.referenceCorrelation = referenceCorrelation;
+        ctx.enclosingRoot = existsPath == null ? root : enclosingRoot;
         ctx.existsPath = path;
         ctx.existsFrom = path.resolve(ctx);
+        From<?, ?> correlatedFrom = existsPath == null ? root : existsFrom;
+        if (path.entityJoin() == null && !path.isTreated() && joinsNoTable(ctx.root)) {
+            From<?, ?> row = correlatedRow != null ? correlatedRow : tableOf(correlatedFrom);
+            if (row instanceof Join<?, ?> join && join.getAttribute() instanceof PluralAttribute<?, ?, ?> elements
+                    && !(elements.getElementType() instanceof EntityType<?>)) {
+                // An element has no id to find its row by again, but only to-ones, which repeat no enclosing row.
+                ctx.correlated.put(ctx.root, new StatementJoin(this, correlatedFrom));
+            } else {
+                ctx.correlatedRow = row;
+                ctx.rootPath = existsPath == null ? List.of() : existsPath.attributes();
+            }
+        }
         sub.select(cb.literal(1));
         List<Predicate> terms = inner.apply(ctx);
         var where = new ArrayList<>(ctx.requiredConditions);
         TableField<?, ?> entityJoin = path.entityJoin();
-        if (entityJoin != null && !terms.isEmpty()) {
+        if (!terms.isEmpty() && (entityJoin != null
+                || !path.isTreated() && ctx.rowAgain.isEmpty() && joinsNoTable(ctx.root))) {
             // Nothing but correlations is no FROM, which Hibernate renders empty once a term reads an embeddable, as a
-            // custom predicate may unseen. The entity join again, equal to itself, is one, and is there if the path is.
-            // Not the path's target: an enabled Hibernate filter hides a root's row, but no to-one's (D-405).
-            From<?, ?> joined = entityJoin.resolve(ctx);
-            where.add(cb.equal(sub.from((Class) joined.getJavaType()), joined));
+            // custom predicate may unseen. The entity join again, or the enclosing root, equal to itself, is one, and
+            // is there if the path is. Not the path's target: an enabled Hibernate filter hides a root's row, but no
+            // to-one's (D-405, D-406).
+            if (entityJoin == null) {
+                where.add(ctx.enclosingRootAgain().equality());
+            } else {
+                From<?, ?> joined = entityJoin.resolve(ctx);
+                where.add(cb.equal(sub.from((Class) joined.getJavaType()), joined));
+            }
         }
         where.addAll(terms);
         if (!where.isEmpty()) {
             sub.where(where.toArray(Predicate[]::new));
         }
         return cb.exists(sub);
+    }
+
+    /** A root of this sub-query for the enclosing statement's or sub-select's root entity, and that it is its row. */
+    private record RootAgain(Root<?> root, Predicate equality) {}
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private RootAgain enclosingRootAgain() {
+        From<?, ?> node = enclosingRoot;
+        while (node instanceof Join<?, ?> join) {
+            node = join.getParent();
+        }
+        Subquery<?> sub = (Subquery<?>) query;
+        Root<?> correlatedRoot = sub.correlate((Root) node);
+        Root<?> again = sub.from((Class) correlatedRoot.getJavaType());
+        existsJoined.add(correlatedRoot.getJavaType()); // so a write knows the sub-query reads its target (R-WRT-11)
+        return new RootAgain(again, cb.equal(again, correlatedRoot));
+    }
+
+    /**
+     * {@code parent}, {@link #root} or an embeddable or a treat of it, on the row found again from the enclosing root
+     * along the path it was found by, so that every join below it keeps its type. Each join of that path is there and
+     * repeats the enclosing one, whose {@code on(...)} the row passed.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private From<?, ?> onRowAgain(From<?, ?> parent) {
+        From<?, ?> found = rowAgain.get(parent);
+        if (found != null) {
+            return found;
+        }
+        From<?, ?> untreated = treatedOf.get(parent);
+        if (untreated != null) {
+            From<?, ?> row = onRowAgain(untreated);
+            From<?, ?> treated = renderOptions.treatRenderer().orElseThrow()
+                    .treat(cb, (From) row, (Class) parent.getJavaType());
+            rowAgain.put(parent, treated);
+            if (!treatedOf.containsKey(untreated)) {
+                // Read as a treat alone, the row would be narrowed to the subtype, and lost when it is another.
+                requiredConditions.add(cb.isNotNull(ModelQuery.entityId(row,
+                        EntityJoin.idAttributes(entityOf(row)).keySet().iterator().next())));
+            }
+            return treated;
+        }
+        if (parent != root) {
+            Join<?, ?> embeddable = (Join<?, ?>) parent;
+            return onRowAgain(embeddable.getParent()).join(embeddable.getAttribute().getName());
+        }
+        RootAgain again = enclosingRootAgain();
+        From<?, ?> node = rejoined(enclosingRoot, again.root());
+        for (String attribute : rootPath) {
+            node = node.join(attribute);
+        }
+        rowAgain.put(root, node);
+        requiredConditions.add(again.equality());
+        if (correlatedRow instanceof Join<?, ?> row) {
+            requiredConditions.add(cb.equal(tableOf(node), ((Subquery<?>) query).correlate((Join) row)));
+        }
+        return node;
+    }
+
+    private static EntityType<?> entityOf(From<?, ?> node) {
+        return node instanceof Root<?> root ? root.getModel()
+                : (EntityType<?>) (((Join<?, ?>) node).getAttribute() instanceof PluralAttribute<?, ?, ?> elements
+                        ? elements.getElementType() : ((SingularAttribute<?, ?>) ((Join<?, ?>) node).getAttribute())
+                                .getType());
+    }
+
+    /** Whether {@code from} is {@link #root}, or an embeddable or a treat of it. */
+    private boolean isOnRoot(From<?, ?> from) {
+        From<?, ?> untreated = treatedOf.get(from);
+        return from == root || untreated != null && isOnRoot(untreated)
+                || from instanceof Join<?, ?> join && isEmbeddable(join) && isOnRoot(join.getParent());
+    }
+
+    /** {@code from} joined again from {@code root}, the same entity as its own root. */
+    private static From<?, ?> rejoined(From<?, ?> from, From<?, ?> root) {
+        return from instanceof Join<?, ?> join
+                ? rejoined(join.getParent(), root).join(join.getAttribute().getName()) : root;
+    }
+
+    /** {@code from}, or for an embeddable the nearest node above it that is a table's. */
+    private static From<?, ?> tableOf(From<?, ?> from) {
+        From<?, ?> node = from;
+        while (node instanceof Join<?, ?> join && isEmbeddable(join)) {
+            node = join.getParent();
+        }
+        return node;
+    }
+
+    /** Whether {@code from} has no join but of embeddables, whose columns are its own. */
+    private static boolean joinsNoTable(From<?, ?> from) {
+        return from.getJoins().stream().allMatch(join -> isEmbeddable(join) && joinsNoTable(join));
+    }
+
+    private static boolean isEmbeddable(Join<?, ?> join) {
+        return join.getAttribute() instanceof SingularAttribute<?, ?> attribute
+                && attribute.getPersistentAttributeType() == Attribute.PersistentAttributeType.EMBEDDED;
     }
 
     /**
@@ -1397,18 +1544,13 @@ public final class JoinContext {
 
     /**
      * {@code column} resolved on {@code origin}, the enclosing context, and correlated into this context's sub-query,
-     * its joins {@code LEFT} when {@code left}: {@code MQ1311} for a path crossing a collection (R-FLT-17, R-FLT-27).
+     * its joins {@code LEFT} when {@code left}, and a {@code RIGHT} one {@code LEFT} always, unless {@code origin}'s
+     * own reads make it: {@code MQ1311} for a path crossing a collection (R-FLT-17, R-FLT-27, D-406).
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     private <T, C> Path<C> liftedSubqueryColumn(ColumnField<?, T, C> column, JoinContext origin, boolean left) {
-        From<?, ?> from;
-        boolean enclosing = origin.liftingBelowEntityJoin;
-        origin.liftingBelowEntityJoin = column.table().entityJoin() != null;
-        try {
-            from = left ? origin.leftJoining(() -> column.table().resolve(origin)) : column.table().resolve(origin);
-        } finally {
-            origin.liftingBelowEntityJoin = enclosing;
-        }
+        TableField<?, ?> table = column.table();
+        From<?, ?> from = left ? origin.leftJoining(() -> origin.lifted(table)) : origin.lifted(table);
         for (From<?, ?> node = from; node != origin.root && node instanceof Join<?, ?> join;
                 node = join.getParent()) {
             if (join.getAttribute() instanceof PluralAttribute<?, ?, ?>) {
@@ -1424,6 +1566,118 @@ public final class JoinContext {
         ctx.readsToOneLeft = origin.readsToOneLeft;
         ctx.customized = origin.customized;
         return column.path(ctx);
+    }
+
+    /**
+     * {@code table} resolved for a lifted column: a {@code RIGHT} step is the join this statement's own reads make, or
+     * else a {@code LEFT} one, whichever of them resolves first (R-FLT-27, D-406).
+     */
+    From<?, ?> lifted(TableField<?, ?> table) {
+        if (!leftJoinsOnly && table.hasStep(JoinType.RIGHT)) {
+            TableField<?, ?> entityJoin = table.entityJoin();
+            JoinedSource joined = entityJoin == null ? null : joinedSources.get(entityJoin.key());
+            (joined == null ? this : joined.statement()).resolveOwnReads();
+        }
+        boolean enclosing = lifting;
+        lifting = true;
+        try {
+            return table.resolve(this);
+        } finally {
+            lifting = enclosing;
+        }
+    }
+
+    /**
+     * Tells this context its statement is built. An executor resolves a selected value's columns again, to look at
+     * their joins, out of the {@code or(...)} or the lift that read them {@code LEFT}. A path the build read is then
+     * the node it was read by, since its declared types, or a step above it that is also {@code INNER}, would add a
+     * join that changes the rows (D-406).
+     */
+    void finish() {
+        finished = true;
+    }
+
+    /** {@code render} renders every read of this statement's own that joins on it, for {@link #lifted}. */
+    void ownReads(Consumer<JoinContext> render) {
+        ownReads = render;
+    }
+
+    /**
+     * Makes the joins this statement's own reads need when one is {@code RIGHT}: a lift that came first would make it
+     * {@code LEFT}, and the read would join the path again, so the lift would miss the rows the {@code RIGHT} join
+     * adds.
+     */
+    private void resolveOwnReads() {
+        Consumer<JoinContext> render = ownReads;
+        if (render == null) {
+            return;
+        }
+        ownReads = null;
+        Set<Read> own = reads(render);
+        own.removeIf(Read::lifted);
+        if (own.stream().noneMatch(read -> read.table().hasStep(JoinType.RIGHT))) {
+            return;
+        }
+        // The lift being resolved belongs to a term in progress, which these joins are no part of.
+        int left = leftJoining;
+        List<Join<?, ?>> touched = touchedToMany;
+        ChildLoad<?, ?> ranked = rankedChild;
+        boolean filtering = buildingFilter;
+        Condition predicate = custom;
+        leftJoining = 0;
+        touchedToMany = null;
+        rankedChild = null;
+        buildingFilter = false;
+        custom = null;
+        try {
+            own.forEach(read -> {
+                // A path of LEFT joins alone changes no row and no other join, and may read a node a count omits.
+                if (read.table().hasStep(JoinType.RIGHT) || read.table().hasStep(JoinType.INNER)) {
+                    resolve(read, read.table());
+                }
+            });
+        } finally {
+            leftJoining = left;
+            touchedToMany = touched;
+            rankedChild = ranked;
+            buildingFilter = filtering;
+            custom = predicate;
+        }
+    }
+
+    /**
+     * The join paths {@code render} reads on this root, in order. Since a filter is a lambda, they are learnt by
+     * rendering into a throwaway sub-query.
+     */
+    Set<Read> reads(Consumer<JoinContext> render) {
+        Subquery<Integer> scratch = query.subquery(Integer.class);
+        Root<?> stand = source == null ? scratch.from(rootType) : scratch.correlate((Root<?>) root);
+        JoinContext probe = new JoinContext(stand, rootType, cb, scratch, rootKey, Set.of(), renderOptions,
+                new HashSet<>(), outer, new StatementState(), new LinkedHashMap<>(), new LinkedHashMap<>(),
+                new ArrayList<>(), new HashMap<>());
+        probe.readsToOneLeft = readsToOneLeft;
+        probe.customized = customized;
+        probe.source = source;
+        probe.associationKey = associationKey;
+        probe.associationParentKey = associationParentKey;
+        probe.joinFilters = joinFilters;
+        probe.adoptForProbe(this, scratch::from);
+        probe.reads = new LinkedHashSet<>();
+        render.accept(probe);
+        return probe.reads;
+    }
+
+    /** {@code table}, the path {@code read} reads or a part of it, joined as that read joins it. */
+    From<?, ?> resolve(Read read, TableField<?, ?> table) {
+        Supplier<From<?, ?>> join = () -> read.lifted() ? lifted(table) : table.resolve(this);
+        return read.left() ? leftJoining(join) : join.get();
+    }
+
+    /** Records {@code table}, a join path or a treat resolved on this root, in a probe. */
+    void read(TableField<?, ?> table) {
+        if (reads != null) {
+            reads.add(new Read(table, leftJoining > 0, lifting));
+        }
     }
 
     /**
@@ -1524,8 +1778,9 @@ public final class JoinContext {
         var sq = correlatedSubSelect(sub, correlation, type, ctx -> {
             Expression<?> column = sub.column().expression(ctx);
             if (terminal == Correlated.Terminal.FIRST) {
-                orderBy.forEach(order -> orders.addAll(order.toOrders(ctx, cb)));
-                SubqueryOrders.appendId((Root<?>) ctx.root, cb, orders);
+                List<Order> rendered = ctx.reads == null ? orders : new ArrayList<>(); // a probe's are thrown away
+                orderBy.forEach(order -> rendered.addAll(order.toOrders(ctx, cb)));
+                SubqueryOrders.appendId((Root<?>) ctx.root, cb, rendered);
             }
             return ExpressionField.raw(switch (terminal) {
                 case COUNT -> RowCounts.count(ctx, column);
@@ -1560,6 +1815,11 @@ public final class JoinContext {
                 existsJoined, this, statementState, parameters, foreignKeyReads, narrowings, joinedSources);
         ctx.readsToOneLeft = readsToOneLeft;
         ctx.customized = customized;
+        ctx.ownReads(probe -> {
+            selection.apply(probe);
+            ConditionGroup.toPredicates(sub.filters(), probe);
+            restrictions.apply(probe);
+        });
         sq.select(selection.apply(ctx));
         var terms = new ArrayList<>(ConditionGroup.toPredicates(sub.filters(), ctx));
         terms.addAll(restrictions.apply(ctx));
@@ -1622,6 +1882,10 @@ public final class JoinContext {
         if (outerNode != null) {
             return joinOnStatement(outerNode, key, attribute, type, condition, description);
         }
+        Resolved built = finished ? readAs.get(key) : null;
+        if (built != null) {
+            return sameCondition(built, condition, description);
+        }
         // The parent's own cache key, so a join below a join whose type changed is keyed under it.
         JoinKey parentKey = keys.getOrDefault(parent, key.parent());
         JoinType resolvedType = resolvedType(key, parentKey, type);
@@ -1645,13 +1909,8 @@ public final class JoinContext {
         }
         Resolved cached = joins.get(cacheKey);
         if (cached != null) {
-            // Lambdas cannot be compared, so an equal key must carry the very same condition instance (R-COL-04).
-            if (cached.condition() != condition) {
-                throw new ModelQueryDefinitionException(
-                        MqCode.MQ1101, description + " is defined twice with different on(...) conditions");
-            }
-            touch(cached.from());
-            return cached.from();
+            readAs(key, cached);
+            return sameCondition(cached, condition, description);
         }
         if (buildingFilter) {
             throw JoinFilterChecks.refused(description + ": a joinFilter(...) column reads a path below the filtered "
@@ -1659,13 +1918,16 @@ public final class JoinContext {
         }
         Join<?, ?> join;
         try {
-            join = parent.join(attribute, resolvedType);
+            join = (resolvedType != JoinType.INNER && correlatedRow != null && isOnRoot(parent)
+                    ? onRowAgain(parent) : parent).join(attribute, resolvedType);
         } catch (IllegalArgumentException e) {
             throw new ModelQueryDefinitionException(MqCode.MQ1002, description + ": "
                     + parent.getJavaType().getSimpleName() + " has no attribute '" + attribute + "'", e);
         }
         // The filter's own columns must resolve this join while its ON is being built (R-COL-39).
-        joins.put(cacheKey, new Resolved(join, condition));
+        Resolved made = new Resolved(join, condition);
+        joins.put(cacheKey, made);
+        readAs(key, made);
         keys.put(join, cacheKey);
         var predicates = new ArrayList<Predicate>();
         if (condition != null) {
@@ -1691,6 +1953,25 @@ public final class JoinContext {
             existsJoined.add(join.getJavaType());
         }
         return join;
+    }
+
+    /** {@code cached}'s node, whose condition {@code condition} must be. */
+    private From<?, ?> sameCondition(Resolved cached, Object condition, String description) {
+        // Lambdas cannot be compared, so an equal key must carry the very same condition instance (R-COL-04).
+        if (cached.condition() != condition) {
+            throw new ModelQueryDefinitionException(
+                    MqCode.MQ1101, description + " is defined twice with different on(...) conditions");
+        }
+        touch(cached.from());
+        return cached.from();
+    }
+
+    private void readAs(JoinKey key, Resolved node) {
+        if (leftJoining == 0 && !lifting) {
+            readAs.put(key, node);
+        } else {
+            readAs.putIfAbsent(key, node);
+        }
     }
 
     /** An entity join, or a to-one join below it, and the context of the statement it is made on. */
@@ -1731,12 +2012,18 @@ public final class JoinContext {
     private From<?, ?> joinOnStatement(StatementJoin parent, JoinKey key, String attribute, JoinType type,
             BiFunction<? extends From<?, ?>, CriteriaBuilder, ?> condition, String description) {
         JoinContext statement = parent.statement();
-        JoinType kept = type != JoinType.RIGHT ? type
-                : liftingBelowEntityJoin ? JoinType.LEFT : semiJoin ? type : JoinType.INNER;
+        JoinType kept = type != JoinType.RIGHT || lifting || semiJoin ? type : JoinType.INNER;
         Supplier<From<?, ?>> join = () ->
                 statement.join(key, parent.join(), attribute, kept, condition, description);
         boolean restricts = restrictsSubquery(key, kept);
-        From<?, ?> made = restricts || leftJoining > 0 ? statement.leftJoining(join) : join.get();
+        boolean enclosing = statement.lifting;
+        statement.lifting = lifting;
+        From<?, ?> made;
+        try {
+            made = restricts || leftJoining > 0 ? statement.leftJoining(join) : join.get();
+        } finally {
+            statement.lifting = enclosing;
+        }
         From<?, ?> inner = null;
         for (Map.Entry<From<?, ?>, StatementJoin> known : correlated.entrySet()) {
             if (known.getValue().join() == made) {
@@ -1816,7 +2103,8 @@ public final class JoinContext {
                     + "add(...) has no site the provider's table can check; filter it with a typed condition");
         }
         JoinKey cacheKey = new JoinKey(keys.getOrDefault(parent, key.parent()), subtype.getName(), null, "");
-        Resolved cached = joins.get(cacheKey);
+        Resolved built = finished ? readAs.get(key) : null;
+        Resolved cached = built != null ? built : joins.get(cacheKey);
         From<?, T> treated;
         if (cached != null) {
             treated = (From<?, T>) cached.from();
@@ -1826,11 +2114,14 @@ public final class JoinContext {
                             + ": a treated path needs the provider's TreatRenderer (ProviderSupport#treats(emf))"));
             treated = subtype.isAssignableFrom(reached) ? (From<?, T>) parent
                     : renderer.treat(cb, (From) parent, subtype);
-            joins.put(cacheKey, new Resolved(treated, null));
+            cached = new Resolved(treated, null);
+            joins.put(cacheKey, cached);
             if (treated != parent) {
                 keys.put(treated, cacheKey);
+                treatedOf.put(treated, parent);
             }
         }
+        readAs(key, cached);
         if (treated != parent && parent == root && declares != null) {
             if (declared == null) {
                 declared = new Declared(declares, reached);
@@ -1851,14 +2142,10 @@ public final class JoinContext {
         if (required.contains(key)) {
             return JoinType.INNER; // a LEFT join would make every row "exist"
         }
-        if (leftJoining > 0 && type == JoinType.INNER
-                && !joins.containsKey(new JoinKey(parentKey, key.attribute(), JoinType.INNER, key.alias()))) {
-            return JoinType.LEFT;
+        if (joins.containsKey(new JoinKey(parentKey, key.attribute(), type, key.alias()))) {
+            return type;
         }
-        if (liftingBelowEntityJoin && type == JoinType.RIGHT
-                && !joins.containsKey(new JoinKey(parentKey, key.attribute(), JoinType.RIGHT, key.alias()))) {
-            return JoinType.LEFT;
-        }
-        return type;
+        boolean left = leftJoining > 0 && type == JoinType.INNER || lifting && type == JoinType.RIGHT;
+        return left ? JoinType.LEFT : type;
     }
 }

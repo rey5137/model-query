@@ -8,7 +8,9 @@ import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.metamodel.ManagedType;
 import jakarta.persistence.metamodel.PluralAttribute;
 import jakarta.persistence.metamodel.SingularAttribute;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiFunction;
@@ -303,7 +305,9 @@ public final class TableField<P, T> {
             }
             From<?, ?> reached = parent.rootEntity != null && parent.joinName == null
                     ? ctx.root() : parent.resolve(ctx, owner, false);
-            return ctx.treat(key, reached, subtype, prefix(owner) + describe(), read);
+            From<?, T> treated = ctx.treat(key, reached, subtype, prefix(owner) + describe(), read);
+            ctx.read(this);
+            return treated;
         }
         if (joinName != null) {
             return (From<?, T>) (source ? ctx.joinedSource(key, prefix(owner) + describe())
@@ -332,6 +336,7 @@ public final class TableField<P, T> {
         From<?, P> parentFrom = parent.resolve(ctx, owner, false);
         From<?, T> joined = (From<?, T>) ctx.join(key, parentFrom, attribute, type, condition,
                 prefix(owner) + describe());
+        ctx.read(this);
         if (entityJoin() != null && joined instanceof jakarta.persistence.criteria.Join<?, ?> join
                 && join.getAttribute() instanceof jakarta.persistence.metamodel.PluralAttribute<?, ?, ?>) {
             throw new ModelQueryDefinitionException(MqCode.MQ1911, prefix(owner) + describe()
@@ -370,6 +375,30 @@ public final class TableField<P, T> {
     /** Whether this is a named entity join rather than an entity root (R-SRC-23). */
     boolean isJoinedEntity() {
         return !source && joinName != null;
+    }
+
+    /** The attributes this path joins, from its root down. */
+    List<String> attributes() {
+        var attributes = new ArrayList<String>();
+        for (TableField<?, ?> node = this; node.parent != null; node = node.parent) {
+            attributes.add(0, node.attribute);
+        }
+        return attributes;
+    }
+
+    /** Whether this node, or one above it, is a treat. */
+    boolean isTreated() {
+        return subtype != null || parent != null && parent.isTreated();
+    }
+
+    /** Whether this path has a step of {@code type}. */
+    boolean hasStep(JoinType type) {
+        for (JoinKey step = key; step != null; step = step.parent()) {
+            if (step.type() == type) {
+                return true;
+            }
+        }
+        return false;
     }
 
     JoinKey key() {
