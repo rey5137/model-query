@@ -46,6 +46,29 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 - A bulk write with an `exists` nested on the enclosing `exists`' own path now selects its keys first on MySQL, which
   cannot read the written table in a sub-query.
 - A binder that throws from `OperandBinder#converts` (`@Incubating`) is now `MQ1502`, the cause kept.
+- **Breaking:** a count of a query that selects or orders by a column joined through a subtype's foreign key now fails
+  with `MQ4016` when another subtype of the `SINGLE_TABLE` hierarchy maps the same foreign key column and the count
+  keeps the join: an `INNER` one, or one that leads to a to-many join. So does one that joins through an embeddable that
+  also holds a formula, or, on Hibernate 6.6, through an attribute that only a deeper subtype declares. `list` of such
+  a query already failed so. Map the formula on the entity, or treat to the subtype that declares the attribute.
+- **Breaking:** a query that reads a subtype of a `SINGLE_TABLE` hierarchy through a collection inside an embeddable,
+  through a one-to-one there without a foreign key column of its own, or through the id or discriminator column mapped
+  there, now fails with `MQ4016`. Hibernate does not restrict such a read to the subtype, so rows of other subtypes
+  showed its values, or were listed and counted. A one-to-one whose other side is typed as the subtype still works. Use
+  an entity join, or map the association on the entity instead of the embeddable.
+- **Breaking:** a query that reads an embeddable through a subtype when a supertype declares the embeddable now fails
+  with `MQ4016`, on `SINGLE_TABLE` and `JOINED`. Rows of other types showed its values. Read it through the supertype,
+  and filter with `ofType(...)` if only the subtype's rows are wanted.
+- **Breaking:** on Hibernate 6.6, a query that joins, through a subtype, an attribute that more than one of that
+  subtype's own subtypes declares now always fails with `MQ4016`. Through a one-to-one without a foreign key column of
+  its own, it read one of them and lost the other's rows or values. So does one that a single such subtype of a
+  `TABLE_PER_CLASS` hierarchy declares, when it has no foreign key column of its own or another subtype maps the same
+  column: other rows showed values. Treat to the subtype that declares the attribute.
+- **Breaking:** a query that reads a formula inside an embeddable of a `JOINED` subtype now fails with `MQ4016`,
+  because rows of other subtypes can show its value. Map the formula on the entity.
+- A query that reads a subtype of a `SINGLE_TABLE` hierarchy through a one-to-one without a foreign key column of its
+  own, or through a column of an embeddable that no other subtype maps, no longer fails with `MQ4016` because another
+  subtype declares such a one-to-one or maps another column of the embeddable.
 - **Breaking:** a change set now checks constraints in validation groups, and the Spring Boot starter checks field
   constraints with the context's `Validator`, so a request that passed unchecked can now be rejected and its messages
   may become your application's own. A model whose constraint names a group the generated change set cannot name is a
@@ -165,6 +188,13 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 - An `exists` nested on the enclosing `exists`' own path, and one on an embeddable, no longer fails with a SQL syntax
   error when it reads an embeddable's attribute. One that read a `LEFT` path, in an `or` for example, no longer treats
   the path as `INNER`, which lost rows.
+- Counts, pages and exports no longer lose or repeat rows when a selected or ordered `CASE` or correlated value holds an
+  empty `in` or `notIn` over a joined column. Over a to-many column, such a value no longer fails with `MQ2204`.
+- A count of a query that reads a subtype's column no longer counts too few rows when a selected or ordered column is
+  read through a `LEFT` to-many join of the subtype. Over a hierarchy that `list` refuses with `MQ4016`, such a count
+  is now `MQ4016` too.
+- `outer.column(...)` over a path declared `RIGHT` no longer returns or writes other rows by the order of the filters in
+  a sub-select given to `in`, in an insert-select or in the keys of a write.
 
 - A constraint in a validation group was never checked on a change set. `@ValidChanges` is now repeatable and generated
   once per distinct set of groups.

@@ -109,6 +109,7 @@ public final class MapLoad<M, K, V> {
                 query.where(filters.toArray(Predicate[]::new));
             }
             child.checkJoinFilters();
+            child.finish();
         } else {
             selections.add(mapJoin.value());
         }
@@ -122,6 +123,7 @@ public final class MapLoad<M, K, V> {
         }
         query.multiselect(selections);
         query.orderBy(cb.asc(key));
+        joins.finish();
         return new Statement(query, joins, key, rowSelection, mapper, elementQuery);
     }
 

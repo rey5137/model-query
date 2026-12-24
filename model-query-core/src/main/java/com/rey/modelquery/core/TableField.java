@@ -306,7 +306,7 @@ public final class TableField<P, T> {
             From<?, ?> reached = parent.rootEntity != null && parent.joinName == null
                     ? ctx.root() : parent.resolve(ctx, owner, false);
             From<?, T> treated = ctx.treat(key, reached, subtype, prefix(owner) + describe(), read);
-            ctx.read(this);
+            ctx.read(this, treated);
             return treated;
         }
         if (joinName != null) {
@@ -336,13 +336,24 @@ public final class TableField<P, T> {
         From<?, P> parentFrom = parent.resolve(ctx, owner, false);
         From<?, T> joined = (From<?, T>) ctx.join(key, parentFrom, attribute, type, condition,
                 prefix(owner) + describe());
-        ctx.read(this);
+        ctx.read(this, joined);
         if (entityJoin() != null && joined instanceof jakarta.persistence.criteria.Join<?, ?> join
                 && join.getAttribute() instanceof jakarta.persistence.metamodel.PluralAttribute<?, ?, ?>) {
             throw new ModelQueryDefinitionException(MqCode.MQ1911, prefix(owner) + describe()
                     + ": a path below an entity join must be to-one");
         }
         return joined;
+    }
+
+    /** The node {@code ctx}'s built statement read this path by, or {@code null} when it never did (D-407). */
+    From<?, ?> builtNode(JoinContext ctx) {
+        if (subtype != null) {
+            return ctx.readNode(key);
+        }
+        if (joinName != null) {
+            return ctx.joinedNode(key);
+        }
+        return rootEntity != null || key.equals(ctx.rootKey()) ? ctx.root() : ctx.readNode(key);
     }
 
     /** The root of the entity join this path starts at, or {@code null} for a path from any other root. */

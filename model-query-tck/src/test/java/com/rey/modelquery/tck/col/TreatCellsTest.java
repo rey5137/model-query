@@ -557,6 +557,10 @@ class TreatCellsTest {
         final ColumnField<String, C, String> innerNumber;
         /** The card's owner, an inner join below a left treated join. */
         final ColumnField<String, H, Long> ownerId;
+        /** The card's owner, an inner join below an inner treated join. */
+        final ColumnField<String, H, Long> innerOwnerId;
+        /** The parent holder's card, a left treated join below an inner join, which a count keeps whole. */
+        final ColumnField<String, C, String> parentNumber;
         /** The card's attributes whose column a sibling also maps ({@code SINGLE_TABLE}, AC-COL-51). */
         final Set<String> sharedAttributes = new HashSet<>();
         /** Factory settings set to {@code true}. */
@@ -594,6 +598,12 @@ class TreatCellsTest {
                     TableField.<H, P>join(holders, "payment", JoinType.INNER).treat(card), "number", String.class);
             this.ownerId = ColumnField.of(String.class, TableField.<C, H>join(leftCards, "owner", JoinType.INNER),
                     "id", Long.class);
+            this.innerOwnerId = ColumnField.of(String.class, TableField.<C, H>join(
+                    TableField.<H, P>join(holders, "payment", JoinType.INNER).treat(card), "owner", JoinType.INNER),
+                    "id", Long.class);
+            this.parentNumber = ColumnField.of(String.class, TableField.<H, P>join(
+                    TableField.<H, H>join(holders, "parent", JoinType.INNER), "payment", JoinType.LEFT).treat(card),
+                    "number", String.class);
             this.type = Expr.typeOf(String.class, root);
             this.leftPayments = TableField.join(holders, "payment", JoinType.LEFT);
             this.leftType = Expr.typeOf(String.class, leftPayments);
@@ -616,8 +626,8 @@ class TreatCellsTest {
         }
 
         /**
-         * A site's kind: a type read, a treated join's own site, a read of a shared column, or any other treated
-         * read.
+         * A site's kind: a type read, a treated join's own site in a count, with a path the count joins below it or
+         * without, a read of a shared column, or any other treated read.
          */
         String kind(TreatSite site) {
             if (site.uses().contains(TreatUse.TYPE)) {
@@ -626,6 +636,9 @@ class TreatCellsTest {
             String attribute = site.attribute().orElse(null);
             if (attribute == null) {
                 return "join";
+            }
+            if (site.uses().equals(Set.of(TreatUse.LEFT_JOIN)) || site.uses().equals(Set.of(TreatUse.INNER_JOIN))) {
+                return "path";
             }
             int dot = attribute.indexOf('.');
             return sharedAttributes.contains(dot < 0 ? attribute : attribute.substring(0, dot)) ? "shared" : "column";
@@ -665,6 +678,12 @@ class TreatCellsTest {
                     }
                 }
             });
+            // A path below a treat is a count's joined cell only in these two sets; read, it is a column's (D-407).
+            Set<Set<TreatUse>> paths = admitted(renderer, payment, card, Optional.of("owner"), StatementShape.COUNT,
+                    true);
+            paths.retainAll(uses("LEFT_JOIN", "INNER_JOIN"));
+            assertThat(paths).as(name + " path").isEqualTo(ran.get(key("path", StatementShape.COUNT, true)));
+            kinds.put("path", Optional.of("owner"));
             assertThat(ran.keySet()).as(name).allMatch(key -> kinds.containsKey(key.substring(0, key.indexOf(' '))));
         }
 
@@ -880,6 +899,19 @@ class TreatCellsTest {
                     innerJoin));
             cases.add(new Case("an inner join below a left treated join", holderPairs(ownerId), List.of("11:14"),
                     uses("SELECT+LEFT_JOIN"), uses("LEFT_JOIN")));
+            // On TABLE_PER_CLASS the preflight refuses a treated join the count reads no column of, so the cell runs
+            // beside a filter that reads one.
+            cases.add(new Case("a left treated join below an inner join", holderPairs(parentNumber),
+                    List.of("12:null", "13:1111"), uses("SELECT+LEFT_JOIN"),
+                    payment == CellEntities.TpPayment.class ? null : uses("LEFT_JOIN")));
+            cases.add(new Case("a filtered left treated join below an inner join",
+                    ModelQuery.builder(holders, row -> row.get(holderId) + ":" + row.get(parentNumber))
+                            .select(SelectSet.of(holderId, parentNumber)).primaryKey(PrimaryKey.of(holderId))
+                            .where(f -> f.eq(parentNumber, "1111")).orderBy(holderId.asc()).build(),
+                    List.of("13:1111"), uses("SELECT+LEFT_JOIN", "PREDICATE+LEFT_JOIN"),
+                    uses("LEFT_JOIN", "PREDICATE+LEFT_JOIN")));
+            cases.add(new Case("an inner join below an inner treated join", holderPairs(innerOwnerId),
+                    List.of("11:14"), uses("SELECT+INNER_JOIN"), innerJoin));
             for (var join : List.of("LEFT_JOIN", "INNER_JOIN")) {
                 var value = join.equals("LEFT_JOIN") ? leftNumber : innerNumber;
                 boolean left = join.equals("LEFT_JOIN");
@@ -1263,10 +1295,12 @@ class TreatCellsTest {
             for (Object each : List.of(p1, p2, p3, p4, p5)) {
                 em.persist(each);
             }
-            em.persist(holder(10, p1, p2));
-            em.persist(holder(11, p2, p2));
-            em.persist(holder(12, p4, null));
-            em.persist(holder(13, p5, p5));
+            Object h10 = holder(10, p1, p2);
+            Object h11 = holder(11, p2, p2);
+            em.persist(h10);
+            em.persist(h11);
+            em.persist(row(holder, 12, null, "payment", p4, "parent", h10));
+            em.persist(row(holder, 13, null, "payment", p5, "card", p5, "parent", h11));
             em.persist(holder(15, p3, null));
         }
 

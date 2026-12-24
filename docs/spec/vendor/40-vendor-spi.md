@@ -435,7 +435,8 @@ before the first statement; a refusal is `MQ4016`, naming the model, the attribu
 strategy and the reason. Nothing is cached: each call checks again. A site is one treated read in one statement:
 
 - `entity` is the entity the treated node treats and `subtype` its subtype; `attribute` is the attribute path read
-  through it, empty for a treated join's own rendering;
+  through it; for a treated join's own rendering in a count, the path the count joins below the treat, empty when
+  it joins none (D-407);
 - `shape` is the statement it sits in: `CONTENT` (a list, page, keyset or export page, `one`, `byKeys`), `COUNT` (a
   total or `count(q)`), `GROUPED` (a statement with `GROUP BY` or an aggregate select), `GROUPED_COUNT` (the count of
   a grouped statement's groups, which the engine counts client-side, its sites checked as `GROUPED`, when the
@@ -485,13 +486,25 @@ root (R-COL-31), but not its `LEFT_JOIN` form, which treats twice when anchored 
 sets: the same predicate and `NULL_TEST` sets
 (the three null-accepting ones as `count(root.id)`, `S2_FRESH_COUNT_ID`), their `LEFT_JOIN` and `INNER_JOIN` forms
 of `PREDICATE`, `NULL_TEST`, `{NULL_TEST, NEGATED}` and `{PREDICATE, NULL_TEST, DISJUNCTION}`, and a treated join a
-count keeps, `{INNER_JOIN}` or `{LEFT_JOIN}` with no attribute. A `SINGLE_TABLE` column more than one entity of the
-hierarchy maps (AC-COL-51) is admitted in `CONTENT` `SELECT`, `ORDER`, `{SELECT, EXPRESSION}` and the unjoined
-predicate and `NULL_TEST` sets without `SUBQUERY`, and in `COUNT` only in the `or` cells that passed on the spike's
-count path: the predicate and `NULL_TEST` sets with `DISJUNCTION` and without `SUBQUERY`, less
-`{PREDICATE, NULL_TEST, DISJUNCTION}`, which a standalone `ne` also reports. A dotted path's column is its first
-segment's; a join or path through a shared column, or an attribute whose columns the renderer can't read, is refused on
-`SINGLE_TABLE` (D-156). A standalone predicate on it in a `COUNT` is refused until the root-id count is
+count keeps, `{INNER_JOIN}` or `{LEFT_JOIN}`, unless the path below it goes through a shared column (D-407). A
+`SINGLE_TABLE` column more than one entity of the hierarchy maps (AC-COL-51) is admitted in `CONTENT` `SELECT`,
+`ORDER`, `{SELECT, EXPRESSION}` and the unjoined predicate and `NULL_TEST` sets without `SUBQUERY`, and in `COUNT` only
+in the `or` cells that passed on the spike's count path: the predicate and `NULL_TEST` sets with `DISJUNCTION` and
+without `SUBQUERY`, less
+`{PREDICATE, NULL_TEST, DISJUNCTION}`, which a standalone `ne` also reports. A dotted path's columns are its first
+segment's, or below an embeddable those of the component it names, and a join of an embeddable itself goes through
+none. A one-to-one without a foreign key of its own (the inverse side, or one on the id) joins on the id, which a row of
+any type has: as a join of the treat itself it is admitted, because Hibernate puts the subtype in its `ON` *(D-407)*. A
+join or path through a shared column, or an attribute whose columns the renderer can't read, is refused on
+`SINGLE_TABLE` (D-156).
+Hibernate restricts to the subtype only a join or column whose left side is the treat, so nothing below an embeddable.
+What is read there is admitted only where it is null on every row of another type *(D-407)*. Refused in every shape and
+use set are: an embeddable a supertype of the treated type declares, on every strategy; on `SINGLE_TABLE`, a column
+another entity maps too, the id or the discriminator, a collection, and a one-to-one without a foreign key of its own,
+unless its inverse side is typed as the treated type or a subtype; a formula; and all of it on `TABLE_PER_CLASS`, whose
+statement the preflight refused already. On `JOINED` the subtype's own table has the id, so the rest is admitted.
+An attribute that only a deeper subtype declares, which 6.6 joins from the treated one, is refused on
+`TABLE_PER_CLASS` when it joins on the id or on a column another entity maps too: its rows aren't kept to that subtype. A standalone predicate on it in a `COUNT` is refused until the root-id count is
 measured there (`rfc/0016` §10). A mapping variant (`@DiscriminatorOptions(force = true)`, `@DiscriminatorFormula` or a
 `@SecondaryTable` on `SINGLE_TABLE`; a `JOINED` discriminator column, or either `JOINED` discriminator setting) keeps
 the table less what its runs didn't measure, the three null-accepting `COUNT` sets; a shared column in a variant, and

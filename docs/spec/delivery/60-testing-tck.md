@@ -73,6 +73,9 @@ whole fixture and assert the multiset of visited keys.
 | First n per parent | R-FCH-27/28, D-341–D-343, D-349 | `FIRST_PER_PARENT` | MQ1715, MQ1716, MQ4014, MQ4015, MQ2201 | See AC-FCH-62 |
 | Source chains | R-SRC-09 | List, count and full page sequences in one run | MQ1901, MQ2212 | repeat an offset row |
 
+A statement's joins are compared as well as its rows *(D-407)*: `BuiltStatementJoinsTest` compares them before and after
+every read, and `CountJoins` those of a root-id count with `list`'s. Both catch a join that a fixture's rows can't show.
+
 ## 3. CI
 
 **R-QA-08** Gates on every PR: build, unit tests, TCK on H2 + PostgreSQL 17 + MySQL 8.4, on JDK 17 and 21, ArchUnit

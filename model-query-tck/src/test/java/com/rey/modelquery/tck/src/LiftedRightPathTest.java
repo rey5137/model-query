@@ -6,6 +6,7 @@ import static jakarta.persistence.criteria.JoinType.RIGHT;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.rey.modelquery.annotations.JoinKind;
+import com.rey.modelquery.core.ChunkOptions;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.Correlated;
 import com.rey.modelquery.core.CountMode;
@@ -14,11 +15,15 @@ import com.rey.modelquery.core.ExportOptions;
 import com.rey.modelquery.core.Expr;
 import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.Filters;
+import com.rey.modelquery.core.InsertColumns;
 import com.rey.modelquery.core.KeysetSpec;
 import com.rey.modelquery.core.LikeMode;
 import com.rey.modelquery.core.Limit;
+import com.rey.modelquery.core.ModelDelete;
+import com.rey.modelquery.core.ModelInsert;
 import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
+import com.rey.modelquery.core.ModelUpdate;
 import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.Op;
 import com.rey.modelquery.core.OrderField;
@@ -35,6 +40,7 @@ import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.jpa.DifferentialHooks;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
+import com.rey.modelquery.tck.col.CountJoins;
 import com.rey.modelquery.tck.col.CustomerEntity;
 import com.rey.modelquery.tck.col.JoinTestSupport;
 import com.rey.modelquery.tck.col.OrderEntity;
@@ -43,7 +49,10 @@ import com.rey.modelquery.tck.col.OrderSummary;
 import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckTest;
 import com.rey.modelquery.tck.sql.SqlSnapshots;
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
@@ -56,12 +65,15 @@ import java.util.Optional;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.function.ToLongFunction;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 import java.util.stream.LongStream;
 import javax.sql.DataSource;
 import org.assertj.core.api.Assertions;
 import org.assertj.core.api.SoftAssertions;
+import org.hibernate.cfg.AvailableSettings;
+import org.hibernate.cfg.Configuration;
 
 /**
  * A path a sub-query lifts restricts the enclosing statement no more than native SQL's reference to it does
@@ -218,6 +230,40 @@ class LiftedRightPathTest {
         // A join the build made INNER is still that join.
         assertEveryRead(db, soft, List.of(ID, cased, innerName), "select o.id, " + known + ", r.name"
                 + from.replace("left join", "join"));
+        soft.assertAll();
+    }
+
+    /**
+     * An empty {@code in} or {@code notIn} reads no column (R-FLT-02), so the statement has no join for it, and no
+     * read of the built statement may add one: a count would lose the rows without a target, or repeat a root.
+     */
+    @TckTest
+    void ac_exe_37_no_read_joins_a_path_the_built_statement_never_read(TckDatabase db) throws SQLException {
+        var soft = new SoftAssertions();
+        for (var type : List.of(INNER, RIGHT, LEFT)) {
+            var referrer = id(TableField.join(ORDERS, "referrer", type));
+            var in = Expr.cases(Object.class, String.class).when(f -> f.in(referrer, List.of()), "none")
+                    .otherwise("all");
+            var notIn = Expr.cases(Object.class, String.class).when(f -> f.notIn(referrer, List.of()), "all")
+                    .otherwise("none");
+            var lifted = Correlated.exists(Object.class, SOME, (s, outer) -> s.or(
+                    a -> a.in(outer.column(referrer), List.of()), b -> b.eq(CUSTOMER_ID, 101L)));
+            assertEveryRead(db, soft, List.of(ID, in), "select o.id, 'all' from orders o");
+            assertEveryRead(db, soft, List.of(ID, notIn), "select o.id, 'all' from orders o");
+            assertEveryRead(db, soft, List.of(ID, lifted), "select o.id, 'true' from orders o");
+        }
+        soft.assertAll();
+    }
+
+    @TckTest
+    void ac_exe_37_no_read_joins_a_collection_the_built_statement_never_read(TckDatabase db) throws SQLException {
+        var in = Expr.cases(Object.class, String.class).when(f -> f.in(QUANTITY, List.of()), "none").otherwise("all");
+        var query = ModelQuery.builder(ORDERS, row -> (Object) row.get(in)).select(SelectSet.of(ID, in))
+                .primaryKey(PrimaryKey.of(ID)).build();
+        long orders = Long.parseLong(SourceJoinExecutionTest.rows(db, "select count(*) from orders").get(0));
+        withExecutor(db, OrderEntity.class, x -> assertThat(x.count(query)).isEqualTo(orders));
+        var soft = new SoftAssertions();
+        assertEveryRead(db, soft, List.of(ID, in), "select o.id, 'all' from orders o");
         soft.assertAll();
     }
 
@@ -425,6 +471,183 @@ class LiftedRightPathTest {
                 "select c.id, (select o.status" + body + " order by o.id desc limit 1) from customers c");
     }
 
+    /**
+     * The body of an {@code in(...)} reads as {@code exists(SubSelect, ...)}'s does. A row its RIGHT join adds selects
+     * NULL, which makes a plain {@code not} of the {@code in} unknown for every row it doesn't find.
+     */
+    @TckTest
+    void ac_flt_51_an_in_sub_select_s_lift_shares_its_own_right_join_in_either_order(TckDatabase db)
+            throws SQLException {
+        var own = id(vip(ORDERS));
+        var customerId = ColumnField.of(Object.class, CUSTOMERS, "id", Long.class);
+        UnaryOperator<Filters<Object>> lift = f -> f.notExists(SOME, same(own));
+        for (long above : new long[] {50L, 100L}) {
+            UnaryOperator<Filters<Object>> read = f -> f.gt(own, above);
+            String in = "c.id in (select o.id from orders o right join customers r on r.id = o.referrer_id "
+                    + "and r.vip = true where r.id > " + above + " and not " + MATCH + ")";
+            for (var where : List.<UnaryOperator<Filters<Object>>>of(s -> read.apply(lift.apply(s)),
+                    s -> lift.apply(read.apply(s)))) {
+                var sub = SubSelect.of(ID).where(where);
+                assertCustomers(db, customerId, List.of(customerId), f -> f.or(a -> a.eq(customerId, 1L),
+                        b -> b.in(customerId, sub)), "select c.id from customers c where c.id = 1 or " + in);
+                assertCustomers(db, customerId, List.of(customerId), f -> f.or(a -> a.eq(customerId, 1L),
+                        b -> b.not(n -> n.in(customerId, sub))),
+                        "select c.id from customers c where c.id = 1 or not " + in);
+            }
+        }
+    }
+
+    /** An insert-select writes the rows its source's list returns, those its RIGHT join adds included. */
+    @TckTest
+    void ac_flt_51_an_insert_select_s_lift_shares_its_source_s_own_right_join_in_either_order(TckDatabase db)
+            throws SQLException {
+        var own = id(vip(ORDERS));
+        var copies = TableField.root(CopiedOrder.class);
+        var orderId = ColumnField.of(CopiedOrder.class, copies, "orderId", Long.class);
+        var columns = InsertColumns.<CopiedOrder, CopiedOrder>of(copies).add(orderId, row -> row.orderId);
+        UnaryOperator<Filters<Object>> lift = f -> f.notExists(SOME, same(own));
+        UnaryOperator<Filters<Object>> read = f -> f.gt(own, 50L);
+        UnaryOperator<Filters<Object>> none = f -> f.gt(own, 100L);
+        List<String> expected = SourceJoinExecutionTest.rows(db, "select o.id from orders o right join customers r "
+                + "on r.id = o.referrer_id and r.vip = true where r.id > 50 and not " + MATCH);
+        assertThat(expected).contains("null");
+        var schema = new Configuration().addAnnotatedClass(CopiedOrder.class)
+                .setProperty(AvailableSettings.JAKARTA_JDBC_URL, db.jdbcUrl())
+                .setProperty(AvailableSettings.JAKARTA_JDBC_USER, db.username())
+                .setProperty(AvailableSettings.JAKARTA_JDBC_PASSWORD, db.password())
+                .setProperty(AvailableSettings.HBM2DDL_AUTO, "create-drop");
+        try (var tables = schema.buildSessionFactory();
+                var sf = JoinTestSupport.sessionFactory(JoinTestSupport.dataSource(db), CopiedOrder.class)) {
+            assertThat(tables.isOpen()).isTrue();
+            for (var where : List.<UnaryOperator<Filters<Object>>>of(f -> read.apply(lift.apply(f)),
+                    f -> lift.apply(read.apply(f)))) {
+                var insert = ModelInsert.select(columns, ORDERS).map(orderId, ID).where(where).build();
+                sf.inTransaction(em -> {
+                    var executor = ModelQueryExecutor.create(em, CopiedOrder.class, ModelQueryConfig.defaults());
+                    assertThat(executor.insert(insert)).isEqualTo(expected.size());
+                    assertThat(em.createQuery("select c.orderId from CopiedOrder c", Long.class).getResultList())
+                            .extracting(String::valueOf).containsExactlyInAnyOrderElementsOf(expected);
+                    em.createMutationQuery("delete from CopiedOrder").executeUpdate();
+                });
+            }
+            // Chunked, the key select finds no row either, not one without a key.
+            for (var where : List.<UnaryOperator<Filters<Object>>>of(f -> none.apply(lift.apply(f)),
+                    f -> lift.apply(none.apply(f)))) {
+                var insert = ModelInsert.select(columns, ORDERS).map(orderId, ID).where(where)
+                        .chunked(ChunkOptions.size(50)).build();
+                sf.inTransaction(em -> assertThat(ModelQueryExecutor.create(em, CopiedOrder.class,
+                        ModelQueryConfig.defaults()).insert(insert)).isZero());
+            }
+        }
+    }
+
+    /**
+     * The key select of a write finds the rows a list would: by the order, it found one without a key for each customer
+     * the RIGHT join adds, which is {@code MQ2201}. The one it keeps is a VIP with items, so some rows are written.
+     */
+    @TckTest
+    void ac_flt_51_a_write_s_key_select_shares_its_own_right_join_in_either_order(TckDatabase db)
+            throws SQLException {
+        var items = TableField.root(OrderItemEntity.class);
+        var itemId = ColumnField.of(Object.class, items, "id", Long.class);
+        var quantity = ColumnField.of(Object.class, items, "quantity", Integer.class);
+        var own = id(TableField.<OrderEntity, CustomerEntity>join(TableField.<OrderItemEntity, OrderEntity>join(items,
+                "order", INNER), "referrer", RIGHT).as("vip").on((join, cb) -> cb.isTrue(join.get("vip"))));
+        String joined = " from order_items i join orders o on o.id = i.order_id right join customers r "
+                + "on r.id = o.referrer_id and r.vip = true where ";
+        long vip = Long.parseLong(SourceJoinExecutionTest.rows(db, "select min(r.id)" + joined
+                + "i.id is not null").get(0));
+        var others = SubSelect.of(CUSTOMER_ID).where(s -> s.ne(CUSTOMER_ID, vip));
+        var soft = new SoftAssertions();
+        for (boolean some : new boolean[] {true, false}) {
+            long above = some ? vip - 1 : 100L;
+            UnaryOperator<Filters<Object>> read = f -> f.gt(own, above);
+            UnaryOperator<Filters<Object>> lift = f -> f.notExists(some ? others : SOME, same(own));
+            List<String> expected = SourceJoinExecutionTest.rows(db, "select i.id" + joined + "r.id > " + above
+                    + " and not " + (some ? "exists (select 1 from customers x where x.id <> " + vip
+                            + " and x.id = r.id)" : MATCH));
+            assertThat(expected).doesNotContain("null").hasSizeGreaterThanOrEqualTo(some ? 3 : 0);
+            List<String> kept = SourceJoinExecutionTest.rows(db, "select i.id from order_items i");
+            kept.removeAll(expected);
+            for (boolean liftFirst : new boolean[] {true, false}) {
+                UnaryOperator<Filters<Object>> where = f -> liftFirst ? read.apply(lift.apply(f))
+                        : lift.apply(read.apply(f));
+                var update = ModelUpdate.builder(items).primaryKey(PrimaryKey.of(itemId)).set(quantity, 7777)
+                        .where(where).chunked(ChunkOptions.size(2)).build();
+                // One round: with the customer's last item gone, the RIGHT join of a next one adds a row without a key.
+                var delete = ModelDelete.builder(items).primaryKey(PrimaryKey.of(itemId)).where(where)
+                        .chunked(ChunkOptions.size(expected.size() + 1)).build();
+                String shape = (some ? "some rows" : "no row") + (liftFirst ? ", lift first, " : ", read first, ");
+                assertWrites(db, soft, shape + "update", x -> x.update(update),
+                        "select i.id from OrderItemEntity i where i.quantity = 7777", expected.size(), expected);
+                assertWrites(db, soft, shape + "delete", x -> x.delete(delete), "select i.id from OrderItemEntity i",
+                        expected.size(), kept);
+            }
+        }
+        soft.assertAll();
+    }
+
+    /** Asserts that {@code write} returns {@code count} and that {@code after} then finds {@code left}; rolls back. */
+    private static void assertWrites(TckDatabase db, SoftAssertions soft, String shape,
+            ToLongFunction<ModelQueryExecutor<OrderItemEntity>> write, String after, int count, List<String> left) {
+        try (var sf = JoinTestSupport.sessionFactory(JoinTestSupport.dataSource(db), FolderEntity.class)) {
+            sf.inSession(em -> {
+                em.getTransaction().begin();
+                try {
+                    soft.check(() -> {
+                        assertThat(write.applyAsLong(ModelQueryExecutor.create(em, OrderItemEntity.class,
+                                ModelQueryConfig.defaults()))).as(shape).isEqualTo(count);
+                        assertThat(em.createQuery(after, Long.class).getResultList()).as(shape)
+                                .extracting(String::valueOf).containsExactlyInAnyOrderElementsOf(left);
+                    });
+                } finally {
+                    em.getTransaction().rollback();
+                }
+            });
+        }
+    }
+
+    /**
+     * An {@code exists} on a path finds the same rows in either order with no join shared: its sub-query keeps only
+     * the enclosing row's own, so a row that a RIGHT join adds, where the two could differ, is never one of them.
+     */
+    @TckTest
+    void ac_flt_51_a_path_exists_finds_the_same_rows_whichever_term_comes_first(TckDatabase db) throws SQLException {
+        var items = TableField.root(OrderItemEntity.class);
+        var itemId = ColumnField.of(Object.class, items, "id", Long.class).named("id");
+        EntityJoin<Object, OrderItemEntity> copy = EntityJoin.of("copy", OrderItemEntity.class, JoinKind.LEFT,
+                List.of(EntityJoin.on(itemId, "id")));
+        for (var from : List.of(items, copy.root())) {
+            var order = TableField.<OrderItemEntity, OrderEntity>join(from, "order", INNER);
+            var own = id(TableField.<OrderEntity, CustomerEntity>join(order, "referrer", RIGHT).as("vip")
+                    .on((join, cb) -> cb.isTrue(join.get("vip"))));
+            for (long above : new long[] {50L, 100L}) {
+                UnaryOperator<Filters<Object>> liftFirst = f -> f.notExists(SOME, same(own)).gt(own, above);
+                UnaryOperator<Filters<Object>> readFirst = f -> f.gt(own, above).notExists(SOME, same(own));
+                String found = "exists (select 1 from orders o right join customers r on r.id = o.referrer_id and "
+                        + "r.vip = true where o.id = i.order_id and r.id > " + above + " and not " + MATCH + ")";
+                assertThat(SourceJoinExecutionTest.rows(db, "select i.id from order_items i where i.id <= 60 and "
+                        + found)).hasSize(above == 50L ? 1 : 0);
+                for (var terms : List.of(liftFirst, readFirst)) {
+                    assertItems(db, copy, itemId, f -> f.exists(order, terms), found);
+                    assertItems(db, copy, itemId, f -> f.notExists(order, terms), "not " + found);
+                }
+            }
+        }
+    }
+
+    private static void assertItems(TckDatabase db, EntityJoin<Object, OrderItemEntity> copy,
+            OrderedColumnField<Object, OrderItemEntity, Long> id, UnaryOperator<Filters<Object>> where,
+            String condition) throws SQLException {
+        var query = ModelQuery.builder(TableField.root(OrderItemEntity.class), row -> (Object) row.get(id))
+                .select(SelectSet.of(id)).primaryKey(PrimaryKey.of(id)).joinEntity(copy)
+                .where(f -> where.apply(f.lte(id, 60L))).build();
+        List<String> expected = SourceJoinExecutionTest.rows(db,
+                "select i.id from order_items i where i.id <= 60 and " + condition);
+        withExecutor(db, OrderItemEntity.class, x -> assertThat(x.list(query, Limit.unlimited()))
+                .extracting(String::valueOf).as(condition).containsExactlyInAnyOrderElementsOf(expected));
+    }
+
     @SuppressWarnings("unchecked")
     private static void assertCustomers(TckDatabase db, ColumnField<Object, CustomerEntity, Long> id,
             List<SelectField<Object, ?>> select, UnaryOperator<Filters<Object>> where, String sql)
@@ -521,6 +744,7 @@ class LiftedRightPathTest {
                 .joinEntity(join).where(where).orderBy(order.toArray(OrderField[]::new)).build();
         List<String> expected = SourceJoinExecutionTest.rows(db, sql);
         assertThat(expected).isNotEmpty();
+        assertCountJoins(db, query);
         withExecutor(db, OrderEntity.class, x -> {
             assertThat(x.list(query, Limit.unlimited())).extracting(String::valueOf).as(sql)
                     .containsExactlyInAnyOrderElementsOf(expected);
@@ -557,6 +781,7 @@ class LiftedRightPathTest {
             var plain = builder.get().where(few).build();
             var keyFirst = builder.get().where(few).primaryKeyFirst(PrimaryKeyFirst.whenOffsetAbove(0L)).build();
             var keyset = builder.get().where(few).keyset().build();
+            assertCountJoins(db, every);
             withExecutor(db, type, x -> {
                 soft.assertThat(x.list(every, Limit.unlimited())).as("list of %s", whole).isEqualTo(all);
                 soft.assertThat(x.count(every)).as("count of %s", whole).isEqualTo(all.size());
@@ -605,6 +830,13 @@ class LiftedRightPathTest {
         return rows;
     }
 
+    /** The count that a treated root would take keeps these joins too, since a treat changes none of them. */
+    private static void assertCountJoins(TckDatabase db, ModelQuery<?, ?, ?> query) {
+        try (var sf = JoinTestSupport.sessionFactory(JoinTestSupport.dataSource(db), FolderEntity.class)) {
+            CountJoins.assertAsListed(sf, query);
+        }
+    }
+
     private static <E> void withExecutor(TckDatabase db, Class<E> root, Consumer<ModelQueryExecutor<E>> work) {
         withExecutor(JoinTestSupport.dataSource(db), root, work);
     }
@@ -613,6 +845,18 @@ class LiftedRightPathTest {
         try (var sf = JoinTestSupport.sessionFactory(ds, FolderEntity.class)) {
             sf.inSession(em -> work.accept(ModelQueryExecutor.create(em, root, ModelQueryConfig.defaults())));
         }
+    }
+
+    /** Takes its id from the database, so a source row with no id is written too. */
+    @Entity(name = "CopiedOrder")
+    @Table(name = "lifted_copies")
+    static class CopiedOrder {
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        Long id;
+
+        @Column(name = "order_id")
+        Long orderId;
     }
 
     /** {@code folder_nodes} with its parent as an association, NULL at a root. */

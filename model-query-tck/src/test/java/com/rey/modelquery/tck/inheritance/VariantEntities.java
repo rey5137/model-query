@@ -54,6 +54,7 @@ public final class VariantEntities {
         @Id public Long id;
         @ManyToOne public ForcePayment payment;
         @ManyToOne public ForceCard card;
+        @ManyToOne public ForceHolder parent;
     }
 
     /** The discriminator is read from {@code kind}, which each type's constructor writes. */
@@ -102,6 +103,7 @@ public final class VariantEntities {
         @Id public Long id;
         @ManyToOne public FormulaPayment payment;
         @ManyToOne public FormulaCard card;
+        @ManyToOne public FormulaHolder parent;
     }
 
     @Entity(name = "VarOptionalPayment")
@@ -133,6 +135,7 @@ public final class VariantEntities {
         @Id public Long id;
         @ManyToOne public OptionalPayment payment;
         @ManyToOne public OptionalCard card;
+        @ManyToOne public OptionalHolder parent;
     }
 
     @Entity(name = "VarRequiredPayment")
@@ -164,6 +167,7 @@ public final class VariantEntities {
         @Id public Long id;
         @ManyToOne public RequiredPayment payment;
         @ManyToOne public RequiredCard card;
+        @ManyToOne public RequiredHolder parent;
     }
 
     @Entity(name = "VarJoinedPayment")
@@ -194,5 +198,6 @@ public final class VariantEntities {
         @Id public Long id;
         @ManyToOne public JoinedPayment payment;
         @ManyToOne public JoinedCard card;
+        @ManyToOne public JoinedHolder parent;
     }
 }

@@ -70,9 +70,11 @@ class TreatSourceTest {
                     AnchorEntities.StBank.class, AnchorEntities.StPremium.class, AnchorEntities.StCustomer.class,
                     AnchorEntities.StItem.class, AnchorEntities.StVoucher.class),
             new Strategy<>("joined", AnchorEntities.JdPayment.class, AnchorEntities.JdCard.class,
-                    AnchorEntities.JdBank.class, AnchorEntities.JdPremium.class),
+                    AnchorEntities.JdBank.class, AnchorEntities.JdPremium.class,
+                    AnchorEntities.JdItem.class),
             new Strategy<>("table-per-class", AnchorEntities.TpPayment.class, AnchorEntities.TpCard.class,
-                    AnchorEntities.TpBank.class, AnchorEntities.TpPremium.class));
+                    AnchorEntities.TpBank.class, AnchorEntities.TpPremium.class,
+                    AnchorEntities.TpItem.class));
     /** The hierarchies whose bank maps an {@code iban}, for the union of subtype models (AC-SRC-40, AC-SRC-41). */
     private static final List<Strategy<?, ?>> CELLS = List.of(
             new Strategy<>("single-table", CellEntities.StPayment.class, CellEntities.StCard.class,

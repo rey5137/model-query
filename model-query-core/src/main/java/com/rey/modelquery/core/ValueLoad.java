@@ -86,6 +86,7 @@ public final class ValueLoad<M, E> {
             order.addAll(OrderField.render(options, cb, values, true, NullPrecedence.LAST, false));
         }
         query.orderBy(order);
+        joins.finish();
         return new Statement(query, joins, key);
     }
 

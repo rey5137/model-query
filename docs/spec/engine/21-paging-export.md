@@ -61,7 +61,8 @@ is the SQL group-key tuple, unique even through a to-many join. Boundary checks 
 keys count as selected (D-29), so ordering through a to-many join is refused too: its repeated rows need not be adjacent. A to-many join used only by predicates is unaffected; select from the
 child side, or filter with `Filters.exists` (`api/12` R-FLT-12). `list`, `page` and `stream` still accept the shape, and
 `count` counts its rows (`engine/20` R-EXE-04). A selected or ordered expression reads every column it is built from, so
-one read through a to-many join is `MQ2204` and makes `count` count rows (`api/10` R-COL-17). Offset paging refuses a
+one read through a to-many join is `MQ2204` and makes `count` count rows (`api/10` R-COL-17); one that only an empty
+`in(...)` names is read through no join and is accepted (`engine/20` R-EXE-05, D-407). Offset paging refuses a
 locked query with `MQ2211` (`engine/20` R-EXE-14): PostgreSQL locks the rows `OFFSET` skips, and a locking clause can
 return ordered rows out of order.
 

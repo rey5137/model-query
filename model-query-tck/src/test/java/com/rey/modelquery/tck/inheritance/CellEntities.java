@@ -55,6 +55,7 @@ public final class CellEntities {
         @Id public Long id;
         @ManyToOne public StPayment payment;
         @ManyToOne public StCard card;
+        @ManyToOne public StHolder parent;
     }
 
     @Entity(name = "CellJdPayment")
@@ -87,6 +88,7 @@ public final class CellEntities {
         @Id public Long id;
         @ManyToOne public JdPayment payment;
         @ManyToOne public JdCard card;
+        @ManyToOne public JdHolder parent;
     }
 
     @Entity(name = "CellTpPayment")
@@ -119,5 +121,6 @@ public final class CellEntities {
         @Id public Long id;
         @ManyToOne public TpPayment payment;
         @ManyToOne public TpCard card;
+        @ManyToOne public TpHolder parent;
     }
 }

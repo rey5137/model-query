@@ -339,6 +339,11 @@ Execution fails with `MQ4016` when a query asks for a shape or use set that cann
 - **`exists` through a subtype's join-table to-one**: on a `JOINED` hierarchy, `exists` over a to-one that a subtype
   maps with `@JoinTable` is rejected. Join that to-one with `LEFT` and put a condition on its id instead, such as
   `isNotNull` on the joined `id` column.
+- **Embeddables through a subtype**: Hibernate does not limit what is read inside an embeddable to the subtype's rows.
+  On a `SINGLE_TABLE` hierarchy, a collection there and a one-to-one without its own foreign key column are rejected,
+  unless the other side of the one-to-one is typed as the subtype. So are an embeddable that a supertype declares, and
+  every embeddable of a `TABLE_PER_CLASS` hierarchy. Use an entity join, map the association on the entity, or read a
+  supertype's embeddable through the supertype.
 - **Mapping restrictions**: Hierarchies mapped with `@SQLRestriction` on a subtype in Hibernate 6.6, hierarchies with
   `@DiscriminatorValue("null")` or `("not null")`, or hierarchies using composite IDs (`@IdClass` or `@EmbeddedId`).
   A null or not-null discriminator value in a mapping file is refused too, and so is a secondary table or a forced

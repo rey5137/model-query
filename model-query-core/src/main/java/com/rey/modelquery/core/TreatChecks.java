@@ -2,7 +2,9 @@ package com.rey.modelquery.core;
 
 import com.rey.modelquery.annotations.Incubating;
 import jakarta.persistence.criteria.JoinType;
+import jakarta.persistence.metamodel.Attribute;
 import jakarta.persistence.metamodel.EntityType;
+import jakarta.persistence.metamodel.ManagedType;
 import jakarta.persistence.metamodel.Metamodel;
 import jakarta.persistence.metamodel.PluralAttribute;
 import jakarta.persistence.metamodel.SingularAttribute;
@@ -397,16 +399,19 @@ public final class TreatChecks {
     }
 
     void table(JoinKey key, Optional<String> attribute) {
-        boolean narrowing = false;
-        for (JoinKey node = key; node != null && node.parent() != null; node = node.parent()) {
-            narrowing |= node.type() != null && node.type() != JoinType.LEFT;
-        }
-        if (joinsOnly && !narrowing) {
-            return;
-        }
         Optional<String> path = attribute;
+        if (joinsOnly) {
+            if (!holdsTreat(key)) {
+                return;
+            }
+            key = key.counted(this::toMany);
+            path = Optional.empty(); // a count reads no column of the table: its sites hold the path it joins
+        }
         for (JoinKey node = key; node != null && node.parent() != null; node = node.parent()) {
             if (node.type() != null) {
+                if (joinsOnly && metamodel != null && joined(node).isEmpty()) {
+                    continue; // no such attribute: the count's build reports it, not the renderer as a column
+                }
                 String joined = node.attribute();
                 path = Optional.of(path.map(value -> joined + "." + value).orElse(joined));
                 continue;
@@ -431,9 +436,11 @@ public final class TreatChecks {
             } else if (joinsOnly) {
                 siteUses.add(TreatUse.INNER_JOIN);
             }
-            var site = new TreatSite(entity(parent), entity(node), joinsOnly ? Optional.empty() : path,
-                    shape, anchored, siteUses);
-            admit(site, site.attribute().orElse(site.subtype().getSimpleName()));
+            var site = new TreatSite(entity(parent), entity(node), path, shape, anchored, siteUses);
+            String read = site.attribute().orElse(site.subtype().getSimpleName());
+            if (admit(site, read) && metamodel != null) {
+                refuseConflicts(key, node, site, read);
+            }
         }
     }
 
@@ -441,17 +448,38 @@ public final class TreatChecks {
      * Records {@code site} and asks the renderer about it the first time, {@code MQ4016} naming {@code read} when the
      * engine or the renderer refuses it. The engine's refusal is decided per occurrence: an equal site may be
      * admitted in a correlated count.
+     *
+     * @return whether the site is a new one
      */
-    private void admit(TreatSite site, String read) {
+    private boolean admit(TreatSite site, String read) {
         boolean added = sites.add(site);
         Optional<String> refused = engineRefusal(site);
         if (refused.isEmpty() && added) {
             refused = renderer.refusal(site);
         }
         refused.ifPresent(reason -> {
-            throw new ModelQueryConfigurationException(MqCode.MQ4016, owner + "." + read + ": " + shape + " "
-                    + site.uses() + " on " + strategy(site.entity()) + ": " + reason);
+            throw refused(site, read, reason);
         });
+        return added;
+    }
+
+    private ModelQueryConfigurationException refused(TreatSite site, String read, String reason) {
+        return new ModelQueryConfigurationException(MqCode.MQ4016, owner + "." + read + ": " + shape + " "
+                + site.uses() + " on " + strategy(site.entity()) + ": " + reason);
+    }
+
+    /**
+     * Refuses a join between {@code treat} and {@code key} of an attribute that several subtypes declare, each its
+     * own: it could read one's foreign key only. Hibernate 6.6 refuses to translate it, which only the preflight
+     * would say, and not of an offline dry run (D-407).
+     */
+    private void refuseConflicts(JoinKey key, JoinKey treat, TreatSite site, String read) {
+        for (JoinKey node = key; node != treat; node = node.parent()) {
+            if (node.type() != null && joined(node).size() > 1) {
+                throw refused(site, read, "more than one subtype declares '" + node.attribute() + "', each its own, "
+                        + "and a join reads one of them; treat to the subtype that declares it");
+            }
+        }
     }
 
     /**
@@ -561,6 +589,59 @@ public final class TreatChecks {
         return Optional.empty();
     }
 
+    /**
+     * Whether {@code join} is a to-many join: so too when its attribute is not known, since asking about a treat the
+     * count omits only fails closed. The build reports an attribute that does not exist.
+     */
+    private boolean toMany(JoinKey join) {
+        List<Attribute<?, ?>> joined = metamodel == null ? List.of() : joined(join);
+        return joined.isEmpty() || joined.stream().anyMatch(PluralAttribute.class::isInstance);
+    }
+
+    /**
+     * The attribute {@code join} joins: more than one when subtypes map it, or one above it, differently, and empty
+     * when no type declares it.
+     */
+    private List<Attribute<?, ?>> joined(JoinKey join) {
+        JoinKey parent = join.parent();
+        List<Class<?>> types = parent.type() == null ? List.of(entity(parent))
+                : joined(parent).stream().<Class<?>>map(TreatChecks::target).distinct().toList();
+        return types.stream().flatMap(type -> attributes(type, join.attribute()).stream()).toList();
+    }
+
+    /**
+     * The attribute {@code name} of {@code type}, or else those its subtypes declare, one for each type that declares
+     * it: Hibernate 6.6 joins a single one from the supertype. Two that map it to one entity have a foreign key each,
+     * so they are two, and one that several inherit is one. Of several it can join the first it finds, and then fails
+     * to translate the statement, so a caller asks the renderer about the name instead of passing it by (D-407).
+     */
+    private List<Attribute<?, ?>> attributes(Class<?> type, String name) {
+        try {
+            return List.of(metamodel.managedType(type).getAttribute(name));
+        } catch (IllegalArgumentException e) {
+            // not on the declared type: a subtype may declare it
+        }
+        var declared = new HashMap<ManagedType<?>, Attribute<?, ?>>();
+        for (ManagedType<?> managed : metamodel.getManagedTypes()) {
+            Class<?> each = managed.getJavaType();
+            if (each == null || each == type || !type.isAssignableFrom(each)) {
+                continue;
+            }
+            try {
+                Attribute<?, ?> attribute = managed.getAttribute(name);
+                declared.put(attribute.getDeclaringType(), attribute);
+            } catch (IllegalArgumentException e) {
+                // nor on this one
+            }
+        }
+        return List.copyOf(declared.values());
+    }
+
+    private static Class<?> target(Attribute<?, ?> attribute) {
+        return attribute instanceof PluralAttribute<?, ?, ?> plural ? plural.getElementType().getJavaType()
+                : ((SingularAttribute<?, ?>) attribute).getType().getJavaType();
+    }
+
     private Class<?> entity(JoinKey key) {
         if (key.parent() == null || key.type() == null) {
             if (metamodel != null) {
@@ -580,9 +661,14 @@ public final class TreatChecks {
                 throw new ModelQueryDefinitionException(MqCode.MQ1106, owner + ": unknown entity " + key.attribute());
             }
         }
-        var attribute = metamodel.managedType(entity(key.parent())).getAttribute(key.attribute());
-        return attribute instanceof PluralAttribute<?, ?, ?> plural ? plural.getElementType().getJavaType()
-                : ((SingularAttribute<?, ?>) attribute).getType().getJavaType();
+        Class<?> declaring = entity(key.parent());
+        List<Attribute<?, ?>> attributes = attributes(declaring, key.attribute());
+        if (attributes.size() == 1) {
+            return target(attributes.get(0));
+        }
+        throw new ModelQueryDefinitionException(MqCode.MQ1002, owner + ": " + (attributes.isEmpty()
+                ? declaring.getSimpleName() + " has no attribute '" + key.attribute() + "'"
+                : "more than one subtype of " + declaring.getSimpleName() + " declares '" + key.attribute() + "'"));
     }
 
     private String strategy(Class<?> entity) {

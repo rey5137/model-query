@@ -63,6 +63,14 @@ public final class AnchorEntities {
     public static class JdPayment {
         @Id public Long id;
         public String status;
+        @OneToMany(mappedBy = "payment") public List<JdItem> items;
+    }
+
+    @Entity(name = "AnchorJdItem")
+    public static class JdItem {
+        @Id public Long id;
+        public String label;
+        @ManyToOne public JdPayment payment;
     }
 
     @Entity(name = "AnchorJdCard")
@@ -81,6 +89,14 @@ public final class AnchorEntities {
     public static class TpPayment {
         @Id public Long id;
         public String status;
+        @OneToMany(mappedBy = "payment") public List<TpItem> items;
+    }
+
+    @Entity(name = "AnchorTpItem")
+    public static class TpItem {
+        @Id public Long id;
+        public String label;
+        @ManyToOne public TpPayment payment;
     }
 
     @Entity(name = "AnchorTpCard")

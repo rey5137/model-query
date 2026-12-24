@@ -103,7 +103,8 @@ attribute on rows of the subtype and its own subtypes, and NULL on every other r
   a treat inside `or` restricts only its own operand;
 - in an order the row sorts as NULL under the column's null precedence (R-COL-12); a keyset key over it is nullable:
   NULL is `MQ2202` by default, and `nullsFirst()`/`nullsLast()` add R-PAG-05's `IS NULL` branches;
-- in a count it appears only where it can change the row count: in a predicate or under an `INNER` treated join;
+- in a count it appears only where it can change the row count: in a predicate, under an `INNER` treated join or on
+  the path of a selected or ordered `LEFT` to-many join *(D-407)*;
 - for every nullability rule the column is nullable, whatever the attribute's mapping says.
 
 A treated column in `GROUP BY`, under an aggregate or as a window function's argument, directly or inside an `Expr`,
@@ -138,7 +139,13 @@ statement renders, before that statement runs (D-156).
 
 On `SINGLE_TABLE`, two subtypes may map one physical column; the provider reads it under a `CASE` on the
 discriminator, so a sibling's value never shows. A shared-column site in a shape or use set the provider's table
-lacks is `MQ4016`.
+lacks is `MQ4016`. So is a join through a shared foreign key below a treat, in a count as in the content *(D-407)*.
+
+So is what an embeddable below a treat holds, where a row of another type could show in it, because Hibernate doesn't
+restrict it to the subtype: a one-to-one that joins on the id or a collection on `SINGLE_TABLE`, an embeddable that a
+supertype declares, and every one on `TABLE_PER_CLASS` (`vendor/40` R-VND-26). An entity join, or the association on the
+entity itself, reads the first; the supertype's own path the second. A join below a treat of an attribute that more than
+one deeper subtype declares, each its own, is `MQ4016` too: treat to the subtype that declares it *(D-407)*.
 
 **R-COL-36** *(D-154, D-158, D-159)* **The row's entity type.** The `@Incubating` `Expr.typeOf(Class<M> model,
 TableField<?, T> table)` is an `ExpressionField<M, Class<? extends T>>` reading `TYPE(table)`, the exact entity class

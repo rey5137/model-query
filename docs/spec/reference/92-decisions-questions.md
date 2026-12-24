@@ -2303,6 +2303,8 @@ default renderer over `cb.treat`, a flat per-use refusal, a site without its sta
 fact, the LEFT entity join (Q-27), throwing on the page fallback, admitting `JOINED`/`TABLE_PER_CLASS` writes on the
 table alone, a `VendorProfile#treats` fact and the `MQ4015` treat path (no vendor split measured), `TABLE_PER_CLASS`
 roots as non-unique, "disjoint by hierarchy" for a union without `@Discriminator`, and Blaze-style view inheritance.
+*Amended by D-407:* the count of the root id joins a selected or ordered path up to its last to-many join, not only up
+to its first treated node.
 → `rfc/0016`, `api/10` R-COL-03, R-COL-08, R-COL-34..36, `api/12` R-FLT-28, `api/14` R-WRT-11, `api/15`, `api/17`
 R-SRC-20, `engine/20` R-EXE-05, `engine/21` R-PAG-19, R-PAG-26, R-PAG-27, `processor/30` R-PROC-08, R-PROC-41..43,
 `processor/31` R-GEN-41, R-GEN-42, `processor/32` `MQ3003`, `MQ3042`, `MQ3043`, `vendor/40` R-VND-26, `reference/90`,
@@ -2344,7 +2346,10 @@ column inside it is `MQ1302`, and a path through a shared column is refused). Th
 synthesized sites over every use set of at most four uses, per strategy, shape, anchoring, shared column and mapping
 variant, and asserts the admitted sets equal the ones its cases ran.
 `TYPE` cells wait for M28.5, which adds them with `typeOf`/`ofType` and their TCK cases. Rejected: the RFC table's prose
-read as "any join with any predicate context", which admits sets nobody ran. → `vendor/40` R-VND-26, `api/10` R-COL-35.
+read as "any join with any predicate context", which admits sets nobody ran. *Amended by D-407:* below an embeddable
+a dotted path's columns are those of the component it names, and what a row of another type could show in is refused; a
+one-to-one without a foreign key of its own is admitted as a join of the treat itself, for the subtype in its `ON`.
+→ `vendor/40` R-VND-26, `api/10` R-COL-35.
 
 **D-157 — The engine declares the sub-select roots it narrows; the preflight expects only those (M28.4, 2026-10-20,
 user decision).** `TreatRenderer#preflight` takes a fourth argument, the statement's `List<ExpectedNarrowing>`: each
@@ -5203,7 +5208,78 @@ join that the statement's own reads make.
   equal to the entity join: it would run, but a column of the query's root or of a to-one below says the same.
 - **Unchanged.** An `exists` with no terms, a nested one with a join of its own, and one whose path is a treat keep
   their SQL.
+*Amended by D-407:* a built statement resolves no path it never read, by its declared type or otherwise, and an
+`in(...)` sub-select and an insert-select's source share their own `RIGHT` join in either order.
 → `api/12` R-FLT-11, R-FLT-17, R-FLT-27, `engine/20` R-EXE-16, `reference/90`, `reference/91`, AC-FLT-50.
+
+**D-407 — A built statement gains no join, and no result depends on which term came first (M52.27, 2026-12-24, amends
+D-406, D-154, D-156).**
+- **A join after the build, cause.** A count, a page or an export resolves a selected value's columns again once the
+  statement is built, to look for a to-many join. An empty `in(...)` or `notIn(...)` reads no column (R-FLT-02), so
+  inside a `CASE` or a correlated value its path had no join, and looking made one, by its declared type. Over an
+  `INNER` or `RIGHT` to-one, `count` found 1666 of 5000 orders, and offset, keyset and primary-key-first pages and
+  exports lost the same rows; over a to-many, `count` found 20000 and key-based reads refused with `MQ2204`.
+- **Choice.** Once built, a statement resolves a path to the node the build read it by, and any other path throws an
+  `IllegalStateException` naming the path and the statement. It is an engine defect and never a user's, so it has no
+  `MQnnnn`. A look at the joins (`JoinContext#builtNode`) finds the node or nothing, and nothing means that the column
+  repeats no row. An empty `in(...)` over a to-many column inside a `CASE` is therefore no longer `MQ2204`: the
+  statement has no such join, so R-PAG-13's condition does not hold. Every context an executor holds is closed so: a
+  model query's, a child's and its parent's, a value or map load's, a source body's, a write's and its key select's.
+- **No exception to it.** A primary key, a tie-breaker and a keyset bound are selected or ordered, so the build has
+  read them, and no page or key read needs a join of its own.
+- **The count of a treated root.** It stays a statement of its own (D-154), and its row-changing joins are now the
+  content statement's, path by path and by type. It cut a `LEFT` path at its first treated node, so it missed a
+  `LEFT` to-many join below one: a count found 5 rows where `list` returned 7. It joins a path up to its last to-many
+  join now. The check before the statement (R-VND-26) takes that part of the path from the same rule, so it asks the
+  renderer about each treat the count joins: over a hierarchy the renderer refuses, a count is `MQ4016` as `list` is.
+- **The path below the treat.** The site of a treat a count joins now carries the path it joins below it, where it
+  carried none, so the renderer sees a foreign key that another subtype maps too: a count that joins through one,
+  `INNER` or `LEFT`, is `MQ4016` as `list` is. The check finds a step's attribute as the build does, on the declared
+  type or, as Hibernate 6.6 joins it, on its subtypes. A step no type declares counts as to-many, so the renderer is
+  asked rather than passed by, and is left out of the site's path, so the build reports it as `MQ1002`. A step that
+  subtypes map to different types keeps its name, so the renderer refuses it as it does for `list`. Hibernate 6.6 can
+  join the first one it finds, and only the preflight, which an offline dry run skips, refused that count.
+- **What a path shares.** The renderer took every column of the path's first attribute, so the rule for a shared
+  foreign key also refused paths that share none. Below an embeddable, the columns are those of the component the path
+  names, and a join of the embeddable itself goes through none. A one-to-one without a foreign key of its own (the
+  inverse side, or one on the id) joins on the id, which a bank transfer has as a card does. It is safe as a join of the
+  treat itself, not because it maps no column but because Hibernate puts the subtype in its `ON`. On both lines, `list`,
+  filters, a source body and every count of such paths return native SQL's rows, with rows of both subtypes, also where
+  the one-to-one's foreign key refers to the root.
+- **Below an embeddable nothing is restricted.** Hibernate writes the subtype only for a join or column whose left side
+  is the treat, and it never renders an embeddable's own join. A read below one is right only where every other row has
+  null, and the rows decided which do, on both lines. `SINGLE_TABLE`: right for a column no other entity maps, a to-one
+  on one, and a one-to-one whose inverse side is typed as the subtype; wrong for one typed as the root, one on the id
+  and a collection, `LEFT` (another type's label for null) and `INNER` (its row listed and counted). `JOINED`: right for
+  all of these, because the subtype's own table has the id and the columns. An embeddable a supertype declares: wrong on
+  both, for its columns too. `TABLE_PER_CLASS`: the preflight refused every one. The wrong ones are `MQ4016`, also those
+  that ran before, and `TABLE_PER_CLASS` is refused by the check, so an offline dry run says so too. A collection is
+  refused whatever types its inverse side, and a formula on every strategy, because no rows were run for them.
+- **An attribute that two deeper subtypes declare.** Two that map one name to one entity counted as one attribute. By a
+  foreign key each, 6.6 refuses to translate the join, but only the preflight said so, and not to an offline dry run. By
+  an inverse one-to-one each, 6.6 joins one of the two: on `JOINED` the other subtype's rows had null, or were dropped
+  with `INNER`, and on `TABLE_PER_CLASS` a row of a type with neither had a value. The check tells attributes apart by
+  the type that declares them now, and refuses such a join by name. A treat of the join is `MQ1002`, as it was: it needs
+  the declared type, which has no such attribute. One from a common mapped superclass is one attribute, but has a
+  foreign key for each entity, so 6.6 refuses it in the preflight, and on `TABLE_PER_CLASS` the renderer does first;
+  7.4 finds no attribute of a deeper subtype (`MQ1002`).
+- **An attribute that one deeper subtype declares.** 6.6 restricts its join to the treated type, not to the one that
+  declares it. On `JOINED` its own table keeps the rows right. On `TABLE_PER_CLASS` a row of the treated type showed what
+  refers to its id, and a sibling's row what its own attribute on the same column refers to. The renderer refuses those
+  two there, and admits a foreign key no other entity maps, which reads as SQL.
+- **Term order.** A lift in an `in(...)` sub-select, in an insert-select's source and in the key select of a write or
+  of a chunked insert-select shares the `RIGHT` join that statement's own terms make, whichever comes first, learnt as
+  the enclosing statement's is (D-406). By the order, a plain `not` over the `in(...)` lost every row, an insert wrote
+  other rows, and a key select threw `MQ2201` for a row without a key.
+- **A path `exists` needs nothing.** Its sub-query keeps the enclosing row alone, so a row that a `RIGHT` join adds,
+  the only one where the two joins differ, is never found. It keeps its SQL.
+- **Rejected.** A named way to join after the build, for a page or key read: none needs it, and it would leave the
+  defect a door. Resolving the path as `LEFT` after the build: it repeats a root over a to-many, and still changes a
+  statement that was checked. A refusal of the lift beside a `RIGHT` read: the shape has one right answer.
+- **Unchanged.** The count of a treated root counts the root's id (`api/13` R-AGG-19), so not a row without a root
+  that a `RIGHT` join adds.
+→ `api/10` R-COL-35, `api/12` R-FLT-27, `engine/20` R-EXE-05, `engine/21` R-PAG-13, `vendor/40` R-VND-26,
+`delivery/60`, `reference/91`, AC-EXE-37, AC-EXE-38, AC-FLT-51.
 
 ## 2. Open questions
 

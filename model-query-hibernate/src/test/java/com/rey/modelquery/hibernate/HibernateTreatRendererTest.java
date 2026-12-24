@@ -32,6 +32,7 @@ import java.util.Set;
 import org.hibernate.SessionFactory;
 import org.hibernate.annotations.Any;
 import org.hibernate.annotations.AnyDiscriminatorValue;
+import org.hibernate.annotations.Formula;
 import org.hibernate.annotations.AnyKeyJavaClass;
 import org.hibernate.cfg.AvailableSettings;
 import org.hibernate.cfg.Configuration;
@@ -57,6 +58,23 @@ class HibernateTreatRendererTest {
         @Column(name = "reference") String last4;
         String cvv;
         @ManyToOne @JoinColumn(name = "owner_id") StHolder owner;
+        @ManyToOne @JoinColumn(name = "issuer_id") StHolder issuer;
+        @OneToOne(mappedBy = "card") StHolder member;
+        @Embedded StAddress address;
+    }
+
+    /** The bank maps {@code city} and {@code region_id} too; the card alone {@code zip} and {@code country_id}. */
+    @Embeddable
+    static class StAddress {
+        String city;
+        String zip;
+        @ManyToOne @JoinColumn(name = "country_id") StHolder country;
+        @ManyToOne @JoinColumn(name = "region_id") StHolder region;
+        @OneToOne(mappedBy = "resident") StHolder guest;
+        @OneToOne(mappedBy = "payment") StHolder tenant;
+        @OneToMany List<StHolder> holders;
+        @Column(name = "id", insertable = false, updatable = false) Long ref;
+        @Column(name = "dtype", insertable = false, updatable = false) String kind;
     }
 
     @Entity(name = "StBank")
@@ -64,12 +82,19 @@ class HibernateTreatRendererTest {
         String number;
         @Column(name = "reference") String iban;
         @ManyToOne @JoinColumn(name = "owner_id") StHolder owner;
+        @ManyToOne @JoinColumn(name = "region_id") StHolder region;
+        @OneToOne(mappedBy = "bank") StHolder member;
+        String city;
     }
 
     @Entity(name = "StHolder")
     static class StHolder {
         @Id Long id;
         String name;
+        @OneToOne StCard card;
+        @OneToOne StBank bank;
+        @OneToOne StCard resident;
+        @OneToOne StPayment payment;
     }
 
     @Entity(name = "JdPayment")
@@ -83,7 +108,18 @@ class HibernateTreatRendererTest {
     static class JdCard extends JdPayment {
         String number;
         @ManyToOne JdHolder owner;
+        @Embedded JdNote note;
     }
+
+    @Embeddable
+    static class JdNote {
+        String text;
+        @Formula("1") Integer one;
+        @OneToMany List<JdHolder> holders;
+    }
+
+    @Entity(name = "JdPremium")
+    static class JdPremium extends JdCard {}
 
     @Entity(name = "JdBank")
     static class JdBank extends JdPayment {
@@ -201,7 +237,8 @@ class HibernateTreatRendererTest {
 
     @BeforeAll
     static void start() {
-        joined = factory("jdbc:h2:mem:treat-renderer-joined", JdPayment.class, JdCard.class, JdBank.class,
+        joined = factory("jdbc:h2:mem:treat-renderer-joined", JdPayment.class, JdCard.class, JdPremium.class,
+                JdBank.class,
                 JdHolder.class);
         single = factory("jdbc:h2:mem:treat-renderer-single", StPayment.class, StCard.class, StBank.class,
                 StHolder.class);
@@ -483,6 +520,87 @@ class HibernateTreatRendererTest {
                 true, TreatUse.SELECT), "core mappings over an unshared column");
         assertThat(renderer(single).refusal(site(StPayment.class, StCard.class, "cvv", StatementShape.SOURCE_BODY,
                 true, TreatUse.SELECT))).isEmpty();
+    }
+
+    /** The path a count joins below the treat, whose own columns the count doesn't read (R-VND-26, D-407). */
+    @Test
+    void ac_col_51_a_count_s_join_through_a_shared_column_is_refused() {
+        var renderer = renderer(single);
+        for (var join : List.of(TreatUse.INNER_JOIN, TreatUse.LEFT_JOIN)) {
+            for (String path : List.of("owner", "owner.items", "number")) {
+                assertRefused(renderer, site(StPayment.class, StCard.class, path, StatementShape.COUNT, true, join),
+                        "a join or path through a column another entity");
+            }
+            assertRefused(renderer, site(StPayment.class, StCard.class, "ownr", StatementShape.COUNT, true, join),
+                    "maps no column the renderer read");
+            for (String path : List.of("issuer", "issuer.items")) {
+                assertThat(renderer.refusal(site(StPayment.class, StCard.class, path, StatementShape.COUNT, true,
+                        join))).as(path + " " + join).isEmpty();
+            }
+        }
+    }
+
+    /** The inverse side maps no column of the hierarchy, so it shares none, and the id stays the root's (D-407). */
+    @Test
+    void ac_col_51_an_inverse_one_to_one_that_two_subtypes_declare_shares_no_column() {
+        var renderer = renderer(single);
+        for (var join : List.of(TreatUse.INNER_JOIN, TreatUse.LEFT_JOIN)) {
+            assertThat(renderer.refusal(site(StPayment.class, StCard.class, "member", StatementShape.COUNT, true,
+                    join))).as("member " + join).isEmpty();
+        }
+        for (String attribute : List.of("member.name", "id")) {
+            assertThat(renderer.refusal(site(StPayment.class, StCard.class, attribute, StatementShape.CONTENT, true,
+                    TreatUse.SELECT))).as(attribute).isEmpty();
+        }
+    }
+
+    /**
+     * Hibernate restricts nothing below an embeddable to the subtype, so what reads the id there is refused, as is
+     * what reads a formula, and an embeddable of a supertype. {@code JOINED}'s id is the subtype's table's (D-407).
+     */
+    @Test
+    void ac_col_51_a_path_an_embeddable_does_not_restrict_is_refused() {
+        var renderer = renderer(single);
+        for (var join : List.of(TreatUse.INNER_JOIN, TreatUse.LEFT_JOIN)) {
+            for (String path : List.of("address.tenant", "address.holders", "address.tenant.card")) {
+                assertRefused(renderer, site(StPayment.class, StCard.class, path, StatementShape.COUNT, true, join),
+                        "from inside an embeddable");
+            }
+            assertThat(renderer(joined).refusal(site(JdPayment.class, JdCard.class, "note.holders",
+                    StatementShape.COUNT, true, join))).as("note.holders " + join).isEmpty();
+        }
+        for (String attribute : List.of("address.tenant.name", "address.ref", "address.kind")) {
+            assertRefused(renderer, site(StPayment.class, StCard.class, attribute, StatementShape.CONTENT, true,
+                    TreatUse.SELECT), "from inside an embeddable");
+        }
+        assertThat(renderer(joined).refusal(site(JdPayment.class, JdCard.class, "note.text", StatementShape.CONTENT,
+                true, TreatUse.SELECT))).isEmpty();
+        assertRefused(renderer(joined), site(JdPayment.class, JdCard.class, "note.one", StatementShape.CONTENT, true,
+                TreatUse.SELECT), "maps no column the renderer read");
+        assertRefused(renderer(joined), site(JdPayment.class, JdPremium.class, "note.text", StatementShape.CONTENT,
+                true, TreatUse.SELECT), "an embeddable of a supertype");
+    }
+
+    /** A path through an embeddable has the columns of the component it names, and a join of it has none (D-407). */
+    @Test
+    void ac_col_51_a_path_through_an_embeddable_shares_only_its_component_s_columns() {
+        var renderer = renderer(single);
+        for (var join : List.of(TreatUse.INNER_JOIN, TreatUse.LEFT_JOIN)) {
+            for (String path : List.of("address", "address.country", "address.country.items", "address.guest")) {
+                assertThat(renderer.refusal(site(StPayment.class, StCard.class, path, StatementShape.COUNT, true,
+                        join))).as(path + " " + join).isEmpty();
+            }
+            for (String path : List.of("address.region", "address.region.items", "address.city", "address.citty")) {
+                assertRefused(renderer, site(StPayment.class, StCard.class, path, StatementShape.COUNT, true, join),
+                        "a join or path through a column another entity");
+            }
+        }
+        for (String attribute : List.of("address.country.name", "address.zip")) {
+            assertThat(renderer.refusal(site(StPayment.class, StCard.class, attribute, StatementShape.CONTENT, true,
+                    TreatUse.SELECT))).as(attribute).isEmpty();
+        }
+        assertRefused(renderer, site(StPayment.class, StCard.class, "address.city", StatementShape.CONTENT, true,
+                TreatUse.SELECT), "a join or path through a column another entity");
     }
 
     @Test

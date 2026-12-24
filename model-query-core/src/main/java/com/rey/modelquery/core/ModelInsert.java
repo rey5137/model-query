@@ -772,6 +772,14 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
                 null));
         definition.mappings().forEach(mapping -> sources.set(definition.columns().indexOf(mapping.target()),
                 mapping.source()));
+        joins.ownReads(probe -> {
+            sources.forEach(source -> source.path(probe));
+            computed().forEach(computed -> computed.value().expression(probe));
+            if (keys != null) {
+                key.columns().forEach(column -> column.path(probe));
+            }
+            ConditionGroup.toPredicates(definition.where().where(), probe);
+        });
         var selected = new ArrayList<Selection<?>>();
         sources.forEach(source -> selected.add(source.path(joins)));
         // Once per source row, as a select's column of the expression is (R-WRT-53).
@@ -793,6 +801,7 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
         if (!predicates.isEmpty()) {
             query.where(predicates.toArray(Predicate[]::new));
         }
+        joins.finish();
         String label = toString();
         return new BuiltQuery<>(query, joins, RowSelection.of(sources), row -> {
             throw new UnsupportedOperationException(label + ": an insert-select's source select maps no model");

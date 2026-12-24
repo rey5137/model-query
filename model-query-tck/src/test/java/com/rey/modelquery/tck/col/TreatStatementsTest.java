@@ -6,12 +6,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.rey.modelquery.core.Agg;
 import com.rey.modelquery.core.ChunkOptions;
 import com.rey.modelquery.core.ColumnField;
-import com.rey.modelquery.core.CountMode;
 import com.rey.modelquery.core.Correlated;
+import com.rey.modelquery.core.CountMode;
 import com.rey.modelquery.core.ExpectedNarrowing;
-import com.rey.modelquery.core.Filters;
 import com.rey.modelquery.core.ExportOptions;
 import com.rey.modelquery.core.Expr;
+import com.rey.modelquery.core.Filters;
 import com.rey.modelquery.core.InsertColumns;
 import com.rey.modelquery.core.KeysetSpec;
 import com.rey.modelquery.core.Limit;
@@ -24,11 +24,12 @@ import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.Op;
 import com.rey.modelquery.core.PageSpec;
 import com.rey.modelquery.core.Phase;
-import com.rey.modelquery.core.RenderOptions;
 import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.PrimaryKeyFirst;
 import com.rey.modelquery.core.QueryCustomizer;
 import com.rey.modelquery.core.QueryParam;
+import com.rey.modelquery.core.RenderOptions;
+import com.rey.modelquery.core.SelectField;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.SourceQuery;
 import com.rey.modelquery.core.StatementShape;
@@ -47,6 +48,7 @@ import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckTest;
 import com.rey.modelquery.tck.inheritance.AnchorEntities.JdBank;
 import com.rey.modelquery.tck.inheritance.AnchorEntities.JdCard;
+import com.rey.modelquery.tck.inheritance.AnchorEntities.JdItem;
 import com.rey.modelquery.tck.inheritance.AnchorEntities.JdPayment;
 import com.rey.modelquery.tck.inheritance.AnchorEntities.JdPremium;
 import com.rey.modelquery.tck.inheritance.AnchorEntities.StBank;
@@ -57,6 +59,7 @@ import com.rey.modelquery.tck.inheritance.AnchorEntities.StPayment;
 import com.rey.modelquery.tck.inheritance.AnchorEntities.StPremium;
 import com.rey.modelquery.tck.inheritance.AnchorEntities.TpBank;
 import com.rey.modelquery.tck.inheritance.AnchorEntities.TpCard;
+import com.rey.modelquery.tck.inheritance.AnchorEntities.TpItem;
 import com.rey.modelquery.tck.inheritance.AnchorEntities.TpPayment;
 import com.rey.modelquery.tck.inheritance.AnchorEntities.TpPremium;
 import com.rey.modelquery.tck.sql.SqlSnapshots;
@@ -71,6 +74,7 @@ import jakarta.persistence.criteria.Root;
 import jakarta.persistence.criteria.Subquery;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -80,6 +84,7 @@ import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 import javax.sql.DataSource;
+import org.assertj.core.api.SoftAssertions;
 import org.hibernate.SessionFactory;
 import org.hibernate.cfg.AvailableSettings;
 import org.hibernate.cfg.Configuration;
@@ -94,8 +99,9 @@ class TreatStatementsTest {
     private static final List<Strategy<?, ?>> STRATEGIES = List.of(
             new Strategy<>("single-table", StPayment.class, StCard.class, StBank.class, StPremium.class,
                     StCustomer.class, StItem.class),
-            new Strategy<>("joined", JdPayment.class, JdCard.class, JdBank.class, JdPremium.class),
-            new Strategy<>("table-per-class", TpPayment.class, TpCard.class, TpBank.class, TpPremium.class));
+            new Strategy<>("joined", JdPayment.class, JdCard.class, JdBank.class, JdPremium.class, JdItem.class),
+            new Strategy<>("table-per-class", TpPayment.class, TpCard.class, TpBank.class, TpPremium.class,
+                    TpItem.class));
 
     @TckTest
     void ac_col_52_totals_count_the_root_id_and_content_selects_the_hidden_anchor(TckDatabase db) {
@@ -118,6 +124,9 @@ class TreatStatementsTest {
                 List.of("s1", "s3", "s4", "s5"), List.of("s1", "s3", "s4"));
         try (SessionFactory schema = s.schema(db)) {
             schema.inTransaction(s::insertRows);
+            CountJoins.assertAsListed(schema, keyless);
+            CountJoins.assertAsListed(schema, ordered);
+            filtered.forEach(query -> CountJoins.assertAsListed(schema, query));
             List<String> sql = SqlSnapshots.assertMatches(db, "col-52-" + s.name, statements(db,
                     ds -> s.serving(ds, executor -> {
                 assertThat(executor.list(keyless, Limit.of(10))).containsExactlyInAnyOrder(
@@ -199,6 +208,8 @@ class TreatStatementsTest {
                 item(em, 2, "b", 1L);
                 item(em, 3, "c", 2L);
             });
+            List.of(innerExpression, toManyExpression, orReusesInner)
+                    .forEach(query -> CountJoins.assertAsListed(schema, query));
             assertThat(statements(db, ds -> s.serving(ds, executor -> {
                 assertThat(executor.list(innerExpression, Limit.of(20)))
                         .containsExactlyInAnyOrder("s1", "s3");
@@ -235,6 +246,7 @@ class TreatStatementsTest {
                 em.find(StPayment.class, 2L).customer = ann;
                 em.find(StPayment.class, 3L).customer = ann;
             });
+            List.of(lifted, shared).forEach(query -> CountJoins.assertAsListed(schema, query));
             assertThat(statements(db, ds -> s.serving(ds, executor -> {
                 assertThat(executor.list(lifted, Limit.of(20))).containsExactlyInAnyOrder("s11", "s31", "s40");
                 assertThat(executor.count(lifted)).isEqualTo(3);
@@ -269,6 +281,7 @@ class TreatStatementsTest {
                 s.insertRows(em);
                 em.find(StPayment.class, 1L).customer = customer(em, 1, "ann");
             });
+            List.of(lifted, cased, shared, after).forEach(query -> CountJoins.assertAsListed(schema, query));
             assertThat(statements(db, ds -> s.serving(ds, executor -> {
                 assertThat(executor.list(lifted, Limit.of(20))).containsExactlyInAnyOrder("s11", "s30", "s40");
                 assertThat(executor.count(lifted)).isEqualTo(3);
@@ -280,6 +293,135 @@ class TreatStatementsTest {
                 }
             }))).hasSize(8);
         }
+    }
+
+    /**
+     * The count, built apart from {@code list}'s statement, joins what changes its rows and nothing else, over every
+     * pair of a plain column, a lift, an {@code or(...)}, a {@code CASE} and an order term on one path (D-407).
+     */
+    @TckTest
+    void ac_exe_38_the_treated_count_s_row_changing_joins_are_list_s(TckDatabase db) {
+        @SuppressWarnings("unchecked")
+        Strategy<StPayment, StCard> s = (Strategy<StPayment, StCard>) STRATEGIES.get(0);
+        var innerName = ColumnField.of(Inner.class, TableField.root(StCustomer.class), "name", String.class);
+        var soft = new SoftAssertions();
+        try (SessionFactory schema = s.schema(db)) {
+            schema.inTransaction(em -> {
+                s.insertRows(em);
+                StCustomer ann = customer(em, 1, "ann");
+                em.find(StPayment.class, 1L).customer = ann;
+                em.find(StPayment.class, 2L).customer = ann;
+                em.find(StPayment.class, 3L).customer = customer(em, 2, "bob");
+                customer(em, 3, "zed");
+                for (long id = 1; id <= 4; id++) {
+                    item(em, id, "a", id);
+                    item(em, 10 + id, "b", id);
+                }
+            });
+            s.serving(JoinTestSupport.dataSource(db), executor -> {
+                // A customizer runs on both statements.
+                var customized = ModelQuery.builder(s.root, row -> row.get(s.status)).select(SelectSet.of(s.status,
+                        s.number)).customize((spec, joins, statement, cb, phase) ->
+                                s.root.resolve(joins).join("customer", JoinType.INNER)).build();
+                CountJoins.assertAsListed(schema, customized);
+                soft.assertThat(executor.count(customized)).isEqualTo(3)
+                        .isEqualTo(executor.list(customized, Limit.unlimited()).size());
+                for (var from : List.of(s.root, s.root.treat(StCard.class))) {
+                    for (JoinType type : JoinType.values()) {
+                        var name = ColumnField.of(String.class, TableField.join(from, "customer", type), "name",
+                                String.class);
+                        var label = ColumnField.of(String.class, TableField.join(from, "items", type), "label",
+                                String.class);
+                        var values = new LinkedHashMap<String, SelectField<String, ?>>();
+                        values.put("plain", name);
+                        values.put("lift", Correlated.count(String.class, SubSelect.of(innerName),
+                                (x, outer) -> x.compare(innerName, Op.EQ, outer.column(name))));
+                        values.put("or", cased(f -> f.or(a -> a.eq(name, "ann"), b -> b.eq(name, "bob"))));
+                        values.put("case", cased(f -> f.eq(name, "ann")));
+                        values.put("unread", cased(f -> f.in(name, List.of())));
+                        values.put("to-many", label);
+                        values.put("to-many in an or", cased(f -> f.or(a -> a.eq(label, "a"), b -> b.eq(name, "a"))));
+                        values.forEach((first, one) -> values.forEach((second, other) -> {
+                            for (boolean ordered : new boolean[] {false, true}) {
+                                for (boolean filtered : new boolean[] {false, true}) {
+                                    var builder = ModelQuery.builder(s.root, row -> row.get(s.status) + row.get(one))
+                                            .select(one == other ? SelectSet.of(s.status, s.number, one)
+                                                    : SelectSet.of(s.status, s.number, one, other));
+                                    if (ordered) {
+                                        builder = builder.orderBy(name.asc(), s.id.asc());
+                                    }
+                                    if (filtered) {
+                                        builder = builder.where(f -> f.or(a -> a.eq(name, "ann"),
+                                                b -> b.isNull(s.number)));
+                                    }
+                                    if (type == JoinType.RIGHT) {
+                                        // The count is of the root's id (R-AGG-19), so not of a row without a root.
+                                        builder = builder.where(f -> f.isNotNull(s.id));
+                                    }
+                                    var query = builder.build();
+                                    String shape = "%s %s, %s and %s, ordered %s, filtered %s".formatted(type,
+                                            from.describe(), first, second, ordered, filtered);
+                                    soft.assertThatCode(() -> CountJoins.assertAsListed(schema, query)).as(shape)
+                                            .doesNotThrowAnyException();
+                                    soft.assertThat(executor.count(query)).as(shape)
+                                            .isEqualTo(executor.list(query, Limit.unlimited()).size());
+                                }
+                            }
+                        }));
+                    }
+                }
+            });
+        }
+        soft.assertAll();
+    }
+
+    /** The cards' items repeat their rows alone: two cards of two items beside three other rows (D-407). */
+    @TckTest
+    void ac_exe_38_a_left_to_many_join_below_a_treat_counts_as_listed_on_every_strategy(TckDatabase db) {
+        var soft = new SoftAssertions();
+        STRATEGIES.forEach(strategy -> toManyBelowTreat(db, strategy, soft));
+        soft.assertAll();
+    }
+
+    private static <P, C extends P> void toManyBelowTreat(TckDatabase db, Strategy<P, C> s, SoftAssertions soft) {
+        var label = ColumnField.of(String.class, TableField.join(s.root.treat(s.card), "items", JoinType.LEFT),
+                "label", String.class);
+        var queries = new LinkedHashMap<String, ModelQuery<P, ?, String>>();
+        queries.put("selected", ModelQuery.builder(s.root, row -> row.get(s.status))
+                .select(SelectSet.of(s.status, label)).build());
+        queries.put("ordered", s.statuses().orderBy(label.asc(), s.id.asc()).build());
+        queries.put("selected and ordered", ModelQuery.builder(s.root, row -> row.get(s.status))
+                .select(SelectSet.of(s.status, s.number, label)).orderBy(label.asc(), s.id.asc()).build());
+        try (SessionFactory schema = s.schema(db)) {
+            schema.inTransaction(em -> {
+                s.insertRows(em);
+                for (long id = 1; id <= 4; id++) {
+                    em.persist(s.item(em, id, id));
+                    em.persist(s.item(em, 10 + id, id));
+                }
+            });
+            queries.forEach((name, query) -> soft.check(() -> CountJoins.assertAsListed(schema, query)));
+            // The provider's own renderer refuses no such statement, and one that refuses nothing agrees with it.
+            for (boolean own : new boolean[] {true, false}) {
+                s.inSession(JoinTestSupport.dataSource(db), factory -> own
+                        ? new HibernateProviderSupport().treats(factory).orElseThrow() : new CountingRenderer(), em -> {
+                    var executor = ModelQueryExecutor.create(em, s.payment, ModelQueryConfig.defaults());
+                    queries.forEach((name, query) -> soft.check(() -> {
+                        String shape = s.name + " " + name + (own ? ", own renderer" : "");
+                        assertThat(executor.list(query, Limit.unlimited())).as(shape).hasSize(7);
+                        assertThat(executor.count(query)).as(shape).isEqualTo(7);
+                        for (CountMode mode : List.of(CountMode.COUNT, CountMode.INLINE_COUNT, CountMode.ONLY_COUNT)) {
+                            assertThat(executor.page(query, PageSpec.of(0, 2), mode).total()).as(shape + " " + mode)
+                                    .hasValue(7);
+                        }
+                    }));
+                });
+            }
+        }
+    }
+
+    private static SelectField<String, String> cased(UnaryOperator<Filters<String>> when) {
+        return Expr.cases(String.class, String.class).when(when, "yes").otherwise("no");
     }
 
     /** A treat of the row the enclosing {@code exists} found reads it in the nested one (D-406). */
@@ -1183,6 +1325,20 @@ class TreatStatementsTest {
             em.persist(row(card, 3, null));
             em.persist(row(bank, 4, null));
             em.persist(row(premium, 5, "5555"));
+        }
+
+        /** An item of payment {@code paymentId}, of the strategy's own item entity, the last of the others. */
+        Object item(EntityManager em, long id, long paymentId) {
+            try {
+                Class<?> type = others.get(others.size() - 1);
+                Object item = type.getDeclaredConstructor().newInstance();
+                type.getField("id").set(item, id);
+                type.getField("label").set(item, "i" + id);
+                type.getField("payment").set(item, em.find(payment, paymentId));
+                return item;
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
+            }
         }
 
         private static Object row(Class<?> type, long id, String number) {

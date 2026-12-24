@@ -1205,6 +1205,7 @@ public final class SourceQuery<S> {
             // for but never stepped from, which is the level the depth check reads (R-SRC-07).
             query.where(cb.equal(keys.childKey().expression(joins), parent.get(alias(keys.parentKey()))),
                     cb.lt(level, recursion.maxDepth() + 1));
+            joins.finish();
             return query;
         };
     }
@@ -1279,6 +1280,7 @@ public final class SourceQuery<S> {
         if (!predicates.get(1).isEmpty()) {
             query.having(predicates.get(1).toArray(Predicate[]::new));
         }
+        joins.finish();
         return query;
     }
 

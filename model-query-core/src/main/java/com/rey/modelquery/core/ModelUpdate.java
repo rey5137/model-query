@@ -480,6 +480,7 @@ public final class ModelUpdate<E, M> {
         if (!where.isEmpty()) {
             update.where(where.toArray(Predicate[]::new));
         }
+        ctx.finish();
         return new Rendered<>(update, ctx);
     }
 

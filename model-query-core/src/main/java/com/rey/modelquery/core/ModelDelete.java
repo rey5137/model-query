@@ -312,6 +312,7 @@ public final class ModelDelete<E, M> {
         if (!where.isEmpty()) {
             delete.where(where.toArray(Predicate[]::new));
         }
+        ctx.finish();
         return new Rendered<>(delete, ctx);
     }
 

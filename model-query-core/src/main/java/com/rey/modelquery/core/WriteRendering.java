@@ -189,6 +189,14 @@ final class WriteRendering {
         Root<E> from = query.from(entity);
         JoinContext joins = JoinContext.of(from, cb, query, options);
         RowSelection selection = RowSelection.of(key.columns());
+        joins.ownReads(probe -> {
+            selection.selections(probe);
+            if (writeWhere) {
+                probe.writeWhere(where);
+            } else {
+                ConditionGroup.toPredicates(where, probe);
+            }
+        });
         query.multiselect(selection.selections(joins));
         var predicates = new ArrayList<Predicate>();
         if (keys != null) {
@@ -198,6 +206,7 @@ final class WriteRendering {
         if (!predicates.isEmpty()) {
             query.where(predicates.toArray(Predicate[]::new));
         }
+        joins.finish();
         return new BuiltQuery<>(query, joins, selection, row -> {
             throw new UnsupportedOperationException(model + ": a key select maps no model; read its keys");
         });
@@ -223,6 +232,7 @@ final class WriteRendering {
         JoinContext ctx = JoinContext.of(from, cb, query, options);
         query.select(from);
         List<Predicate> predicates = rows(keys, where, key, query, from, ctx, cb, options, false);
+        ctx.finish();
         return new EntityLoad<>(query.where(predicates.toArray(Predicate[]::new)), ctx);
     }
 

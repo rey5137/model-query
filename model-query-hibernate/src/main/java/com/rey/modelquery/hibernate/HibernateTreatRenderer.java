@@ -63,6 +63,9 @@ import org.hibernate.query.sqm.tree.from.SqmFrom;
 import org.hibernate.query.sqm.tree.predicate.SqmPredicate;
 import org.hibernate.query.sqm.tree.select.SqmQuerySpec;
 import org.hibernate.query.sqm.tree.select.SqmSelectStatement;
+import org.hibernate.type.ComponentType;
+import org.hibernate.type.EntityType;
+import org.hibernate.type.OneToOneType;
 import org.hibernate.type.Type;
 
 /**
@@ -107,7 +110,10 @@ final class HibernateTreatRenderer implements TreatRenderer {
             "PREDICATE+INNER_JOIN", "NULL_TEST+INNER_JOIN", "NULL_TEST+NEGATED+INNER_JOIN",
             "PREDICATE+NULL_TEST+DISJUNCTION+INNER_JOIN"));
 
-    /** A treated join's own site in a count, with no attribute ({@code COUNT_DERIVED FROM_*_JOIN}). */
+    /**
+     * A treated join's own site in a count ({@code COUNT_DERIVED FROM_*_JOIN}): its attribute is the path the count
+     * joins below the treat, if any (D-407).
+     */
     private static final Set<Set<TreatUse>> COUNT_JOINS = cells(List.of(), List.of("INNER_JOIN", "LEFT_JOIN"));
 
     /**
@@ -203,9 +209,9 @@ final class HibernateTreatRenderer implements TreatRenderer {
             Hierarchy hierarchy = hierarchy(root, members, joinedSettings, forcing);
             for (EntityPersister member : members) {
                 // An entity class mapped under two entity names can't be told apart from a site: refused.
-                mapped.merge(member.getMappedClass(), new Mapped(hierarchy, attributes(member)),
+                mapped.merge(member.getMappedClass(), new Mapped(hierarchy, attributes(member), inherited(member)),
                         (first, second) -> new Mapped(Hierarchy.refused(member.getMappedClass().getName()
-                                + " is mapped by more than one entity name"), Map.of()));
+                                + " is mapped by more than one entity name"), Map.of(), Set.of()));
             }
         });
         this.entities = Map.copyOf(mapped);
@@ -324,27 +330,39 @@ final class HibernateTreatRenderer implements TreatRenderer {
             return hierarchy.refusal();
         }
         boolean count = site.shape() == StatementShape.COUNT;
+        boolean joined = count && COUNT_JOINS.contains(uses);
         if (site.attribute().isEmpty()) {
-            return count && COUNT_JOINS.contains(uses) ? Optional.empty()
+            return joined ? Optional.empty()
                     : Optional.of("an unmeasured use set for a treated join");
         }
+        // A dotted path's columns are the first association's, its foreign key, or an embeddable's component's.
         String attribute = site.attribute().get();
+        int dot = attribute.indexOf('.');
+        String first = dot < 0 ? attribute : attribute.substring(0, dot);
+        Mapped subtype = entities.get(site.subtype());
+        Property read = subtype == null ? null : subtype.property(attribute);
+        Optional<String> unrestricted = unrestricted(site.subtype(), attribute, hierarchy);
+        if (unrestricted.isPresent()) {
+            return unrestricted;
+        }
         boolean shared = false;
         if (hierarchy.singleTable()) {
-            // A dotted path's columns are its first segment's: the subtype's own attribute, or its foreign key.
-            int dot = attribute.indexOf('.');
-            String first = dot < 0 ? attribute : attribute.substring(0, dot);
-            Mapped subtype = entities.get(site.subtype());
-            Property read = subtype == null ? null : subtype.attributes().get(first);
-            if (read == null) {
+            if (read == null || !subtype.attributes().get(first).readable()) {
                 return Optional.of(site.subtype().getSimpleName() + "." + first + " maps no column the renderer "
                         + "read, so whether another entity of the hierarchy maps it is unknown");
             }
-            shared = hierarchy.shared(read.columns());
-            if (shared && (dot >= 0 || read.association())) {
+            // A join of an embeddable itself goes through no column: what it holds is the entity's own row.
+            boolean embeddable = joined && read.embeddable()
+                    && read == subtype.attributes().get(attribute);
+            shared = !embeddable && hierarchy.shared(read.columns());
+            if (shared && (joined || dot >= 0 || read.association())) {
                 return Optional.of("a join or path through a column another entity of the hierarchy maps is not "
                         + "measured");
             }
+        }
+        if (joined) {
+            return read == null || read.joinable() ? Optional.empty()
+                    : Optional.of("an unmeasured use set for a column no join goes through");
         }
         Set<Set<TreatUse>> cells;
         if (site.shape() == StatementShape.SOURCE_BODY) {
@@ -366,6 +384,59 @@ final class HibernateTreatRenderer implements TreatRenderer {
         }
         return Optional.of(shared ? "an unmeasured use set for a column another entity of the hierarchy maps"
                 : hierarchy.variant() ? "an unmeasured use set for this mapping variant" : "an unmeasured use set");
+    }
+
+    /**
+     * Why {@code attribute}, a path below a treat to {@code subtype}, reads rows of types that don't have it (D-407).
+     * Hibernate restricts to the subtype only what the treat itself is the left side of, and an embeddable's own join,
+     * which would be, is never rendered. So a read below one is right only where every other row has {@code null}: in a
+     * column that the subtype adds, and no other entity maps, or on {@code JOINED}, where the subtype's own table has
+     * the id too. An embeddable of a supertype has the values of its rows, and an association on the id finds what
+     * refers to them. An attribute that only a deeper subtype declares, which 6.6 joins, is restricted to
+     * {@code subtype} and not to that one; on {@code SINGLE_TABLE} it is refused as one the renderer didn't read.
+     */
+    private Optional<String> unrestricted(Class<?> subtype, String attribute, Hierarchy hierarchy) {
+        int dot = attribute.indexOf('.');
+        String first = dot < 0 ? attribute : attribute.substring(0, dot);
+        boolean union = !hierarchy.singleTable() && !hierarchy.ownTables();
+        Mapped treated = entities.get(subtype);
+        boolean deeper = treated != null && !treated.attributes().containsKey(first);
+        List<Mapped> mapping = treated == null ? List.of() : !deeper ? List.of(treated) : entities.entrySet().stream().filter(entry -> subtype.isAssignableFrom(entry.getKey()))
+                        .map(Map.Entry::getValue).filter(entity -> entity.attributes().containsKey(first)
+                                && !entity.inherited().contains(first)).toList();
+        for (Mapped entity : mapping) {
+            Property top = entity.attributes().get(first);
+            if (!top.embeddable()) {
+                if (deeper && union && (top.onId() || hierarchy.shared(top.columns()))) {
+                    return Optional.of("only a subtype of " + subtype.getSimpleName() + " maps " + first
+                            + ", and Hibernate doesn't restrict the join to that one: treat to it");
+                }
+                continue;
+            }
+            if (dot < 0) {
+                continue;
+            }
+            if (entity.inherited().contains(first)) {
+                return Optional.of(first + " is an embeddable of a supertype of " + subtype.getSimpleName()
+                        + ", and Hibernate doesn't restrict what is read below it to the subtype: read it through the "
+                        + "supertype");
+            }
+            if (union) {
+                return Optional.of("what is read below an embeddable of a TABLE_PER_CLASS hierarchy is not proved to "
+                        + "be the subtype's own");
+            }
+            Property read = entity.property(attribute);
+            if (!read.embeddable() && !read.readable()) {
+                return Optional.of(attribute + " maps no column the renderer read, and Hibernate doesn't restrict what "
+                        + "is read inside an embeddable to " + subtype.getSimpleName());
+            }
+            if (read.onId() && !hierarchy.ownTables()) {
+                return Optional.of(attribute + " reads the id or joins on it from inside an embeddable, and Hibernate "
+                        + "doesn't restrict it to " + subtype.getSimpleName() + ": use an entity join, or map the "
+                        + "association on the entity");
+            }
+        }
+        return Optional.empty();
     }
 
     /**
@@ -490,7 +561,7 @@ final class HibernateTreatRenderer implements TreatRenderer {
                 return Hierarchy.refused("@DiscriminatorOptions other than force = true is not measured");
             }
             return new Hierarchy(Optional.empty(), true, options != null || forced || formula || secondary, true,
-                    owners(members));
+                    false, owners(members));
         }
         if (options != null || forced || formula || secondary) {
             return Hierarchy.refused("a discriminator option, formula or secondary table is measured on "
@@ -500,18 +571,19 @@ final class HibernateTreatRenderer implements TreatRenderer {
             // Without a physical discriminator Hibernate reads the type from a CASE over the subtype tables.
             boolean discriminator = joined.getDiscriminatorMapping() != null
                     && joined.getDiscriminatorMapping().hasPhysicalColumn();
-            return new Hierarchy(Optional.empty(), false, joinedSettings || discriminator, discriminator, Map.of());
+            return new Hierarchy(Optional.empty(), false, joinedSettings || discriminator, discriminator, true,
+                    Map.of());
         }
         if (root instanceof UnionSubclassEntityPersister) {
-            return new Hierarchy(Optional.empty(), false, false, true, Map.of());
+            return new Hierarchy(Optional.empty(), false, false, true, false, owners(members));
         }
         return Hierarchy.refused("an unrecognised persister " + root.getClass().getSimpleName());
     }
 
     /**
-     * Each attribute {@code member} maps, its id included, with its physical columns and whether it is an
-     * association. A collection maps none of the hierarchy's columns; an attribute whose columns can't be read is
-     * left out, so a {@code SINGLE_TABLE} site over it is refused.
+     * Each attribute {@code member} maps, its id included, and each component of an embeddable by its dotted path,
+     * with its physical columns and whether it is an association. One whose columns can't be read is marked so, and a
+     * {@code SINGLE_TABLE} site over it is refused.
      */
     private static Map<String, Property> attributes(EntityPersister member) {
         if (!(member instanceof AbstractEntityPersister p)) {
@@ -519,38 +591,97 @@ final class HibernateTreatRenderer implements TreatRenderer {
         }
         Map<String, Property> attributes = new HashMap<>();
         if (p.getIdentifierPropertyName() != null) {
-            attributes.put(p.getIdentifierPropertyName(), new Property(columns(p.getIdentifierColumnNames()), false));
+            attributes.put(p.getIdentifierPropertyName(), new Property(columns(p.getIdentifierColumnNames()), true,
+                    false, false, false));
         }
         String[] names = p.getPropertyNames();
         Type[] types = p.getPropertyTypes();
         for (int i = 0; i < names.length; i++) {
-            try {
-                List<String> columns = types[i].isCollectionType() ? List.of()
-                        : columns(p.getPropertyColumnNames(names[i]));
-                attributes.put(names[i], new Property(columns, types[i].isAssociationType()));
-            } catch (RuntimeException unreadable) {
-                // Left out: refused on SINGLE_TABLE, where it might share a column.
-            }
+            attribute(p, names[i], types[i], attributes);
         }
         return Map.copyOf(attributes);
+    }
+
+    /** Adds the attribute at {@code path}, and those below it when it is an embeddable, and returns it. */
+    private static Property attribute(AbstractEntityPersister p, String path, Type type,
+            Map<String, Property> attributes) {
+        List<String> columns = new ArrayList<>();
+        boolean readable = true;
+        boolean onId = false;
+        if (type.isCollectionType() || type instanceof OneToOneType) {
+            // Neither maps a column of the hierarchy; for a one-to-one's inverse side Hibernate names the id's (D-407).
+            onId = !(type instanceof OneToOneType one && referredByOwnType(p, one));
+        } else if (type instanceof ComponentType component) {
+            for (int i = 0; i < component.getPropertyNames().length; i++) {
+                Property below = attribute(p, path + "." + component.getPropertyNames()[i],
+                        component.getSubtypes()[i], attributes);
+                columns.addAll(below.columns());
+                readable &= below.readable();
+            }
+        } else {
+            try {
+                columns.addAll(columns(p.getPropertyColumnNames(path)));
+                onId = columns.contains(discriminator(p)) || columns(p.getIdentifierColumnNames()).stream()
+                        .anyMatch(columns::contains);
+            } catch (RuntimeException unreadable) {
+                // A formula, say: refused on SINGLE_TABLE, where it might share a column, and inside an embeddable.
+                readable = false;
+            }
+        }
+        var attribute = new Property(List.copyOf(columns), readable, type.isAssociationType(), type.isComponentType(),
+                onId);
+        attributes.put(path, attribute);
+        return attribute;
+    }
+
+    /** The discriminator column, or {@code ""} for a formula or none. */
+    private static String discriminator(AbstractEntityPersister p) {
+        return p.getDiscriminatorColumnName() == null ? "" : normalise(p.getDiscriminatorColumnName());
+    }
+
+    /**
+     * Whether the inverse side {@code one} names is typed as the entity {@code p} maps, or as a subtype: its foreign
+     * key then refers to no row of another type.
+     */
+    private static boolean referredByOwnType(AbstractEntityPersister p, OneToOneType one) {
+        String inverse = one.getRHSUniqueKeyPropertyName();
+        if (inverse == null) {
+            return false; // it shares the id
+        }
+        var entities = p.getFactory().getMappingMetamodel();
+        try {
+            return entities.getEntityDescriptor(one.getAssociatedEntityName()).getPropertyType(inverse)
+                    instanceof EntityType referring && p.getMappedClass().isAssignableFrom(entities
+                            .getEntityDescriptor(referring.getAssociatedEntityName()).getMappedClass());
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
+    }
+
+    /** The attributes the entity {@code member} extends has, which the two share. */
+    private static Set<String> inherited(EntityPersister member) {
+        return member instanceof AbstractEntityPersister p && p.getSuperMappingType() != null
+                ? Set.of(p.getSuperMappingType().getEntityPersister().getPropertyNames()) : Set.of();
     }
 
     private static List<String> columns(String[] names) {
         return Arrays.stream(names).map(HibernateTreatRenderer::normalise).toList();
     }
 
-    /** Each physical column a {@code SINGLE_TABLE} hierarchy maps, and the entities declaring it (AC-COL-51). */
+    /**
+     * Each physical column a {@code SINGLE_TABLE} hierarchy's table has, or a {@code TABLE_PER_CLASS} one's union, and
+     * the entities declaring it (AC-COL-51).
+     */
     private static Map<String, Set<String>> owners(List<EntityPersister> members) {
         Map<String, Set<String>> owners = new HashMap<>();
         for (EntityPersister member : members) {
             if (!(member instanceof AbstractEntityPersister p)) {
                 continue;
             }
-            EntityMappingType parent = p.getSuperMappingType();
-            Set<String> inherited = parent == null ? Set.of() : Set.of(parent.getEntityPersister().getPropertyNames());
+            Set<String> inherited = inherited(p);
             Map<String, Property> attributes = attributes(p);
             for (String property : p.getPropertyNames()) {
-                if (inherited.contains(property) || !attributes.containsKey(property)) {
+                if (inherited.contains(property)) {
                     continue;
                 }
                 for (String column : attributes.get(property).columns()) {
@@ -670,25 +801,52 @@ final class HibernateTreatRenderer implements TreatRenderer {
         return cells.stream().filter(cell -> !removed.contains(cell)).collect(Collectors.toUnmodifiableSet());
     }
 
-    /** An entity class's hierarchy and the attributes it maps, by name. */
-    private record Mapped(Hierarchy hierarchy, Map<String, Property> attributes) {}
+    /** An entity class's hierarchy and the attributes it maps, by name, an embeddable's components by dotted path. */
+    private record Mapped(Hierarchy hierarchy, Map<String, Property> attributes, Set<String> inherited) {
 
-    /** An attribute's physical columns, normalised, and whether it is an association a path joins through. */
-    private record Property(List<String> columns, boolean association) {}
+        /** The attribute whose columns {@code path} goes through, or {@code null} when the renderer read none. */
+        Property property(String path) {
+            int dot = path.indexOf('.');
+            Property property = attributes.get(dot < 0 ? path : path.substring(0, dot));
+            while (property != null && dot >= 0) {
+                dot = path.indexOf('.', dot + 1);
+                Property component = attributes.get(dot < 0 ? path : path.substring(0, dot));
+                if (component == null) {
+                    break;
+                }
+                property = component;
+            }
+            return property;
+        }
+    }
+
+    /**
+     * An attribute's physical columns, normalised, whether all could be read, whether it is an association a path
+     * joins through, whether it is an embeddable, and whether it reads or joins on the id, where another type's row
+     * has a value too (D-407).
+     */
+    private record Property(List<String> columns, boolean readable, boolean association, boolean embeddable,
+            boolean onId) {
+
+        /** Whether a join of any kind goes through it, a collection's or an embeddable's included. */
+        boolean joinable() {
+            return association || embeddable;
+        }
+    }
 
     /**
      * A hierarchy's gate refusal, whether it is {@code SINGLE_TABLE}, whether it is a measured mapping variant,
-     * whether a {@code typeOf} order over it renders (a discriminator column, a formula or {@code clazz_}), and its
-     * shared-column owners.
+     * whether a {@code typeOf} order over it renders (a discriminator column, a formula or {@code clazz_}),
+     * whether an entity's columns are in a table of its own, and which entities map each column of the one table.
      */
     private record Hierarchy(Optional<String> refusal, boolean singleTable, boolean variant, boolean typeOrdered,
-            Map<String, Set<String>> owners) {
+            boolean ownTables, Map<String, Set<String>> owners) {
 
         static Hierarchy refused(String reason) {
-            return new Hierarchy(Optional.of(reason), false, false, false, Map.of());
+            return new Hierarchy(Optional.of(reason), false, false, false, false, Map.of());
         }
 
-        /** Whether any of {@code columns} is mapped by more than one entity of a {@code SINGLE_TABLE} hierarchy. */
+        /** Whether any of {@code columns} is mapped by more than one entity, where entities share a table or union. */
         boolean shared(List<String> columns) {
             return columns.stream().anyMatch(column -> owners.getOrDefault(column, Set.of()).size() > 1);
         }

@@ -174,16 +174,20 @@ public final class JoinContext {
     private Consumer<JoinContext> ownReads;
     /**
      * By declared key, the node each join path and treat was read by: outside every {@code or(...)}, {@code not(...)}
-     * and lift, where its declared type holds, or else where it was read first (D-406).
+     * and lift, where its declared type holds, or else where it was read first (D-406). It is all a built statement
+     * resolves a path by (D-407).
      */
     private final Map<JoinKey, Resolved> readAs = new HashMap<>();
-    /** The statement is built: a path resolved now is the node of {@link #readAs}, if the build read it (D-406). */
+    /** The statement is built: a path resolved now is its node of {@link #readAs}, and no join is made (D-407). */
     private boolean finished;
     /** In the probe of {@link #reads}, each path read, in order; {@code null} everywhere else. */
     private Set<Read> reads;
 
-    /** A join path or a treat read on a root: whether as {@code LEFT}, in an {@code or}/{@code not}, and by a lift. */
-    record Read(TableField<?, ?> table, boolean left, boolean lifted) {}
+    /**
+     * A join path or a treat read on a root: whether as {@code LEFT}, in an {@code or}/{@code not}, by a lift, and
+     * whether its last step is a to-many join. Each step above it is a read of its own, before it.
+     */
+    record Read(TableField<?, ?> table, boolean left, boolean lifted, boolean toMany) {}
 
     /** The current {@code add(...)} predicate, whose reads no {@code TreatSite} records (D-156). */
     private Condition custom;
@@ -1588,13 +1592,51 @@ public final class JoinContext {
     }
 
     /**
-     * Tells this context its statement is built. An executor resolves a selected value's columns again, to look at
-     * their joins, out of the {@code or(...)} or the lift that read them {@code LEFT}. A path the build read is then
-     * the node it was read by, since its declared types, or a step above it that is also {@code INNER}, would add a
-     * join that changes the rows (D-406).
+     * Tells this context its statement is built. An executor resolves an order term's or a key's column again, out of
+     * the {@code or(...)} or the lift that read it {@code LEFT}. A path the build read is then the node it was read by
+     * (D-406), and any other throws: a join made now could change the rows of a statement already checked (D-407). To
+     * learn whether the statement reads a column at all, ask {@link #builtNode}.
      */
     void finish() {
         finished = true;
+    }
+
+    /**
+     * The node the built statement read {@code column}'s table by, or empty when it never did: an expression lists the
+     * column of an empty {@code in(...)}, which renders without it (R-FLT-02). A lookup, which makes no join (D-407).
+     */
+    @EngineFacing
+    public Optional<From<?, ?>> builtNode(ColumnField<?, ?, ?> column) {
+        if (!finished) {
+            throw new IllegalStateException(column + ": the statement on " + rootType.getSimpleName()
+                    + " is not built yet, so the paths it reads are not known");
+        }
+        TableField<?, ?> table = column.table();
+        From<?, ?> node = table.builtNode(this);
+        // A child's key read as its association's id joins only what is above the association (D-266).
+        return Optional.ofNullable(node == null && isAssociationKey(column) ? table.parent().builtNode(this) : node);
+    }
+
+    /** The node of {@link #readAs} for {@code key}, a join path's or a treat's; {@code null} when never read. */
+    From<?, ?> readNode(JoinKey key) {
+        Resolved read = readAs.get(key);
+        return read == null ? null : read.from();
+    }
+
+    /** The source or entity join bound as {@code key}, or {@code null}. */
+    From<?, ?> joinedNode(JoinKey key) {
+        JoinedSource joined = joinedSources.get(key);
+        return joined == null ? null : joined.join();
+    }
+
+    /** What the built statement read {@code key} by: it gains no join or treat, so any other path throws (D-407). */
+    private Resolved builtRead(JoinKey key, String description) {
+        Resolved read = readAs.get(key);
+        if (read == null) {
+            throw new IllegalStateException(description + ": the statement on " + rootType.getSimpleName()
+                    + " is built and never read this path, so its join would change a statement already checked");
+        }
+        return read;
     }
 
     /** {@code render} renders every read of this statement's own that joins on it, for {@link #lifted}. */
@@ -1673,10 +1715,12 @@ public final class JoinContext {
         return read.left() ? leftJoining(join) : join.get();
     }
 
-    /** Records {@code table}, a join path or a treat resolved on this root, in a probe. */
-    void read(TableField<?, ?> table) {
+    /** Records {@code table}, a join path or a treat resolved on this root to {@code node}, in a probe. */
+    void read(TableField<?, ?> table, From<?, ?> node) {
         if (reads != null) {
-            reads.add(new Read(table, leftJoining > 0, lifting));
+            boolean joins = table.key().type() != null; // else it is a treat, of a join read before it
+            reads.add(new Read(table, leftJoining > 0, lifting, joins && node instanceof Join<?, ?> join
+                    && join.getAttribute() instanceof PluralAttribute<?, ?, ?>));
         }
     }
 
@@ -1716,6 +1760,10 @@ public final class JoinContext {
                 existsJoined, null, statementState, parameters, foreignKeyReads, narrowings, joinedSources);
         ctx.readsToOneLeft = readsToOneLeft;
         ctx.customized = customized;
+        ctx.ownReads(probe -> {
+            sub.column().path(probe);
+            ConditionGroup.toPredicates(sub.filters(), probe);
+        });
         Path<C> selected = sub.column().path(ctx);
         // A lifted column reads the outer root, so its embeddable check runs against the outer context, not this one.
         boolean embeddable = column instanceof ColumnField<?, ?, ?> outerColumn
@@ -1882,9 +1930,8 @@ public final class JoinContext {
         if (outerNode != null) {
             return joinOnStatement(outerNode, key, attribute, type, condition, description);
         }
-        Resolved built = finished ? readAs.get(key) : null;
-        if (built != null) {
-            return sameCondition(built, condition, description);
+        if (finished) {
+            return sameCondition(builtRead(key, description), condition, description);
         }
         // The parent's own cache key, so a join below a join whose type changed is keyed under it.
         JoinKey parentKey = keys.getOrDefault(parent, key.parent());
@@ -2102,9 +2149,11 @@ public final class JoinContext {
             throw new ModelQueryConfigurationException(MqCode.MQ4016, description + ": a treated node read inside "
                     + "add(...) has no site the provider's table can check; filter it with a typed condition");
         }
+        if (finished) {
+            return (From<?, T>) builtRead(key, description).from();
+        }
         JoinKey cacheKey = new JoinKey(keys.getOrDefault(parent, key.parent()), subtype.getName(), null, "");
-        Resolved built = finished ? readAs.get(key) : null;
-        Resolved cached = built != null ? built : joins.get(cacheKey);
+        Resolved cached = joins.get(cacheKey);
         From<?, T> treated;
         if (cached != null) {
             treated = (From<?, T>) cached.from();

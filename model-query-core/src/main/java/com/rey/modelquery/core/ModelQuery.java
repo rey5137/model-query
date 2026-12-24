@@ -730,6 +730,7 @@ public final class ModelQuery<E, K, M> {
         if (customizer != null) {
             customize(built, cb, Phase.MODEL);
         }
+        parent.finish();
         built.joins().finish();
         return built;
     }
@@ -1470,9 +1471,9 @@ public final class ModelQuery<E, K, M> {
      * query's {@code where} and the joins that can change its row count, with no selection and no order. A treated
      * column that is only selected or ordered is absent, since resolving it could narrow the root to its subtype: the
      * path of each column a model or order field reads, an expression's and a window's included, is joined when it
-     * holds an {@code INNER} join, and otherwise only up to its first treated node. The count is distinct when a
-     * to-many join no selected column reads repeats a root (a customizer's, or one R-EXE-16 leaves in the statement),
-     * and counts rows when a selected column is read through a to-many join,
+     * holds an {@code INNER} join, up to its last to-many one, and otherwise only up to its first treated node. The
+     * count is distinct when a to-many join no selected column reads repeats a root (a customizer's, or one R-EXE-16
+     * leaves in the statement), and counts rows when a selected column is read through a to-many join,
      * as {@code list} returns it (R-EXE-04). The customizer runs on it as on
      * {@code MODEL}, before the count replaces its selection. A joined source's walk checks are selected after the
      * count, which stays the first column (D-187). Only for an ungrouped query over an entity root.
@@ -1501,8 +1502,15 @@ public final class ModelQuery<E, K, M> {
         // as content joins it: a later or(...) filter reuses an INNER join (R-FLT-10), while one that only an or(...)
         // of a selected value reads is LEFT, as is a RIGHT join that only a lift reads (R-FLT-27, D-406).
         joins.ownReads(probe -> ownReads(probe, true));
-        for (var read : joins.reads(probe -> counted.forEach(field -> field.expression(probe)))) {
-            TableField<?, ?> rowChanging = rowChangingPath(read.table());
+        var reads = joins.reads(probe -> counted.forEach(field -> field.expression(probe)));
+        var toMany = new HashSet<JoinKey>();
+        reads.stream().filter(JoinContext.Read::toMany).forEach(read -> toMany.add(read.table().key()));
+        for (var read : reads) {
+            JoinKey part = read.table().key().counted(toMany::contains);
+            TableField<?, ?> rowChanging = read.table();
+            while (!rowChanging.key().equals(part)) {
+                rowChanging = rowChanging.parent();
+            }
             if (rowChanging.parent() != null) {
                 readsToMany |= toMany(joins.resolve(read, rowChanging));
             }
@@ -1524,23 +1532,6 @@ public final class ModelQuery<E, K, M> {
         query.multiselect(selections);
         joins.finish();
         return built;
-    }
-
-    /**
-     * The part of {@code table}'s path a count joins: all of it when it holds a join other than {@code LEFT}, which
-     * can drop rows, else the path up to its first treated node, whose own joins may still repeat rows.
-     */
-    private static TableField<?, ?> rowChangingPath(TableField<?, ?> table) {
-        boolean narrowing = false;
-        TableField<?, ?> untreated = table;
-        for (TableField<?, ?> node = table; node != null && node.parent() != null; node = node.parent()) {
-            JoinKey key = node.key();
-            narrowing |= key.type() != null && key.type() != JoinType.LEFT;
-            if (key.type() == null) {
-                untreated = node.parent();
-            }
-        }
-        return narrowing ? table : untreated;
     }
 
     private static boolean toMany(From<?, ?> from) {

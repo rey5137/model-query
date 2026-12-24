@@ -4965,9 +4965,13 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         return List.of();
     }
 
-    /** The nearest to-many join {@code column} is read through, or {@code null} (R-PAG-13, R-COL-19). */
+    /**
+     * The nearest to-many join the built statement of {@code joins} reads {@code column} through, or {@code null}
+     * (R-PAG-13, R-COL-19). A column it reads through no node, the one of an empty {@code in(...)}, repeats no row
+     * (D-407).
+     */
     private static Join<?, ?> toManyJoin(ColumnField<?, ?, ?> column, JoinContext joins) {
-        return toManyJoin(column.path(joins));
+        return joins.builtNode(column).map(DefaultModelQueryExecutor::toManyJoin).orElse(null);
     }
 
     /** The nearest to-many join at or above {@code read}, or {@code null}. */
