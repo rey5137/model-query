@@ -44,20 +44,26 @@ final class LayeringRules {
     private static final String CHILD_LOAD = "com.rey.modelquery.core.ChildLoad";
     private static final String VALUE_LOAD = "com.rey.modelquery.core.ValueLoad";
     private static final String MAP_LOAD = "com.rey.modelquery.core.MapLoad";
-    /** The {@code @EngineFacing} loads {@code test} may hold: a child's, a value child's and a map child's. */
-    private static final Set<String> LOADS = Set.of(CHILD_LOAD, VALUE_LOAD, MAP_LOAD);
+    /** The plan of a {@code @Join}ed model, which {@code test} may hold to assert what it loads (D-418). */
+    private static final String JOIN_PLAN = "com.rey.modelquery.core.JoinPlan";
+    /**
+     * The {@code @EngineFacing} types {@code test} may hold: a child's, a value child's and a map child's load, and a
+     * join plan.
+     */
+    private static final Set<String> LOADS = Set.of(CHILD_LOAD, VALUE_LOAD, MAP_LOAD, JOIN_PLAN);
     private static final Pattern FAULT_NAME = Pattern.compile("(^fault|Fault|(?:^|_)FAULT)");
     /**
      * The {@code @EngineFacing} members {@code test} may call: to assert a child query (D-104), a value or map load
-     * (D-257), a correlated child's correlation (D-287), a child's cap (D-341), and to build the lifted column
-     * {@code outer(col)} matches (D-112, R-INS-08).
+     * (D-257), a correlated child's correlation (D-287), a child's cap (D-341), to build the lifted column
+     * {@code outer(col)} matches (D-112, R-INS-08), and to reach the loads under a join plan (D-418).
      */
     private static final Set<String> ENGINE_READS = Set.of("com.rey.modelquery.core.FetchPlan.childLoads",
             CHILD_LOAD + ".field", CHILD_LOAD + ".query", CHILD_LOAD + ".maxPerParent", CHILD_LOAD + ".toString",
             CHILD_LOAD + ".correlation", CHILD_LOAD + ".firstPerParent",
             "com.rey.modelquery.core.FetchPlan.valueLoads", VALUE_LOAD + ".field", VALUE_LOAD + ".maxPerParent",
             VALUE_LOAD + ".toString", "com.rey.modelquery.core.FetchPlan.mapLoads", MAP_LOAD + ".field",
-            MAP_LOAD + ".maxPerParent", MAP_LOAD + ".toString", "com.rey.modelquery.core.Outer.reference");
+            MAP_LOAD + ".maxPerParent", MAP_LOAD + ".toString", "com.rey.modelquery.core.Outer.reference",
+            "com.rey.modelquery.core.FetchPlan.joinPlans", JOIN_PLAN + ".field", JOIN_PLAN + ".plan");
 
     /**
      * The {@code @EngineFacing} members {@code graphql} may call: to project the application's fetch plan and read its

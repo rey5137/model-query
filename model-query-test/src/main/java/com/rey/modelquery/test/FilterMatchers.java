@@ -6,6 +6,7 @@ import com.rey.modelquery.annotations.Incubating;
 import com.rey.modelquery.core.AggregateField;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.Condition.Kind;
+import com.rey.modelquery.core.Expr;
 import com.rey.modelquery.core.FilterOperator;
 import com.rey.modelquery.core.LikeMode;
 import com.rey.modelquery.core.Op;
@@ -14,6 +15,8 @@ import com.rey.modelquery.core.ScalarField;
 import com.rey.modelquery.core.SelectField;
 import com.rey.modelquery.core.SubSelect;
 import com.rey.modelquery.core.TableField;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 
@@ -235,6 +238,91 @@ public final class FilterMatchers {
     /** The {@code having} form of isNotNull. */
     public static ConditionMatcher isNotNull(AggregateField<?, ?> aggregate) {
         return leaf(Kind.IS_NOT_NULL, aggregate);
+    }
+
+    /**
+     * Matches notDistinctFrom(column, value) (NOT_DISTINCT_FROM). A {@code null} value matches only a filter given
+     * {@code null}, and a non-null value only a filter given that value.
+     */
+    @Incubating
+    public static <C> ConditionMatcher notDistinctFrom(ScalarField<?, C> column, C value) {
+        return nullSafe(Kind.NOT_DISTINCT_FROM, column, value);
+    }
+
+    /** Matches distinctFrom(column, value) (DISTINCT_FROM), with {@code null} read as {@link #notDistinctFrom}. */
+    @Incubating
+    public static <C> ConditionMatcher distinctFrom(ScalarField<?, C> column, C value) {
+        return nullSafe(Kind.DISTINCT_FROM, column, value);
+    }
+
+    /** Matches notDistinctFromColumn(column, other) (NOT_DISTINCT_FROM_COLUMN), in that order. */
+    @Incubating
+    public static <C> ConditionMatcher notDistinctFromColumn(ScalarField<?, C> column, ScalarField<?, C> other) {
+        return nullSafe(Kind.NOT_DISTINCT_FROM_COLUMN, column, other);
+    }
+
+    /** Matches distinctFromColumn(column, other) (DISTINCT_FROM_COLUMN), in that order. */
+    @Incubating
+    public static <C> ConditionMatcher distinctFromColumn(ScalarField<?, C> column, ScalarField<?, C> other) {
+        return nullSafe(Kind.DISTINCT_FROM_COLUMN, column, other);
+    }
+
+    private static ConditionMatcher nullSafe(Kind kind, ScalarField<?, ?> column, Object value) {
+        return new ConditionMatcher(kind, requireNonNull(column, "column"), null, null, null, null,
+                value == null ? List.of() : List.of(value), null, List.of());
+    }
+
+    private static ConditionMatcher nullSafe(Kind kind, ScalarField<?, ?> column, ScalarField<?, ?> other) {
+        return new ConditionMatcher(kind, requireNonNull(column, "column"), requireNonNull(other, "other"), null, null,
+                null, List.of(), null, List.of());
+    }
+
+    /**
+     * Matches ofType(table, type, more...) (OF_TYPE). The types match as a multiset, as the values of {@code in} do:
+     * their order does not matter and a repeated type counts.
+     */
+    @Incubating
+    @SafeVarargs
+    public static <T> ConditionMatcher ofType(TableField<?, T> table, Class<? extends T> type,
+            Class<? extends T>... more) {
+        return types(Kind.OF_TYPE, table, varargs(type, more));
+    }
+
+    /**
+     * Matches ofType(table, types) (OF_TYPE) as {@link #ofType(TableField, Class, Class[])} does; an empty collection
+     * matches only the filter given an empty collection.
+     */
+    @Incubating
+    public static <T> ConditionMatcher ofType(TableField<?, T> table, Collection<? extends Class<? extends T>> types) {
+        return types(Kind.OF_TYPE, table, types);
+    }
+
+    /** Matches notOfType(table, type, more...) (NOT_OF_TYPE), its types as {@link #ofType} matches them. */
+    @Incubating
+    @SafeVarargs
+    public static <T> ConditionMatcher notOfType(TableField<?, T> table, Class<? extends T> type,
+            Class<? extends T>... more) {
+        return types(Kind.NOT_OF_TYPE, table, varargs(type, more));
+    }
+
+    /** Matches notOfType(table, types) (NOT_OF_TYPE), its types as {@link #ofType} matches them. */
+    @Incubating
+    public static <T> ConditionMatcher notOfType(TableField<?, T> table,
+            Collection<? extends Class<? extends T>> types) {
+        return types(Kind.NOT_OF_TYPE, table, types);
+    }
+
+    private static List<Class<?>> varargs(Class<?> type, Class<?>[] more) {
+        var types = new ArrayList<Class<?>>();
+        types.add(requireNonNull(type, "type"));
+        types.addAll(Arrays.asList(requireNonNull(more, "more")));
+        return types;
+    }
+
+    private static ConditionMatcher types(Kind kind, TableField<?, ?> table, Collection<? extends Class<?>> types) {
+        // The model class only types the expression; the condition records the table's typeOf.
+        return new ConditionMatcher(kind, Expr.typeOf(Object.class, requireNonNull(table, "table")), null, null, null,
+                null, List.copyOf(requireNonNull(types, "types")), null, List.of());
     }
 
     /** Matches compare(left, op, right) (COMPARE). */

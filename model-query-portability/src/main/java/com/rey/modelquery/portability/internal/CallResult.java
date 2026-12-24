@@ -43,6 +43,11 @@ public record CallResult(String label, Target target, Outcome outcome, boolean f
         this(label, target, outcome, firstStatementOnly, detail, statement, "");
     }
 
+    /** This result with no "first statement only" mark. */
+    CallResult unmarked() {
+        return new CallResult(label, target, outcome, false, detail, statement, child);
+    }
+
     /** The same outcome for a particular page statement. */
     public CallResult withStatement(Statement statement) {
         return new CallResult(label, target, outcome, firstStatementOnly, detail, statement, child);

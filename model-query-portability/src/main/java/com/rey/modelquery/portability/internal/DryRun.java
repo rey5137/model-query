@@ -133,7 +133,9 @@ public final class DryRun {
             return List.of(result);
         }
         List<CallResult> results = new ArrayList<>();
-        results.add(result.withStatement(first.page().statement()));
+        // A page's count is a whole statement: nothing follows it that the mark would warn of (D-418).
+        CallResult head = first.page().countedPage() != 0 ? result.unmarked() : result;
+        results.add(head.withStatement(first.page().statement()));
         if (first.page().countedPage() != 0) {
             Pass second = pass(emf, target, config, call, first.page().countedPage());
             results.add(second.result().withStatement(first.page().content()));
@@ -277,7 +279,7 @@ public final class DryRun {
                 }
                 ModelQueryExecutor<Object> executor = ModelQueryExecutor.create(em, (Class<Object>) call.root(),
                         config);
-                firstStatementOnly = call.firstStatementOnly(emf, profile(emf, config));
+                firstStatementOnly = call.firstStatementOnly(emf, profile(emf, config), config);
                 page = new PagePass(executor, recording, rewrite);
                 parent = new ParentQuery(page.executor(), recording);
                 result = call.body().apply(parent.executor());

@@ -142,7 +142,7 @@ class LayeringTest {
                 F + "test.BadTestEngineFacingType",
                 F + "core.EngineOnly",
                 "ChildLoad.build(",
-                "FetchPlan.joinPlans()");
+                "FetchPlan.enrichers()");
     }
 
     @Test

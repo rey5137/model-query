@@ -107,14 +107,15 @@ public final class ConditionMatcher {
     }
 
     /**
-     * {@code IN} and {@code NOT_IN} values match as multisets, every other kind's in order; an {@code OPERATOR} value
-     * may be an array, matched by content as {@code Condition.equals} does.
+     * {@code IN} and {@code NOT_IN} values and {@code OF_TYPE} and {@code NOT_OF_TYPE} types match as multisets, every
+     * other kind's in order; an {@code OPERATOR} value may be an array, matched by content as {@code Condition.equals}
+     * does.
      */
     private boolean valuesMatch(List<Object> actual) {
         if (kind == Kind.OPERATOR) {
             return Arrays.deepEquals(values.toArray(), actual.toArray());
         }
-        if (kind != Kind.IN && kind != Kind.NOT_IN) {
+        if (kind != Kind.IN && kind != Kind.NOT_IN && kind != Kind.OF_TYPE && kind != Kind.NOT_OF_TYPE) {
             return values.equals(actual);
         }
         if (values.size() != actual.size()) {

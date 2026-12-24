@@ -294,6 +294,22 @@ class QueryAssertTest {
     }
 
     @Test
+    void ac_ins_37_selection_contains_with_no_fields_fails_as_an_assertion() {
+        var q = query(f -> f);
+
+        assertThatThrownBy(() -> assertThatQuery(q).selectionContains())
+                .isInstanceOf(AssertionError.class)
+                .hasMessageContaining("the selection of the query of OrderView")
+                .hasMessageContaining("no selection was given")
+                .hasMessageContaining("hasSelection()");
+        assertThatThrownBy(() -> assertThatQuery(q).as("described").selectionContains())
+                .hasMessageContaining("[described]");
+        // hasSelection() and hasFilters() with nothing still mean "exactly none"
+        assertThatThrownBy(() -> assertThatQuery(q).hasSelection()).hasMessageContaining("to be");
+        assertThatQuery(q).hasFilters();
+    }
+
+    @Test
     void ac_ins_06_a_failing_has_filters_names_the_missing_and_the_unexpected_conditions() {
         var q = query(f -> f.eq(STATUS, Status.OPEN).or(a -> a.isNull(NAME), b -> b.eq(NAME, "secret")));
 

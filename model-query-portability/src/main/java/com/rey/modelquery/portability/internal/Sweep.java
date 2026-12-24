@@ -6,17 +6,26 @@ import com.rey.modelquery.core.ModelInsert;
 import com.rey.modelquery.core.ModelPersist;
 import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.ModelUpdate;
+import com.rey.modelquery.core.RenderOptions;
 import com.rey.modelquery.core.ValuesInsert;
+import com.rey.modelquery.jpa.ModelQueryConfig;
+import com.rey.modelquery.jpa.WriteAssignment;
+import com.rey.modelquery.jpa.WriteKind;
+import com.rey.modelquery.jpa.spi.VendorProfile;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.metamodel.Metamodel;
 import jakarta.persistence.metamodel.SingularAttribute;
 import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /**
  * The definitions a sweep runs: each {@code static final} field of a holder that holds a {@code ModelQuery},
@@ -67,32 +76,106 @@ public final class Sweep {
     public static DryCall call(Field field) {
         Object definition = read(field);
         String name = field.getDeclaringClass().getSimpleName() + "." + field.getName();
+        StatementMark mark = mark(definition);
         if (definition instanceof ModelQuery q) {
-            return DryCall.swept(name + " list", q.rootEntity(), x -> x.list(q, Limit.unlimited()),
-                    (emf, profile) -> q.primaryKeyFirst().isPresent());
+            return DryCall.swept(name + " list", q.rootEntity(), x -> x.list(q, Limit.unlimited()), mark);
         }
         if (definition instanceof ModelUpdate u) {
-            return DryCall.swept(name + " update", u.rootEntity(), x -> x.update(u),
-                    (emf, profile) -> u.chunkOptions().isPresent() || u.entityMode()
-                            || !profile.targetTableInSubquery());
+            return DryCall.swept(name + " update", u.rootEntity(), x -> x.update(u), mark);
         }
         if (definition instanceof ModelDelete d) {
-            return DryCall.swept(name + " delete", d.rootEntity(), x -> x.delete(d),
-                    (emf, profile) -> d.chunkOptions().isPresent() || d.entityMode()
-                            || !profile.targetTableInSubquery());
+            return DryCall.swept(name + " delete", d.rootEntity(), x -> x.delete(d), mark);
         }
-        if (definition instanceof ValuesInsert v) {
-            return DryCall.swept(name + " insert", v.rootEntity(), x -> x.insert(v),
-                    (emf, profile) -> v.chunkOptions().isPresent() || idDrawn(emf, v.rootEntity()));
-        }
-        if (definition instanceof ModelInsert i) {
-            return DryCall.swept(name + " insert", i.rootEntity(), x -> x.insert(i),
-                    (emf, profile) -> i.chunkOptions().isPresent());
+        if (definition instanceof ModelInsert i) { // a ValuesInsert is one too
+            return DryCall.swept(name + " insert", i.rootEntity(), x -> x.insert(i), mark);
         }
         ModelPersist p = (ModelPersist) definition;
+        return DryCall.swept(name + " persist", p.rootEntity(), x -> x.persist(p), mark);
+    }
+
+    /**
+     * Whether a statement after the first of {@code definition}'s run could still be refused, told from its public
+     * facts: the one rule per definition kind, for a swept definition and a replayed call of it (D-418).
+     */
+    static StatementMark mark(Object definition) {
+        if (definition instanceof ModelQuery<?, ?, ?> q) {
+            return (emf, profile, config) -> q.primaryKeyFirst().isPresent();
+        }
+        if (definition instanceof ModelUpdate<?, ?> u) {
+            return (emf, profile, config) -> u.chunkOptions().isPresent() || u.entityMode()
+                    || !profile.targetTableInSubquery()
+                    || u.distinctKeys().map(keys -> mayTakeMoreStatements(profile, u.primaryKey().columns().size(),
+                            keys.size())).orElse(false);
+        }
+        if (definition instanceof ModelDelete<?, ?> d) {
+            return (emf, profile, config) -> d.chunkOptions().isPresent() || d.entityMode()
+                    || !profile.targetTableInSubquery()
+                    || d.distinctKeys().map(keys -> mayTakeMoreStatements(profile, d.primaryKey().columns().size(),
+                            keys.size())).orElse(false);
+        }
+        if (definition instanceof ValuesInsert<?, ?, ?> v) {
+            return (emf, profile, config) -> v.chunkOptions().isPresent() || idDrawn(emf, v.rootEntity())
+                    || splitsRows(v, emf, profile, config);
+        }
+        if (definition instanceof ModelInsert<?, ?> i) {
+            return (emf, profile, config) -> i.chunkOptions().isPresent();
+        }
+        ModelPersist<?, ?, ?> p = (ModelPersist<?, ?, ?>) definition;
         // Every library refusal precedes em.persist, but an id drawn from a sequence or table is the first statement.
-        return DryCall.swept(name + " persist", p.rootEntity(), x -> x.persist(p),
-                (emf, profile) -> idDrawn(emf, p.rootEntity()) && !p.writesId(emf.getMetamodel()));
+        return (emf, profile, config) -> idDrawn(emf, p.rootEntity()) && !p.writesId(emf.getMetamodel());
+    }
+
+    /**
+     * Whether {@code keys} distinct keys of {@code columns} columns each may take a further statement (R-EXE-13,
+     * D-63): more than half of what a statement of the keys alone takes, the largest power of two within the IN-list
+     * and bind limits. Half leaves room for the statement's own binds, so it is a "may": keys over it can take one
+     * statement, and own binds of more than half the budget can split fewer, as 1,800 of 2,000 split 200 keys.
+     */
+    static boolean mayTakeMoreStatements(VendorProfile profile, int columns, int keys) {
+        int clamp = Math.min(profile.maxInListSize(), profile.maxBindParameters() / columns);
+        return keys > Integer.highestOneBit(Math.max(1, clamp)) / 2;
+    }
+
+    /**
+     * Whether {@code v}'s rows take more than one statement, counted as the executor counts the rows of one (R-WRT-29,
+     * R-WRT-49): the value columns, the configured {@code INSERT} write assignments they leave, the version seed and a
+     * drawn id bind in every row, and the conflict clause binds once.
+     */
+    private static boolean splitsRows(ValuesInsert<?, ?, ?> v, EntityManagerFactory emf, VendorProfile profile,
+            ModelQueryConfig config) {
+        Metamodel metamodel = emf.getMetamodel();
+        List<String> attributes = v.valueAttributes(metamodel);
+        Set<String> own = new HashSet<>(attributes);
+        own.addAll(v.computedValues(metamodel,
+                RenderOptions.of(profile.maxInListSize(), profile.maxBindParameters())).keySet());
+        int binds = attributes.size()
+                + (int) assigned(config, v.rootEntity(), WriteKind.INSERT).filter(path -> !own.contains(path)).count();
+        for (SingularAttribute<?, ?> attribute : metamodel.entity(v.rootEntity()).getSingularAttributes()) {
+            if (attribute.isVersion() || attribute.isId() && !isIdentity(attribute) && own.stream().noneMatch(
+                    path -> path.equals(attribute.getName()) || path.startsWith(attribute.getName() + "."))) {
+                binds++;
+            }
+        }
+        List<String> updated = v.conflictUpdateAdds(assigned(config, v.rootEntity(), WriteKind.UPDATE).toList());
+        int free = Math.max(0, profile.maxBindParameters() - v.conflictBinds(updated));
+        int perStatement = Math.min(free / Math.max(1, binds), profile.maxValuesRows());
+        return v.rowCount() > Math.max(1, perStatement);
+    }
+
+    /** The paths of the write assignments of {@code config} that a {@code write} of {@code root} applies. */
+    private static Stream<String> assigned(ModelQueryConfig config, Class<?> root, WriteKind write) {
+        return config.writeAssignments().stream()
+                .filter(a -> a.entity().isAssignableFrom(root)
+                        && (a.kind() == write || a.kind() == WriteKind.INSERT_AND_UPDATE))
+                .map(WriteAssignment::attribute);
+    }
+
+    private static boolean isIdentity(SingularAttribute<?, ?> attribute) {
+        if (!(attribute.getJavaMember() instanceof AnnotatedElement member)) {
+            return false;
+        }
+        GeneratedValue generated = member.getAnnotation(GeneratedValue.class);
+        return generated != null && generated.strategy() == GenerationType.IDENTITY;
     }
 
     /**

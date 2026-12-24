@@ -5,7 +5,7 @@ import com.rey.modelquery.core.FetchPlan;
 
 /**
  * Violates: test reads a fetch plan's child loads and nothing else engine-facing (D-104). {@code childLoads()} and
- * {@code maxPerParent()} are allowed; {@code joinPlans()} and {@code ChildLoad.build} are not.
+ * {@code maxPerParent()} are allowed; {@code enrichers()} and {@code ChildLoad.build} are not.
  */
 public class BadTestChildLoadSeam {
     void call(FetchPlan<Object> plan) {
@@ -13,6 +13,6 @@ public class BadTestChildLoadSeam {
             load.maxPerParent();
             load.build(null, null);
         }
-        plan.joinPlans();
+        plan.enrichers();
     }
 }

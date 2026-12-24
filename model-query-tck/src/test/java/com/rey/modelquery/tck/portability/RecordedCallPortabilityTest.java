@@ -9,18 +9,31 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import com.rey.modelquery.core.ChunkOptions;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.CountMode;
+import com.rey.modelquery.core.ExportOptions;
+import com.rey.modelquery.core.Expr;
+import com.rey.modelquery.core.InsertColumns;
+import com.rey.modelquery.core.KeyGroups;
+import com.rey.modelquery.core.KeysetSpec;
 import com.rey.modelquery.core.Limit;
+import com.rey.modelquery.core.ModelDelete;
+import com.rey.modelquery.core.ModelPersist;
 import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.ModelQueryException;
 import com.rey.modelquery.core.ModelUpdate;
 import com.rey.modelquery.core.MqCode;
+import com.rey.modelquery.core.Op;
 import com.rey.modelquery.core.PageSpec;
 import com.rey.modelquery.core.PrimaryKey;
+import com.rey.modelquery.core.PrimaryKeyFirst;
+import com.rey.modelquery.core.QueryParam;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.TableField;
+import com.rey.modelquery.core.ValuesInsert;
 import com.rey.modelquery.jpa.ChunkTransactions;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
+import com.rey.modelquery.jpa.WriteAssignment;
+import com.rey.modelquery.jpa.WriteKind;
 import com.rey.modelquery.portability.CallRecorder;
 import com.rey.modelquery.portability.PortabilityCheck;
 import com.rey.modelquery.portability.RecordedCall;
@@ -35,11 +48,16 @@ import com.rey.modelquery.tck.col.OrderEntity;
 import com.rey.modelquery.tck.col.SampleValueEntity;
 import com.rey.modelquery.tck.harness.TckDatabases;
 import com.rey.modelquery.tck.harness.TckTarget;
+import com.rey.modelquery.tck.sql.SqlSnapshots;
+import com.rey.modelquery.tck.vnd.ins.InsIdentityEntity;
+import com.rey.modelquery.tck.vnd.ins.InsSequenceEntity;
+import com.rey.modelquery.tck.wrt.InsertValuesTest;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import java.util.AbstractCollection;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -47,6 +65,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
+import java.util.stream.LongStream;
 import javax.sql.DataSource;
 import org.example.metrics.Timed;
 import org.example.orders.OrderController;
@@ -83,6 +103,11 @@ class RecordedCallPortabilityTest {
 
     record OrderRow(Long id, String status) {}
     record SampleRow(Long id) {}
+    record NewCode(String code) {}
+    record KeyRange(long from, long to) {}
+
+    private static final QueryParam<Long> MIN_KEY = QueryParam.of("minimumKey", Long.class);
+    private static final QueryParam<Long> MAX_KEY = QueryParam.of("maximumKey", Long.class);
 
     private static final TableField<OrderEntity, OrderEntity> ROOT = TableField.root(OrderEntity.class);
     private static final ColumnField<OrderRow, OrderEntity, Long> ID =
@@ -107,6 +132,25 @@ class RecordedCallPortabilityTest {
             ModelQuery.builder(SAMPLE_ROOT, row -> new SampleRow(row.get(SAMPLE_ID)))
                     .select(SelectSet.of(SAMPLE_ID)).primaryKey(PrimaryKey.of(SAMPLE_ID)).orderBy(SAMPLE_ID.asc())
                     .build();
+
+    private static final ModelQuery<OrderEntity, Long, OrderRow> DEEP =
+            ORDERS_BUILDER.primaryKeyFirst(PrimaryKeyFirst.whenOffsetAbove(0)).build();
+    private static final ModelQuery<OrderEntity, ?, OrderRow> ORDERS_RETURNED =
+            ModelQuery.builder(ROOT, row -> new OrderRow(row.get(ID), row.get(STATUS)))
+                    .select(SelectSet.of(ID, STATUS)).build();
+
+    private static final TableField<InsSequenceEntity, InsSequenceEntity> SEQUENCED_ROOT =
+            TableField.root(InsSequenceEntity.class);
+    private static final ModelPersist<InsSequenceEntity, Long, NewCode> SEQUENCED = ModelPersist.of(
+            InsertColumns.<NewCode, InsSequenceEntity>of(SEQUENCED_ROOT).add(
+                    ColumnField.of(NewCode.class, SEQUENCED_ROOT, "code", String.class), NewCode::code),
+            Long.class, new NewCode("s1"));
+    private static final TableField<InsIdentityEntity, InsIdentityEntity> IDENTITY_ROOT =
+            TableField.root(InsIdentityEntity.class);
+    private static final ModelPersist<InsIdentityEntity, Long, NewCode> IDENTIFIED = ModelPersist.of(
+            InsertColumns.<NewCode, InsIdentityEntity>of(IDENTITY_ROOT).add(
+                    ColumnField.of(NewCode.class, IDENTITY_ROOT, "code", String.class), NewCode::code),
+            Long.class, new NewCode("i1"));
 
     private static SessionFactory factory;
 
@@ -448,6 +492,284 @@ class RecordedCallPortabilityTest {
 
         assertThat(recorder.calls()).extracting(RecordedCall::label).singleElement().asString()
                 .matches("Timed\\.call:\\d+ list");
+    }
+
+    @Test
+    void ac_ins_40_a_replayed_call_is_marked_as_a_sweep_of_its_definition_and_what_its_method_adds() {
+        CallRecorder recorder = CallRecorder.create();
+        try (EntityManager em = factory.createEntityManager()) {
+            ModelQueryExecutor<OrderEntity> orders = recorder.wrap(OrderEntity.class, executor(em), em);
+            ModelQueryExecutor<InsSequenceEntity> sequenced = recorder.wrap(InsSequenceEntity.class,
+                    ModelQueryExecutor.create(em, InsSequenceEntity.class, ModelQueryConfig.defaults()), em);
+            ModelQueryExecutor<InsIdentityEntity> identity = recorder.wrap(InsIdentityEntity.class,
+                    ModelQueryExecutor.create(em, InsIdentityEntity.class, ModelQueryConfig.defaults()), em);
+            // Only the recording matters here: what the application's own call does on this database does not.
+            ignore(em, () -> orders.list(ORDERS, Limit.unlimited()));
+            ignore(em, () -> orders.update(HOLD));
+            ignore(em, () -> sequenced.persist(SEQUENCED));
+            ignore(em, () -> identity.persist(IDENTIFIED));
+            ignore(em, () -> orders.export(ORDERS, ExportOptions.defaults(), page -> page, row -> { }));
+            ignore(em, () -> orders.updateReturning(HOLD, ORDERS_RETURNED));
+            ignore(em, () -> orders.page(DEEP, PageSpec.ofOffset(10, 5), CountMode.COUNT));
+            ignore(em, () -> orders.page(DEEP, PageSpec.ofOffset(20, 5), CountMode.ONLY_COUNT));
+            ignore(em, () -> orders.count(DEEP));
+        }
+
+        List<String> lines = report(check(ModelQueryConfig.defaults()).replay(recorder.calls())
+                .call("direct", OrderEntity.class, x -> x.update(HOLD)));
+
+        String marked = "REACHED \\(first statement only\\) ";
+        String unmarked = "REACHED (?!\\().*";
+        for (Target target : TARGETS) {
+            String on = Pattern.quote(" on " + target + ": ");
+            // The calls are made from this test, which the recorder takes for the library's own frames.
+            String site = "\\S+:\\d+ ";
+            assertOne(lines, site + "list" + on + unmarked);
+            assertOne(lines, "direct" + on + unmarked);
+            // A drawn id's first statement is the draw; an identity insert's is the insert.
+            assertThat(lines).filteredOn(line -> line.matches(site + "persist" + on + marked + ".*")).singleElement()
+                    .asString().doesNotContain("insert");
+            assertThat(lines).filteredOn(line -> line.matches(site + "persist" + on + unmarked)).singleElement()
+                    .asString().contains("insert into ins_identity");
+            assertOne(lines, site + "export" + on + marked + ".*");
+            // A page's count is a whole statement; its keys read is the first of two.
+            assertOne(lines, site + "page \\[count]" + on + unmarked);
+            assertOne(lines, site + "page \\[keys]" + on + marked + ".*");
+            assertOne(lines, site + "page" + on + unmarked);
+            // A count is one whole statement, though its query is primary-key-first.
+            assertOne(lines, site + "count" + on + unmarked);
+            // As a sweep of the update: MySQL renders it key-first (R-WRT-11).
+            assertOne(lines, site + "update" + on + (target.vendor() == MYSQL ? marked + ".*" : unmarked));
+        }
+        for (Target target : List.of(TARGETS.get(1), TARGETS.get(2))) {
+            assertThat(lines).noneMatch(line -> line.matches(".* updateReturning" + Pattern.quote(" on " + target)
+                    + ": " + unmarked));
+        }
+        assertOne(lines, ".* updateReturning" + Pattern.quote(" on " + TARGETS.get(1)) + ": " + marked + ".*");
+    }
+
+    @Test
+    void ac_ins_41_a_replayed_key_read_that_can_send_a_further_statement_is_marked() {
+        CallRecorder recorder = CallRecorder.create();
+        List<Long> many = LongStream.rangeClosed(1, 5_000).boxed().toList();
+        try (EntityManager em = factory.createEntityManager()) {
+            ModelQueryExecutor<OrderEntity> orders = recorder.wrap(OrderEntity.class, executor(em), em);
+            ignore(em, () -> orders.byKeys(ORDERS, List.of(1L, 2L)));
+            ignore(em, () -> orders.byKeys(ORDERS, many));
+            ignore(em, () -> orders.byKeys(ranged(keyRanges()), List.of(1L, 2L)));
+            ignore(em, () -> orders.one(ranged(keyRanges()), 1L));
+            ignore(em, () -> orders.one(ranged(keyRanges().verifyMissing(new KeyRange(1, 21))), 2L));
+        }
+
+        List<RecordedCall> calls = recorder.calls();
+        assertThat(calls).hasSize(5);
+        List<String> lines = report(check(ModelQueryConfig.defaults()).replay(calls));
+
+        for (Target target : TARGETS) {
+            List<String> results = lines.stream()
+                    .filter(line -> line.contains(" on " + target + ": REACHED "))
+                    .filter(line -> line.contains(" byKeys on ") || line.contains(" one on "))
+                    .toList();
+            // In recorded order: few keys, keys that may take a further round, keys in groups, one key with no
+            // second read, one key read again when its group lacks it.
+            assertThat(results).extracting(line -> line.contains("(first statement only)"))
+                    .containsExactly(false, true, true, false, true);
+        }
+    }
+
+    @Test
+    void ac_ins_40_a_keyed_write_over_the_key_threshold_is_marked_replayed_and_swept() {
+        CallRecorder recorder = CallRecorder.create();
+        try (EntityManager em = factory.createEntityManager()) {
+            ModelQueryExecutor<OrderEntity> orders = recorder.wrap(OrderEntity.class, executor(em), em);
+            ignore(em, () -> orders.update(Keyed.UPDATE_UNDER));
+            ignore(em, () -> orders.update(Keyed.UPDATE_OVER));
+            ignore(em, () -> orders.delete(Keyed.DELETE_UNDER));
+            ignore(em, () -> orders.delete(Keyed.DELETE_OVER));
+        }
+
+        List<String> lines = report(onH2(ModelQueryConfig.defaults()).replay(recorder.calls()).sweep(Keyed.class));
+
+        assertThat(marks(lines, "\\S+:\\d+ update")).containsExactly(false, true);
+        assertThat(marks(lines, "\\S+:\\d+ delete")).containsExactly(false, true);
+        assertThat(marks(lines, "Keyed\\.UPDATE_OVER update")).containsExactly(true);
+        assertThat(marks(lines, "Keyed\\.UPDATE_UNDER update")).containsExactly(false);
+        assertThat(marks(lines, "Keyed\\.DELETE_OVER delete")).containsExactly(true);
+        assertThat(marks(lines, "Keyed\\.DELETE_UNDER delete")).containsExactly(false);
+    }
+
+    /** A row binds its code, the seeded version and the write assignment, so 12 binds take 4 rows. */
+    @Test
+    void ac_ins_40_a_values_insert_over_the_bind_limit_is_marked_replayed_and_swept() {
+        ModelQueryConfig config = ModelQueryConfig.defaults()
+                .vendorProfiles(List.of(InsertValuesTest.limited(TckDatabases.get(TckTarget.h2()), 12,
+                        Integer.MAX_VALUE)))
+                .writeAssignments(List.of(WriteAssignment.of(InsIdentityEntity.class, "name", String.class,
+                        WriteKind.INSERT, () -> "server")));
+
+        assertValuesInsertMarks(config);
+    }
+
+    @Test
+    void ac_ins_40_a_values_insert_over_the_row_limit_is_marked_replayed_and_swept() {
+        assertValuesInsertMarks(ModelQueryConfig.defaults()
+                .vendorProfiles(List.of(InsertValuesTest.limited(TckDatabases.get(TckTarget.h2()), 65_535, 4))));
+    }
+
+    private void assertValuesInsertMarks(ModelQueryConfig config) {
+        CallRecorder recorder = CallRecorder.create();
+        try (EntityManager em = factory.createEntityManager()) {
+            ModelQueryExecutor<InsIdentityEntity> identity = recorder.wrap(InsIdentityEntity.class,
+                    ModelQueryExecutor.create(em, InsIdentityEntity.class, config), em);
+            ignore(em, () -> identity.insert(Rows.FOUR));
+            ignore(em, () -> identity.insert(Rows.FIVE));
+        }
+
+        List<String> lines = report(onH2(config).replay(recorder.calls()).sweep(Rows.class));
+
+        assertThat(marks(lines, "\\S+:\\d+ insert( x2)?")).containsExactly(false, true);
+        assertThat(marks(lines, "Rows\\.FOUR insert")).containsExactly(false);
+        assertThat(marks(lines, "Rows\\.FIVE insert")).containsExactly(true);
+    }
+
+    @Test
+    void ac_ins_40_only_an_offset_page_above_the_threshold_marks_a_primary_key_first_query() {
+        ModelQuery<OrderEntity, Long, OrderRow> above =
+                ORDERS_BUILDER.primaryKeyFirst(PrimaryKeyFirst.whenOffsetAbove(10)).build();
+        CallRecorder recorder = CallRecorder.create();
+        try (EntityManager em = factory.createEntityManager()) {
+            ModelQueryExecutor<OrderEntity> orders = recorder.wrap(OrderEntity.class, executor(em), em);
+            ignore(em, () -> orders.list(DEEP, Limit.unlimited()));
+            ignore(em, () -> orders.first(DEEP));
+            ignore(em, () -> orders.one(DEEP));
+            ignore(em, () -> orders.one(DEEP, 1L));
+            ignore(em, () -> orders.byKeys(DEEP, List.of(1L)));
+            ignore(em, () -> orders.stream(DEEP, Limit.unlimited(), rows -> rows.count()));
+            ignore(em, () -> orders.page(DEEP, KeysetSpec.first(5)));
+            ignore(em, () -> orders.page(above, PageSpec.ofOffset(10, 5), CountMode.NO_COUNT));
+            ignore(em, () -> orders.page(above, PageSpec.ofOffset(15, 5), CountMode.NO_COUNT));
+        }
+
+        List<String> lines = report(onH2(ModelQueryConfig.defaults()).replay(recorder.calls()));
+
+        for (String call : List.of("list", "first", "one", "byKeys", "stream")) {
+            assertThat(marks(lines, "\\S+:\\d+ " + call)).as(call).isNotEmpty().containsOnly(false);
+        }
+        // The keyset page, the offset at the threshold, then the one above it, whose keys read is the first of two.
+        assertThat(marks(lines, "\\S+:\\d+ page( \\[keys])?")).containsExactly(false, false, true);
+    }
+
+    @Test
+    void ac_ins_41_duplicated_keys_count_once() {
+        CallRecorder recorder = CallRecorder.create();
+        try (EntityManager em = factory.createEntityManager()) {
+            ModelQueryExecutor<OrderEntity> orders = recorder.wrap(OrderEntity.class, executor(em), em);
+            ignore(em, () -> orders.byKeys(ORDERS, Collections.nCopies(5_000, 1L)));
+        }
+
+        List<String> lines = report(onH2(ModelQueryConfig.defaults()).replay(recorder.calls()));
+
+        assertThat(marks(lines, "\\S+:\\d+ byKeys")).containsExactly(false);
+    }
+
+    private static PortabilityCheck onH2(ModelQueryConfig config) {
+        return PortabilityCheck.of(classes(), config).targets(TARGETS.get(0))
+                .call("empty", OrderEntity.class, executor -> null);
+    }
+
+    /** Whether each H2 line of a call whose label matches {@code label} is marked, in report order. */
+    private static List<Boolean> marks(List<String> lines, String label) {
+        String on = Pattern.quote(" on " + TARGETS.get(0) + ": ");
+        return lines.stream().filter(line -> line.matches(label + on + ".*"))
+                .map(line -> line.contains("(first statement only)")).toList();
+    }
+
+    /** Keyed writes on each side of the key threshold, for a sweep. */
+    static final class Keyed {
+        static final ModelUpdate<OrderEntity, ?> UPDATE_UNDER = ModelUpdate.builder(ROOT)
+                .primaryKey(PrimaryKey.of(ID)).set(STATUS, "HELD").whereKeys(keys(4_096)).build();
+        static final ModelUpdate<OrderEntity, ?> UPDATE_OVER = ModelUpdate.builder(ROOT)
+                .primaryKey(PrimaryKey.of(ID)).set(STATUS, "HELD").whereKeys(keys(4_097)).build();
+        static final ModelDelete<OrderEntity, ?> DELETE_UNDER = ModelDelete.builder(ROOT)
+                .primaryKey(PrimaryKey.of(ID)).whereKeys(keys(4_096)).build();
+        static final ModelDelete<OrderEntity, ?> DELETE_OVER = ModelDelete.builder(ROOT)
+                .primaryKey(PrimaryKey.of(ID)).whereKeys(keys(4_097)).build();
+    }
+
+    /** Values inserts of four and five rows, for a sweep. */
+    static final class Rows {
+        static final ValuesInsert<InsIdentityEntity, Long, NewCode> FOUR = codes(4);
+        static final ValuesInsert<InsIdentityEntity, Long, NewCode> FIVE = codes(5);
+
+        private static ValuesInsert<InsIdentityEntity, Long, NewCode> codes(int count) {
+            return ValuesInsert.builder(InsertColumns.<NewCode, InsIdentityEntity>of(IDENTITY_ROOT).add(
+                    ColumnField.of(NewCode.class, IDENTITY_ROOT, "code", String.class), NewCode::code), Long.class,
+                    IntStream.range(0, count).mapToObj(i -> new NewCode("r" + i)).toList()).build();
+        }
+    }
+
+    /** The mark's key count is half of what the executor reads in one round, so a change of the latter fails here. */
+    @Test
+    void ac_ins_41_the_marked_key_count_is_half_of_what_the_executor_reads_in_one_round() {
+        int round = 8192;
+
+        assertThat(statements(round)).isEqualTo(1);
+        assertThat(statements(round + 1)).isEqualTo(2);
+
+        CallRecorder recorder = CallRecorder.create();
+        try (EntityManager em = factory.createEntityManager()) {
+            ModelQueryExecutor<OrderEntity> orders = recorder.wrap(OrderEntity.class, executor(em), em);
+            ignore(em, () -> orders.byKeys(ORDERS, keys(round / 2)));
+            ignore(em, () -> orders.byKeys(ORDERS, keys(round / 2 + 1)));
+        }
+        List<String> lines = report(PortabilityCheck.of(classes(), ModelQueryConfig.defaults()).targets(TARGETS.get(0))
+                .call("empty", OrderEntity.class, executor -> null).replay(recorder.calls()));
+        assertThat(lines).filteredOn(line -> line.contains(" byKeys on "))
+                .extracting(line -> line.contains("(first statement only)"))
+                .containsExactly(false, true);
+    }
+
+    /** The statements the application's own {@code byKeys} of {@code count} keys sends on H2. */
+    private static int statements(int count) {
+        return SqlSnapshots.capture(TckDatabases.get(TckTarget.h2()), dataSource -> {
+            try (SessionFactory own = JoinTestSupport.sessionFactory(dataSource)) {
+                own.inSession(em -> executor(em).byKeys(ORDERS, keys(count)));
+            }
+        }).size();
+    }
+
+    private static List<Long> keys(int count) {
+        return LongStream.rangeClosed(1, count).boxed().toList();
+    }
+
+    private static void assertOne(List<String> lines, String regex) {
+        assertThat(lines).filteredOn(line -> line.matches(regex)).as(regex).hasSize(1);
+    }
+
+    /** Runs one call in its own rolled-back transaction, whatever it does. */
+    private static void ignore(EntityManager em, Runnable call) {
+        em.getTransaction().begin();
+        try {
+            call.run();
+        } catch (RuntimeException expectedOrNot) {
+            // recorded before it ran
+        } finally {
+            em.getTransaction().rollback();
+        }
+    }
+
+    private static KeyGroups.Builder<Long, KeyRange> keyRanges() {
+        return KeyGroups.by(Long.class, key -> key <= 10 ? new KeyRange(1, 11) : new KeyRange(11, 21))
+                .bind(MIN_KEY, KeyRange::from).bind(MAX_KEY, KeyRange::to);
+    }
+
+    private static ModelQuery<OrderEntity, Long, OrderRow> ranged(KeyGroups.Builder<Long, KeyRange> groups) {
+        return ranged(groups.assumeInRange());
+    }
+
+    private static ModelQuery<OrderEntity, Long, OrderRow> ranged(KeyGroups<Long, KeyRange> groups) {
+        return ORDERS_BUILDER.where(f -> f.compare(ID, Op.GTE, Expr.param(MIN_KEY))
+                .compare(ID, Op.LT, Expr.param(MAX_KEY))).keyGroups(groups).build();
     }
 
     /** A check of the TCK unit on the targets, with a failing call so the report is thrown. */

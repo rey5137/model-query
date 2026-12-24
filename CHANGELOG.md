@@ -12,6 +12,10 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Added (incubating)
 
+- `FilterMatchers` covers every `Filters` operator: `distinctFrom`, `notDistinctFrom`, `distinctFromColumn`,
+  `notDistinctFromColumn`, `ofType` and `notOfType` are new.
+- `ChildQueryAssert` has `child`, `values` and `map`, and `joinPlan(field)` on it and on `QueryAssert` reaches the loads
+  under a join plan through the new `JoinPlanAssert`.
 - `ReturningSupport.rendered` now accepts a `WriteStatement` kind in a default overload that delegates to
   the existing three-argument method.
 - Generated correlated children support direct and nested entity joins, including checked key validation
@@ -27,6 +31,11 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Changed
 
+- **Breaking:** `selectionContains()` and `fetchSelectionContains()` with no field now fail; they asserted nothing.
+- A replayed call's `REACHED` line is now marked "first statement only" where a later statement is not shown, as a
+  swept definition's is: for `export`, an offset `page` above the `primaryKeyFirst` threshold, the returning writes,
+  some key reads, and keyed writes and values inserts that may split by size. A sweep marks those splits too. Report
+  text changes.
 - **Breaking:** a GraphQL connection now refuses, with `MQ1323` before SQL, a selected field it does not read, such
   as `nodes` or an extra field under `edges`. These answered from rows holding only keys, or failed later.
 - **Breaking:** `GraphQlModel.check` and selection now refuse an SDL enum that lacks a constant of its Java enum.

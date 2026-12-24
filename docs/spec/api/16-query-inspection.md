@@ -129,12 +129,25 @@ D-287). A value child and a map child (`api/15` R-FCH-19, R-FCH-20) are asserted
 `assertThatQuery(q).values(field)` and `map(field)`, which read `FetchPlan.valueLoads()` and `mapLoads()`, each load's
 field and `maxPerParent`, also `@EngineFacing`; `ValueChildAssert` and `MapChildAssert` assert the bound. A field the
 plan doesn't load fails, naming the children, values and maps it loads (D-257, D-263).
+*(D-418, `@Incubating`)* Navigation goes on below what it reaches: `ChildQueryAssert` has `child`, `values` and `map`
+as `QueryAssert` does, over the child query's own fetch plan. A load applied through a `@Join`ed model's plan belongs to
+that model, so `joinPlan(joinField)` on either returns a `JoinPlanAssert` over the joined model's plan, with the same
+three and its own `joinPlan`, and no assertion of its own; it reads `FetchPlan.joinPlans()` and each `JoinPlan`'s
+`field` and `plan`, also `@EngineFacing`. A join the plan applies no plan to fails, naming the join plans it has. When
+`child`, `values` or `map` doesn't find its field, the loads under join plans are listed too, each after its join
+fields. Descriptions, overriding messages and soft-assertion state carry through every step.
+`selectionContains()` and `fetchSelectionContains()` given no field fail, as they would assert nothing, naming
+`hasSelection()` or `hasFetchSelection()`;
+`hasSelection()`, `hasFilters()`, `isOrderedBy()` and `hasCorrelation()` given nothing still assert that there is none.
 
 **R-INS-07** **Matchers mirror `Filters`.** `FilterMatchers` has one factory per `Filters` operator, with the same
 name and the value form of its parameters (`eq`, `ne`, `in`, `like`, `isNull`, `between`, `compare`, `op`, `or`,
 `not`, `exists`, …), plus `and(...)` for an `or` branch and `custom(label)`; no `Optional` overloads, and no `when` or
 `apply`, which record nothing of their own. A matcher is a test-module type that matches a `Condition`; core exposes no way to
-build one. `IN` and `NOT_IN` values match as multisets. `hasFilters` matches the top-level conditions exactly, as a
+build one. `IN` and `NOT_IN` values match as multisets, and so do the types of `ofType` and `notOfType` *(D-418)*: their
+order does not matter, a repeated type counts, and an empty collection matches only an empty one. A `null` given to
+`distinctFrom` or `notDistinctFrom` matches only a filter given `null`. Every operator has its factory, which a test
+checks against `Filters`' public methods by shape. `hasFilters` matches the top-level conditions exactly, as a
 multiset, in any order; `containsFilter` matches one of them; a failure message prints the whole condition tree,
 values included.
 
@@ -240,7 +253,7 @@ and a call in a transaction is flushed, all as part of the call; the transaction
   that statement's rendering only; a COUNT page certifies both passes, with later statements still outside the check
   (R-INS-12's limits list).
 
-**R-INS-12** *(D-133, D-138, D-222, D-223, D-224, `@Incubating`)* **The sweep, the skip and the report.**
+**R-INS-12** *(D-133, D-138, D-222, D-223, D-224, D-418, `@Incubating`)* **The sweep, the skip and the report.**
 `sweep(Class<?>... holders)` reads each holder's `static final` fields that hold a definition, in field-name order,
 and runs one default operation per definition, labelled `Holder.FIELD operation`: `list(query, Limit.unlimited())`
 for a `ModelQuery`, `update` or `delete` for a `ModelUpdate` or `ModelDelete`, `insert` for a `ModelInsert` or
@@ -250,7 +263,8 @@ package scan (P-7). `skip(holder, "FIELD", reason)` leaves one definition out; t
 
 - **Limits list: first statement only.** The check sees the first statement of each pass, the refusals before it,
   and a fetch plan's child statements, one round each on placeholder keys (R-INS-17). What follows is not checked:
-  each further key-group round and `verifyMissing` re-read of a child, and the group, value and rule calls on real
+  a `byKeys` round after the first and the re-read of `one(q, key)`; each further statement of a keyed `update` or
+  `delete` or of a values insert split by size (R-EXE-13, R-WRT-29); each further key-group round and `verifyMissing` re-read of a child, and the group, value and rule calls on real
   keys (`api/15` R-FCH-18); a child whose key type has no placeholder; the second step of primary-key-first paging;
   fallback 5 of `INLINE_COUNT` (a page past the end, which needs the result to decide to count); each round of a
   chunked, key-first or `throughEntities()` write, and their returning or conflict-arbiter translation; a values
@@ -265,11 +279,23 @@ package scan (P-7). `skip(holder, "FIELD", reason)` leaves one definition out; t
   `ModelQueryConfigurer` that differs from the check's; row models mutated after the call.
 - **Marks.** The sweep marks a `REACHED` definition "first statement only" from its public facts, per target, erring
   towards marking: a query with a `primaryKeyFirst(...)`; an update or delete with chunk options,
-  `throughEntities()`, or on a profile without `targetTableInSubquery()` (key-first, R-WRT-11); an insert with chunk
-  options; a values insert, or a persist not writing its id, whose root's id has a `@GeneratedValue` of `SEQUENCE`,
+  `throughEntities()`, or on a profile without `targetTableInSubquery()` (key-first, R-WRT-11), or with more distinct
+  keys than may fit one statement; an insert with chunk options; a values insert of more rows than one statement
+  takes, the profile's `maxValuesRows()` or its bind limit at the value columns, the configured write assignments, the
+  version seed and a drawn id per row, the conflict clause's binds once; a values insert, or a persist not writing its id, whose root's id has a `@GeneratedValue` of `SEQUENCE`,
   `TABLE` or `AUTO` (one declared in `orm.xml` is missed). A query loading children is not marked: its child
   statements get lines of their own (R-INS-17). A `call` prints its reached SQL with no mark: the caller chose the
-  operation.
+  operation. A replayed write is marked by the same facts, one rule per definition, and a replayed read by what its
+  method can send *(D-418)*: `page` with a `PageSpec` whose offset is above the `primaryKeyFirst` threshold, unless
+  `ONLY_COUNT`; `export` always (its later pages are not reached); `updateReturning`, `deleteReturning`, `insertReturning`
+  and `persist` with a returning query always (the returning step may be a later statement, by vendor and version);
+  `one(q, key)` when the query's key groups `verifyMissing` (the key may be read again); `byKeys` when the query has key
+  groups or may take a further statement. "May take", for those keys and a keyed write's, is more distinct keys than
+  half the largest power of two within the profile's IN-list and bind limits per key column, the other half left for
+  the statement's own binds: keys over it can fit one statement, and a statement whose own binds pass half the budget
+  can split fewer (1,800 binds of 2,000 split 200 keys), which is missed. `list`, `stream`, `one(q)`, `first`, a keyset
+  `page`, a `[count]` pass, a `page` with `ONLY_COUNT` and `count` are never marked, a `primaryKeyFirst` query or not.
+  An executor method with no rule fails the check rather than printing no mark.
 - **Report.** A call may give several lines per target, call by call, each call's targets in the order given,
   with the count before the content (or keys):
   `label on TARGET VERSION: OUTCOME[ (first statement only)] detail`, the detail being the SQL reached, the refusal's
@@ -344,7 +370,8 @@ are recorded too.
 
 **R-INS-15** *(D-223, `@Incubating`)* **Replay.** `PortabilityCheck.replay(Collection<RecordedCall>)` adds each
 recorded call as a call (R-INS-11) that invokes the recorded method with the recorded arguments on the harness's
-executor, the COUNT page proxy included, labelled with its `label()`.
+executor, the COUNT page proxy included, labelled with its `label()`, and marked as R-INS-12 marks a replayed call
+*(D-418)*.
 
 - **Function markers** are replaced by the harness's own functions: a `Function` that draws one element of a stream
   and returns `null`, and returns any other value unchanged (the identity transformer), and a `Consumer` that does
@@ -637,3 +664,10 @@ that class loader (D-242), so nothing attaches later.
 | AC-INS-33 | A package-private record and class model are audited through a selected `@Join`, a join or child with no public getter is read through its field, and a join reflection may not reach is refused without an exception (R-INS-18, D-394). Tested by `AcIns33Test.ac_ins_33_*` and `AcIns34Test.ac_ins_33_*`. |
 | AC-INS-34 | A model that was not observed, root or nested, has no unread line and is not counted, in one JVM or when any merged fork did not observe it; each cause is told apart and every cause and an `Owner.join` entry survive a merge (R-INS-21, D-394). Tested by `AcIns34Test.ac_ins_34_*`. |
 | AC-INS-35 | A test name holding a comma counts once across two forks (R-INS-21, D-394). Tested by `AcIns34Test.ac_ins_35_*`. |
+| AC-INS-36 | Every public `Filters` operator has a `FilterMatchers` factory of its name and shape, checked by a walk that fails when it finds none; the null-safe and entity-type matchers match, miss on each operand and name both in the failure (R-INS-07). |
+| AC-INS-37 | `selectionContains()` and `fetchSelectionContains()` with no field fail as assertions, on a query and on a child, naming `hasSelection` and `hasFetchSelection` (R-INS-06). |
+| AC-INS-38 | `child`, `values` and `map` of a child query assert its own loads, and a failure below a child names it and keeps the description (R-INS-06). |
+| AC-INS-39 | `joinPlan(field)` reaches the loads under a join plan and a join under a join; a join the plan doesn't apply fails naming those it does, and a load found only under join plans is listed after its join fields (R-INS-06). |
+| AC-INS-40 | On both Hibernate lines with no container: a replayed drawn-id `persist`, export, returning update, primary-key-first `[keys]` and MySQL `update` are marked, and `list`, an identity `persist`, a `[count]`, `ONLY_COUNT`, `count`, the same `update` on PostgreSQL and a `call` are not. A keyed `update` or `delete` and a values insert that may take, or take, a further statement by size are marked, swept and replayed, and those within it are not. Of a `primaryKeyFirst` query only an export and an offset `page` above the threshold are marked (R-INS-12, R-INS-15). |
+| AC-INS-41 | On both Hibernate lines with no container: a replayed `byKeys` with key groups or distinct keys that may take a further round, and a `one(q, key)` that may read again, are marked, and the others, duplicated keys among them, are not; the key count is pinned to the executor's round (R-INS-12). |
+| AC-INS-42 | Every `ModelQueryExecutor` method has a replay mark rule, and a method with none fails (R-INS-12). |

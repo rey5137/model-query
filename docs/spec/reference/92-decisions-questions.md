@@ -1040,6 +1040,8 @@ assertion with the fields it does load. Rejected: a public read-only `FetchPlan.
 core for a need only tests have); testing child queries only against a database (a plan's filters are as easy to get
 wrong as a query's). `@Incubating`. → `api/16` R-INS-06, `api/15`.
 
+*Amended by D-418:* `test` also reads a fetch plan's join plans, and asserts their loads and a child's.
+
 **D-105 — A keyset page with an opaque cursor, both ways, before 1.0 (resolves Q-4).** One method,
 `ModelQueryExecutor.page(query, KeysetSpec)`, with `KeysetSpec.first(size)`, `after(cursor, size)` and
 `before(cursor, size)`, returns a `KeysetSlice<M>`: `content()`, `hasNext()`, `hasPrevious()`, `nextCursor()` and
@@ -2004,6 +2006,8 @@ user at the M23.3 audit stop point. → INV-5, D-82, D-132, D-133, `api/15` R-FC
 `MQ1502`, a group function's exception and a grouping rule's exception; all run before the child's first round.
 
 *Amended by D-389:* replayed calls carry the "first statement only" mark.
+
+*Amended by D-418:* a replayed call is marked from its definition's facts and its method.
 
 **D-139 — `model-query-portability` and `jpa.vendor` (2026-10-14).** `model-query-portability` uses the not-API
 `jpa.vendor` members `VendorResolver.productNameOf`, `VendorResolver.resolve`, `VendorResolver.withSupplied`,
@@ -3347,6 +3351,8 @@ Nested source joins remain refused for all generated children.
 **D-223 — Recorded calls replay on the targets (RFC 0025 Parts B and D, 2026-11-12, user decision).** `CallRecorder` wraps an executor (`wrap(root, executor)`, with an `EntityManager` for transaction state) and records each call as a `RecordedCall` (root, `Method`, arguments with functions kept as markers, call site, times, transaction state, label), deduplicated and bounded, failing loudly on the bound, on a failed recording and on a root outside the unit. `PortabilityCheck.replay(...)` runs them on every target; `leaveOut(root, reason)` excludes a root; replay fidelity joins the limits list. `model-query-spring-data` gains `ModelQueryExecutorDecorator` and `ExecutorContext` (`rootEntity`, `entityManager`, `entityManagerFactory`, `config`), applied lazily and in order to every repository's executor, rethrowing unchanged; no starter property (INV-7). `PortabilityCheck.of(PersistenceUnitInfo, ModelQueryConfig)` reads the unit's classes, managed packages (when it has `getManagedPackages()`), mapping files, own properties and provider class name, and takes application properties from `emf.getProperties()`; dropped non-connection instance values are listed, connection keys blanked by `offlineProperties` (R-VND-20). The report notes unversioned targets; the docs cover the dry run's `SqlExceptionHelper` log lines and MockServer's JUL reset. Supersedes `delivery/62`'s deferred Boot-unit helper. Rejected: a public repository factory over an executor, a starter property, replaying the application's functions, `of(EntityManagerFactory)` from the metamodel. → `rfc/0025` Parts B and D, `api/16` R-INS-14 to R-INS-16, `integration/50` R-SPR-18, AC-INS-14 to AC-INS-16, AC-SPR-22.
 
 *Amended by D-389:* replayed calls carry the "first statement only" mark.
+
+*Amended by D-418:* the rules of a replayed call's mark.
 
 **D-224 — A fetch plan's child statements render on placeholder keys (RFC 0025 Part C, 2026-11-12, user decision).** After a parent's statement, each child load is rendered with two placeholder keys of the child key's declared type (`in (?,?)`); a one-constant enum uses its constant once; an empty enum, a converted value object and `byte[]` give a failing line naming the type. A key-grouped child renders as one round, with the catch-all's values or the first placeholder's group asked with the child load as owner; a group function that knows only real keys gives a line naming the checker's limit. A parent refused on a target walks no children. The data-dependent codes (`MQ2601`, `MQ2603`, `MQ2604`, `MQ1502`, `MQ2607`) stay on the limits list. The engine entry is a not-API `jpa` method on D-139's allow-list (INV-7 amended to name it); it renders and returns nothing, since a key bound to another group's values reads rows no page would, and it checks for one or more distinct keys on every way in. → `rfc/0025` Part C, `api/16` R-INS-17, AC-INS-17, `SPEC.md` INV-7.
 
@@ -5312,6 +5318,34 @@ D-406, D-154, D-156).**
   root, a join and a child, and a model with a child must declare `@Selected`. AC-JSN-09 pins it.
 - Breaks: connection selections and SDL enums that were accepted now fail.
 → `integration/51` R-GQL-03–05, 08, 09, AC-GQL-20–22, `integration/52` AC-JSN-09, `SPEC.md` INV-7, `delivery/61`.
+
+**D-418 — Matchers, child navigation, empty assertions and the mark on replayed calls (M52.18, 2026-12-24, amends D-104,
+D-138 and D-223, extends D-389).**
+- **Matchers** (amends R-INS-07). `FilterMatchers` gains the four null-safe and two entity-type operators, and a test
+  walks `Filters` by shape so a later operator cannot go without one. Entity types match as a multiset.
+- **Navigation** (amends R-INS-06, D-104). `ChildQueryAssert` gains `child`, `values`, `map` and `joinPlan`, and
+  `QueryAssert` `joinPlan`, returning a `JoinPlanAssert` typed to the joined model, since a load under a join plan has a
+  field of that model. `test` may also call `FetchPlan.joinPlans`, `JoinPlan.field` and `JoinPlan.plan` and hold a
+  `JoinPlan`; ArchUnit's list says so. Rejected: `child` accepting a joined model's field directly, which its type
+  cannot express.
+- **Empty assertions** (D-389). `selectionContains()` and `fetchSelectionContains()` with no field fail.
+- **Replay marks** (amends D-138, D-223). A replayed write reads the sweep's facts of its definition, and a read is
+  marked by what its method can send: `export` and the returning writes always; an offset `page` above the
+  `primaryKeyFirst` threshold; `one(q, key)` with `verifyMissing`; `byKeys` with key groups or distinct keys that may
+  take a further round. Every other read, `[count]`, `ONLY_COUNT` and `count` among them, is one statement and never
+  marked, whatever the query. In the sweep and the replay alike a split by size is marked: a keyed `update` or
+  `delete` whose distinct keys may take a further statement, and a values insert with more rows than the executor puts
+  in one (`maxValuesRows()` and the bind limit). The key rule is one helper: more than half the largest power of two
+  within the profile's IN-list and bind limits per key column. It is a "may": own binds above half the budget split
+  fewer keys, unmarked, and some keys above it take one statement. The row rule is the executor's count from public
+  facts. A test walks the executor's methods, so a new
+  one needs a rule, and another pins the key count to the executor's round, which `portability` cannot call.
+  `portability` reads `ModelQuery.keyGroups` and `KeyGroups.verifiesMissing`, both `@EngineFacing`: it runs at `jpa`'s
+  exact version (D-139), it already reads a fetch plan's `@EngineFacing` loads (D-224), and no list names what it may
+  read. Rejected: marking every replayed call, which says nothing; and reading further statements off the stub, which
+  stops at the first.
+- Breaks: assertions that named no field fail, and report lines gain the mark.
+→ `api/16` R-INS-06, R-INS-07, R-INS-12, R-INS-15, AC-INS-36–42.
 
 ## 2. Open questions
 

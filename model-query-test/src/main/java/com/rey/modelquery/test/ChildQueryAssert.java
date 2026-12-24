@@ -1,11 +1,17 @@
 package com.rey.modelquery.test;
 
 import com.rey.modelquery.annotations.Incubating;
+import com.rey.modelquery.core.ChildField;
 import com.rey.modelquery.core.Condition;
+import com.rey.modelquery.core.CorrelatedChildField;
+import com.rey.modelquery.core.JoinField;
+import com.rey.modelquery.core.MapChildField;
 import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.OrderField;
 import com.rey.modelquery.core.SelectField;
+import com.rey.modelquery.core.ValueChildField;
 import java.util.List;
+import java.util.Objects;
 import org.assertj.core.api.AbstractAssert;
 
 /**
@@ -122,6 +128,63 @@ public final class ChildQueryAssert<C> extends AbstractAssert<ChildQueryAssert<C
             failWithMessage("Expecting %s to have no maxPerParent, but %s", subject(), bound());
         }
         return this;
+    }
+
+    /**
+     * The query the child plan runs to load its own child {@code field}, as {@link QueryAssert#child(ChildField)}.
+     *
+     * @param <D> the grandchild model
+     */
+    @Incubating
+    public <D> ChildQueryAssert<D> child(ChildField<C, D> field) {
+        return lookup().child(Objects.requireNonNull(field, "field").name());
+    }
+
+    /**
+     * The query the child plan runs to load its correlated child {@code field}.
+     *
+     * @param <D> the grandchild model
+     */
+    @Incubating
+    public <D> ChildQueryAssert<D> child(CorrelatedChildField<C, D> field) {
+        return lookup().child(Objects.requireNonNull(field, "field").name());
+    }
+
+    /**
+     * The load the child plan runs to fill the value child {@code field}, as {@link QueryAssert#values}.
+     *
+     * @param <E> the element type
+     */
+    @Incubating
+    public <E> ValueChildAssert values(ValueChildField<C, E> field) {
+        return lookup().values(field);
+    }
+
+    /**
+     * The load the child plan runs to fill the map child {@code field}, as {@link QueryAssert#map}.
+     *
+     * @param <K> the map key type
+     * @param <V> the map value type
+     */
+    @Incubating
+    public <K, V> MapChildAssert map(MapChildField<C, K, V> field) {
+        return lookup().map(field);
+    }
+
+    /**
+     * The plan the child plan applies to the model {@code field} joins, as {@link QueryAssert#joinPlan}.
+     *
+     * @param <N> the joined model
+     */
+    @Incubating
+    public <N> JoinPlanAssert<N> joinPlan(JoinField<C, N> field) {
+        return lookup().joinPlan(field);
+    }
+
+    /** The child query carries the child plan as its own fetch plan. */
+    private PlanLookup<C> lookup() {
+        isNotNull();
+        return new PlanLookup<>(this, this::failure, subject(), actual.toString(), actual.fetch().orElse(null));
     }
 
     private String subject() {

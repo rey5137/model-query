@@ -297,7 +297,11 @@ public final class PortabilityCheck {
      * marker replaced by the harness's own function, in or outside a transaction as recorded, labelled
      * {@code callSite method} and {@code xN} when made {@code N > 1} times. A recording's calls past its bound and its
      * failed recordings are each a failing report line; a root outside the unit fails the check unless
-     * {@linkplain #leaveOut(Class, String) left out}, and so does replaying no call.
+     * {@linkplain #leaveOut(Class, String) left out}, and so does replaying no call. A {@code REACHED} line is marked
+     * "first statement only" where the call may send a further statement no line shows: a write as a sweep of its
+     * definition marks it, size splits included; an export, a returning write, an offset page above the
+     * primary-key-first threshold and a key read that may take further rounds. Other reads, and a page's count line,
+     * are never marked.
      */
     public PortabilityCheck replay(Collection<RecordedCall> calls) {
         Objects.requireNonNull(calls, "calls");
@@ -331,9 +335,9 @@ public final class PortabilityCheck {
         return this;
     }
 
-    @SuppressWarnings("unchecked")
     private static DryCall replayCall(RecordedCall call) {
-        return DryCall.of(call.label(), (Class<Object>) call.root(), call::replay, call.outsideTransaction());
+        return DryCall.replayed(call.label(), call.root(), call::replay, call.outsideTransaction(), call.method(),
+                call.arguments());
     }
 
     private void addTally(CallRecorder.Tally tally) {

@@ -5,6 +5,7 @@ import com.rey.modelquery.core.ChildField;
 import com.rey.modelquery.core.Condition;
 import com.rey.modelquery.core.CorrelatedChildField;
 import com.rey.modelquery.core.FetchPlan;
+import com.rey.modelquery.core.JoinField;
 import com.rey.modelquery.core.MapChildField;
 import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.OrderField;
@@ -91,10 +92,10 @@ public final class QueryAssert<M> extends AbstractAssert<QueryAssert<M>, ModelQu
         return selection("selection", query().select().fields(), expected);
     }
 
-    /** {@code select()} holds each of these selections, among others. */
+    /** {@code select()} holds each of these selections, among others; fails when none is given. */
     @SafeVarargs
     public final QueryAssert<M> selectionContains(SelectField<M, ?>... expected) {
-        return selectionContains("selection", query().select().fields(), expected);
+        return selectionContains("selection", "hasSelection()", query().select().fields(), expected);
     }
 
     /** The fetch plan's selection is exactly these selections, in this order; fails when the query has no plan. */
@@ -103,10 +104,10 @@ public final class QueryAssert<M> extends AbstractAssert<QueryAssert<M>, ModelQu
         return selection("fetch plan selection", fetchSelection(), expected);
     }
 
-    /** The fetch plan's selection holds each of these selections, among others; fails without a plan. */
+    /** The fetch plan's selection holds each of these selections, among others; fails without a plan or any. */
     @SafeVarargs
     public final QueryAssert<M> fetchSelectionContains(SelectField<M, ?>... expected) {
-        return selectionContains("fetch plan selection", fetchSelection(), expected);
+        return selectionContains("fetch plan selection", "hasFetchSelection()", fetchSelection(), expected);
     }
 
     /** The query has no fetch plan. */
@@ -125,7 +126,7 @@ public final class QueryAssert<M> extends AbstractAssert<QueryAssert<M>, ModelQu
      * @param <C> the child model
      */
     public <C> ChildQueryAssert<C> child(ChildField<M, C> field) {
-        return child(Objects.requireNonNull(field, "field").name());
+        return lookup().child(Objects.requireNonNull(field, "field").name());
     }
 
     /**
@@ -137,22 +138,7 @@ public final class QueryAssert<M> extends AbstractAssert<QueryAssert<M>, ModelQu
      */
     @Incubating
     public <C> ChildQueryAssert<C> child(CorrelatedChildField<M, C> field) {
-        return child(Objects.requireNonNull(field, "field").name());
-    }
-
-    @SuppressWarnings("unchecked") // the plan loads a field of that name, so the child query is a query of C
-    private <C> ChildQueryAssert<C> child(String field) {
-        String name = query() + "." + field; // a query's toString is its model's name
-        FetchPlan<M> plan = query().fetch().orElseThrow(() -> failure(
-                "Expecting %s to load the child %s, but it has no fetch plan", describe(), name));
-        for (var load : plan.childLoads()) {
-            if (load.field().name().equals(field)) {
-                return withStateOf(this, new ChildQueryAssert<>((ModelQuery<?, ?, C>) load.query(), load.toString(),
-                        load.maxPerParent(), load.firstPerParent(), load.correlation()));
-            }
-        }
-        throw failure("Expecting %s to load the child %s, but its fetch plan loads%n  %s",
-                describe(), name, render(loads(plan)));
+        return lookup().child(Objects.requireNonNull(field, "field").name());
     }
 
     /**
@@ -164,18 +150,7 @@ public final class QueryAssert<M> extends AbstractAssert<QueryAssert<M>, ModelQu
      */
     @Incubating
     public <E> ValueChildAssert values(ValueChildField<M, E> field) {
-        Objects.requireNonNull(field, "field");
-        String name = query() + "." + field.name();
-        FetchPlan<M> plan = query().fetch().orElseThrow(() -> failure(
-                "Expecting %s to load the values %s, but it has no fetch plan", describe(), name));
-        for (var load : plan.valueLoads()) {
-            if (load.field().name().equals(field.name())) {
-                return withStateOf(this, new ValueChildAssert(field, "the values of " + load,
-                        load.maxPerParent()));
-            }
-        }
-        throw failure("Expecting %s to load the values %s, but its fetch plan loads%n  %s",
-                describe(), name, render(loads(plan)));
+        return lookup().values(field);
     }
 
     /**
@@ -188,26 +163,18 @@ public final class QueryAssert<M> extends AbstractAssert<QueryAssert<M>, ModelQu
      */
     @Incubating
     public <K, V> MapChildAssert map(MapChildField<M, K, V> field) {
-        Objects.requireNonNull(field, "field");
-        String name = query() + "." + field.name();
-        FetchPlan<M> plan = query().fetch().orElseThrow(() -> failure(
-                "Expecting %s to load the map %s, but it has no fetch plan", describe(), name));
-        for (var load : plan.mapLoads()) {
-            if (load.field().name().equals(field.name())) {
-                return withStateOf(this, new MapChildAssert(field, "the map of " + load,
-                        load.maxPerParent()));
-            }
-        }
-        throw failure("Expecting %s to load the map %s, but its fetch plan loads%n  %s",
-                describe(), name, render(loads(plan)));
+        return lookup().map(field);
     }
 
-    /** What {@code plan} loads besides its own selection: its children, value children and maps, as each names it. */
-    private static List<Object> loads(FetchPlan<?> plan) {
-        var loads = new ArrayList<Object>(plan.childLoads());
-        loads.addAll(plan.valueLoads());
-        loads.addAll(plan.mapLoads());
-        return loads;
+    /**
+     * The plan the fetch plan applies to the model {@code field} joins, to navigate to what it loads. Fails, naming the
+     * join plans there are, when the plan has none for {@code field} or the query has no plan.
+     *
+     * @param <N> the joined model
+     */
+    @Incubating
+    public <N> JoinPlanAssert<N> joinPlan(JoinField<M, N> field) {
+        return lookup().joinPlan(field);
     }
 
     /** {@code target}, which fails with the description, overriding message and representation of {@code source}. */
@@ -229,6 +196,11 @@ public final class QueryAssert<M> extends AbstractAssert<QueryAssert<M>, ModelQu
         return actual;
     }
 
+    private PlanLookup<M> lookup() {
+        // A query's toString is its model's name.
+        return new PlanLookup<>(this, this::failure, describe(), query().toString(), query().fetch().orElse(null));
+    }
+
     private String describe() {
         return subject;
     }
@@ -247,8 +219,12 @@ public final class QueryAssert<M> extends AbstractAssert<QueryAssert<M>, ModelQu
         return this;
     }
 
-    private QueryAssert<M> selectionContains(String what, List<? extends SelectField<M, ?>> actualFields,
-            SelectField<M, ?>[] expected) {
+    private QueryAssert<M> selectionContains(String what, String exact,
+            List<? extends SelectField<M, ?>> actualFields, SelectField<M, ?>[] expected) {
+        if (expected.length == 0) {
+            return fail("Expecting the %s of %s to contain something, but no selection was given; "
+                    + "%s asserts the whole selection, none included", what, describe(), exact);
+        }
         List<Object> missing = Arrays.stream(expected).filter(field -> !actualFields.contains(field))
                 .map(Object.class::cast).toList();
         if (!missing.isEmpty()) {
@@ -258,7 +234,7 @@ public final class QueryAssert<M> extends AbstractAssert<QueryAssert<M>, ModelQu
         return this;
     }
 
-    private static String render(List<?> items) {
+    static String render(List<?> items) {
         return items.isEmpty() ? "(none)" : items.stream().map(Objects::toString).toList().toString();
     }
 

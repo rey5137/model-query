@@ -62,7 +62,7 @@ import org.hibernate.exception.ConstraintViolationException;
  * bind and {@code VALUES} limits, the version seed counted; a failed per-chunk insert's row positions; and the
  * persistence context (spec api/14 R-WRT-26, R-WRT-29, R-WRT-30, R-WRT-32, R-WRT-33, R-WRT-38, D-117).
  */
-class InsertValuesTest {
+public class InsertValuesTest {
 
     /** An archive row as the caller builds it: the order reference as {@code #42}, the customer by id. */
     record NewArchive(Long id, String orderRef, Long customer, String status, String customerName) {}
@@ -424,7 +424,7 @@ class InsertValuesTest {
     }
 
     /** {@code db}'s built-in profile with the bind-parameter and {@code VALUES} row limits given (R-VND-03). */
-    static VendorProfile limited(TckDatabase db, int maxBindParameters, int maxValuesRows) {
+    public static VendorProfile limited(TckDatabase db, int maxBindParameters, int maxValuesRows) {
         VendorProfile builtIn;
         try (SessionFactory sf = JoinTestSupport.sessionFactory(db)) {
             builtIn = VendorResolver.resolve(sf, Optional.empty(), MysqlStreamingMode.ROW_BY_ROW).profile();

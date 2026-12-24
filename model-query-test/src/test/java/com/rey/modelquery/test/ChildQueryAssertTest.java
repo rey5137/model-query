@@ -137,6 +137,19 @@ class ChildQueryAssertTest {
     }
 
     @Test
+    void ac_ins_37_an_empty_selection_contains_on_a_child_or_a_fetch_plan_fails() {
+        assertThatThrownBy(() -> assertThatQuery(query()).as("search").child(ITEMS).selectionContains())
+                .isInstanceOf(AssertionError.class)
+                .hasMessageStartingWith("[search] ")
+                .hasMessageContaining("the selection of the child query of OrderView.items")
+                .hasMessageContaining("hasSelection()");
+        assertThatThrownBy(() -> assertThatQuery(query()).fetchSelectionContains())
+                .isInstanceOf(AssertionError.class)
+                .hasMessageContaining("the fetch plan selection of the query of OrderView")
+                .hasMessageContaining("hasFetchSelection()");
+    }
+
+    @Test
     void ac_ins_07_a_child_assertion_keeps_the_querys_description() {
         assertThatThrownBy(() -> assertThatQuery(query()).as("order search").child(ITEMS).hasMaxPerParent(5))
                 .isInstanceOf(AssertionError.class)

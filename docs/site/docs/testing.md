@@ -49,10 +49,15 @@ A filter skipped by an empty `Optional` is simply absent, so the test says what 
 | `hasFetchSelection(fields...)`, `fetchSelectionContains(fields...)`, `hasNoFetchPlan()` | The selection of the query's fetch plan. |
 | `child(field)` | The query the fetch plan runs for that child, asserted below. |
 | `values(field)`, `map(field)` | The fetch plan's load of that value child or map child, asserted below. |
+| `joinPlan(joinField)` | What the fetch plan loads under a `@Join`ed model's own plan, asserted below. |
+
+`selectionContains` and `fetchSelectionContains` need at least one field, and fail without one. To assert that nothing
+is selected, use `hasSelection()` or `hasFetchSelection()`.
 
 The matchers in `FilterMatchers` mirror the `Filters` operators by name, with the value form of their parameters:
 `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `range`, `between`, `in`, `notIn`, `like`, `likeIgnoreCase`, `eqIgnoreCase`,
-`isNull`, `isNotNull`, `compare`, `or`, `not`, `exists` and `notExists`. They have no `Optional` forms, and no `when` or
+`isNull`, `isNotNull`, `compare`, `distinctFrom`, `ofType`, `or`, `not`, `exists`, `notExists` and the rest, one
+for every operator. They have no `Optional` forms, and no `when` or
 `apply`, which record nothing of their own. The aggregate overloads serve `having`. Two more:
 
 - `and(...)` is a branch of an `or` that holds two or more filters: `or(and(a, b), c)` is not `or(a, b, c)`.
@@ -65,7 +70,8 @@ assertThatQuery(q).containsFilter(exists(QOrderView.ITEMS_TABLE, gt(QOrderView.I
 assertThatQuery(q).containsFilter(custom("region visible to user"));
 ```
 
-`in` and `notIn` match their values as a multiset, so their order does not matter. Values are compared as passed to the
+`in` and `notIn` match their values, and `ofType` and `notOfType` their types, as a multiset, so their order does not
+matter. Values are compared as passed to the
 query, before any converter. The operands of `or`, `and`, `not` and `exists` match in the order they were added.
 
 When an assertion fails, the message prints the whole condition tree, values included, and `hasFilters` names the
@@ -93,6 +99,16 @@ assertThatQuery(q).child(QCustomerOrders.ORDERS)
 | `hasMaxPerParent(n)`, `hasNoMaxPerParent()` | The bound on children per parent. |
 
 A child the plan doesn't load fails the assertion, and the message lists the children the plan does load.
+
+### Nested loads and join plans
+
+The child assertions (incubating) have `child`, `values` and `map` themselves, so a child of a child is reached one
+step at a time, as in `child(...).child(...)`. A child loaded through a `@Join`ed model's plan belongs to that model, so
+step into the plan with `joinPlan(joinField)` first, then ask for the child. When a field isn't found, the message also
+lists what is loaded under join plans, each after its join fields.
+
+`joinPlan` has the same `child`, `values`, `map` and `joinPlan`, and no other assertion. A join the plan applies no
+plan to fails, naming the join plans it has.
 
 ### Correlated children
 

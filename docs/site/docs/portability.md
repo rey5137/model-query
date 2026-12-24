@@ -181,6 +181,16 @@ transaction state) collapse into a single line in the report with a count (e.g.
 `OrderController.list:28 page x2 [count]`). If a recorded call touches an entity outside the persistence unit, exclude
 it with `.leaveOut(UnmanagedEntity.class, "reason")`.
 
+A replayed line is marked "first statement only" when the recorded call may send a later statement that no line shows.
+A write is marked as a `sweep` of the same definition would be: a chunked write, a key-first write on MySQL, a drawn
+id, a keyed `update` or `delete` with enough distinct keys that it may take a further statement, and a values insert
+with more rows than one statement takes. A read is marked for what its method can send: `export` always, an offset
+`page` above the `primaryKeyFirst` threshold, a `byKeys` with key groups or with enough distinct keys that it may take
+a further round, and a `one(q, key)` that can read its key again (`verifyMissing`). The returning writes are always
+marked. `list`, `stream`, `one`, `first`, a keyset `page`, a `[count]` line, a `page` with `ONLY_COUNT` and `count`
+are one statement and are never marked. The key count is an estimate: a query or write binding very many values of its
+own can split fewer keys without a mark.
+
 === "Plain JPA"
 
     ```java
