@@ -32,9 +32,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
@@ -68,6 +70,9 @@ final class ModelValidator {
 
     /** The constants an insert model's generated class declares itself (R-GEN-28). */
     private static final Set<String> RESERVED_BY_INSERT = Set.of("ROOT", INSERT_COLUMNS);
+
+    /** Identifiers that are no keyword, but that Java refuses as a class name. */
+    private static final Set<String> RESTRICTED_TYPE_NAMES = Set.of("var", "yield", "record", "sealed", "permits");
 
     /** The type of a {@code @Selected} field, which the annotations module can't name (INV-7). */
     private static final String SELECT_SET = "com.rey.modelquery.core.SelectSet";
@@ -111,6 +116,7 @@ final class ModelValidator {
     private final JoinSourceChecks joinSourceChecks;
     private final EntityJoinChecks entityJoinChecks;
     private final NestedJoinChecks nestedJoinChecks;
+    private final Set<String> compiled;
     private final InheritedFieldChecks inheritedFieldChecks;
 
     ModelValidator(
@@ -129,6 +135,7 @@ final class ModelValidator {
         this.entityJoinChecks = new EntityJoinChecks(types, metamodel, builtIns, keys, storedForms);
         this.nestedJoinChecks = new NestedJoinChecks(metamodel, nestedModels, builtIns);
         this.inheritedFieldChecks = new InheritedFieldChecks(metamodel, compiled);
+        this.compiled = compiled;
     }
 
     void validate(ModelDefinition model, Diagnostics diagnostics) {
@@ -170,6 +177,7 @@ final class ModelValidator {
             return;
         }
         inheritedFieldChecks.check(model, diagnostics);
+        checkNames(model, diagnostics);
         // An update model is only read, and an insert model is instantiated by its caller, never by a mapper: neither
         // its shape nor its primitives matter.
         if (model.readModel()) {
@@ -225,6 +233,14 @@ final class ModelValidator {
         } else if (model.readsSource()) {
             checkOuterKey(model, diagnostics);
             checkGenerateChanges(model, diagnostics);
+        }
+        // Only a source model's rows carry a branch's constant; anywhere else it would leave the field unmapped and
+        // its attribute unchecked (R-PROC-38).
+        if (!model.sourceModel()) {
+            for (ModelField field : model.discriminators()) {
+                diagnostics.error(field.element(), DiagnosticCode.MQ3034, model.name() + "." + field.name()
+                        + ": @Discriminator is only allowed on a @SourceModel, where it fixes a branch's constant");
+            }
         }
         // What each constant is generated for, as a clash names it: a joined column first, so that a field taking its
         // name is the one reported.
@@ -284,10 +300,22 @@ final class ModelValidator {
         // Only an ungrouped query always selects the key: a grouped one selects it like any other column (D-49).
         boolean ungrouped = model.aggregates().isEmpty() && model.groupKeys().isEmpty();
         for (ModelField field : model.fields()) {
+            String where = model.name() + "." + field.name() + ": ";
+            boolean windowPaired = AnnotationPairs.check(model, field, where, diagnostics);
+            // A recursive source's @Depth is the level the CTE assigns the row, not a path into the root: only a
+            // source model can be recursive, and its @Depth is one Integer, whatever else the field is (R-PROC-37).
+            if (field.depth()) {
+                if (!model.sourceModel()) {
+                    diagnostics.error(field.element(), DiagnosticCode.MQ3037, where
+                            + "@Depth is only allowed on a @SourceModel; only a source recurses");
+                } else if (field.child() == null) {
+                    // A source's @Child is MQ3030, whatever else the field is.
+                    checkDepth(model, field, where, diagnostics);
+                }
+            }
             if (!field.column() && field.aggregate() == null && !field.computed() && !field.windowed()) {
                 continue;
             }
-            String where = model.name() + "." + field.name() + ": ";
             // A field may carry @Computed beside @Aggregate, which MQ3019 reports: run both checks, not either.
             if (model.readModel() && field.aggregate() != null) {
                 checkAggregate(model, field, where, diagnostics);
@@ -298,21 +326,11 @@ final class ModelValidator {
             // A window function is only valid over a source model: SQL forbids one in WHERE, and a keyset predicate
             // is a WHERE, so an outer model reads the value as a plain column (R-PROC-36).
             if (field.windowed()) {
-                if (model.sourceModel()) {
-                    checkWindow(model, field, where, diagnostics);
-                } else {
+                if (!model.sourceModel()) {
                     diagnostics.error(field.element(), DiagnosticCode.MQ3033,
                             where + "@Window is only allowed on a @SourceModel");
-                }
-            }
-            // A recursive source's @Depth is the level the CTE assigns the row, not a path into the root: only a
-            // source model can be recursive, and its @Depth is one Integer (R-PROC-37).
-            if (field.depth()) {
-                if (model.sourceModel()) {
-                    checkDepth(model, field, where, diagnostics);
-                } else {
-                    diagnostics.error(field.element(), DiagnosticCode.MQ3037, where
-                            + "@Depth is only allowed on a @SourceModel; only a source recurses");
+                } else if (!windowPaired) {
+                    checkWindow(model, field, where, diagnostics);
                 }
             }
             // A branch's @Discriminator is a constant, never a path into the root: read the attribute check as
@@ -614,7 +632,8 @@ final class ModelValidator {
         List<ModelField> discriminators = model.discriminators();
         for (int i = 0; i < discriminators.size(); i++) {
             ModelField field = discriminators.get(i);
-            if (!field.primaryKey()) {
+            // A @Transient one is reported as that pair, and is a key to nothing.
+            if (!field.primaryKey() && field.element().getAnnotation(Transient.class) == null) {
                 diagnostics.error(field.element(), DiagnosticCode.MQ3034, model.name() + "." + field.name()
                         + ": @Discriminator must be part of the @PrimaryKey; a branch is keyed by the constant it "
                         + "fixes (R-SRC-06)");
@@ -1861,6 +1880,56 @@ final class ModelValidator {
         }
     }
 
+    /**
+     * {@code MQ3015} for a generated class Java can't name or a source class has, and {@code MQ3024} for a model the
+     * generated class can't name. A bound model's access is checked with its accessors (R-GEN-35).
+     */
+    private void checkNames(ModelDefinition model, Diagnostics diagnostics) {
+        String problem = nameProblem(model);
+        if (problem == null) {
+            problem = takenBySource(model);
+        }
+        if (problem != null) {
+            diagnostics.error(model.type(), DiagnosticCode.MQ3015, model.name() + ": " + problem
+                    + "; change the model's prefix or suffix");
+        }
+        if (model.origin() == model.type()) {
+            ModelBindings.checkPrivate(model, model.type(), diagnostics);
+        }
+    }
+
+    /**
+     * Why the {@code Filer} would refuse a class {@code model} generates, or {@code null}: this compilation has source
+     * for a class of that qualified name. One on the classpath may be an earlier build's output, so it is not refused.
+     */
+    private String takenBySource(ModelDefinition model) {
+        Stream<String> names = model.changes()
+                ? Stream.of(model.generatedName(), model.changesName()) : Stream.of(model.generatedName());
+        return names.filter(name -> compiled.contains(qualifiedName(model, name)))
+                .findFirst()
+                .map(name -> "generated class name '" + name + "' is taken by the source class "
+                        + qualifiedName(model, name))
+                .orElse(null);
+    }
+
+    private static String qualifiedName(ModelDefinition model, String simpleName) {
+        return model.packageName().isEmpty() ? simpleName : model.packageName() + "." + simpleName;
+    }
+
+    /** Why a class {@code model} generates can't be written under its name, or {@code null} when each can. */
+    static String nameProblem(ModelDefinition model) {
+        String name = model.generatedName();
+        String problem = null;
+        if (!isSimpleName(name) || RESTRICTED_TYPE_NAMES.contains(name)) {
+            problem = "is not a legal Java class name";
+        } else if (model.type().getQualifiedName().contentEquals(qualifiedName(model, name))) {
+            problem = "is the model's own name";
+        } else if (model.changes() && name.equals(model.changesName())) {
+            problem = "is also the name of its change set";
+        }
+        return problem == null ? null : "generated class name '" + name + "' " + problem;
+    }
+
     /** {@code MQ3008} for a class the mapper cannot create, {@code MQ3010} for a record it cannot construct. */
     private static void checkShape(ModelDefinition model, Diagnostics diagnostics) {
         if (model.isRecord()) {
@@ -1871,12 +1940,25 @@ final class ModelValidator {
             }
             return;
         }
+        // No constructor makes these creatable, a Lombok one included.
+        if (model.type().getModifiers().contains(Modifier.ABSTRACT)) {
+            diagnostics.error(model.type(), DiagnosticCode.MQ3008,
+                    model.name() + ": is abstract, so the generated mapper can't create it");
+            return;
+        }
+        if (model.type().getNestingKind() == NestingKind.MEMBER
+                && !model.type().getModifiers().contains(Modifier.STATIC)) {
+            diagnostics.error(model.type(), DiagnosticCode.MQ3008,
+                    model.name() + ": is an inner class, so the generated mapper can't create it; make it static");
+            return;
+        }
         // Lombok may run after this processor, and its constructor is then not there to see: javac checks the
         // generated call instead, as it does a setter (R-GEN-11).
         boolean lombok = model.type().getAnnotationMirrors().stream()
                 .anyMatch(mirror -> ((TypeElement) mirror.getAnnotationType().asElement())
                         .getQualifiedName().contentEquals(LOMBOK_NO_ARGS));
-        if (lombok) {
+        // A private model is MQ3024, and its implicit constructor is private with it.
+        if (lombok || model.type().getModifiers().contains(Modifier.PRIVATE)) {
             return;
         }
         // The QModel sits in the model's package, so any constructor that is not private is visible to it.

@@ -215,6 +215,19 @@ final class ModelBindings {
         return null;
     }
 
+    /** {@code MQ3024} for a model, or a type enclosing it, that is private: no other class can name it. */
+    static void checkPrivate(ModelDefinition model, Element origin, Diagnostics diagnostics) {
+        for (Element type = model.type(); type instanceof TypeElement; type = type.getEnclosingElement()) {
+            if (type.getModifiers().contains(Modifier.PRIVATE)) {
+                diagnostics.error(origin, DiagnosticCode.MQ3024, model.name()
+                        + (type == model.type() ? "" : ": its enclosing " + type.getSimpleName())
+                        + " is private, but " + model.generatedName() + " is generated in " + model.packageName()
+                        + " and names it; make it package-private or public");
+                return;
+            }
+        }
+    }
+
     /**
      * {@code MQ3024} on the binding for what the generated classes, when in another package, cannot reach: the model
      * type or a type enclosing it, and so for the model each {@code @Join} nests and each {@code @Child} holds; for a
@@ -227,6 +240,7 @@ final class ModelBindings {
     static void checkAccess(ModelDefinition model, Element origin, Elements elements, EntityMetamodel metamodel,
             Diagnostics diagnostics) {
         if (elements.getPackageOf(model.type()).getQualifiedName().contentEquals(model.packageName())) {
+            checkPrivate(model, origin, diagnostics);
             return;
         }
         String generated = model.generatedName() + " is generated in " + model.packageName();

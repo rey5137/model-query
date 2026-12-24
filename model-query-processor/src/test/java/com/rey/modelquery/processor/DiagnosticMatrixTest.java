@@ -1,6 +1,7 @@
 package com.rey.modelquery.processor;
 
 import static com.google.testing.compile.Compiler.javac;
+import static com.rey.modelquery.processor.ProcessorHarness.compile;
 import static com.rey.modelquery.processor.ProcessorHarness.errors;
 import static com.rey.modelquery.processor.ProcessorHarness.source;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -13,6 +14,7 @@ import java.util.Set;
 import java.util.stream.Stream;
 import javax.tools.JavaFileObject;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -60,6 +62,9 @@ class DiagnosticMatrixTest {
                 import com.rey.modelquery.annotations.Child;
                 import com.rey.modelquery.annotations.Column;
                 import com.rey.modelquery.annotations.Computed;
+                import com.rey.modelquery.annotations.Depth;
+                import com.rey.modelquery.annotations.Discriminator;
+                import com.rey.modelquery.annotations.ExcludeFromDefaults;
                 import com.rey.modelquery.annotations.FilterColumn;
                 import com.rey.modelquery.annotations.GroupBy;
                 import com.rey.modelquery.annotations.InsertModel;
@@ -68,8 +73,12 @@ class DiagnosticMatrixTest {
                 import com.rey.modelquery.annotations.PrimaryKey;
                 import com.rey.modelquery.annotations.QueryModel;
                 import com.rey.modelquery.annotations.Selected;
+                import com.rey.modelquery.annotations.SourceModel;
                 import com.rey.modelquery.annotations.Transient;
                 import com.rey.modelquery.annotations.UpdateModel;
+                import com.rey.modelquery.annotations.Subtype;
+                import com.rey.modelquery.annotations.Window;
+                import com.rey.modelquery.annotations.WindowFunction;
                 import com.rey.modelquery.core.SelectSet;
                 import com.rey.modelquery.processor.fixture.CustomerEntity;
                 import com.rey.modelquery.processor.fixture.ItemEntity;
@@ -101,7 +110,7 @@ class DiagnosticMatrixTest {
                 if (!lombok) {
                     for (String field : fields) {
                         String type = field.substring(0, field.lastIndexOf(' '));
-                        type = type.substring(type.lastIndexOf(' ') + 1);
+                        type = type.substring(typeStart(type));
                         String var = field.substring(field.lastIndexOf(' ') + 1);
                         String property = Character.toUpperCase(var.charAt(0)) + var.substring(1);
                         text.append("    public void set").append(property).append('(').append(type).append(' ')
@@ -114,6 +123,17 @@ class DiagnosticMatrixTest {
                 text.append("}\n");
             }
             return source("models." + simple, text.toString());
+        }
+
+        /** Where the type starts in an annotated type, whose arguments may hold spaces of their own. */
+        private static int typeStart(String annotatedType) {
+            int depth = 0;
+            int i = annotatedType.length();
+            while (i > 0 && (depth > 0 || annotatedType.charAt(i - 1) != ' ')) {
+                char c = annotatedType.charAt(--i);
+                depth += c == '>' ? 1 : c == '<' ? -1 : 0;
+            }
+            return i;
         }
 
         JavaFileObject customerView() {
@@ -617,7 +637,8 @@ class DiagnosticMatrixTest {
                             c.model("NoteRow", "@InsertModel(root = NoteEntity.class)", ID, "String text")),
                     "MQ3501: TicketRow.code: @PrimaryKey must be TicketEntity's id 'id'; an insert writes the id",
                     "MQ3501: TicketRow.ticketId: 'id' is TicketEntity's id; mark the field @PrimaryKey",
-                    "MQ3501: TicketDraft: TicketEntity's id 'id' has no @GeneratedValue or generator annotation; name it "
+                    "MQ3501: TicketDraft: TicketEntity's id 'id' has no @GeneratedValue or generator annotation; "
+                            + "name it "
                             + "with @PrimaryKey",
                     "MQ3501: NoteRow.id: NoteEntity's id 'id' is generated (@GeneratedValue or a generator "
                             + "annotation); leave it out of the "
@@ -662,9 +683,279 @@ class DiagnosticMatrixTest {
                     "MQ3505: SalesSummary: generateInserts needs an ungrouped model with at least one root column it "
                             + "can write")));
 
+    /** An {@code ExpressionDefinition<model, type>} over a constant, for a field whose annotations are at issue. */
+    private static JavaFileObject expression(String name, String model, String type) {
+        String value = type.equals("String") ? "\"x\"" : "1";
+        return source("models." + name, """
+                package models;
+
+                import com.rey.modelquery.core.Expr;
+                import com.rey.modelquery.core.ExpressionDefinition;
+                import com.rey.modelquery.core.ExpressionField;
+
+                public final class %1$s implements ExpressionDefinition<%2$s, %3$s> {
+                    public static final %1$s INSTANCE = new %1$s();
+
+                    @Override
+                    public ExpressionField<%2$s, %3$s> expression() {
+                        return Expr.constant(%4$s);
+                    }
+                }
+                """.formatted(name, model, type, value));
+    }
+
+    private static final String SOURCE = "@SourceModel(root = OrderEntity.class)";
+    private static final String CUSTOMER_SOURCE = "@SourceModel(root = CustomerEntity.class)";
+    private static final JavaFileObject LEVEL = expression("Level", "OrderView", "Integer");
+    private static final String RANK = "@Window(function = WindowFunction.ROW_NUMBER, orderBy = \"id\")";
+
+    /** One row per pair of field annotations where one would be ignored: one error, on the pair (D-384, D-416). */
+    private static final List<Case> PAIRS = List.of(
+            of("MQ3204", c -> fails(
+                    with(c.customerView(), c.model("OrderView", ORDER, ID, "@Join @Column(attribute = "
+                            + "\"customer\") Optional<CustomerView> payer")),
+                    "MQ3204: OrderView.payer: @Join can't be combined with @Column")),
+            of("MQ3204", c -> fails(
+                    with(c.customerView(), c.model("OrderView", ORDER, ID, "@Join @PrimaryKey "
+                            + "Optional<CustomerView> customer")),
+                    "MQ3204: OrderView.customer: @Join can't be combined with @PrimaryKey")),
+            of("MQ3204", c -> fails(
+                    c.model("OrderView", ORDER, ID, "@GroupBy @Transient String status"),
+                    "MQ3204: OrderView.status: @GroupBy can't be combined with @Transient")),
+            of("MQ3401", c -> fails(
+                    with(c.model("OrderView", ORDER, ID), c.model("CustomerView", CUSTOMER, ID,
+                            "@Child(foreignKey = \"customer.id\") @Column List<OrderView> orders")),
+                    "MQ3401: CustomerView.orders: @Child can't be combined with @Column")),
+            of("MQ3401", c -> fails(
+                    with(c.model("OrderView", ORDER, ID), c.model("CustomerView", CUSTOMER, ID,
+                            "@Child(foreignKey = \"customer.id\") @PrimaryKey List<OrderView> orders")),
+                    "MQ3401: CustomerView.orders: @Child can't be combined with @PrimaryKey")),
+            of("MQ3401", c -> fails(
+                    with(c.model("OrderView", ORDER, ID), c.model("CustomerView", CUSTOMER, ID,
+                            "@Child(foreignKey = \"customer.id\") @ExcludeFromDefaults List<OrderView> orders")),
+                    "MQ3401: CustomerView.orders: @Child can't be combined with @ExcludeFromDefaults")),
+            of("MQ3401", c -> fails(
+                    with(c.model("OrderView", ORDER, ID), c.model("CustomerView", CUSTOMER, ID,
+                            "@Child(foreignKey = \"customer.id\") @Window(function = WindowFunction.ROW_NUMBER, "
+                                    + "orderBy = \"id\") List<OrderView> orders")),
+                    "MQ3401: CustomerView.orders: @Child can't be combined with @Window")),
+            of("MQ3037", c -> fails(
+                    c.model("OrderView", ORDER, ID, "@Depth @Transient Integer depth"),
+                    "MQ3037: OrderView.depth: @Depth is only allowed on a @SourceModel; only a source recurses")),
+            of("MQ3037", c -> fails(
+                    with(c.customerView(), c.model("OrderView", ORDER, ID, "@Depth @Join Optional<CustomerView> "
+                            + "customer")),
+                    "MQ3037: OrderView.customer: @Depth is only allowed on a @SourceModel; only a source recurses")),
+            of("MQ3037", c -> fails(
+                    with(c.model("OrderView", ORDER, ID), c.model("CustomerView", CUSTOMER, ID,
+                            "@Child(foreignKey = \"customer.id\") @Depth List<OrderView> orders")),
+                    "MQ3037: CustomerView.orders: @Depth is only allowed on a @SourceModel; only a source recurses")),
+            of("MQ3204", c -> fails(
+                    c.model("OrderView", SOURCE, ID, RANK + " @GroupBy Long rank"),
+                    "MQ3204: OrderView.rank: @GroupBy can't be combined with @Window")),
+            of("MQ3032", c -> fails(
+                    c.model("OrderView", SOURCE, ID, RANK + " @Column Long rank"),
+                    "MQ3032: OrderView.rank: @Window can't be combined with @Column")),
+            of("MQ3032", c -> fails(
+                    c.model("OrderView", SOURCE, ID, RANK + " @PrimaryKey Long rank"),
+                    "MQ3032: OrderView.rank: @Window can't be combined with @PrimaryKey")),
+            of("MQ3032", c -> fails(
+                    c.model("OrderView", SOURCE, ID, RANK + " @Transient Long rank"),
+                    "MQ3032: OrderView.rank: @Window can't be combined with @Transient")),
+            of("MQ3032", c -> fails(
+                    with(c.customerView(), c.model("OrderView", SOURCE, ID, RANK + " @Join(attribute = "
+                            + "\"customer\") Optional<CustomerView> rank")),
+                    "MQ3032: OrderView.rank: @Window can't be combined with @Join")),
+            of("MQ3032", c -> fails(
+                    with(DOUBLED, c.model("OrderView", SOURCE, ID, RANK + " @Computed(Doubled.class) BigDecimal "
+                            + "doubled")),
+                    "MQ3032: OrderView.doubled: @Window can't be combined with @Computed")),
+            of("MQ3032", c -> fails(
+                    c.model("OrderView", SOURCE, ID, "@Discriminator(\"ORDER\") @PrimaryKey " + RANK + " String kind"),
+                    "MQ3032: OrderView.kind: @Window can't be combined with @Discriminator")),
+            of("MQ3204", c -> fails(
+                    c.model("OrderView", ORDER, ID, "@Transient @Column String status"),
+                    "MQ3204: OrderView.status: @Transient can't be combined with @Column")),
+            of("MQ3204", c -> fails(
+                    c.model("OrderView", ORDER, ID, "@Transient @PrimaryKey Long other"),
+                    "MQ3204: OrderView.other: @Transient can't be combined with @PrimaryKey")),
+            of("MQ3204", c -> fails(
+                    with(c.customerView(), c.model("OrderView", ORDER, ID, "@Transient @Join "
+                            + "Optional<CustomerView> customer")),
+                    "MQ3204: OrderView.customer: @Transient can't be combined with @Join")),
+            of("MQ3204", c -> fails(
+                    c.model("OrderView", ORDER, ID, "@Transient @ExcludeFromDefaults String status"),
+                    "MQ3204: OrderView.status: @Transient can't be combined with @ExcludeFromDefaults")),
+            of("MQ3204", c -> fails(
+                    c.model("OrderView", ORDER, ID, "@Transient @Subtype Class<? extends OrderEntity> kind"),
+                    "MQ3204: OrderView.kind: @Transient can't be combined with @Subtype")),
+            of("MQ3204", c -> fails(
+                    c.model("OrderPatch", "@UpdateModel(root = OrderEntity.class)", ID, "@Transient @Column String "
+                            + "status"),
+                    "MQ3204: OrderPatch.status: @Transient can't be combined with @Column")),
+            of("MQ3034", c -> fails(
+                    c.model("OrderView", SOURCE, ID, "@Discriminator(\"ORDER\") @Transient String kind"),
+                    "MQ3034: OrderView.kind: @Discriminator can't be combined with @Transient")),
+            of("MQ3034", c -> fails(
+                    c.model("OrderView", SOURCE, ID, "@Discriminator(\"ORDER\") @PrimaryKey @Transient String kind"),
+                    "MQ3034: OrderView.kind: @Discriminator can't be combined with @Transient")),
+            of("MQ3034", c -> fails(
+                    c.model("OrderView", SOURCE, ID, "@Discriminator(\"ORDER\") @PrimaryKey @Column String kind"),
+                    "MQ3034: OrderView.kind: @Discriminator can't be combined with @Column")),
+            of("MQ3037", c -> fails(
+                    c.model("OrderView", SOURCE, ID, "@Depth @Transient Integer depth"),
+                    "MQ3037: OrderView.depth: @Depth can't be combined with @Transient")),
+            of("MQ3037", c -> fails(
+                    c.model("OrderView", SOURCE, ID, "@Depth @Column(attribute = \"status\") Integer depth"),
+                    "MQ3037: OrderView.depth: @Depth can't be combined with @Column")),
+            of("MQ3032", c -> fails(
+                    c.model("OrderView", SOURCE, "@PrimaryKey @GroupBy Long id", RANK + " " + COUNT + " Long rank"),
+                    "MQ3032: OrderView.rank: @Window can't be combined with @Aggregate")),
+            of("MQ3037", c -> fails(
+                    with(LEVEL, c.model("OrderView", SOURCE, ID, "@Depth @Computed(Level.class) Integer depth")),
+                    "MQ3037: OrderView.depth: @Depth can't be combined with @Computed")),
+            of("MQ3030", c -> fails(
+                    with(c.model("OrderView", ORDER, ID), c.model("CustomerView", CUSTOMER_SOURCE, ID,
+                            "@Child(foreignKey = \"customer.id\") @Depth List<OrderView> orders")),
+                    "MQ3030: CustomerView.orders: @Child needs a parent query to fill it; a @SourceModel is one "
+                            + "statement")),
+            of("MQ3401", c -> fails(
+                    with(c.model("OrderView", ORDER, ID), c.model("CustomerView", CUSTOMER, ID,
+                            "@Child(foreignKey = \"customer.id\") @Join List<OrderView> orders")),
+                    "MQ3401: CustomerView.orders: @Child can't be combined with @Join")),
+            of("MQ3401", c -> fails(
+                    with(c.model("OrderView", ORDER, ID), c.model("CustomerView", CUSTOMER, ID,
+                            "@Child(foreignKey = \"customer.id\") @Transient List<OrderView> orders")),
+                    "MQ3401: CustomerView.orders: @Child can't be combined with @Transient")),
+            of("MQ3401", c -> fails(
+                    with(c.model("OrderView", ORDER, ID), c.model("CustomerView", CUSTOMER, ID,
+                            "@Child(foreignKey = \"customer.id\") @Aggregate(fn = AggregateFunction.COUNT) List<OrderView> orders")),
+                    "MQ3401: CustomerView.orders: @Child can't be combined with @Aggregate")),
+            of("MQ3401", c -> fails(
+                    with(c.model("OrderView", ORDER, ID), c.model("CustomerView", CUSTOMER, ID,
+                            "@Child(foreignKey = \"customer.id\") @GroupBy List<OrderView> orders")),
+                    "MQ3401: CustomerView.orders: @Child can't be combined with @GroupBy")),
+            of("MQ3043", c -> fails(
+                    with(c.model("OrderView", ORDER, ID), c.model("CustomerView", CUSTOMER, ID,
+                            "@Child(foreignKey = \"customer.id\") @Subtype List<OrderView> orders")),
+                    "MQ3043: CustomerView.orders: @Subtype must be Class<? extends CustomerEntity>, found List<OrderView>")),
+            of("MQ3034", c -> fails(
+                    with(c.model("OrderView", ORDER, ID), c.model("CustomerView", CUSTOMER, ID,
+                            "@Child(foreignKey = \"customer.id\") @Discriminator(\"ORDER\") List<OrderView> orders")),
+                    "MQ3034: CustomerView.orders: @Discriminator is only allowed on a @SourceModel, where it fixes a branch's constant")),
+            of("MQ3044", c -> fails(
+                    with(c.model("OrderView", ORDER, ID), c.model("CustomerView", CUSTOMER, ID,
+                            "@Child(foreignKey = \"customer.id\") @com.rey.modelquery.annotations.SourceColumn(join = \"x\", field = \"y\") List<OrderView> orders")),
+                    "MQ3044: CustomerView.orders: @SourceColumn can't be combined with @Aggregate, @Computed, "
+                            + "@Window, @Join, @Transient, @Child or @Selected")));
+
+    @Test
+    void ac_proc_84_a_model_its_generated_class_cannot_name_or_create_is_an_error() {
+        JavaFileObject shapes = source("models.Shapes", """
+                package models;
+
+                import com.rey.modelquery.annotations.InsertModel;
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import com.rey.modelquery.annotations.QueryModel;
+                import com.rey.modelquery.annotations.SourceModel;
+                import com.rey.modelquery.annotations.UpdateModel;
+                import com.rey.modelquery.processor.fixture.*;
+
+                public class Shapes {
+                    @QueryModel(root = OrderEntity.class)
+                    private record Hidden(@PrimaryKey Long id) {}
+
+                    @QueryModel(root = OrderEntity.class)
+                    private static class HiddenClass {
+                        @PrimaryKey private Long id;
+                        public void setId(Long id) { this.id = id; }
+                    }
+
+                    private static class Box {
+                        @SourceModel(root = OrderEntity.class)
+                        record Boxed(@PrimaryKey Long id) {}
+                    }
+
+                    @UpdateModel(root = OrderEntity.class)
+                    private record HiddenPatch(@PrimaryKey Long id, String status) {}
+
+                    @InsertModel(root = OrderEntity.class)
+                    private record HiddenRow(@PrimaryKey Long id, String status) {}
+
+                    @QueryModel(root = OrderEntity.class)
+                    public class Inner {
+                        @PrimaryKey private Long id;
+                        public void setId(Long id) { this.id = id; }
+                    }
+
+                    @lombok.NoArgsConstructor
+                    @QueryModel(root = OrderEntity.class)
+                    public abstract static class Abstracted {
+                        @PrimaryKey private Long id;
+                        public void setId(Long id) { this.id = id; }
+                    }
+                }
+                """);
+
+        Compilation compilation = compile(shapes);
+
+        String named = " is generated in models and names it; make it package-private or public";
+        assertThat(errors(compilation)).containsExactlyInAnyOrder(
+                "MQ3024: Hidden is private, but QHidden" + named,
+                "MQ3024: HiddenClass is private, but QHiddenClass" + named,
+                "MQ3024: Boxed: its enclosing Box is private, but QBoxed" + named,
+                "MQ3024: HiddenPatch is private, but QHiddenPatch" + named,
+                "MQ3024: HiddenRow is private, but QHiddenRow" + named,
+                "MQ3008: Inner: is an inner class, so the generated mapper can't create it; make it static",
+                "MQ3008: Abstracted: is abstract, so the generated mapper can't create it");
+
+        // Bound from its own package; another package cannot name a private model at all.
+        JavaFileObject bound = source("models.Bound", """
+                package models;
+
+                import com.rey.modelquery.annotations.BindQueryModel;
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import com.rey.modelquery.processor.fixture.*;
+
+                public class Bound {
+                    private record Hid(@PrimaryKey Long id) {}
+
+                    private static class HidClass {
+                        @PrimaryKey private Long id;
+                        public void setId(Long id) { this.id = id; }
+                    }
+
+                    private static class Box {
+                        public record Boxed(@PrimaryKey Long id) {}
+                    }
+
+                    @BindQueryModel(model = Hid.class, root = OrderEntity.class)
+                    static class A {}
+
+                    @BindQueryModel(model = HidClass.class, root = OrderEntity.class)
+                    static class B {}
+
+                    @BindQueryModel(model = Box.Boxed.class, root = OrderEntity.class)
+                    static class C {}
+                }
+                """);
+        assertThat(errors(compile(bound))).containsExactlyInAnyOrder(
+                "MQ3024: Hid is private, but QHid" + named,
+                "MQ3024: HidClass is private, but QHidClass" + named,
+                "MQ3024: Boxed: its enclosing Box is private, but QBoxed" + named);
+    }
+
     static Stream<Arguments> matrix() {
+        return runs(CASES);
+    }
+
+    static Stream<Arguments> pairs() {
+        return runs(PAIRS);
+    }
+
+    private static Stream<Arguments> runs(List<Case> cases) {
         var runs = new ArrayList<Arguments>();
-        for (Case matrixCase : CASES) {
+        for (Case matrixCase : cases) {
             for (Shape shape : matrixCase.shapes()) {
                 for (boolean lombok : new boolean[] {false, true}) {
                     runs.add(Arguments.of(matrixCase.code() + " " + shape + " lombok=" + (lombok ? "on" : "off"),
@@ -696,5 +987,13 @@ class DiagnosticMatrixTest {
             assertThat(compilation.status()).isEqualTo(Compilation.Status.FAILURE);
             assertThat(errors(compilation)).containsExactlyInAnyOrderElementsOf(scenario.messages());
         }
+    }
+
+    @DisplayName("a pair of annotations where one would be ignored, with its message")
+    @ParameterizedTest(name = "{index} {0}")
+    @MethodSource("pairs")
+    void ac_proc_82_a_pair_where_one_annotation_is_ignored_is_an_error(String name, Scenario scenario,
+            boolean lombok) {
+        ac_diag_01_each_live_code_reports_its_message(name, scenario, lombok);
     }
 }

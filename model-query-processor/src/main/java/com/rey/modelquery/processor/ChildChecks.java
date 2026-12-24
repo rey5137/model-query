@@ -1,9 +1,13 @@
 package com.rey.modelquery.processor;
 
 import com.rey.modelquery.annotations.Aggregate;
+import com.rey.modelquery.annotations.Column;
+import com.rey.modelquery.annotations.ExcludeFromDefaults;
 import com.rey.modelquery.annotations.GroupBy;
 import com.rey.modelquery.annotations.Join;
+import com.rey.modelquery.annotations.PrimaryKey;
 import com.rey.modelquery.annotations.Transient;
+import com.rey.modelquery.annotations.Window;
 import com.rey.modelquery.processor.ModelDefinition.ChildDefinition;
 import com.rey.modelquery.processor.ModelDefinition.ModelField;
 import java.lang.annotation.Annotation;
@@ -24,8 +28,10 @@ import javax.lang.model.util.Types;
  */
 final class ChildChecks {
 
-    private static final List<Class<? extends Annotation>> EXCLUSIVE =
-            List.of(Join.class, Transient.class, Aggregate.class, GroupBy.class);
+    // The rest are refused by their own checks: @Computed (MQ3019), @Selected (MQ3021), @Discriminator and
+    // @Subtype (MQ3034, MQ3043), @Depth (MQ3037), @SourceColumn (MQ3044) and @ExcludeFromInserts (MQ3506).
+    private static final List<Class<? extends Annotation>> EXCLUSIVE = List.of(Join.class, Transient.class,
+            Aggregate.class, GroupBy.class, Column.class, PrimaryKey.class, ExcludeFromDefaults.class, Window.class);
 
     private final Types types;
     private final EntityMetamodel metamodel;

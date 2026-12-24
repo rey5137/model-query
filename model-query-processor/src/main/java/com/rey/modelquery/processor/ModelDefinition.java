@@ -183,9 +183,9 @@ record ModelDefinition(
         return !readsSource() && (insertModel() || generateInserts);
     }
 
-    /** Whether the model has groups: {@code @Aggregate} or {@code @GroupBy} fields, or {@code singleGroup}. */
+    /** Whether the model has groups: {@code @Aggregate} fields, group keys, or {@code singleGroup}. */
     boolean grouped() {
-        return singleGroup || fields.stream().anyMatch(field -> field.aggregate() != null || field.groupBy());
+        return singleGroup || !aggregates().isEmpty() || !groupKeys().isEmpty();
     }
 
     /** The change set's simple name, in {@link #packageName()}: {@code OrderPatchChanges}. */

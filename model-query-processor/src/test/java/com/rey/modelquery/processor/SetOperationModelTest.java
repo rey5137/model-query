@@ -123,6 +123,7 @@ class SetOperationModelTest {
         return source("shop." + name, """
                 package shop;
 
+                import com.rey.modelquery.annotations.Column;
                 import com.rey.modelquery.annotations.Discriminator;
                 import com.rey.modelquery.annotations.PrimaryKey;
                 import com.rey.modelquery.annotations.SourceModel;
@@ -704,5 +705,56 @@ class SetOperationModelTest {
                 source("shop.Branch", model.formatted(", shape = Shape.class", "Branch", "RETURNED")));
 
         assertThat(errors(compilation)).anySatisfy(error -> assertThat(error).startsWith("MQ3002: "));
+    }
+
+    @Test
+    void ac_proc_83_a_discriminator_outside_a_source_model_is_mq3034() {
+        JavaFileObject orderView = model("OrderView", "@QueryModel(root = OrderEntity.class)",
+                "@PrimaryKey Long id, @Discriminator(\"ORDER\") String kindd");
+        JavaFileObject feedView = model("FeedView", "@QueryModel(root = FeedItem.class)",
+                "@Discriminator(\"ORDER\") @PrimaryKey String kind, @PrimaryKey Long id");
+        JavaFileObject patch = model("OrderPatch", "@UpdateModel(root = OrderEntity.class)",
+                "@PrimaryKey Long id, @Discriminator(\"ORDER\") String title");
+
+        Compilation compilation = compile(ORDER_ENTITY, STATUS, FEED_ITEM, orderView, feedView, patch);
+
+        String outside = ": @Discriminator is only allowed on a @SourceModel, where it fixes a branch's constant";
+        assertThat(errors(compilation)).containsExactlyInAnyOrder(
+                message(DiagnosticCode.MQ3034, "OrderView.kindd" + outside),
+                message(DiagnosticCode.MQ3034, "FeedView.kind" + outside),
+                message(DiagnosticCode.MQ3034, "OrderPatch.title" + outside));
+    }
+
+    @Test
+    void ac_proc_82_a_discriminator_column_takes_a_converter_and_no_other_member() {
+        JavaFileObject converted = feedItem("Converted",
+                "@Discriminator(\"ORDER\") @PrimaryKey @Column(converter = ReasonConverter.class) String kind, "
+                        + "@PrimaryKey Long id");
+        JavaFileObject renamed = feedItem("Renamed", "@Discriminator(\"ORDER\") @PrimaryKey "
+                + "@Column(attribute = \"status\", converter = ReasonConverter.class) String kind, @PrimaryKey "
+                        + "Long id");
+
+        assertThat(errors(compile(ORDER_ENTITY, STATUS, REASON_CONVERTER, converted))).isEmpty();
+        assertThat(errors(compile(ORDER_ENTITY, STATUS, REASON_CONVERTER, renamed))).containsExactly(message(
+                DiagnosticCode.MQ3034, "Renamed.kind: @Discriminator can't be combined with @Column(attribute)"));
+        JavaFileObject treated = feedItem("Treated", "@Discriminator(\"ORDER\") @PrimaryKey "
+                + "@Column(treat = String.class, converter = ReasonConverter.class) String kind, @PrimaryKey Long id");
+        assertThat(errors(compile(ORDER_ENTITY, STATUS, REASON_CONVERTER, treated))).containsExactly(message(
+                DiagnosticCode.MQ3042, "Treated.kind: treat is not allowed on a key or @Discriminator; read the root's "
+                        + "attribute"));
+    }
+
+    private static JavaFileObject model(String name, String annotation, String fields) {
+        return source("shop." + name, """
+                package shop;
+
+                import com.rey.modelquery.annotations.Discriminator;
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import com.rey.modelquery.annotations.QueryModel;
+                import com.rey.modelquery.annotations.UpdateModel;
+
+                %s
+                public record %s(%s) {}
+                """.formatted(annotation, name, fields));
     }
 }

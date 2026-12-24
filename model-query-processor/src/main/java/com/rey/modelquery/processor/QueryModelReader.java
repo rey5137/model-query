@@ -47,6 +47,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import javax.lang.model.element.AnnotationMirror;
@@ -135,9 +136,9 @@ final class QueryModelReader {
         // A name set on the annotation wins over the compilation-wide option, which wins over the default (D-44).
         // An update or insert model has no suffix member, so the option alone sets it (D-69).
         String prefix = explicit(annotation, PREFIX) instanceof String set
-                ? set : options.getOrDefault(PREFIX_OPTION, DEFAULT_PREFIX);
+                ? set : option(PREFIX_OPTION, DEFAULT_PREFIX);
         String suffix = explicit(annotation, SUFFIX) instanceof String set
-                ? set : options.getOrDefault(SUFFIX_OPTION, "");
+                ? set : option(SUFFIX_OPTION, "");
         // A source carries every field of its model, so it declares ALL and DEFAULT as a query model does
         // (R-GEN-37). @SourceModel has no generateSelectSets, so the option never turns them off.
         boolean selectSets = (kind == Kind.QUERY || kind == Kind.SOURCE || kind == Kind.ELEMENT)
@@ -512,6 +513,11 @@ final class QueryModelReader {
                     explicit(mirror, "entityJoin") instanceof String join ? join : "", false));
         }
         return columns;
+    }
+
+    /** An option's value, or {@code otherwise} when it is absent or written with no {@code =}. */
+    private String option(String name, String otherwise) {
+        return Objects.requireNonNullElse(options.get(name), otherwise);
     }
 
     /** A {@code @Transient} field is no join, whatever else it carries. */

@@ -306,6 +306,59 @@ class RoundDeferralTest {
     }
 
     @Test
+    void ac_gen_60_an_annotated_name_a_later_round_or_a_deferred_model_takes_again_is_mq3023_on_the_later() {
+        JavaFileObject first = source("models.Orders", """
+                package models;
+
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import com.rey.modelquery.annotations.QueryModel;
+
+                public class Orders {
+                    @QueryModel(root = ParcelEntity.class)
+                    public record Summary(@PrimaryKey Long id) {}
+                }
+                """);
+        // Deferred: its root is generated in the first round.
+        JavaFileObject deferred = source("models.Shipments", """
+                package models;
+
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import com.rey.modelquery.annotations.QueryModel;
+
+                public class Shipments {
+                    @QueryModel(root = gen.ShipmentEntity.class)
+                    public record Summary(@PrimaryKey Long id) {}
+                }
+                """);
+        String later = """
+                package models;
+
+                import com.rey.modelquery.annotations.PrimaryKey;
+                import com.rey.modelquery.annotations.QueryModel;
+
+                public class Customers {
+                    @QueryModel(root = ParcelEntity.class)
+                    public record Summary(@PrimaryKey Long id) {}
+                }
+                """;
+
+        Compilation compilation = javac()
+                .withProcessors(new ModelQueryProcessor(), new ShipmentGenerator())
+                .compile(PARCEL, first, deferred);
+        Compilation generatedLater = javac()
+                .withProcessors(new ModelQueryProcessor(), new ShipmentGenerator(),
+                        new SourceGenerator("models.Customers", later))
+                .compile(PARCEL, first);
+
+        assertThat(errors(compilation)).containsExactly("MQ3023: Summary: @QueryModel models.Orders.Summary and "
+                + "@QueryModel models.Shipments.Summary each generate models.QSummary; give one another prefix or "
+                + "package");
+        assertThat(errors(generatedLater)).containsExactly("MQ3023: Summary: @QueryModel models.Orders.Summary and "
+                + "@QueryModel models.Customers.Summary each generate models.QSummary; give one another prefix or "
+                + "package");
+    }
+
+    @Test
     void ac_proc_29_a_model_bound_again_by_a_later_round_binding_in_another_package_is_mq3023_on_the_later() {
         JavaFileObject carrier = source("models.CarrierEntity", """
                 package models;

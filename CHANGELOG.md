@@ -27,6 +27,9 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Changed
 
+- **Breaking:** an annotation that was silently ignored is now a compile error, for example `@Join` with `@Column`,
+  `@Transient` with `@Column` (`MQ3204`), a `@Window` column with `@Column` (`MQ3032`), or `@Discriminator` outside a
+  `@SourceModel` (`MQ3034`). Delete the ignored annotation.
 - **Breaking:** a `DayOfWeek` or `Month` value compared with a column that no operand binder types is now `MQ1502`. It
   bound by ordinal. Give the column a converter, or bind the number yourself.
 - **Breaking:** under inline value handling, a value other than a `String`, number or `java.time` one, such as a
@@ -164,6 +167,10 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Fixed
 
+- A generated class name that is not legal Java, or is the qualified name of the model or of another source
+  class (`MQ3015`), two annotated models generating one
+  name (`MQ3023`), and an abstract, inner (`MQ3008`) or private (`MQ3024`) model are reported on the model. They failed
+  inside the processor or in the generated code. `-Amodelquery.prefix` with no `=` no longer names classes `null...`.
 - Under inline value handling, a raw value given to `coalesce`, `nullIf`, an arithmetic method or `concat` no longer
   reaches the SQL text.
 - Under inline value handling on Hibernate 7.4, a filter or `having` comparing a `coalesce`, `nullIf`, `round` or

@@ -5281,6 +5281,24 @@ D-406, D-154, D-156).**
 → `api/10` R-COL-35, `api/12` R-FLT-27, `engine/20` R-EXE-05, `engine/21` R-PAG-13, `vendor/40` R-VND-26,
 `delivery/60`, `reference/91`, AC-EXE-37, AC-EXE-38, AC-FLT-51.
 
+**D-416 — Annotation pairs, generated names and model shapes the processor refuses (M52.16, 2026-12-24).**
+- **Pairs.** Beside D-384's codes, `@Transient` with `@Column`, `@PrimaryKey`, `@Join`, `@ExcludeFromDefaults` or
+  `@Subtype` is `MQ3204`, as `@Aggregate @Transient` already was. On a source model `@Discriminator` (`MQ3034`) and
+  `@Depth` (`MQ3037`) refuse `@Transient`, and a `@Column` that names no `converter` or also names `attribute`, `treat`
+  or `entityJoin`; the converter is the one member that takes effect there. `@ExcludeFromDefaults` beside `@Aggregate`
+  stays legal, as D-47 documents, and so does it beside `@PrimaryKey`, where it changes what `DEFAULT` holds. `@Depth`
+  with `@Computed` is `MQ3037`.
+- **A discriminator outside a source** is `MQ3034` on every model kind. It was silent and skipped the attribute check.
+- **Generated names.** A class name Java refuses, the model's own qualified name, its change set's name or the
+  qualified name of a class the compilation has source for is `MQ3015`; one equal to the model's in another package or
+  enclosing type only is legal. Two annotated models
+  generating one qualified name are `MQ3023`, as bound ones are: on each in one round, else on the later one.
+- **Shapes.** A private model, or one in a private type, is `MQ3024`; an abstract or inner read model is `MQ3008`. An
+  update or insert model that is abstract or inner stays legal: its generated class never constructs it.
+- **Options.** `-Amodelquery.prefix` or `.suffix` with no `=` is absent. It named the class `nullOrderView`.
+- Breaks: models that carry such a pair, name or shape stop compiling.
+→ `processor/30` R-PROC-04, R-PROC-20, R-PROC-51, `processor/32`, AC-PROC-82–84, AC-GEN-59, AC-GEN-60.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

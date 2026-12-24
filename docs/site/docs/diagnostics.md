@@ -275,14 +275,14 @@ The processor reports these as compiler errors (a few as warnings) pointing at t
 | `MQ3005` | `@Join` field is not `Optional<X>`, or `X` is neither a `@QueryModel` nor bound by a `@BindQueryModel`, or `X` has an `@Aggregate` or `@Computed` field. |
 | `MQ3006` | Nested model has no `@PrimaryKey`, so presence cannot be decided. |
 | `MQ3007` | Join cycle between nested models. |
-| `MQ3008` | Class model has no no-arg constructor visible from its package. |
+| `MQ3008` | Class model has no no-arg constructor visible from its package, is abstract, or is an inner class (make it `static`). |
 | `MQ3009` | Record component is primitive and not `@PrimaryKey`, or a primitive field's column can be `NULL`: a nullable attribute, a `treat` column or a `LEFT` entity or source join ([Models](models.md)). |
 | `MQ3010` | Record has only a non-canonical constructor, or is generic. |
 | `MQ3011` | `@FilterColumn` path does not resolve, crosses a collection with no explicit `joinType`, ends at an element collection's embeddable elements, or reaches an association inside them. |
 | `MQ3012` | Two `@FilterColumn`s with the same `alias` and path prefix but different `joinType`. |
 | `MQ3013` | `@FilterColumn` name clashes with a generated constant, is reserved, or is not a legal Java name. |
 | `MQ3014` | `converter` is not a `ColumnConverter` between the field type and the attribute type. |
-| `MQ3015` | Two generated constants would have the same name, or a constant clashes with a reserved one. |
+| `MQ3015` | Two generated constants would have the same name, or a constant clashes with a reserved one; or a generated class name is not a legal Java name, or is the model's own qualified name, its change set's name or a source class's qualified name. |
 | `MQ3016` | A warning, not an error: a column on a to-one association selects the whole entity and has no converter. The message shows the `@Column(attribute = …)` id form that reads only the foreign key. |
 | `MQ3017` | A class the model names (its `root`, a `shape`, a `@JoinSource` source, a `@JoinEntity` entity, a converter, a `treat` type or another class in its annotations), or one that a source model it reads or a model it nests names, does not exist, and no annotation processor generated it. A class another processor generates is fine: the model waits for it. Also reported on a `@BindQueryModel` binding in the same situation. |
 | `MQ3018` | A `@Computed` or `@Aggregate(expression)` class is not a usable `ExpressionDefinition<Model, FieldType>`: its type arguments are not the model and the field's boxed type, or it has neither a public `INSTANCE` nor a visible no-arg constructor. |
@@ -290,8 +290,8 @@ The processor reports these as compiler errors (a few as warnings) pointing at t
 | `MQ3020` | `@Selected` field that is not exactly `SelectSet<Model>`, or a second `@Selected` field in the model. |
 | `MQ3021` | `@Selected` combined with another field annotation of the library. |
 | `MQ3022` | Warning: a `@FilterColumn` whose key in `fields()` a mapped column, a `@Computed` field or another `@FilterColumn` already holds is left out of `fields()` and stays a constant. |
-| `MQ3023` | A model bound twice for one kind (in any round or package), or bound and annotated; or two bindings, or a binding and an annotated model, that would generate one class name. Keep one, or give one a `prefix` or another package. |
-| `MQ3024` | A bound model, or a type enclosing it, that is not public, or a constructor, setter or getter the generated classes call from the binding's package that is not public; or a `model` that is no class or record. |
+| `MQ3023` | A model bound twice for one kind (in any round or package), or bound and annotated; or two bindings, a binding and an annotated model, or two annotated models, that would generate one class name. Keep one, or give one a `prefix` or another package. |
+| `MQ3024` | A model, or a type enclosing it, that is private; a bound model, or a type enclosing it, that is not public; or a constructor, setter or getter the generated classes call from the binding's package that is not public; or a `model` that is no class or record. |
 | `MQ3025` | A `@Computed` with no `value` and no `@BindExpression`, or on an annotated model; or a `@BindExpression` naming an unknown field, a field that is neither computed nor aggregate, one that already names a definition, or a field twice. |
 | `MQ3026` | A `@Join` or `@Child` model of a bound model that is neither annotated nor bound in the same compilation. Bind it as well. |
 | `MQ3027` | The `modelquery.jspecify` option is set but JSpecify is not on the classpath. Add `org.jspecify:jspecify` to the module that compiles the models. |
@@ -301,10 +301,10 @@ The processor reports these as compiler errors (a few as warnings) pointing at t
 | `MQ3031` | A source model's `@PrimaryKey` is neither the root entity's id nor the full `@GroupBy` set, a group key is nullable in its mapping, or a `@FilterColumn` path crosses a to-many join. Filter it with `Filters.exists(...)` instead. |
 | `MQ3032` | Invalid `@Window`. Check term paths, grouped keys or aggregates, required or forbidden arguments, result type, order and frame. Check for missing, misplaced or nonpositive `buckets`, `nth` or `offset`, conflicting or misplaced fallbacks, invalid literals, fallback type or mapping mismatches and visible converters with a fallback. `WindowField.of` raises it too, for a wrong result type or a missing order. |
 | `MQ3033` | `@Window` on a model that is not a `@SourceModel`. |
-| `MQ3034` | A `shape` that is no `@SourceModel`, leads back to the model or is itself a branch; or a branch that does not map its shape: a field of another name, type, converter or [stored form](filters.md#columns-stored-alike), a missing or extra field, a `@PrimaryKey` that is not the shape's, or a `@Discriminator` that is missing, doubled or misplaced. |
+| `MQ3034` | A `shape` that is no `@SourceModel`, leads back to the model or is itself a branch; or a branch that does not map its shape: a field of another name, type, converter or [stored form](filters.md#columns-stored-alike), a missing or extra field, a `@PrimaryKey` that is not the shape's, or a `@Discriminator` that is missing, doubled or misplaced, on a model that is no `@SourceModel`, or combined with `@Transient` or an ignored `@Column`. |
 | `MQ3035` | `@Join` on a model rooted at a source, which has no associations: an outer model reads its source's columns by field name. |
 | `MQ3036` | An outer model's `@PrimaryKey` is not exactly its source's key. |
-| `MQ3037` | A recursive source is not well written: a `@Depth` that is not one `Integer`, a second one, a `@Depth` outside a `@SourceModel`, or `@Window`, `@Aggregate` or `@GroupBy` beside it. |
+| `MQ3037` | A recursive source is not well written: a `@Depth` that is not one `Integer`, a second one, a `@Depth` outside a `@SourceModel`, `@Window`, `@Aggregate` or `@GroupBy` beside it, or `@Transient`, `@Computed` or an ignored `@Column` on it. |
 | `MQ3038` | A model's `root` is neither an `@Entity` nor a `@SourceModel`, or both. |
 | `MQ3039` | A `@Child` model has a source root or a source join. |
 | `MQ3040` | `generateChanges` on a model rooted at a source. A write needs an entity root; read the source through an outer model instead ([Source models](source-models.md)). |
@@ -316,7 +316,7 @@ The processor reports these as compiler errors (a few as warnings) pointing at t
 | `MQ3201` | Aggregate model: field is primitive. |
 | `MQ3202` | Aggregate model: field type does not match the function's result type. |
 | `MQ3203` | Aggregate model: no `@GroupBy` field and is not `singleGroup`. |
-| `MQ3204` | Aggregate model: `@GroupBy` combined with `@Aggregate` or `@Join`. |
+| `MQ3204` | An annotation that would be ignored: `@GroupBy` with `@Aggregate`, `@Join`, `@Transient` or `@Window`; `@Aggregate` with `@PrimaryKey`, `@Column`, `@Join` or `@Transient`; `@Join` with `@Column` or `@PrimaryKey`; `@Transient` with `@Column`, `@PrimaryKey`, `@Join`, `@ExcludeFromDefaults` or `@Subtype`. |
 | `MQ3205` | Aggregate model: `@Aggregate(fn = SUM)` over a 32-bit attribute. |
 | `MQ3206` | Aggregate model: `@Aggregate(distinct = true)` on `SUM`, `AVG`, `MIN` or `MAX`. |
 | `MQ3207` | Aggregate model: `@QueryModel(singleGroup = true)` combined with `@GroupBy` fields. |
@@ -329,7 +329,7 @@ The processor reports these as compiler errors (a few as warnings) pointing at t
 | `MQ3306` | Update model: `@PrimaryKey` is not the root entity's id. |
 | `MQ3307` | Update model: field generates a change-set member that clashes with `Changes<M>`. |
 | `MQ3308` | Update model: a field's constraint names a validation group the generated change set cannot name. |
-| `MQ3401` | `@Child` field is not a `List` or `Optional` of a `@QueryModel` or bound model, carries `@Join`, `@Transient`, `@Aggregate` or `@GroupBy`, is on an update model, or sets both `through` and `foreignKey`. |
+| `MQ3401` | `@Child` field is not a `List` or `Optional` of a `@QueryModel` or bound model, carries another model annotation, is on an update model, or sets both `through` and `foreignKey`. |
 | `MQ3402` | `@Child` `key` or `foreignKey` names no attribute of its root, names an association rather than one of its attributes, or crosses a collection in `key`. A `foreignKey` may cross one, for a many-to-many child. |
 | `MQ3403` | `@Child` `key` and `foreignKey` attributes have different types. |
 | `MQ3404` | `@Child` key of several attributes, an embedded value or an array: it takes one attribute each side. |

@@ -28,7 +28,7 @@ enum DiagnosticCode {
     MQ3007("Join cycle between nested models"),
 
     /** A class model has no no-arg constructor visible from its package. */
-    MQ3008("Class model has no visible no-arg constructor"),
+    MQ3008("Class model the generated mapper cannot create"),
 
     /** A record component is primitive and not a {@code @PrimaryKey}, or a primitive field's column can be NULL. */
     MQ3009("Primitive field can't hold the NULL its column can have"),
@@ -49,7 +49,7 @@ enum DiagnosticCode {
     MQ3014("Converter does not fit the column, or has no INSTANCE and no visible no-arg constructor"),
 
     /** Two generated constants share a name, or one takes a reserved name. */
-    MQ3015("Generated constant name is already taken"),
+    MQ3015("Generated constant or class name is taken or not legal"),
 
     /** A column selects a whole to-one entity; a warning that names the id form. */
     MQ3016("Column selects a whole entity; a warning"),
@@ -80,10 +80,10 @@ enum DiagnosticCode {
      * generate one class name with another binding, of any model, or with an annotated model of the compilation
      * (R-PROC-28, D-141).
      */
-    MQ3023("Model bound twice for one kind, both bound and annotated, or bound to a generated name already taken"),
+    MQ3023("Model bound twice for one kind, both bound and annotated, or generating a name already taken"),
 
     /** A bound model, its no-arg constructor, or a setter or getter its QModel calls is not public (R-GEN-35). */
-    MQ3024("Bound model, its constructor or its accessors not public"),
+    MQ3024("Model its generated class cannot name, or a bound one's constructor or accessors not public"),
 
     /**
      * A {@code @Computed} that names no definition and takes none from a {@code @BindExpression}, or a
@@ -123,7 +123,7 @@ enum DiagnosticCode {
     MQ3033("@Window is only allowed on a @SourceModel"),
 
     /** A branch's fields do not match its shape's, or a {@code @Discriminator} is not usable (R-PROC-38). */
-    MQ3034("A branch does not map its shape, or a @Discriminator is misplaced"),
+    MQ3034("A branch does not map its shape, or a @Discriminator is misplaced or combined"),
 
     /** {@code @Join} on a model rooted at a source, which has no associations. */
     MQ3035("@Join on a model rooted at a source"),
@@ -133,7 +133,7 @@ enum DiagnosticCode {
 
     /** A recursive source model is not well written: a {@code @Depth} that is not one {@code Integer}, one outside
      * a {@code @SourceModel}, or {@code @Window}, {@code @Aggregate} or {@code @GroupBy} beside it (R-PROC-37). */
-    MQ3037("A recursive source takes one Integer @Depth, and no window, aggregate or group by"),
+    MQ3037("A recursive source or its @Depth is not well written"),
 
     /** A model's {@code root} is neither an {@code @Entity} nor a {@code @SourceModel}, or both. */
     MQ3038("Root is neither an @Entity nor a @SourceModel, or both"),
@@ -182,7 +182,7 @@ enum DiagnosticCode {
      * {@code @GroupBy} is combined with {@code @Aggregate} or {@code @Join}, or {@code @Aggregate} with
      * {@code @PrimaryKey}, {@code @Column}, {@code @Join} or {@code @Transient}.
      */
-    MQ3204("@GroupBy or @Aggregate combined with an annotation it can't share a field with"),
+    MQ3204("An annotation combined with one that would be ignored"),
 
     /** {@code SUM} over a 32-bit attribute, which the database returns as a {@code Long}. */
     MQ3205("@Aggregate(fn = SUM) over a 32-bit attribute"),

@@ -64,6 +64,28 @@ classpath (D-45) is named by its own annotation, else by the option of the compi
 that generated it; so a module built with a different `-Amodelquery.prefix` or `-Amodelquery.suffix` from its
 consumers' ends in javac's missing-class error. The user guide says to keep one value across modules, or to set it on
 the nested model's annotation.
+*(D-416)* An option written with no `=` is treated as absent. A generated class name that is no legal Java class name,
+or that is the model's own qualified name, its change set's name or the qualified name of a class this compilation has
+source for, is `MQ3015`; an empty prefix with a suffix is legal. Two annotated
+models of one compilation that generate one qualified name are `MQ3023`. A model the generated class cannot name,
+because it or a type enclosing it is private, is `MQ3024`; a read model it cannot create, because the class is abstract
+or an inner class, is `MQ3008`, with or without Lombok.
+
+**R-PROC-51** *(D-384, D-416)* **No annotation is silently ignored.** A pair of annotations where one would have no
+effect is a compile error, reported once, on the pair:
+- `@Join` with `@Column` or `@PrimaryKey`, and `@GroupBy` beside `@Transient` or `@Window` (`MQ3204`);
+- `@Transient` with `@Column`, `@PrimaryKey`, `@Join`, `@ExcludeFromDefaults` or `@Subtype` (`MQ3204`);
+- `@Window` with `@Column`, `@PrimaryKey`, `@Transient`, `@Join`, `@Aggregate`, `@Computed` or `@Discriminator`
+  (`MQ3032`);
+- `@Child` with any other model annotation (`MQ3401`, or the other annotation's own code where it has one, R-PROC-20;
+  beside `@Computed` or `@Selected`, that annotation's other checks report too);
+- on a source model, `@Discriminator` (`MQ3034`) or `@Depth` (`MQ3037`) with `@Transient`, or with a `@Column` that
+  names no `converter` or that also names `attribute`, `treat` or `entityJoin`: neither column is read from an
+  attribute, so only the converter takes effect; and `@Depth` with `@Computed` (`MQ3037`);
+- `@Discriminator` on a model that is no `@SourceModel` (`MQ3034`).
+
+`@ExcludeFromDefaults` beside `@Join` is legal, and so beside `@PrimaryKey`, where it leaves the key out of `DEFAULT`
+(a query still selects it, R-QRY-04), and beside `@Aggregate`, where it has no effect (D-47).
 
 **R-PROC-05** `singleGroup = true` marks a model that has `@Aggregate` fields and deliberately no `@GroupBy` field — a
 whole-table total. Without it, that combination is a diagnostic (`processor/32` `MQ3203`). `singleGroup = true` on a
@@ -272,7 +294,8 @@ joins (`api/10` R-COL-03); an `alias` written on the annotation wins (D-45).
 `@QueryModel`'s rows (`api/15` R-FCH-03). `key` and `foreignKey` are `String[]` of one attribute path each, on the
 model's root and on the child's root; left empty, each is that model's one `@PrimaryKey` attribute. A path may cross
 associations, each joined `LEFT` and without alias so that a `@Join` on the same association shares the join, and
-embedded values, but not an association inside an embedded value. The field carries no other model annotation, and
+embedded values, but not an association inside an embedded value. The field carries no other model annotation
+(`MQ3401` for one no other check refuses, D-416), and
 an update model has none (`processor/32` `MQ3401`–`MQ3406`). `through`, a path of associations from the
 model's root to the child's root entity for a many-to-many mapped on the parent's side only, replaces `foreignKey`
 (both is `MQ3401`); `key` is then matched on the parent's single `@Id` along that path, and a path or key that
@@ -657,7 +680,9 @@ else is then checked on the model (D-389, D-398). `MQ3034` also covers the rest:
    shape's key;
 4. the branch declares the shape's `@Discriminator` fields, and no other; a `@Discriminator` is part of its model's key
    — the constant it fixes is what keeps the branches' keys disjoint — and a model declares at most one, the generated
-   builder fixing one constant. The discriminator field names no attribute of its own: its value is that constant;
+   builder fixing one constant. The discriminator field names no attribute of its own: its value is that constant.
+   A `@Discriminator` on a model that is no `@SourceModel` is `MQ3034`, and what it cannot be combined with is
+   R-PROC-51 (D-416);
 5. a branch declares no `@Window` field, and neither does a shape that has branches; a window over the combined rows
    belongs on a source over the shape (R-PROC-40, D-150);
 6. a branch is a source model like any other: `MQ3031` reads its key as the root entity's id or the source's

@@ -704,6 +704,139 @@ import java.util.stream.Stream;
         assertThat(generatedFlat(compilation, "models.StockRowColumns")).contains("MAPPER = StockRowColumns::map");
     }
 
+    @Test
+    void ac_proc_82_a_key_excluded_from_defaults_compiles_and_is_left_out_of_default() {
+        Compilation compilation = compile(model("KeyRow", "OrderEntity",
+                "@PrimaryKey @com.rey.modelquery.annotations.ExcludeFromDefaults Long id, String status"));
+
+        assertThat(compilation).succeededWithoutWarnings();
+        assertThat(generatedFlat(compilation, "models.QKeyRow")).contains("DEFAULT = ALL.without(ID)");
+    }
+
+    @Test
+    void ac_gen_59_a_generated_name_java_refuses_is_mq3015() {
+        Compilation compilation = compile(
+                named("Hyphen", "prefix = \"Q-\""),
+                named("Digit", "prefix = \"1\""),
+                named("Spaced", "suffix = \" x\""),
+                named("Own", "prefix = \"\""),
+                named("f", "prefix = \"i\""),
+                named("ar", "prefix = \"v\""),
+                named("Patch", "generateChanges = true, prefix = \"\", suffix = \"Changes\""),
+                named("Suffixed", "prefix = \"\", suffix = \"Columns\""));
+
+        String change = "; change the model's prefix or suffix";
+        String illegal = "' is not a legal Java class name" + change;
+        assertThat(errors(compilation)).containsExactlyInAnyOrder(
+                "MQ3015: Hyphen: generated class name 'Q-Hyphen" + illegal,
+                "MQ3015: Digit: generated class name '1Digit" + illegal,
+                "MQ3015: Spaced: generated class name 'QSpaced x" + illegal,
+                "MQ3015: Own: generated class name 'Own' is the model's own name" + change,
+                "MQ3015: f: generated class name 'if" + illegal,
+                "MQ3015: ar: generated class name 'var" + illegal,
+                "MQ3015: Patch: generated class name 'PatchChanges' is also the name of its change set" + change);
+    }
+
+    @Test
+    void ac_gen_59_a_bound_model_and_an_empty_prefix_option_report_the_name_on_the_model() {
+        JavaFileObject row = source("models.Row", "package models;\n" + MODEL_IMPORTS
+                + "public record Row(@PrimaryKey Long id) {}\n");
+        JavaFileObject binding = source("models.Models", """
+                package models;
+
+                @com.rey.modelquery.annotations.BindQueryModel(model = Row.class,
+                        root = com.rey.modelquery.processor.fixture.OrderEntity.class, prefix = "")
+                final class Models {}
+                """);
+
+        assertThat(errors(compile(row, binding))).containsExactly(
+                "MQ3015: Row: generated class name 'Row' is the model's own name; change the model's prefix or suffix");
+    }
+
+    @Test
+    void ac_gen_59_the_name_of_a_model_is_its_qualified_name() {
+        JavaFileObject row = source("models.Row", "package models;\n" + MODEL_IMPORTS
+                + "public record Row(@PrimaryKey Long id) {}\n");
+        JavaFileObject binding = source("persistence.Models", """
+                package persistence;
+
+                @com.rey.modelquery.annotations.BindQueryModel(model = models.Row.class,
+                        root = com.rey.modelquery.processor.fixture.OrderEntity.class, prefix = "")
+                final class Models {}
+                """);
+        JavaFileObject nested = source("models.O", "package models;\n" + MODEL_IMPORTS + """
+                public class O {
+                    @QueryModel(root = OrderEntity.class, prefix = "")
+                    record Line(@PrimaryKey Long id) {}
+                }
+                """);
+
+        assertThat(compile(row, binding)).succeededWithoutWarnings();
+        assertThat(compile(nested)).succeededWithoutWarnings();
+    }
+
+    @Test
+    void ac_gen_59_a_generated_name_a_source_class_has_is_mq3015() {
+        JavaFileObject enclosing = source("models.QLine", "package models;\n" + MODEL_IMPORTS + """
+                public class QLine {
+                    @QueryModel(root = OrderEntity.class)
+                    record Line(@PrimaryKey Long id) {}
+                }
+                """);
+        JavaFileObject written = source("models.QTaken", "package models;\npublic class QTaken {}\n");
+
+        assertThat(errors(compile(enclosing))).containsExactly(
+                "MQ3015: Line: generated class name 'QLine' is taken by the source class models.QLine; "
+                        + "change the model's prefix or suffix");
+        assertThat(errors(compile(named("Taken", "suffix = \"\""), written))).containsExactly(
+                "MQ3015: Taken: generated class name 'QTaken' is taken by the source class models.QTaken; "
+                        + "change the model's prefix or suffix");
+    }
+
+    @Test
+    void ac_gen_59_a_name_option_written_without_a_value_is_left_out() {
+        Compilation compilation = javac()
+                .withProcessors(new ModelQueryProcessor())
+                .withOptions("-A" + QueryModelReader.PREFIX_OPTION, "-A" + QueryModelReader.SUFFIX_OPTION)
+                .compile(model("OrderRow", "OrderEntity", "@PrimaryKey Long id"));
+
+        assertThat(compilation).succeededWithoutWarnings();
+        assertThat(compilation.generatedSourceFile("models.QOrderRow")).isPresent();
+    }
+
+    @Test
+    void ac_gen_60_two_models_generating_one_name_are_mq3023_on_each() {
+        Compilation compilation = compile(
+                holder("Orders", "Summary", ""), holder("Customers", "Summary", ""),
+                holder("Left", "Edit", "generateChanges = true"), holder("Right", "Edit", "generateChanges = true"),
+                holder("North", "Note", "generateChanges = true, prefix = \"N\""),
+                holder("South", "Note", "generateChanges = true, prefix = \"S\""));
+
+        String summary = "MQ3023: Summary: @QueryModel models.Orders.Summary and @QueryModel models.Customers.Summary "
+                + "each generate models.QSummary; give one another prefix or package";
+        String edit = "MQ3023: Edit: @QueryModel models.Left.Edit and @QueryModel models.Right.Edit each generate "
+                + "models.QEdit and models.EditChanges; move one to another package";
+        String note = "MQ3023: Note: @QueryModel models.North.Note and @QueryModel models.South.Note each generate "
+                + "models.NoteChanges; move one to another package";
+        assertThat(errors(compilation)).containsExactlyInAnyOrder(summary, summary, edit, edit, note, note);
+    }
+
+    /** A record model {@code models.<name>} over {@code OrderEntity} with {@code members} on its annotation. */
+    private static JavaFileObject named(String name, String members) {
+        return source("models." + name, "package models;\n" + MODEL_IMPORTS
+                + "@QueryModel(root = OrderEntity.class, " + members + ")\n"
+                + "public record " + name + "(@PrimaryKey Long id) {}\n");
+    }
+
+    /** A record model named {@code name}, nested in {@code models.<holder>}. */
+    private static JavaFileObject holder(String holder, String name, String members) {
+        return source("models." + holder, "package models;\n" + MODEL_IMPORTS
+                + "public class " + holder + " {\n"
+                + "    @QueryModel(root = OrderEntity.class" + (members.isEmpty() ? "" : ", " + members) + ")\n"
+                + "    public record " + name + "(@PrimaryKey Long id) {}\n"
+                + "}\n");
+    }
+
     private static SelectField<?, ?> column(Class<?> qModel, String constant) throws ReflectiveOperationException {
         return (SelectField<?, ?>) qModel.getField(constant).get(null);
     }

@@ -168,10 +168,11 @@ public final class ModelQueryProcessor extends AbstractProcessor {
         // An element is only valid in the round that produced it, so a deferred model is looked up again by name.
         var retried = List.copyOf(deferred);
         deferred.clear();
+        var annotated = new ArrayList<Annotated>();
         for (Deferred model : retried) {
             TypeElement type = elements.getTypeElement(model.name());
             if (type != null) {
-                generate(type, model.kind(), round);
+                annotated.add(annotated(type, model.kind(), round));
                 continue;
             }
             // An ambiguous name across JPMS modules resolves to no type element: report it rather than drop the
@@ -186,12 +187,14 @@ public final class ModelQueryProcessor extends AbstractProcessor {
                         .filter(each -> QueryModelReader.mirror(type, QueryModelReader.annotation(each)) != null)
                         .toList();
                 if (carried.size() == 1) {
-                    generate(type, kind, round);
+                    annotated.add(annotated(type, kind, round));
                 } else if (carried.get(0) == kind) {
                     reportTwoKinds(type, carried);
                 }
             }
         }
+        Set<Annotated> sharingNames = clashingAnnotated(annotated);
+        annotated.stream().filter(each -> !sharingNames.contains(each)).forEach(each -> generate(each, round));
         var bindings = new ArrayList<Binding>();
         var retriedBindings = List.copyOf(deferredBindings);
         deferredBindings.clear();
@@ -383,15 +386,61 @@ public final class ModelQueryProcessor extends AbstractProcessor {
                 + annotations + " each generate a QModel class for it; keep one");
     }
 
+    private static Annotated annotated(TypeElement type, Kind kind, Round round) {
+        return new Annotated(type, kind, round.reader().read(type, kind));
+    }
+
+    /**
+     * The annotated models that would generate a class of one qualified name: {@code MQ3023} on each type, instead of
+     * the {@code Filer}'s refusal, and none of them is written. A name an earlier round took stays with the model that
+     * took it, so only the later one is reported; a deferred model read again is that same model. A name Java refuses
+     * is {@code MQ3015}, and no clash.
+     */
+    private Set<Annotated> clashingAnnotated(List<Annotated> read) {
+        Map<String, List<Annotated>> byFile = new LinkedHashMap<>();
+        for (Annotated each : read) {
+            claimed(each).forEach(file -> byFile.computeIfAbsent(file, key -> new ArrayList<>()).add(each));
+        }
+        var diagnostics = new Diagnostics(processingEnv.getMessager());
+        var clashing = new LinkedHashSet<Annotated>();
+        for (Annotated each : read) {
+            List<String> clashed = claimed(each).stream()
+                    .filter(file -> {
+                        String owner = annotatedFiles.getOrDefault(file, boundFiles.get(file));
+                        return owner == null ? byFile.get(file).size() > 1 : !owner.equals(each.generator());
+                    })
+                    .toList();
+            if (clashed.isEmpty()) {
+                continue;
+            }
+            clashing.add(each);
+            String generators = Stream.concat(
+                            clashed.stream().flatMap(file -> Stream.of(annotatedFiles.get(file), boundFiles.get(file))),
+                            clashed.stream().flatMap(file -> byFile.get(file).stream()).map(Annotated::generator))
+                    .filter(Objects::nonNull).distinct().collect(Collectors.joining(" and "));
+            boolean qModels = clashed.stream().noneMatch(file -> file.endsWith("." + each.model().changesName()));
+            diagnostics.error(each.type(), DiagnosticCode.MQ3023, each.type().getSimpleName() + ": " + generators
+                    + " each generate " + String.join(" and ", clashed) + "; "
+                    + (qModels ? "give one another prefix or package" : "move one to another package"));
+        }
+        read.forEach(each -> files(each.model()).forEach(file -> annotatedFiles.putIfAbsent(file, each.generator())));
+        return clashing;
+    }
+
+    private static List<String> claimed(Annotated annotated) {
+        return annotated.model() == null || ModelValidator.nameProblem(annotated.model()) != null
+                ? List.of() : files(annotated.model());
+    }
+
     /**
      * Generates one model, or defers it to the next round while its {@code root}, or a nested model's, names no class
      * yet: another processor may generate that class in this round. The last round reports it instead (D-107). A base
      * class that names none defers it too.
      */
-    private void generate(TypeElement type, Kind kind, Round round) {
-        ModelDefinition model = round.reader().read(type, kind);
-        String generator = "@" + QueryModelReader.annotation(kind).getSimpleName() + " " + type.getQualifiedName();
-        files(model).forEach(file -> annotatedFiles.put(file, generator));
+    private void generate(Annotated annotated, Round round) {
+        TypeElement type = annotated.type();
+        Kind kind = annotated.kind();
+        ModelDefinition model = annotated.model();
         Unresolved unresolved = model == null
                 ? new Unresolved(type, "root", false) : round.nestedModels().unresolved(model);
         if (unresolved != null) {
@@ -445,6 +494,15 @@ public final class ModelQueryProcessor extends AbstractProcessor {
         } catch (IOException e) {
             processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR,
                     model.name() + ": could not write " + file + ": " + e.getMessage(), model.type());
+        }
+    }
+
+    /** An annotated model as this round reads it, {@code model} {@code null} when its root names no class. */
+    private record Annotated(TypeElement type, Kind kind, ModelDefinition model) {
+
+        /** How a diagnostic names what generates its classes. */
+        String generator() {
+            return "@" + QueryModelReader.annotation(kind).getSimpleName() + " " + type.getQualifiedName();
         }
     }
 
