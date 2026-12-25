@@ -1351,6 +1351,13 @@ A finding keeps the id given here, with its meaning in brackets.
 | M52.27 A built statement gains no join (`opus` / `high`) | A count, page or export check resolves columns again after the build and can add a join `list` does not have; the treated-root count keeps its own copy of the reads; three lifts still depend on which term resolves first (D-406) | Creating a join or treat after the build throws, except through one named extension; the treated-root count's row-changing joins are a subset of `list`'s; no result depends on term order; D-407 |
 | M52.28 Every read agrees, by enumeration (`opus` / `high`) | No test combines join types with the places a path is read, and none finds a wrong `list` | Every combination of path kind, join type, depth and two reading sites returns the same rows by every read and holds the listed relations; run on the code before M52.24 to M52.26, it finds their defects |
 | M52.15 Write guards (`opus` / `high`) | 5-L1 (conflict keys compared before conversion), 5-L2 (one foreign key set twice), 5-L3 (NULL `@Version` stays NULL), 9-L3 (`Date` assignment refused) | Converted duplicate keys are `MQ1808`; one foreign key set twice is refused; `Date` assignments run through every write path |
+| M52.34 `doUpdate` paths across an association (`opus` / `high`) | A `doUpdate` assignment whose path crosses an association writes the root's own column of the same name: a to-one mapped by `referencedColumnName` to a non-id column overwrites the row's id, `parent.status` overwrites `status`; the guard of M52.15 misses such a to-one too | No `doUpdate` writes a column it does not name; what cannot be written is refused by a code before any statement, on both lines and every vendor |
+| M52.35 To-ones written by id (`opus` / `high`) | A to-one inside an embeddable, or one with an `@IdClass` target, written by id fails with an uncoded provider error or a `NullPointerException` | Each write path either stores the right key or is refused by a code before any statement |
+| M52.29 `Date` model columns on Hibernate 7.4 (`opus` / `high`) | Insert-values into a `DATE` or `TIME` attribute declared `java.util.Date` fails with an uncoded error; `ModelUpdate.set` on a `TIME` one can store an hour off | Every write path stores the same value on both lines, in a time zone whose offset has changed since 1970 |
+| M52.30 Chunked delete over a `RIGHT` path (`opus` / `high`) | A chunked `ModelDelete` whose own filter reads a `RIGHT` path can fail with `MQ2201` after it deleted rows: the join adds a row without a key, which the next key select reads | The delete ends normally with exactly the matching rows gone, chunked or not; the update and key-first paths are checked for the same |
+| M52.31 A condition lost in a nested `exists` (`opus` / `high`) | Defect 1 of D-419: a custom predicate inside a to-many `exists` that reads an `INNER` to-one of the root loses its `on(...)` | `list` and every other read return the right rows; `losesCondition` is gone from the enumeration |
+| M52.32 `RIGHT` join to a treat on `JOINED` (`opus` / `high`) | Defect 2 of D-419: rows whose target is of another subtype are kept | The rows equal those on `SINGLE_TABLE` where both lines can render them, else `MQ4016`; `keepsOthers` is gone from the enumeration |
+| M52.33 Rows a `RIGHT` join adds (`opus` / `high`) | Defects 4 and 5 of D-419: a step joined twice beside a lift, and an added row dropped by the semi-join of an `or` beside a to-many column | Added rows are listed with the right values, or the shape is refused by a code; both rules are gone from the enumeration |
 | M52.16 Annotation pairs and model shape | 4-M3 (`@Discriminator` outside a source model), 13-M2 (annotation pairs silently ignored), 13-L2 (generated class name unchecked), 13-L3 (model type kinds only javac refuses), 4-L3 (two models generate one name) | One matrix row per pair and per shape, class and record; no uncoded processor failure |
 | M52.17 GraphQL and Jackson | 3-M1 (connection `nodes` returns key-only rows), 3-M2 (error handler drops internal failures), 3-M3 (`graphql` uses engine members unlisted), 3-L1 (enum check compares names only), 6-L4 (null selection on a join-scoped model) | `nodes` is `MQ1323` with no SQL; an internal failure is logged once with its cause; the ArchUnit allowlist has a bad fixture |
 | M52.18 Test and portability modules | 12-M3 (six filter operators without a matcher), 6-M2 (replay lacks the "first statement only" mark), 12-L3 (child assertions reach the root plan only), 3-L7 (assertions pass with no arguments) | Every `Filters` operator has a matcher, checked by a test; a replayed `persist` line carries the mark |
@@ -1375,6 +1382,9 @@ One commit per slice, in table order (R-REL-04).
 - M52.26 was found while building M52.25 and follows it directly, before M52.15 (`JoinContext`).
 - M52.27 and M52.28 come from the count defects of M52.24 to M52.26 and follow M52.26 directly, before M52.15 (`JoinContext`).
   Random nightly shapes, a nightly run without Hibernate's assertions and mutation tests of `JoinContext` wait until after 0.22.0.
+- M52.29 to M52.35 were found by M52.15 and by M52.28's enumeration, and accepted on 2026-12-25. They follow M52.15 in this
+  order: M52.34, M52.35, M52.29, M52.30, M52.31, M52.32, M52.33. M52.33 and M52.35 are the first to postpone. Defect 3 of D-419
+  stays a documented refusal, and a treated root's count keeps leaving out rows without a root (R-AGG-19, D-407).
 - Processor: M52.3, M52.10, M52.16, M52.21 in that order. M52.10 also needs M52.9's rule text (D-373).
 - M52.15 follows M52.9 (`InsertMetamodel`) and M52.7 (executor). M52.19 follows every slice that adds or removes a
   throw (M52.1 to M52.18).
@@ -1539,6 +1549,25 @@ Tests: `EntityJoinSemiJoinTest`, the `SubSelect` and path `exists` classes. Spec
 `:746`; `core/ModelInsert.java:204`, `:506`; `jpa/WriteAssignments.java:91`. Tests: `InsertDefinitionTest`, both
 `WriteAssignmentTest`s. Spec: `api/14` R-WRT-13, R-WRT-16, R-WRT-34, R-WRT-37, R-WRT-49, D-64, D-122.
 - 5-L3 is a sentence and a pinning test. `coalesce(version, 0) + 1` would change SQL for every versioned write.
+
+**M52.34** `core/ModelInsert.java` (`buildConflictUpdate`, `checkConflictUpdate`), `core/InsertMetamodel.java` (`columnPaths`,
+`toOneIdPath`). Spec: `api/14` R-WRT-13, R-WRT-34, AC-WRT-53, D-420 (it names both shapes as not covered; amend it).
+- A bulk update writes a to-one by `referencedColumnName` right and refuses a path across an association (`MQ1002`): match it.
+- Check the same two shapes in insert-values, insert-select and `setFromRow`, and the conflict key itself.
+
+**M52.35** `core/InsertMetamodel.java`, `core/ModelUpdate.java` (`checkToOneId`, the bind by reference). Spec: `api/14` R-WRT-14,
+R-WRT-34. Work where the provider allows it, else a code; the two Hibernate lines differ, so test each path on both.
+
+**M52.29** `jpa/WriteAssignments.java` (the conversion of M52.15), `hib/HibernateInsertSupport.java`, `core/ModelUpdate.java`.
+Spec: `api/14` R-WRT-14, D-122, D-420. Reuse the conversion rather than add a second one; a filter bind on such a column is
+checked too.
+
+**M52.30** `DMQE` (the chunked delete's key select). Spec: `api/14` R-WRT-17, `api/12` R-FLT-10. A row without a key is not a row
+to delete, but dropping it must not hide a null key that is a real defect (`MQ2201`), nor end the walk early.
+
+**M52.31 to M52.33** `core/JoinContext.java`, `core/ModelQuery.java` (`semiJoin`). Spec: D-419, `delivery/60` R-QA-19, `api/12`
+R-FLT-10 and R-FLT-27, `engine/20` R-EXE-16.
+- Run `*ReadsAgreeTest` on both lines. The fix fails the pinned counts: remove the defect's rule and state the new counts in D-419.
 
 **M52.16** `proc/ModelValidator.java:291-311`, `:1136`, `:1839`; `proc/ChildChecks.java:27`;
 `proc/QueryModelReader.java:135`, `:492`; `proc/ModelQueryProcessor.java:361`, `:393`. Tests: `DiagnosticMatrixTest`,
