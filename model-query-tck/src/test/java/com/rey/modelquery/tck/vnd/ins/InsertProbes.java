@@ -169,7 +169,7 @@ public final class InsertProbes implements AutoCloseable {
     }
 
     /** The running Hibernate's major version. */
-    static int hibernateMajor() {
+    public static int hibernateMajor() {
         String version = Version.getVersionString();
         return Integer.parseInt(version.substring(0, version.indexOf('.')));
     }

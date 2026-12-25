@@ -110,13 +110,18 @@ catalog and schema when it names none, to be compared ignoring case; empty when 
 them in `jpa` only, to tell that a bulk write's sub-query reads a second entity sharing one of the root's tables
 (`api/14` R-WRT-11); `core` never sees a table name (INV-7).
 `@Incubating ProviderSupport.foreignKeyColumn(emf, entity, toOne)` is a second mapping fact of the same kind (D-136). It
-returns the `@Incubating` enum `ForeignKeyColumn`: `LOCAL_COLUMN` when `toOne.id` renders as a column of the entity's own
-table, with no join and no formula, referencing the target's primary key; `JOINS` when it renders a join (a key on
+returns the `@Incubating` enum `ForeignKeyColumn`: `LOCAL_COLUMN` when `toOne.id` renders as a column of the entity's
+own table, with no join and no formula, referencing the target's primary key; `JOINS` when it renders a join (a key on
 another table, a formula, a reference to another column); `UNKNOWN` when the provider cannot tell, the default.
 `model-query-hibernate` answers `LOCAL_COLUMN` only for the key side, a reference to the primary key, no not-found
-action (checked on the mapping, so `orm.xml` counts), no formula part and a key on the entity's own table. The executor
-refuses with `MQ1004` a write's to-one id the provider does not answer `LOCAL_COLUMN` for (`api/10` R-COL-29); `core`
-receives the answer as the `@EngineFacing` `ForeignKeyLookup` and never sees the provider.
+action (checked on the mapping, so `orm.xml` counts), no formula part and a key on the entity's own table, which under
+`TABLE_PER_CLASS` repeats the columns of its supertypes' tables. `toOne` may be a dotted path (D-421): to a to-one
+inside embeddables (`place.agent`), with the same meaning, or below a to-one (`customer.id`, `customer.code`), where
+`LOCAL_COLUMN` means that the path renders as a foreign key column of the entity's own table, whatever that key
+references, and `JOINS` that it does not. A `doUpdate` checks its assignments through a to-one by these answers
+(`api/14` R-WRT-34). The executor refuses with `MQ1004` a write's to-one id the provider does not answer `LOCAL_COLUMN`
+for (`api/10` R-COL-29); `core` receives the answer as the `@EngineFacing` `ForeignKeyLookup` and never sees the
+provider.
 
 **R-VND-14** Bulk inserts split the database facts from the provider mechanism as R-VND-12 does (D-117).
 `ProviderSupport#inserts()` returns an `Optional<InsertSupport>`, empty by default; `InsertSupport` lives in `jpa.spi`

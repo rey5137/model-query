@@ -15,9 +15,12 @@ import java.util.function.UnaryOperator;
  * column assigned twice, throws {@code MQ1804} at {@code build()}, and the {@code @Version} column on first execution
  * (R-WRT-34). So does, on first execution, a to-one and its target's id, {@code customer} and {@code customer.id},
  * which name one foreign key, and an embeddable and its attribute, whether both are assigned or one is a key column.
- * That check compares a to-one with its target's {@code @Id} attributes. It does not cover a path through a to-one past
- * that id, {@code customer.name}, which is no column of the root to assign, nor a to-one mapped by
- * {@code referencedColumnName} to a column other than the id's.
+ *
+ * <p>An assignment through a to-one writes a foreign key column of the root, or is refused on first execution: a path
+ * that no foreign key column holds, {@code customer.name}, with {@code MQ1002}, and a to-one whose foreign key does not
+ * hold its target's id with {@code MQ1804}. For one mapped by {@code referencedColumnName} to another column, assign
+ * the attribute it references, {@code customer.code} (D-421). A to-one whose foreign key has several columns takes no
+ * {@code setExpression}, {@code MQ1804} on first execution: assign its attributes one by one.
  *
  * @param <E> the root entity
  * @param <M> the insert model

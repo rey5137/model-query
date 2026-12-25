@@ -189,10 +189,19 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
   both already failed, and now does so with `MQ1602` instead of `MQ1002`. The same holds for a to-one inside an
   embeddable, for a to-one and a component of its target's composite id, and for an embeddable and one of its
   attributes, which an update ran on MySQL too (now `MQ1602`).
-- **Breaking change** — A `doUpdate` that assigns a to-one whose target has a composite id, or an embeddable, and whose
-  `where` reads it or part of it now fails with `MQ1804`, as for any two assigned columns: MySQL could store half of the
-  value. Assign its attributes one by one with a `where` that reads at most one of them, which runs on every database,
-  filter on another column, or set `conflictUpdateWhereOnAssignedColumns(true)` where the database reads the stored row.
+- **Breaking change** — A `doUpdate` that assigns an attribute of a to-one's target (`parent.status`) now fails with
+  `MQ1002`, and one that assigns a to-one whose foreign key does not hold its target's id (`referencedColumnName` of
+  another column, `@NotFound`, a `@SoftDelete` target, on Hibernate 7 an `@SQLRestriction` target, or the inverse
+  side) with `MQ1804`, both before any statement.
+  They wrote the written table's own column of that name, its primary key included. For `referencedColumnName`, assign
+  the attribute it references (`customer.code`).
+- **Breaking change (incubating)** — `ProviderSupport.foreignKeyColumn` is now also asked for a dotted path
+  (`customer.code`). A provider that answers `UNKNOWN` keeps `doUpdate` to a to-one and its target's id.
+- **Breaking change** — A `doUpdate` that assigns a to-one whose foreign key has several columns, or an embeddable, and
+  whose `where` reads it or part of it now fails with `MQ1804`, as for any two assigned columns: MySQL could store half
+  of the value. Assign its attributes one by one with a `where` that reads at most one of them, which runs on every
+  database, filter on another column, or set `conflictUpdateWhereOnAssignedColumns(true)` where the database reads the
+  stored row.
 
 ### Fixed
 
@@ -200,6 +209,12 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
   failed on inserts into a `DATE` or `TIME` column, and could store a `TIME` an hour off.
 - On MySQL, a `doUpdate` whose `where` reads `customer` and that assigns `customer.id` no longer loses its later
   assignments and the version increment.
+- **Breaking change** — A `doUpdate` with `setExpression` on a to-one whose foreign key has several columns now fails
+  with `MQ1804` before any statement; assign its attributes one by one (`lot.a`, `lot.b`).
+- On Hibernate 6, `setFromRow` of a to-one with a composite key no longer stores the first key column in every column.
+  Where the foreign key's columns reference other attributes than the target's id, it is now `MQ1804`.
+- On MySQL, a `doUpdate` whose `where` reads a to-one and that assigns the attribute its `referencedColumnName`
+  references no longer loses its later assignments and the version increment.
 - A write assignment on an attribute of an embeddable that the write sets as a whole is skipped, as for the attribute
   itself. Such an update overwrote the value set or failed, by database; an insert failed.
 - A generated class name that is not legal Java, or is the qualified name of the model or of another source

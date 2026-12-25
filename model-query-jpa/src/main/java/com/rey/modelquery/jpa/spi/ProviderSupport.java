@@ -152,6 +152,15 @@ public interface ProviderSupport {
      * {@link ForeignKeyColumn#UNKNOWN}, the default, when the provider cannot tell. A write that reads a to-one by its
      * id is refused with {@code MQ1004}, before any statement, unless it reports {@code LOCAL_COLUMN}
      * (R-COL-29, D-136).
+     *
+     * <p>{@code toOne} may be a dotted path: to a to-one inside embeddables ({@code place.agent}), asked as above, or
+     * below a to-one ({@code customer.id}, {@code customer.code}), asked whether a foreign key column of the entity's
+     * own table holds that attribute and the path renders as it: {@code LOCAL_COLUMN} when so, whatever the key
+     * references, {@code JOINS} when not. A {@code doUpdate} refuses an assignment through a to-one from these
+     * answers, before any statement, a path past the target's id also where the answer is {@code UNKNOWN}
+     * (R-WRT-34, D-421).
+     *
+     * @param toOne the to-one's attribute name, or a dotted path to or below one
      */
     @Incubating
     default ForeignKeyColumn foreignKeyColumn(EntityManagerFactory emf, Class<?> entity, String toOne) {

@@ -191,12 +191,13 @@ assigned twice throws `MQ1602` at `build()`; so does, on the definition's first 
 to-one and its target's id (`customer` and `customer.id`), which are one foreign key, and any two columns of which one
 writes part of the other: a to-one inside an embeddable by both names, a to-one and one component of its target's
 composite id (`@EmbeddedId` or `@IdClass`), an embeddable and one of its attributes. Two components or two attributes
-are two columns (D-389, D-420). A to-one is compared with its target's `@Id` attributes, so one mapped by
-`referencedColumnName` to another column is not covered. Primary-key columns and the `@Version` attribute are never
-assignable; a hand-written column naming one throws `MQ1605`, at `build()` when it is a column of the definition's
-`@PrimaryKey`, otherwise on the definition's first execution, before any statement, from the JPA metamodel (D-61). A
-column the server sets, such as an audit timestamp, stays out of any update model bound from a request and is assigned
-with a hand-written `ColumnField` (`api/10` §3); otherwise a client that sends it turns a normal request into `MQ1602`.
+are two columns (D-389, D-420). A path below a to-one is `MQ1002` in an update, the attribute a `referencedColumnName`
+references included, so that attribute needs no comparison here; a `doUpdate` writes it (R-WRT-34, D-421). Primary-key
+columns and the `@Version` attribute are never assignable; a hand-written column naming one throws `MQ1605`, at
+`build()` when it is a column of the definition's `@PrimaryKey`, otherwise on the definition's first execution, before
+any statement, from the JPA metamodel (D-61). A column the server sets, such as an audit timestamp, stays out of any
+update model bound from a request and is assigned with a hand-written `ColumnField` (`api/10` §3); otherwise a client
+that sends it turns a normal request into `MQ1602`.
 `setExpression` assignments render first, then the others in declaration order, so an expression reading a column that a
 plain assignment writes sees the old value on every vendor. An expression reading a column that another `setExpression`
 writes is vendor-dependent (MySQL reads the new value, PostgreSQL and H2 the old one) and the Javadoc says so.
@@ -382,9 +383,10 @@ public interface ModelQueryExecutor<E> {
 | AC-WRT-50 | A change set whose model puts constraints in validation groups reports each violation once in its group and in no other: `Default`, one group, two at once, a group extending `Default` or another group, a `@GroupSequence`, a constraint in two groups, an unset field and a NULL assignment (R-WRT-21, D-401). Tested by `ChangeSetGroupsTest` and `ValidChangesValidatorTest`. |
 | AC-WRT-51 | An update, a delete and a key-first write whose `or` holds for every row after a branch bound a value run, in default mode and under inline value handling, and bind only the parameters their statement holds (R-COL-26, D-403). |
 | AC-WRT-52 | Two rows of an insert-values with a conflict clause are `MQ1808` when their keys are equal after conversion, differ only in a `BigDecimal`'s scale, or are arrays of one content, a to-one key compared by its converted id; the message names positions, never values; a key that is `null` after conversion is left out, one its converter refuses is `MQ1308`, and the rows keep their own values (R-WRT-37, D-389, D-420). |
-| AC-WRT-53 | A to-one and its target's id assigned by one update (`set`, `setNull`, `setExpression`, a change set, entity mode) are `MQ1602`, and by one `doUpdate`, or one of them with the other a key column, `MQ1804`, in either order and before any statement; the same holds for a to-one inside an embeddable, nested or not, for a to-one and a component of its target's `@EmbeddedId` or `@IdClass`, and for an embeddable and its attribute; two to-ones, two parts of an embeddable, two components of one id, and names that share only a text prefix stay distinct; a to-one is compared with its target's `@Id` attributes, so a path past that id (`part.name`, `parent.status`) and a to-one mapped by `referencedColumnName` to another column are not covered; a `doUpdate`'s `where` on the to-one reads the stored row on every vendor when its target's id, or one component of it, is assigned, and is `MQ1804` when two of its components are, by two assignments or by one, whose message names that assignment; an embeddable's attributes assigned one by one under a `where` reading one of them are right on every vendor (R-WRT-13, R-WRT-34, R-WRT-35, D-389, D-420). |
+| AC-WRT-53 | A to-one and its target's id assigned by one update (`set`, `setNull`, `setExpression`, a change set, entity mode) are `MQ1602`, and by one `doUpdate`, or one of them with the other a key column, `MQ1804`, in either order and before any statement; the same holds for a to-one inside an embeddable, nested or not, for a to-one and a component of its target's `@EmbeddedId` or `@IdClass`, and for an embeddable and its attribute; two to-ones, two parts of an embeddable, two components of one id, and names that share only a text prefix stay distinct; a path past the target's id and a to-one mapped by `referencedColumnName` to another column are AC-WRT-56's; a `doUpdate`'s `where` on the to-one reads the stored row on every vendor when its target's id, or one component of it, is assigned, and is `MQ1804` when two of its components are, by two assignments or by one, whose message names that assignment; an embeddable's attributes assigned one by one under a `where` reading one of them are right on every vendor (R-WRT-13, R-WRT-34, R-WRT-35, D-389, D-420). |
 | AC-WRT-54 | A write assignment declared `java.util.Date` writes a `DATE`, a `TIME` and a `TIMESTAMP` attribute through a bulk update, chunked or not, an entity-mode update, insert-values, an insert-select, chunked or not, a `doUpdate` and `persist`, on both Hibernate lines; a row that holds the values is not written again in entity mode; a supplied `Timestamp` keeps its fraction; a `Timestamp` declared on an attribute reported as a `java.sql.Date`, and any other type, stays `MQ1612` (R-WRT-49, D-122, D-389, D-420). |
 | AC-WRT-55 | A bulk update and a `doUpdate` leave a `NULL` version `NULL` and increment another row's (R-WRT-16, D-420). |
+| AC-WRT-56 | A `doUpdate` assignment (`set`, `setNull`, `setFromRow`, `setExpression`) through a to-one writes a foreign key column of the root or nothing: a path that none holds (`parent.status`, `parent.owner`, `owner.name`, and the id below a to-one mapped by `referencedColumnName` to another column, at the root or in an embeddable) is `MQ1002`, and a to-one by its target's id where the foreign key does not hold that id (`referencedColumnName`, `@NotFound`, a `@SoftDelete` target, on Hibernate 7.x only an `@SQLRestriction` target, the inverse side), at the root or in an embeddable, is `MQ1804`, both before any statement; the `MQ1804` names the attribute the foreign key references, which is written, a converted one in its stored form; a to-one in an embeddable assigned as an entity is `MQ1804` where its target is one of the two kinds the provider always joins (`@SoftDelete`, on 7.x `@SQLRestriction`); on Hibernate 6.x a to-one to an `@SQLRestriction` target is written; `setFromRow` of a to-one with a composite key (`@IdClass`, `@EmbeddedId`, a part that is itself such a to-one; at the root or in an embeddable) stores every column of the incoming key, and `setExpression` of one is `MQ1804`, while a path to its `@EmbeddedId` takes either, as are both of a to-one by a composite reference to other columns than the id, which `set` and `setNull` write, though under a `where` that reads it they are `MQ1804`; a to-one of one column whose target has a composite id counts as one in that `where`; a to-one that a `TABLE_PER_CLASS` subtype inherits, from a concrete or an abstract base, is written; that attribute and its to-one assigned together, or one of them a key column, are `MQ1804`, and a `where` on the to-one reads the stored row on every vendor when that attribute is assigned; every other to-one, by itself or by its target's id, stays written, and where the provider cannot tell, only those are (R-WRT-34, `vendor/40` R-VND-13, D-421). |
 
 ## 10. Inserts
 
@@ -600,29 +602,53 @@ the model's `@PrimaryKey`), a column assigned twice or a column not on the root 
 `setFromRow` column not in the model's `InsertColumns`; an id or `@Version` attribute is `MQ1804` on first execution,
 and so are a to-one and its target's id (`customer` and `customer.id`), one foreign key, and the other pairs of
 R-WRT-13 that share a column, when both are assigned or when one is a key column and the other is assigned (D-389,
-D-420). Not covered: a path through a to-one past its target's id (`part.name`), which is no column of the root and is
-not refused here, and a to-one mapped by `referencedColumnName` to a column other than the id's.
+D-420).
+
+An assignment through a to-one writes a foreign key column of the root or is refused on first execution, before any
+statement, since the provider would render any other attribute of the target as the root's own column of that name
+(D-421). The executor asks the provider's `foreignKeyColumn` (`vendor/40` R-VND-13):
+- A path below a to-one (`parent.status`, `byCode.id`, `place.agent.id`) is `MQ1002` unless the provider answers that a
+  foreign key column of the root holds it, as it does for `customer.id`, one component of a composite id and, where
+  `referencedColumnName` names the column of `code`, for `byCode.code`. Where the provider cannot tell, the target's
+  `@Id` attributes are written and any other path is `MQ1002`.
+- A to-one assigned by its target's id is `MQ1804` where the provider answers that no foreign key column holds that
+  id: a `referencedColumnName` of another column, a `@NotFound` action, a `@SoftDelete` target, on Hibernate 7 an
+  `@SQLRestriction` target (Hibernate 6 writes its key) or the inverse side. It is by its id unless the column's type is
+  the target's, inside an embeddable too (`place.agent` as a `Long`). The message names the attribute the foreign key
+  references, if there is one: assign that one (`place.agent.code`). An inverse side assigned as an entity is `MQ1804`
+  too, and so is a to-one whose target the provider always joins, a `@SoftDelete` one and on Hibernate 7 an
+  `@SQLRestriction` one; any other to-one inside an embeddable assigned as an entity is written.
+- A to-one whose foreign key has several columns, assigned from the row as an entity (`setFromRow`), is written by its
+  target's id attributes, one assignment each: Hibernate 6 renders the first column for all of them. A `setExpression`
+  gives one value and is `MQ1804`; the message names those attributes, to assign one by one. By the target's
+  `@EmbeddedId` (`part.id`, or `part` by its id's type) both are written, as an embeddable is. A foreign key of several
+  columns that reference other attributes than the id has no such paths, so `setFromRow` is `MQ1804` too; `set` and
+  `setNull` write it.
+- A to-one and the attribute its foreign key references (`byCode` and `byCode.code`) are one column to the checks
+  above and to the `where` rules below.
+
 A `setExpression` column with a converter is `MQ1609` at `build()`, since its path has the entity attribute's type, not
 the model's.
 The `where` filters the stored row on root columns only: the conflict action has no join context, so a joined column,
 `exists` or a sub-select is `MQ1804` at `build()`. If every filter in it is skipped, the update applies to every
 conflicting row (not `MQ1601`). A `where` that reads two or more of the columns the update assigns, a to-one and its
 target's id counted as one column, the version increment counted unless `keepVersion()`, and an assignment of several
-columns (a to-one of a composite id, an embeddable) counted as each of them where the `where` reads any, is `MQ1804` on
-execution, before any statement, on every vendor, unless the executor is configured with
+columns (a to-one whose foreign key has several, an embeddable) counted as each of them where the `where` reads any, is
+`MQ1804` on execution, before any statement, on every vendor, unless the executor is configured with
 `ModelQueryConfig.conflictUpdateWhereOnAssignedColumns(true)`
 (`modelquery.bulk-write.conflict-update-where-on-assigned-columns`, default false); with it, it is still `MQ1804` where
 the profile's `conflictWhereSeesEarlierAssignments()` is true (`vendor/40` R-VND-14), since there the `where` would
 filter on the values the earlier assignments wrote (R-WRT-35). For one assignment of several columns the message names
-it and says to assign its columns one by one. The check runs on each execution, after the first-execution checks,
-because the option is the executor's; so does R-WRT-36's, because the profile is. A `where` reading at most one assigned
-column runs on every vendor. A root `@Version` is incremented unless `keepVersion()`; `MQ1606` applies to a version type
-it cannot increment. `onConstraint(String)` names a unique constraint or index instead of columns, so a partial or
-expression index no column set names can be targeted; its stage has no `where`, so `onConstraint(...).where(...)` does
-not compile, and a blank name is `MQ1804` at `build()`. Its columns are unknown to the engine, so only the model's
-`@PrimaryKey` is checked by R-WRT-34's key-column rule, not the mapping's declared keys; the database checks the name.
-`doNothing()` throws `MQ1804` on first execution where the provider reports that it does not render it for the dialect
-(Hibernate 6 on a `MERGE` vendor writes a plain insert), rather than failing per row (D-116).
+it and says to assign its columns one by one, or only to filter on another column where no path reaches them. The check
+runs on each execution, after the first-execution checks, because the option is the executor's; so does R-WRT-36's,
+because the profile is. A `where` reading at most one assigned column runs on every vendor. A root `@Version` is
+incremented unless `keepVersion()`; `MQ1606` applies to a version type it cannot increment. `onConstraint(String)` names
+a unique constraint or index instead of columns, so a partial or expression index no column set names can be targeted;
+its stage has no `where`, so `onConstraint(...).where(...)` does not compile, and a blank name is `MQ1804` at `build()`.
+Its columns are unknown to the engine, so only the model's `@PrimaryKey` is checked by R-WRT-34's key-column rule, not
+the mapping's declared keys; the database checks the name. `doNothing()` throws `MQ1804` on first execution where the
+provider reports that it does not render it for the dialect (Hibernate 6 on a `MERGE` vendor writes a plain insert),
+rather than failing per row (D-116).
 
 **R-WRT-35** Rendering is the provider's: `ON CONFLICT` on PostgreSQL; `ON DUPLICATE KEY UPDATE` with a row alias on
 MySQL and MariaDB, `doNothing` rendered as a self-assignment and a `doUpdate`'s `where` as a `CASE` per assignment;

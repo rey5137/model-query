@@ -67,6 +67,18 @@ class InsertChecksTest {
     }
 
     @Test
+    void ac_wrt_56_a_where_reading_a_to_one_whose_columns_have_no_path_says_to_filter_on_another_column() {
+        Map<String, List<String>> pair = Map.of("hold.pair", List.of("pair_x", "pair_y"));
+        assertThatCode(() -> InsertChecks.checkConflictWhere("Insert", pair, true, false)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> InsertChecks.checkConflictWhere("Insert", pair, true, true))
+                .isInstanceOf(ModelQueryDefinitionException.class)
+                .hasMessage("MQ1804: Insert: the doUpdate(...) assigns hold.pair as a whole, which writes several "
+                        + "columns, [pair_x, pair_y], and its where reads hold.pair or part of it; this database "
+                        + "would filter on the values already written to the earlier columns. Filter on another "
+                        + "column");
+    }
+
+    @Test
     void ac_wrt_25_a_where_reading_two_separate_assignments_lists_them_and_one_assigned_column_runs() {
         var two = new LinkedHashMap<String, List<String>>();
         two.put("code", List.of("code"));

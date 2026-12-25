@@ -138,7 +138,7 @@ final class InsertChecks {
      * (R-WRT-34, D-117).
      *
      * @param assigned the columns each such assignment writes, by the name it assigns; several for a whole embeddable
-     *     or a to-one whose target has a composite id
+     *     or a to-one whose foreign key has several, each by its path, or by its own name where no path reaches it
      * @throws ModelQueryDefinitionException {@code MQ1804} for two or more such columns unless allowed, and where the
      *     vendor's {@code where} reads the values earlier assignments wrote even then
      */
@@ -150,11 +150,14 @@ final class InsertChecks {
         }
         if (assigned.size() == 1) {
             String name = assigned.keySet().iterator().next();
+            // A foreign key column that no path reaches cannot be assigned by itself
+            boolean split = columns.stream().allMatch(column -> column.startsWith(name + "."));
             throw new ModelQueryDefinitionException(MqCode.MQ1804, insert + ": the doUpdate(...) assigns " + name
                     + " as a whole, which writes several columns, " + columns + ", and its where reads " + name
                     + " or part of it; " + (allows ? "this database" : "some databases") + " would filter on the "
-                    + "values already written to the earlier columns. Assign those columns one by one and filter on "
-                    + "at most one of them, or filter on another column" + (allows ? "" : ", or set " + ALLOW_WHERE));
+                    + "values already written to the earlier columns. " + (split ? "Assign those columns one by one "
+                    + "and filter on at most one of them, or filter" : "Filter") + " on another column"
+                    + (allows ? "" : ", or set " + ALLOW_WHERE));
         }
         if (!allows) {
             throw new ModelQueryDefinitionException(MqCode.MQ1804, insert + ": the doUpdate(...) where reads "

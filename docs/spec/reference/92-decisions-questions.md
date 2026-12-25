@@ -5488,6 +5488,61 @@ of join type and reading site that no test had, and in most of them `list` was a
 
 → `api/14` R-WRT-13, R-WRT-16, R-WRT-34, R-WRT-37, R-WRT-49, AC-WRT-52 to AC-WRT-55, `reference/90`.
 
+*Amended by D-421:* a `doUpdate` covers both shapes under "What that comparison does not cover": it refuses a path that
+is no foreign key column of the root, and compares a to-one with the attribute its foreign key references.
+
+**D-421 — A `doUpdate` writes a foreign key column of the root, or refuses the path (M52.34, 2026-12-25).** Hibernate
+renders an assignment in a conflict action without a join, so an attribute of a to-one's target became the root's own
+column of the same name: `set(parent.status, "X")` wrote the root's `status`, and `set(byCode, 2L)`, with `byCode`
+mapped by `referencedColumnName`, wrote 2 to the root's primary key, on every vendor and both Hibernate lines.
+- **What tells a foreign key column.** The JPA metamodel does not show what a foreign key references, so the executor
+  asks `ProviderSupport.foreignKeyColumn`, which now takes a dotted path: to a to-one inside embeddables, asked as
+  before, and below a to-one (`byCode.code`), where `LOCAL_COLUMN` means that a foreign key column of the entity's own
+  table holds the attribute. `model-query-hibernate` reads both from the mapping. No method was added, and the `MQ1004`
+  checks still pass a to-one's plain name and get the same answers, except under a table per class (below).
+- **What is refused.** A path that no foreign key column holds is `MQ1002`, as in a bulk update. A to-one by its
+  target's id is `MQ1804` when the foreign key does not hold that id: `referencedColumnName` of another column,
+  `@NotFound`, a `@SoftDelete` target and the inverse side, each of which wrote the root's id. The inverse side assigned
+  as an entity, inside an embeddable, is seen by the `mappedBy` of its annotation; one mapped only in `orm.xml` is not.
+  A to-one inside an embeddable is by its id when the column's type is not the target's: `place.agent` as a `Long` wrote
+  the id into the column of the target's `code`.
+- **Why such a to-one is not written.** Hibernate can write it from an entity reference only, and then reads the
+  target's table to find the referenced value. A `setExpression` gives an id, which cannot become that value.
+  `byCode.code` is a column of the root and was written correctly, so it stays writable, and the message names it.
+- **A target the provider always joins.** Hibernate joins a `@SoftDelete` target in every read, and 7.x an
+  `@SQLRestriction` one, so 7.x refuses a to-one to the latter and 6.x writes its key. An assignment of one as an
+  entity, inside an embeddable, wrote the root's id as well and is `MQ1804`. The provider still answers `LOCAL_COLUMN`
+  for the plain name of such a to-one and `JOINS` for the id below it, and that pair of answers is how the check tells
+  it from a `@NotFound` or `referencedColumnName` one, which it answers `JOINS` for by name and which Hibernate writes
+  from an entity.
+- **A foreign key with several columns.** Hibernate 6 renders the first column of an entity path for each column, so
+  `setFromRow(lot)`, and a `setExpression` returning its `incoming`, stored the key (2, 2) for (2, 3); 7.x is right.
+  `setFromRow` is expanded into the target's id attributes, one assignment each, on both lines; the `where` rules see
+  them as before. An expression yields one value, which nothing can split, so it is `MQ1804`, on 7.x too, so that no
+  form is written on one line and refused on the other. A path to the target's `@EmbeddedId` (`part.id`, or `part` at
+  the root by its id's type) is one embeddable value, right on both, and stays written. A foreign key that references
+  several other attributes than the id cannot be expanded, as no path below it is a foreign key column to Hibernate, so
+  both are `MQ1804`; `set` and `setNull` bind each column and were right. The several columns are seen by the
+  `@JoinColumn`s, or by the target's id where there are none.
+- **A table per class.** An inherited to-one keeps the table of the entity that declares it, and each subtype's table
+  repeats the column, so the provider accepts the key table of a supertype there. The `MQ1004` checks get
+  `LOCAL_COLUMN` for such a to-one's plain name too, where they got `JOINS` and refused a statement that takes no join.
+- **A provider that cannot tell.** The to-one and its target's `@Id` attributes are written, as the metamodel says. Any
+  other path is `MQ1002`: nothing proves that the root holds it.
+- **The checks that compare names.** A path that passed is a foreign key column, so it is one column with its to-one,
+  for an assignment made twice, a key column and the order of the assignments under a `where`. MySQL lost the status and
+  the version of `setNull(byCode.code).set(status, "PAID").where(isNotNull(byCode))`, with `byCode` read as an entity.
+  How many columns an assignment has under a `where` that reads it follows the foreign key, not the target's id. A
+  composite reference to other attributes than a single id counted as one, and MySQL stored (2, 1) for (2, 3); it is
+  `MQ1804`, naming the `@JoinColumn`s, as no path reaches them. A reference of one column to a target with a composite
+  id counted as each id attribute and was refused; it is one column, which renders after the others as any that the
+  `where` reads. The mapping's annotations tell both, so the answer is the same where the provider cannot tell.
+  The bulk update's `MQ1602` check is unchanged, since `byCode.code` is `MQ1002` there.
+- **An insert's own columns.** The provider refuses these paths there with an error of its own before any statement, so
+  no row is written wrongly. They have no `MQ` code; a `doUpdate` that names one as well is refused first.
+
+→ `api/14` R-WRT-13, R-WRT-34, AC-WRT-53, AC-WRT-56, `vendor/40` R-VND-13, `reference/90`.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

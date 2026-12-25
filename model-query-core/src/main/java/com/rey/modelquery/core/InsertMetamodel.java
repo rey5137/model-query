@@ -1,5 +1,7 @@
 package com.rey.modelquery.core;
 
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.OneToOne;
 import jakarta.persistence.Temporal;
 import jakarta.persistence.metamodel.Attribute;
 import jakarta.persistence.metamodel.EmbeddableType;
@@ -19,8 +21,10 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 /**
  * The checks of an insert definition against the JPA metamodel, which {@code build()} cannot see: an executor runs
@@ -206,9 +210,10 @@ final class InsertMetamodel {
      * itself. Two names write a column in common when they share one, as {@code customer} and {@code customer.id} do,
      * or {@code part} and one component of its composite id, while two components share none (D-389, D-420).
      *
-     * <p>Not covered: a path through a to-one past its target's id ({@code part.name}) stands for itself, though it is
-     * no column of {@code entity}, and a to-one whose {@code referencedColumnName} is another attribute's column still
-     * stands for the {@code @Id} attributes.
+     * <p>The metamodel does not show what a foreign key references, so a path through a to-one past its target's id
+     * ({@code part.name}) stands for itself, and a to-one whose {@code referencedColumnName} is another attribute's
+     * column for the {@code @Id} attributes. A conflict update compares those once the provider has told which are
+     * foreign key columns ({@link #checkConflictColumn}, {@link #oneWritesTheOther}).
      */
     static Set<String> columnPaths(EntityType<?> entity, String name) {
         var paths = new TreeSet<String>();
@@ -234,6 +239,38 @@ final class InsertMetamodel {
     }
 
     /**
+     * The columns a conflict update's assignment of {@code name} writes, for its {@code where} to count: one is
+     * {@code name} itself, several are their {@link #columnPaths}. A to-one counts by its foreign key
+     * ({@link #severalColumns}), not by its target's id: the columns of one that references several attributes besides
+     * a single id go by their {@code @JoinColumn} names, as no path reaches them (R-WRT-34, D-421).
+     */
+    static List<String> assignedColumns(EntityType<?> entity, String name) {
+        var columns = new TreeSet<String>();
+        addAssignedColumns(entity, name, columns);
+        return columns.size() == 1 ? List.of(name) : List.copyOf(columns);
+    }
+
+    private static void addAssignedColumns(EntityType<?> entity, String path, Set<String> columns) {
+        Attribute<?, ?> attribute = attribute(entity, path);
+        int before = columns.size();
+        if (attribute instanceof SingularAttribute<?, ?> singular
+                && singular.getType() instanceof EmbeddableType<?> embeddable) {
+            embeddable.getSingularAttributes()
+                    .forEach(part -> addAssignedColumns(entity, path + "." + part.getName(), columns));
+        } else if (severalColumns(entity, path)) {
+            Set<String> ids = columnPaths(entity, path);
+            if (ids.size() > 1) {
+                columns.addAll(ids);
+            } else {
+                joinColumns(attribute).forEach(column -> columns.add(column.name()));
+            }
+        }
+        if (columns.size() == before) {
+            columns.add(path);
+        }
+    }
+
+    /**
      * The first two of {@code columns}, in order, that write one column of {@code entity} under two names, as
      * {@link #columnPaths} tells: a to-one and its target's id, or an embeddable and one of its attributes; empty when
      * none do (D-389, D-420). {@code build()} has refused two columns of one name.
@@ -249,6 +286,179 @@ final class InsertMetamodel {
             }
         }
         return List.of();
+    }
+
+    /**
+     * Whether two attribute paths of one entity write a column in common: when they are equal or one goes on from the
+     * other, as {@code place} and {@code place.city} do, or a to-one and its target's id. A path below a to-one must be
+     * a column of its foreign key, as {@link #checkConflictColumn} checks an assigned one.
+     */
+    static boolean oneWritesTheOther(String a, String b) {
+        return a.equals(b) || a.startsWith(b + ".") || b.startsWith(a + ".");
+    }
+
+    /**
+     * Checks that {@code column}, which a conflict update assigns, writes a column of {@code entity} where it goes
+     * through a to-one: the provider renders any other attribute of the target as the root's own column of that name.
+     * A to-one assigned as an entity is written by its mapping, unless its {@code mappedBy} says the target holds the
+     * foreign key (R-WRT-34, D-421).
+     *
+     * @throws ModelQueryDefinitionException {@code MQ1002} for a path below a to-one that {@code lookup} does not
+     *     report as a foreign key column, one of the target's id excepted where it cannot tell; {@code MQ1804} for a
+     *     to-one assigned by its target's id that {@code lookup} reports is no column of {@code entity}, and for one
+     *     assigned as an entity that is the inverse side or whose target the provider always joins
+     */
+    static void checkConflictColumn(EntityType<?> entity, ColumnField<?, ?, ?> column, ForeignKeyLookup lookup) {
+        String name = column.name();
+        String root = entity.getJavaType().getSimpleName();
+        String toOne = toOneAbove(entity, name);
+        if (toOne != null) {
+            ForeignKeyLookup.Answer answer = lookup.answer(entity.getJavaType(), name);
+            boolean id = columnPaths(entity, toOne).stream().anyMatch(path -> oneWritesTheOther(path, name));
+            if (answer == ForeignKeyLookup.Answer.JOINS || answer == ForeignKeyLookup.Answer.UNKNOWN && !id) {
+                throw new ModelQueryDefinitionException(MqCode.MQ1002, column + ": doUpdate(...) assigns " + root + "."
+                        + name + ", an attribute across the association " + root + "." + toOne + ", and "
+                        + (answer == ForeignKeyLookup.Answer.JOINS ? "the provider reports that no foreign key column "
+                                + "of " + root + " holds it" : "the provider cannot tell whether a foreign key column "
+                                + "of " + root + " holds it")
+                        + "; it writes only the stored row's own columns");
+            }
+            return;
+        }
+        String mappedBy = mappedBy(attribute(entity, name));
+        if (!mappedBy.isEmpty()) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1804, column + ": doUpdate(...) assigns the inverse side "
+                    + root + "." + name + ", whose foreign key is " + mappedBy + " of its target; write it there");
+        }
+        if (!(attribute(entity, name) instanceof SingularAttribute<?, ?> assigned) || !assigned.isAssociation()
+                || !idJoins(entity, name, lookup)) {
+            return;
+        }
+        boolean byId = !toOneIdPath(entity, name).equals(name) || !holdsEntity(column, assigned);
+        // By its entity a to-one is written by its mapping, whatever it references, unless the provider always joins
+        // the target: it then reports the to-one as a column and the id below it as none.
+        if (byId || lookup.answer(entity.getJavaType(), name) == ForeignKeyLookup.Answer.LOCAL_COLUMN) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1804, column + ": doUpdate(...) assigns the to-one " + root
+                    + "." + name + (byId ? " by its target's id" : "") + ", but the provider reports that no foreign "
+                    + "key column of " + root + " it can write holds " + (byId ? "that id" : "its target's id")
+                    + referenced(entity, name, lookup).map(path -> "; assign " + root + "." + path
+                            + ", which the foreign key references").orElse(""));
+        }
+    }
+
+    /**
+     * Checks {@code column}, which a conflict update assigns from the row or, where {@code expression}, by an
+     * expression over it, when it is a to-one whose foreign key has several columns: the provider can render one
+     * column of such a path for all of them. The row's is assigned by {@link #rowPaths} instead (R-WRT-34, D-421).
+     *
+     * @throws ModelQueryDefinitionException {@code MQ1804} for an expression, and for a foreign key that
+     *     {@code lookup} reports does not hold the target's id, which the row's cannot be split into
+     */
+    static void checkConflictCopy(EntityType<?> entity, ColumnField<?, ?, ?> column, boolean expression,
+            ForeignKeyLookup lookup) {
+        String name = column.name();
+        if (!severalColumns(entity, name) || !toOneIdPath(entity, name).equals(name)) {
+            return;
+        }
+        Set<String> parts = columnPaths(entity, name);
+        // Several columns cannot reference a single id, whatever the provider can tell
+        boolean split = parts.size() > 1 && !idJoins(entity, name, lookup);
+        if (expression || !split) {
+            String path = entity.getJavaType().getSimpleName() + ".";
+            throw new ModelQueryDefinitionException(MqCode.MQ1804, column + ": doUpdate(...) assigns the to-one " + path
+                    + name + ", whose foreign key has several columns, with "
+                    + (expression ? "setExpression(...)" : "setFromRow(...)") + "; assign "
+                    + (split ? "its attributes one by one, " + parts.stream().map(path::concat)
+                            .collect(Collectors.joining(", ")) : "it with set(...) or setNull(...)"));
+        }
+    }
+
+    /**
+     * The paths a conflict update assigns to set {@code name} from the row: {@code name} as {@link #toOneIdPath} has
+     * it, or for a to-one whose foreign key has several columns the target's id attributes, as Hibernate 6 renders
+     * the first column for each of them. {@link #checkConflictCopy} has refused a foreign key that holds others.
+     */
+    static List<String> rowPaths(EntityType<?> entity, String name) {
+        String path = toOneIdPath(entity, name);
+        if (!path.equals(name) || !severalColumns(entity, name)) {
+            return List.of(path);
+        }
+        var paths = new ArrayList<String>();
+        addIdPaths(name, attribute(entity, name), paths);
+        return paths;
+    }
+
+    /** Adds the id attributes of {@code toOne}'s target, and of the targets of those that are to-ones themselves. */
+    private static void addIdPaths(String path, Attribute<?, ?> toOne, List<String> paths) {
+        if (toOne instanceof SingularAttribute<?, ?> singular && singular.isAssociation()
+                && singular.getType() instanceof IdentifiableType<?> target) {
+            target.getSingularAttributes().stream().filter(SingularAttribute::isId)
+                    .sorted(Comparator.comparing(Attribute::getName))
+                    .forEach(id -> addIdPaths(path + "." + id.getName(), id, paths));
+        } else {
+            paths.add(path);
+        }
+    }
+
+    /**
+     * Whether {@code name} is a to-one whose foreign key has several columns, by the {@code @JoinColumn}s it declares:
+     * one column can reference a unique attribute of a target with a composite id, and several other attributes than
+     * a single id. Without any, the key has the target's id attributes. The provider is not asked, so the answer is
+     * the same where it cannot tell which columns are foreign keys.
+     */
+    private static boolean severalColumns(EntityType<?> entity, String name) {
+        if (!(attribute(entity, name) instanceof SingularAttribute<?, ?> toOne) || !toOne.isAssociation()) {
+            return false;
+        }
+        int declared = joinColumns(toOne).size();
+        return declared > 1 || declared == 0 && columnPaths(entity, name).size() > 1;
+    }
+
+    private static List<JoinColumn> joinColumns(Attribute<?, ?> toOne) {
+        return toOne.getJavaMember() instanceof AnnotatedElement member
+                ? List.of(member.getAnnotationsByType(JoinColumn.class)) : List.of();
+    }
+
+    /** Whether {@code lookup} reports that the foreign key of {@code toOne} does not hold its target's id. */
+    private static boolean idJoins(EntityType<?> entity, String toOne, ForeignKeyLookup lookup) {
+        var ids = new ArrayList<String>();
+        addIdPaths(toOne, attribute(entity, toOne), ids);
+        return ids.stream().anyMatch(path -> lookup.answer(entity.getJavaType(), path)
+                == ForeignKeyLookup.Answer.JOINS);
+    }
+
+    /** Whether {@code column}, on {@code toOne}, holds the target itself, as its class or one it extends, not an id. */
+    private static boolean holdsEntity(ColumnField<?, ?, ?> column, SingularAttribute<?, ?> toOne) {
+        Class<?> declared = column.attributeType();
+        Class<?> target = toOne.getType().getJavaType();
+        return declared != Object.class && (declared.isAssignableFrom(target) || target.isAssignableFrom(declared));
+    }
+
+    /** The {@code mappedBy} of an inverse {@code @OneToOne}, or an empty string for any other attribute. */
+    private static String mappedBy(Attribute<?, ?> attribute) {
+        OneToOne toOne = attribute != null && attribute.getJavaMember() instanceof AnnotatedElement member
+                ? member.getAnnotation(OneToOne.class) : null;
+        return toOne == null ? "" : toOne.mappedBy();
+    }
+
+    /** The first attribute of {@code toOne}'s target, by name, that {@code lookup} reports the foreign key holds. */
+    private static Optional<String> referenced(EntityType<?> entity, String toOne, ForeignKeyLookup lookup) {
+        return ((SingularAttribute<?, ?>) attribute(entity, toOne)).getType() instanceof ManagedType<?> target
+                ? target.getSingularAttributes().stream().map(part -> toOne + "." + part.getName()).sorted()
+                        .filter(path -> lookup.answer(entity.getJavaType(), path)
+                                == ForeignKeyLookup.Answer.LOCAL_COLUMN).findFirst()
+                : Optional.empty();
+    }
+
+    /** The to-one {@code name} goes through, by its path from {@code entity}, or {@code null} when it ends before. */
+    private static String toOneAbove(EntityType<?> entity, String name) {
+        for (int dot = name.indexOf('.'); dot > 0; dot = name.indexOf('.', dot + 1)) {
+            if (attribute(entity, name.substring(0, dot)) instanceof SingularAttribute<?, ?> singular
+                    && singular.isAssociation()) {
+                return name.substring(0, dot);
+            }
+        }
+        return null;
     }
 
     /**

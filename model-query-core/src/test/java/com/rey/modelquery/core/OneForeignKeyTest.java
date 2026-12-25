@@ -6,21 +6,25 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.entry;
 
+import jakarta.persistence.JoinColumn;
 import jakarta.persistence.metamodel.EmbeddableType;
 import jakarta.persistence.metamodel.EntityType;
 import jakarta.persistence.metamodel.Metamodel;
 import jakarta.persistence.metamodel.SingularAttribute;
 import jakarta.persistence.metamodel.Type;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 /**
  * A to-one and its target's id, {@code buyer} and {@code buyer.code}, are one foreign key to the write checks that run
  * against the metamodel, at any depth of embeddables and for each component of a composite id, while any other path
- * below the to-one is another column (spec api/14 R-WRT-13, R-WRT-34, D-389, D-420).
+ * below the to-one is another column (spec api/14 R-WRT-13, R-WRT-34, D-389, D-420). A conflict update asks the
+ * executor which paths through a to-one are foreign key columns, and refuses the others (D-421).
  */
 class OneForeignKeyTest {
 
@@ -208,6 +212,144 @@ class OneForeignKeyTest {
 
         assertThat(insert.conflictUpdateAdds(List.of("place.city", "placed", "status")))
                 .containsExactly("placed", "status");
+    }
+
+    @Test
+    void ac_wrt_56_where_the_provider_cannot_tell_a_do_update_writes_a_to_one_and_its_targets_id_only() {
+        for (String path : List.of("status", "place", "place.city", "buyer", "buyer.code", "place.buyer",
+                "place.buyer.code", "part", "part.id", "part.id.a", "lot", "lot.a")) {
+            assertThatCode(() -> checkForeignKeys(ID, u -> u.setNull(column(path)), Map.of())).as(path)
+                    .doesNotThrowAnyException();
+        }
+        for (String path : List.of("buyer.name", "place.buyer.name", "part.name", "lot.name")) {
+            assertThatThrownBy(() -> checkForeignKeys(ID, u -> u.setNull(column(path)), Map.of())).as(path)
+                    .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                            e -> assertThat(e.code()).isEqualTo(MqCode.MQ1002))
+                    .hasMessage("MQ1002: NewSale." + path + ": doUpdate(...) assigns Sale." + path + ", an attribute "
+                            + "across the association Sale." + path.substring(0, path.lastIndexOf('.')) + ", and the "
+                            + "provider cannot tell whether a foreign key column of Sale holds it; it writes only the "
+                            + "stored row's own columns");
+        }
+    }
+
+    @Test
+    void ac_wrt_56_a_do_update_of_a_to_one_by_an_id_no_foreign_key_holds_names_the_attribute_one_references() {
+        var toCity = Map.of("part.id", ForeignKeyLookup.Answer.JOINS, "part.city",
+                ForeignKeyLookup.Answer.LOCAL_COLUMN);
+
+        assertThatCode(() -> checkForeignKeys(ID, u -> u.set(column("part.city"), "x"), toCity))
+                .doesNotThrowAnyException();
+        assertThatThrownBy(() -> checkForeignKeys(ID, u -> u.setNull(column("part")), toCity))
+                .isInstanceOf(ModelQueryDefinitionException.class)
+                .hasMessage("MQ1804: NewSale.part: doUpdate(...) assigns the to-one Sale.part by its target's id, but "
+                        + "the provider reports that no foreign key column of Sale it can write holds that id; assign "
+                        + "Sale.part.city, which the foreign key references");
+        assertThatThrownBy(() -> checkForeignKeys(ID, u -> u.setNull(column("part")),
+                Map.of("part.id", ForeignKeyLookup.Answer.JOINS)))
+                .isInstanceOf(ModelQueryDefinitionException.class)
+                .hasMessageStartingWith("MQ1804: NewSale.part: ").hasMessageEndingWith("it can write holds that id");
+        assertThatThrownBy(() -> checkForeignKeys(ID, u -> u.set(column("part.id"), "x"), toCity))
+                .isInstanceOf(ModelQueryDefinitionException.class)
+                .hasMessage("MQ1002: NewSale.part.id: doUpdate(...) assigns Sale.part.id, an attribute across the "
+                        + "association Sale.part, and the provider reports that no foreign key column of Sale holds "
+                        + "it; it writes only the stored row's own columns");
+    }
+
+    @Test
+    void ac_wrt_56_a_to_one_and_the_attribute_its_foreign_key_references_are_one_column_to_every_conflict_check() {
+        var toCity = Map.of("lot.city", ForeignKeyLookup.Answer.LOCAL_COLUMN);
+        var lot = column("lot");
+        var city = column("lot.city");
+
+        assertThatThrownBy(() -> checkForeignKeys(ID, u -> u.setNull(lot).set(city, "x"), toCity))
+                .isInstanceOf(ModelQueryDefinitionException.class)
+                .hasMessage("MQ1804: NewSale.lot and NewSale.lot.city: doUpdate(...) assigns one column twice, as a "
+                        + "to-one and the attribute its foreign key references do, or an embeddable and its attribute; "
+                        + "assign it through one of them");
+        assertThatThrownBy(() -> checkForeignKeys(city, u -> u.setNull(lot), toCity))
+                .isInstanceOf(ModelQueryDefinitionException.class)
+                .hasMessage("MQ1804: NewSale.lot: doUpdate(...) assigns a column that the key column NewSale.lot.city "
+                        + "names too; the conflict key and the id stay as stored");
+        var insert = upsert(BUYER, ID, u -> u.setNull(city).set(STATUS, "PAID").where(f -> f.isNotNull(lot)));
+        assertThat(insert.conflictWhereReadsAssigned(METAMODEL, List.of())).containsExactly(
+                entry("lot.city", List.of("lot.city")));
+    }
+
+    @Test
+    void ac_wrt_56_a_to_one_with_several_foreign_key_columns_is_set_from_the_row_by_each_and_by_no_expression() {
+        var sale = METAMODEL.entity(Sale.class);
+        assertThat(InsertMetamodel.rowPaths(sale, "lot")).containsExactly("lot.a", "lot.b");
+        assertThat(InsertMetamodel.rowPaths(sale, "part")).containsExactly("part.id");
+        assertThat(InsertMetamodel.rowPaths(sale, "buyer")).containsExactly("buyer.code");
+        for (String whole : List.of("place.buyer", "place", "part.id", "status")) {
+            assertThat(InsertMetamodel.rowPaths(sale, whole)).containsExactly(whole);
+        }
+
+        assertThatThrownBy(() -> checkForeignKeys(ID, u -> u.setExpression(column("lot"),
+                (stored, incoming, cb) -> incoming), Map.of())).isInstanceOf(ModelQueryDefinitionException.class)
+                .hasMessage("MQ1804: NewSale.lot: doUpdate(...) assigns the to-one Sale.lot, whose foreign key has "
+                        + "several columns, with setExpression(...); assign its attributes one by one, Sale.lot.a, "
+                        + "Sale.lot.b");
+    }
+
+    /** To-ones whose foreign keys do not have as many columns as their target's id has attributes. */
+    static final class Keys {
+        @JoinColumn(name = "pair_x", referencedColumnName = "x")
+        @JoinColumn(name = "pair_y", referencedColumnName = "y")
+        Object pair;
+
+        @JoinColumn(name = "lot_code", referencedColumnName = "code")
+        Object lotByCode;
+    }
+
+    @Test
+    void ac_wrt_56_a_conflict_where_counts_a_to_one_by_its_foreign_keys_columns_not_by_its_targets_id()
+            throws NoSuchFieldException {
+        SingularAttribute<?, ?> id = attribute("id", Map.of("isId", true));
+        var pair = attribute("pair", Map.of("isAssociation", true, "getType", target(id), "getJavaMember",
+                Keys.class.getDeclaredField("pair")));
+        var lotByCode = attribute("lotByCode", Map.of("isAssociation", true, "getType",
+                target(attribute("a", Map.of("isId", true)), attribute("b", Map.of("isId", true))), "getJavaMember",
+                Keys.class.getDeclaredField("lotByCode")));
+        var attributes = Map.of("pair", pair, "lotByCode", lotByCode, "pairOnly", embeddable("pairOnly", pair),
+                "lotOnly", embeddable("lotOnly", lotByCode), "both", embeddable("both", lotByCode, pair));
+        var metamodel = fake(Metamodel.class, Map.of("entity", fake(EntityType.class, Map.of(
+                "getSingularAttributes", Set.of(), "getAttribute",
+                (Function<Object[], Object>) args -> attributes.get(args[0])))));
+
+        Map.of("pair", List.of("pair_x", "pair_y"), "lotByCode", List.of("lotByCode"),
+                "pairOnly", List.of("pair_x", "pair_y"), "lotOnly", List.of("lotOnly"),
+                "both", List.of("both.lotByCode", "pair_x", "pair_y")).forEach((name, columns) -> {
+                    var insert = upsert(BUYER, ID, u -> u.setNull(column(name))
+                            .where(f -> f.isNotNull(column(name))));
+                    assertThat(insert.conflictWhereReadsAssigned(metamodel, List.of()))
+                            .containsExactly(entry(name, columns));
+                });
+    }
+
+    private static SingularAttribute<?, ?> attribute(String name, Map<String, Object> answers) {
+        var all = new HashMap<>(answers);
+        all.put("getName", name);
+        return fake(SingularAttribute.class, all);
+    }
+
+    private static EntityType<?> target(SingularAttribute<?, ?>... ids) {
+        return fake(EntityType.class, Map.of("getSingularAttributes", Set.of(ids)));
+    }
+
+    private static SingularAttribute<?, ?> embeddable(String name, SingularAttribute<?, ?>... parts) {
+        return attribute(name, Map.of("getType", fake(EmbeddableType.class, Map.of("getSingularAttributes",
+                Set.of(parts), "getAttribute", (Function<Object[], Object>) args -> Stream.of(parts)
+                        .filter(part -> part.getName().equals(args[0])).findFirst().orElseThrow()))));
+    }
+
+    /** The foreign key checks of a {@code doUpdate}, with a lookup that knows {@code answers} and no other path. */
+    private static void checkForeignKeys(ColumnField<NewSale, Sale, ?> key,
+            Function<ConflictUpdate<Sale, NewSale>, ConflictUpdate.Action<Sale, NewSale>> update,
+            Map<String, ForeignKeyLookup.Answer> answers) {
+        var buyer = key == ID ? BUYER : column(key.name());
+        upsert(buyer, key, update).checkConflictForeignKeys(METAMODEL.entity(Sale.class),
+                (entity, path) -> answers.getOrDefault(path, ForeignKeyLookup.Answer.UNKNOWN));
     }
 
     private static ModelUpdate<Sale, NewSale> update(ColumnField<NewSale, Sale, String> first,
