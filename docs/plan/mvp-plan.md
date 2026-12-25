@@ -1353,6 +1353,7 @@ A finding keeps the id given here, with its meaning in brackets.
 | M52.15 Write guards (`opus` / `high`) | 5-L1 (conflict keys compared before conversion), 5-L2 (one foreign key set twice), 5-L3 (NULL `@Version` stays NULL), 9-L3 (`Date` assignment refused) | Converted duplicate keys are `MQ1808`; one foreign key set twice is refused; `Date` assignments run through every write path |
 | M52.34 `doUpdate` paths across an association (`opus` / `high`) | A `doUpdate` assignment whose path crosses an association writes the root's own column of the same name: a to-one mapped by `referencedColumnName` to a non-id column overwrites the row's id, `parent.status` overwrites `status`; the guard of M52.15 misses such a to-one too | No `doUpdate` writes a column it does not name; what cannot be written is refused by a code before any statement, on both lines and every vendor |
 | M52.35 To-ones written by id (`opus` / `high`) | A to-one inside an embeddable, or one with an `@IdClass` target, written by id fails with an uncoded provider error or a `NullPointerException` | Each write path either stores the right key or is refused by a code before any statement |
+| M52.36 Foreign keys the provider joins or cannot place (`opus` / `high`) | `isNull(toOne)` in a bulk update or delete misses the rows with a null key where the target is `@SoftDelete` (7.4: `@SQLRestriction`); `setFromRow` of an entity-typed to-one in an embeddable under a `where` is a raw `ClassCastException` on MySQL; four copies and writes of D-422's "Not covered" store a wrong key or refuse a right one | No bulk write misses such a row; each of the others stores the right key or is refused by a code before any statement; a plain to-one of a `JOINED` parent is copied again |
 | M52.29 `Date` model columns on Hibernate 7.4 (`opus` / `high`) | Insert-values into a `DATE` or `TIME` attribute declared `java.util.Date` fails with an uncoded error; `ModelUpdate.set` on a `TIME` one can store an hour off | Every write path stores the same value on both lines, in a time zone whose offset has changed since 1970 |
 | M52.30 Chunked delete over a `RIGHT` path (`opus` / `high`) | A chunked `ModelDelete` whose own filter reads a `RIGHT` path can fail with `MQ2201` after it deleted rows: the join adds a row without a key, which the next key select reads | The delete ends normally with exactly the matching rows gone, chunked or not; the update and key-first paths are checked for the same |
 | M52.31 A condition lost in a nested `exists` (`opus` / `high`) | Defect 1 of D-419: a custom predicate inside a to-many `exists` that reads an `INNER` to-one of the root loses its `on(...)` | `list` and every other read return the right rows; `losesCondition` is gone from the enumeration |
@@ -1383,8 +1384,9 @@ One commit per slice, in table order (R-REL-04).
 - M52.27 and M52.28 come from the count defects of M52.24 to M52.26 and follow M52.26 directly, before M52.15 (`JoinContext`).
   Random nightly shapes, a nightly run without Hibernate's assertions and mutation tests of `JoinContext` wait until after 0.22.0.
 - M52.29 to M52.35 were found by M52.15 and by M52.28's enumeration, and accepted on 2026-12-25. They follow M52.15 in this
-  order: M52.34, M52.35, M52.29, M52.30, M52.31, M52.32, M52.33. M52.33 and M52.35 are the first to postpone. Defect 3 of D-419
+  order: M52.34, M52.35, M52.36, M52.29, M52.30, M52.31, M52.32, M52.33. M52.33 and M52.35 are the first to postpone. Defect 3 of D-419
   stays a documented refusal, and a treated root's count keeps leaving out rows without a root (R-AGG-19, D-407).
+- M52.36 was found while building M52.34 and M52.35, and accepted on 2026-12-25 (`HibernateForeignKeys`, `InsertMetamodel`).
 - Processor: M52.3, M52.10, M52.16, M52.21 in that order. M52.10 also needs M52.9's rule text (D-373).
 - M52.15 follows M52.9 (`InsertMetamodel`) and M52.7 (executor). M52.19 follows every slice that adds or removes a
   throw (M52.1 to M52.18).
@@ -1557,6 +1559,15 @@ Tests: `EntityJoinSemiJoinTest`, the `SubSelect` and path `exists` classes. Spec
 
 **M52.35** `core/InsertMetamodel.java`, `core/ModelUpdate.java` (`checkToOneId`, the bind by reference). Spec: `api/14` R-WRT-14,
 R-WRT-34. Work where the provider allows it, else a code; the two Hibernate lines differ, so test each path on both.
+
+**M52.36** `hib/HibernateForeignKeys.java` (`column`, `holdsTable`), `core/InsertMetamodel.java` (`alwaysJoined`, `checkCopiedForeignKey`,
+`sameReference`, `checkNoCollection`). Spec: `api/10` R-COL-29, `vendor/40` R-VND-13, `api/14` R-WRT-27, R-WRT-34, D-136, D-421, D-422.
+- `foreignKeyColumn` answers `JOINS` for a to-one by name whose target the provider always joins, so `MQ1004` refuses the filter.
+  `alwaysJoined` relies on today's pair of answers and needs another signal first.
+- `setFromRow` of an entity-typed to-one in an embeddable, in a `doUpdate` with a `where`: a code; `set` and `setNull` stay.
+- D-422's "Not covered": a to-one of a `JOINED` parent is copied again, without calling the parent's table the entity's own
+  elsewhere; a `map` of a whole embeddable checks each to-one in it; one between two to-ones of an `@EmbeddedId` is checked (its
+  `MQ1004` answers change too); a `doUpdate` path through a collection only a subclass declares is `MQ1002`.
 
 **M52.29** `jpa/WriteAssignments.java` (the conversion of M52.15), `hib/HibernateInsertSupport.java`, `core/ModelUpdate.java`.
 Spec: `api/14` R-WRT-14, D-122, D-420. Reuse the conversion rather than add a second one; a filter bind on such a column is
