@@ -1,6 +1,7 @@
 package com.rey.modelquery.core;
 
 import static jakarta.persistence.criteria.JoinType.LEFT;
+import static com.rey.modelquery.core.OneForeignKeyTest.METAMODEL;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -126,9 +127,10 @@ class InsertDefinitionTest {
         var approved = ColumnField.of(Order.class, ROOT, "approved", Boolean.class, String.class, new FlagConverter());
         ModelInsert<Order, NewOrder> insert = select().set(CREATED_BY, "batch").set(approved, true).all().build();
 
-        assertThat(insert.selectParameters()).containsExactly(entry("mqConstant0", "batch"),
+        assertThat(insert.selectParameters(METAMODEL)).containsExactly(entry("mqConstant0", "batch"),
                 entry("mqConstant1", "Y"));
-        assertThatThrownBy(() -> values(FIRST).build().selectParameters()).isInstanceOf(IllegalStateException.class)
+        assertThatThrownBy(() -> values(FIRST).build().selectParameters(METAMODEL))
+                .isInstanceOf(IllegalStateException.class)
                 .hasMessage("Order (1 row): an insert-values has no source select");
     }
 
@@ -352,15 +354,15 @@ class InsertDefinitionTest {
 
         assertThat(insert.rowCount()).isEqualTo(3);
         // The converter writes Y and N for the flag; a null stays null and is not converted.
-        assertThat(insert.valueRows(1, 3)).containsExactly(Arrays.asList(2L, "b", "NEW", "N", "tck"),
+        assertThat(insert.valueRows(METAMODEL, 1, 3)).containsExactly(Arrays.asList(2L, "b", "NEW", "N", "tck"),
                 Arrays.asList(3L, null, "NEW", null, "tck"));
         // Each call returns new lists, so the engine may append a drawn key without changing the definition.
-        insert.valueRows(0, 1).get(0).add(99L);
-        assertThat(insert.valueRows(0, 1)).containsExactly(Arrays.asList(1L, "a", "NEW", "Y", "tck"));
+        insert.valueRows(METAMODEL, 0, 1).get(0).add(99L);
+        assertThat(insert.valueRows(METAMODEL, 0, 1)).containsExactly(Arrays.asList(1L, "a", "NEW", "Y", "tck"));
         var select = ModelInsert.select(COLUMNS, SOURCE).map(ID, SOURCE_ID).map(REF, SOURCE_REF)
                 .map(STATUS, SOURCE_STATUS).map(FLAGGED, SOURCE_FLAGGED_CONVERTED).all().build();
         assertThatThrownBy(select::rowCount).isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> select.valueRows(0, 0)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> select.valueRows(METAMODEL, 0, 0)).isInstanceOf(IllegalStateException.class);
     }
 
     @Test
@@ -609,15 +611,15 @@ class InsertDefinitionTest {
                         .where(f -> f.in(STATUS, List.of("NEW", "PAID")).ne(FLAGGED, true)))
                 .build();
         // where: 3 values; assignments: 3 and the version increment; values: the set, the setNull and the increment
-        assertThat(upsert.conflictBinds(List.of())).isEqualTo(3 * 5 + 3);
-        assertThat(upsert.conflictRepeatedBinds(List.of())).isEqualTo(3 * 4);
+        assertThat(upsert.conflictBinds(METAMODEL, List.of())).isEqualTo(3 * 5 + 3);
+        assertThat(upsert.conflictRepeatedBinds(METAMODEL, List.of())).isEqualTo(3 * 4);
 
         ModelInsert<Order, NewOrder> kept = values().onConflict(REF)
                 .doUpdate(u -> u.setFromRow(STATUS)).keepVersion().build();
-        assertThat(kept.conflictBinds(List.of())).isZero();
-        assertThat(kept.conflictRepeatedBinds(List.of())).isZero();
-        assertThat(values().onConflict(REF).doNothing().build().conflictBinds(List.of())).isZero();
-        assertThat(values().build().conflictBinds(List.of())).isZero();
+        assertThat(kept.conflictBinds(METAMODEL, List.of())).isZero();
+        assertThat(kept.conflictRepeatedBinds(METAMODEL, List.of())).isZero();
+        assertThat(values().onConflict(REF).doNothing().build().conflictBinds(METAMODEL, List.of())).isZero();
+        assertThat(values().build().conflictBinds(METAMODEL, List.of())).isZero();
     }
 
     @Test
@@ -629,10 +631,10 @@ class InsertDefinitionTest {
         // The clause sets the note and the status itself; it adds the updatedBy assignment alone
         List<String> written = List.of("note", "updatedBy", "status");
         assertThat(upsert.conflictUpdateAdds(written)).containsExactly("updatedBy");
-        assertThat(upsert.conflictBinds(written)).isEqualTo(3 * 6 + 4);
-        assertThat(upsert.conflictRepeatedBinds(written)).isEqualTo(3 * 5);
-        assertThat(values().onConflict(REF).doNothing().build().conflictBinds(written)).isZero();
-        assertThat(values().build().conflictRepeatedBinds(written)).isZero();
+        assertThat(upsert.conflictBinds(METAMODEL, written)).isEqualTo(3 * 6 + 4);
+        assertThat(upsert.conflictRepeatedBinds(METAMODEL, written)).isEqualTo(3 * 5);
+        assertThat(values().onConflict(REF).doNothing().build().conflictBinds(METAMODEL, written)).isZero();
+        assertThat(values().build().conflictRepeatedBinds(METAMODEL, written)).isZero();
         assertThat(values().build().conflictUpdateAdds(written)).isEmpty();
     }
 
@@ -656,13 +658,13 @@ class InsertDefinitionTest {
         });
         // The where repeats per assignment, the setExpression one included: 1 * (2 + the version increment + 1), plus
         // the set's value and the increment's, and none for the setExpression itself.
-        assertThat(upsert.conflictBinds(List.of())).isEqualTo(1 * 4 + 2);
-        assertThat(upsert.conflictRepeatedBinds(List.of())).isEqualTo(1 * 3);
+        assertThat(upsert.conflictBinds(METAMODEL, List.of())).isEqualTo(1 * 4 + 2);
+        assertThat(upsert.conflictRepeatedBinds(METAMODEL, List.of())).isEqualTo(1 * 3);
 
         // The setExpression column counts as an assigned column, so a where reading it is R-WRT-34's case
         ModelInsert<Order, NewOrder> read = values().onConflict(REF)
                 .doUpdate(u -> u.setExpression(STATUS, newest).where(f -> f.eq(STATUS, "NEW"))).keepVersion().build();
-        assertThat(read.conflictWhereReadsAssigned(OneForeignKeyTest.METAMODEL, List.of()))
+        assertThat(read.conflictWhereReadsAssigned(METAMODEL, List.of()))
                 .containsOnlyKeys("status");
     }
 

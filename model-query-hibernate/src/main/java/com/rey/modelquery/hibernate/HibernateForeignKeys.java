@@ -9,6 +9,8 @@ import org.hibernate.metamodel.mapping.EntityAssociationMapping;
 import org.hibernate.metamodel.mapping.EntityMappingType;
 import org.hibernate.metamodel.mapping.ForeignKeyDescriptor;
 import org.hibernate.metamodel.mapping.ManagedMappingType;
+import org.hibernate.metamodel.mapping.ModelPart;
+import org.hibernate.metamodel.mapping.PluralAttributeMapping;
 import org.hibernate.persister.entity.EntityPersister;
 import org.hibernate.persister.entity.UnionSubclassEntityPersister;
 
@@ -26,6 +28,7 @@ final class HibernateForeignKeys {
     static ForeignKeyColumn column(SessionFactoryImplementor sf, Class<?> entity, String toOne) {
         EntityPersister persister = sf.getMappingMetamodel().findEntityDescriptor(entity);
         ManagedMappingType owner = persister;
+        String table = null;
         String[] segments = toOne.split("\\.");
         for (int i = 0; owner != null && i < segments.length; i++) {
             AttributeMapping attribute = owner.findAttributeMapping(segments[i]);
@@ -34,22 +37,31 @@ final class HibernateForeignKeys {
                 boolean local = below.isEmpty() ? association.isReferenceToPrimaryKey()
                         : association.isFkOptimizationAllowed()
                                 && association.getTargetKeyPropertyNames().contains(below);
-                return local && ownColumn(association, persister) ? ForeignKeyColumn.LOCAL_COLUMN
+                return local && ownColumn(association, persister, table) ? ForeignKeyColumn.LOCAL_COLUMN
                         : ForeignKeyColumn.JOINS;
             }
-            owner = attribute instanceof EmbeddableValuedModelPart embedded ? embedded.getEmbeddableTypeDescriptor()
-                    : null;
+            ModelPart part = attribute;
+            if (attribute instanceof PluralAttributeMapping collection) {
+                part = collection.getElementDescriptor();
+                table = collection.getSeparateCollectionTable();
+            }
+            owner = part instanceof EmbeddableValuedModelPart embedded ? embedded.getEmbeddableTypeDescriptor() : null;
         }
         return ForeignKeyColumn.UNKNOWN;
     }
 
-    /** Whether {@code association}'s foreign key is a column of {@code entity}'s own table, with no forced join. */
-    private static boolean ownColumn(EntityAssociationMapping association, EntityPersister entity) {
+    /**
+     * Whether {@code association}'s foreign key is a column of {@code entity}'s own table, or of {@code collection},
+     * that of the element collection it is in, with no forced join.
+     */
+    private static boolean ownColumn(EntityAssociationMapping association, EntityPersister entity,
+            String collection) {
         ForeignKeyDescriptor key = association.getForeignKeyDescriptor();
         boolean[] formula = new boolean[1];
         key.getKeyPart().forEachSelectable((index, selectable) -> formula[0] |= selectable.isFormula());
         return association.getSideNature() == ForeignKeyDescriptor.Nature.KEY && !hasNotFoundAction(association)
-                && !formula[0] && holdsTable(entity, key.getKeyTable());
+                && !formula[0] && (collection == null ? holdsTable(entity, key.getKeyTable())
+                        : sameTable(collection, key.getKeyTable()));
     }
 
     /**

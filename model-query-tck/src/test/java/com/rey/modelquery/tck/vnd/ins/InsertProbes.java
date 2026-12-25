@@ -2,6 +2,7 @@ package com.rey.modelquery.tck.vnd.ins;
 
 import com.rey.modelquery.tck.col.JoinTestSupport;
 import com.rey.modelquery.tck.harness.TckDatabase;
+import com.rey.modelquery.tck.harness.TckVendor;
 import com.rey.modelquery.tck.sql.SqlSnapshots;
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -26,6 +27,7 @@ import org.hibernate.engine.spi.SharedSessionContractImplementor;
 import org.hibernate.generator.BeforeExecutionGenerator;
 import org.hibernate.generator.EventType;
 import org.hibernate.generator.Generator;
+import org.junit.jupiter.api.Assumptions;
 
 /**
  * The D-116 vendor spike's harness: a factory over the {@code ins_*} probe entities that creates and drops its own
@@ -166,6 +168,11 @@ public final class InsertProbes implements AutoCloseable {
     /** The statements recorded since the last {@link #inTransaction} or {@link #forget}. */
     public List<String> statements() {
         return List.copyOf(recorded);
+    }
+
+    /** Skips the running test on a database without sequences; a test outside this package never asks for its vendor. */
+    public static void assumeSequences(TckDatabase db) {
+        Assumptions.assumeTrue(db.vendor() != TckVendor.MYSQL, "MySQL has no sequences");
     }
 
     /** The running Hibernate's major version. */

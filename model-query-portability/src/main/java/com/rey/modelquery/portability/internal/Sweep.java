@@ -157,7 +157,7 @@ public final class Sweep {
             }
         }
         List<String> updated = v.conflictUpdateAdds(assigned(config, v.rootEntity(), WriteKind.UPDATE).toList());
-        int free = Math.max(0, profile.maxBindParameters() - v.conflictBinds(updated));
+        int free = Math.max(0, profile.maxBindParameters() - v.conflictBinds(metamodel, updated));
         int perStatement = Math.min(free / Math.max(1, binds), profile.maxValuesRows());
         return v.rowCount() > Math.max(1, perStatement);
     }

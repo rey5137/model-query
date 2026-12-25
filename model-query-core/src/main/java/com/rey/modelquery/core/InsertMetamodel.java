@@ -1,5 +1,7 @@
 package com.rey.modelquery.core;
 
+import jakarta.persistence.AssociationOverride;
+import jakarta.persistence.IdClass;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.Temporal;
@@ -13,6 +15,11 @@ import jakarta.persistence.metamodel.PluralAttribute;
 import jakarta.persistence.metamodel.SingularAttribute;
 import jakarta.persistence.metamodel.Type;
 import java.lang.reflect.AnnotatedElement;
+import java.lang.reflect.Field;
+import java.lang.reflect.Member;
+import java.lang.reflect.Method;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.TypeVariable;
 import java.sql.Time;
 import java.sql.Timestamp;
 import java.util.ArrayList;
@@ -21,16 +28,25 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Optional;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * The checks of an insert definition against the JPA metamodel, which {@code build()} cannot see: an executor runs
  * them on the definition's first execution per factory, before any statement (D-61, D-117).
  */
 final class InsertMetamodel {
+
+    /** The provider annotation that has a to-one's target joined, by name: core does not see the provider (INV-7). */
+    private static final String NOT_FOUND = "org.hibernate.annotations.NotFound";
+
+    /** The annotations by which a to-one's foreign key references other columns than its {@code @JoinColumn}s name. */
+    private static final Set<String> OTHER_REFERENCES = Set.of("jakarta.persistence.JoinTable",
+            "org.hibernate.annotations.JoinFormula", "org.hibernate.annotations.JoinColumnOrFormula",
+            "org.hibernate.annotations.JoinColumnsOrFormulas", "org.hibernate.annotations.PropertyRef");
 
     private InsertMetamodel() {
     }
@@ -192,16 +208,439 @@ final class InsertMetamodel {
     }
 
     /**
-     * {@code name}, an attribute of {@code entity} an insert-select writes, with the target's id attribute appended
-     * when it is a to-one: the select copies the id, as {@code checkMappings} lets a to-one take one (R-WRT-27).
+     * The attribute of {@code entity} that {@code column} writes, with the target's id attribute appended when it is a
+     * to-one: the select of an insert-select copies the id, as {@code checkMappings} lets a to-one take one (R-WRT-27).
+     * One inside an embeddable that the column holds as its entity, and one whose target has an {@code @IdClass}, are
+     * named alone.
      */
-    static String toOneIdPath(EntityType<?> entity, String name) {
-        if (name.indexOf('.') < 0 && attribute(entity, name) instanceof SingularAttribute<?, ?> singular
-                && singular.isAssociation() && singular.getType() instanceof IdentifiableType<?> target
-                && target.hasSingleIdAttribute()) {
+    static String toOneIdPath(EntityType<?> entity, ColumnField<?, ?, ?> column) {
+        String name = column.name();
+        SingularAttribute<?, ?> toOne = toOne(entity, name);
+        if (toOne != null && toOne.getType() instanceof IdentifiableType<?> target && target.hasSingleIdAttribute()
+                && (name.indexOf('.') < 0 || !holdsEntity(column, toOne))) {
             return name + "." + singleId(target).getName();
         }
         return name;
+    }
+
+    /**
+     * The attributes an insert or a conflict update writes a value of {@code column} to, each with where its value is:
+     * {@link #toOneIdPath} alone, or for a to-one by a composite id one for each attribute of the key, ordered by name
+     * at each level. The provider binds a whole key by its class, which an {@code @IdClass} has no mapping for and
+     * another attribute of the key's class may give the wrong one (R-WRT-30, D-422).
+     */
+    static List<KeyPart> writtenParts(EntityType<?> entity, ColumnField<?, ?, ?> column) {
+        SingularAttribute<?, ?> toOne = toOne(entity, column.name());
+        if (toOne != null && !holdsEntity(column, toOne)) {
+            var parts = new ArrayList<KeyPart>();
+            if (addKeyParts(column.name(), toOne, List.of(), parts)) {
+                return parts;
+            }
+        }
+        return List.of(new KeyPart(toOneIdPath(entity, column), List.of()));
+    }
+
+    /**
+     * Adds the parts of a key of {@code toOne}'s target, which {@code members} lead to; false when a property of the
+     * {@code @IdClass} cannot be read, or holds an entity rather than its id.
+     */
+    private static boolean addKeyParts(String path, SingularAttribute<?, ?> toOne, List<Member> members,
+            List<KeyPart> parts) {
+        var target = (IdentifiableType<?>) toOne.getType();
+        if (target.hasSingleIdAttribute()) {
+            addValueParts(path, singleId(target), members, parts);
+            return true;
+        }
+        Class<?> key = idType(target);
+        for (SingularAttribute<?, ?> id : byName(target.getSingularAttributes())) {
+            if (!id.isId()) {
+                continue;
+            }
+            // The metamodel has no attributes of an @IdClass, which is read by the access type of the entity's own ids
+            Member member = key == null ? null : KeyPart.property(key, id.getName(),
+                    id.getJavaMember() instanceof Method);
+            if (member == null) {
+                return false;
+            }
+            if (!id.isAssociation()) {
+                addValueParts(path, id, KeyPart.then(members, member), parts);
+            } else if (KeyPart.type(member).isAssignableFrom(id.getType().getJavaType())
+                    || !addKeyParts(path + "." + id.getName(), id, KeyPart.then(members, member), parts)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Adds {@code attribute}, below {@code owner}: each attribute of an embeddable, at any depth, or the embeddable
+     * itself when it holds an association or a property that cannot be read.
+     */
+    private static void addValueParts(String owner, SingularAttribute<?, ?> attribute, List<Member> members,
+            List<KeyPart> parts) {
+        String path = owner + "." + attribute.getName();
+        if (attribute.getType() instanceof EmbeddableType<?> embeddable && readable(embeddable)) {
+            for (SingularAttribute<?, ?> part : byName(embeddable.getSingularAttributes())) {
+                addValueParts(path, part, KeyPart.then(members, KeyPart.embedded(embeddable.getJavaType(), part)),
+                        parts);
+            }
+        } else {
+            parts.add(new KeyPart(path, members));
+        }
+    }
+
+    /** Whether each attribute of {@code embeddable}, at any depth, is a value one of its properties holds. */
+    private static boolean readable(EmbeddableType<?> embeddable) {
+        return !embeddable.getAttributes().isEmpty() && embeddable.getAttributes().stream().allMatch(part ->
+                part instanceof SingularAttribute<?, ?> singular && !singular.isAssociation()
+                        && KeyPart.embedded(embeddable.getJavaType(), part) != null
+                        && !(singular.getType() instanceof EmbeddableType<?> nested && !readable(nested)));
+    }
+
+    private static List<SingularAttribute<?, ?>> byName(Set<? extends SingularAttribute<?, ?>> attributes) {
+        return attributes.stream().<SingularAttribute<?, ?>>map(attribute -> attribute)
+                .sorted(Comparator.comparing(Attribute::getName)).toList();
+    }
+
+    /**
+     * The declared type a value of {@code part}, a part of {@code column}'s, binds as: {@link #storedType}, or for a
+     * to-one whose target's id is a type variable the type the provider reports for it, which it checks a value by.
+     */
+    static Class<?> partType(EntityType<?> entity, ColumnField<?, ?, ?> column, KeyPart part) {
+        if (part.members().isEmpty() && !part.path().equals(column.name())) {
+            Class<?> reported = ColumnField.boxed(attribute(entity, part.path()).getJavaType());
+            if (reported != column.attributeType() && reported.isAssignableFrom(column.attributeType())) {
+                return reported;
+            }
+        }
+        return part.members().isEmpty() ? storedType(entity, column.name(), column.attributeType())
+                : storedType(entity, part.path(), ColumnField.boxed(attribute(entity, part.path()).getJavaType()));
+    }
+
+    /** The to-one {@code name} names, itself or through embeddables, or {@code null} for any other attribute. */
+    static SingularAttribute<?, ?> toOne(EntityType<?> entity, String name) {
+        return toOneAbove(entity, name) == null && attribute(entity, name) instanceof SingularAttribute<?, ?> toOne
+                && toOne.isAssociation() && toOne.getType() instanceof IdentifiableType<?> ? toOne : null;
+    }
+
+    /**
+     * The boxed id type of {@code target}; for an {@code @IdClass} that the metamodel does not report, as Hibernate 6
+     * does not, the class its annotation names. {@code null} when neither tells.
+     */
+    static Class<?> idType(IdentifiableType<?> target) {
+        if (target.getIdType() != null) {
+            return ColumnField.boxed(target.getIdType().getJavaType());
+        }
+        for (Class<?> type = target.getJavaType(); type != null; type = type.getSuperclass()) {
+            IdClass declared = type.getDeclaredAnnotation(IdClass.class);
+            if (declared != null) {
+                return declared.value();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether {@code type} is the type of {@code target}'s single id where the metamodel reports only what its type
+     * variable is bound by, as for {@code Tag extends Base<Long>} and {@code @Id ID id} of
+     * {@code Base<ID extends Serializable>}. One that the class declarations do not settle takes any type the bound
+     * does.
+     */
+    static boolean narrowsId(Class<?> type, IdentifiableType<?> target) {
+        Class<?> reported = idType(target);
+        Class<?> given = givenIdType(target);
+        return reported != null && reported.isAssignableFrom(type) && (given == null || given.isAssignableFrom(type));
+    }
+
+    /**
+     * The boxed type that {@code target}'s class gives its single id, a type variable of a mapped superclass included;
+     * {@code null} for a composite one of several attributes, or where the declarations do not tell.
+     */
+    private static Class<?> givenIdType(IdentifiableType<?> target) {
+        if (!target.hasSingleIdAttribute()) {
+            return null;
+        }
+        Member member = singleId(target).getJavaMember();
+        java.lang.reflect.Type type = member instanceof Field field ? field.getGenericType()
+                : member instanceof Method getter ? getter.getGenericReturnType() : null;
+        var given = new HashMap<java.lang.reflect.Type, java.lang.reflect.Type>();
+        for (Class<?> owner = target.getJavaType(); owner != null; owner = owner.getSuperclass()) {
+            if (owner.getGenericSuperclass() instanceof ParameterizedType superclass) {
+                TypeVariable<?>[] variables = owner.getSuperclass().getTypeParameters();
+                for (int v = 0; v < variables.length; v++) {
+                    given.put(variables[v], superclass.getActualTypeArguments()[v]);
+                }
+            }
+        }
+        while (type instanceof TypeVariable<?>) {
+            type = given.get(type);
+        }
+        return type instanceof Class<?> found ? ColumnField.boxed(found)
+                : type instanceof ParameterizedType generic ? (Class<?>) generic.getRawType() : null;
+    }
+
+    /**
+     * Checks that {@code column}, which a write assigns or an insert keys its conflict by, goes through no collection:
+     * its rows are another table's, and the provider would write the root's own column of the same name.
+     *
+     * @throws ModelQueryDefinitionException {@code MQ1002} otherwise (D-422)
+     */
+    static void checkNoCollection(EntityType<?> entity, ColumnField<?, ?, ?> column) {
+        String name = column.name();
+        for (int dot = name.indexOf('.'); dot > 0; dot = name.indexOf('.', dot + 1)) {
+            if (attribute(entity, name.substring(0, dot)) instanceof PluralAttribute) {
+                String root = entity.getJavaType().getSimpleName();
+                throw new ModelQueryDefinitionException(MqCode.MQ1002, column + ": a write through the collection "
+                        + root + "." + name.substring(0, dot) + ", whose rows are another table's; it writes only "
+                        + root + "'s own columns");
+            }
+        }
+    }
+
+    /**
+     * Checks that {@code column}, which an insert or a conflict update writes, has its target's id type when it is a
+     * to-one written by id. One that holds the target itself, or whose type a value of the id type is one of, passes.
+     *
+     * @throws ModelQueryDefinitionException {@code MQ1001} otherwise (INV-3, R-WRT-14)
+     */
+    static void checkToOneType(EntityType<?> entity, ColumnField<?, ?, ?> column) {
+        SingularAttribute<?, ?> toOne = toOne(entity, column.name());
+        if (toOne == null || holdsEntity(column, toOne)) {
+            return;
+        }
+        var target = (IdentifiableType<?>) toOne.getType();
+        Class<?> idType = idType(target);
+        if (idType != null && !column.attributeType().isAssignableFrom(idType)
+                && !ColumnField.reads(column.attributeType(), idType) && !narrowsId(column.attributeType(), target)) {
+            throw notTheId(entity, column, target);
+        }
+    }
+
+    /**
+     * Refuses a value written to {@code column}, a to-one by an embedded id, where the metamodel reports no attributes
+     * of the id, as Hibernate does not for a type variable of a mapped superclass: an insert writes a key by them.
+     *
+     * @throws ModelQueryDefinitionException {@code MQ1001} for such a to-one (R-WRT-30, D-422)
+     */
+    static void checkKeyAttributes(EntityType<?> entity, ColumnField<?, ?, ?> column) {
+        SingularAttribute<?, ?> toOne = toOne(entity, column.name());
+        if (toOne != null && !holdsEntity(column, toOne) && toOne.getType() instanceof IdentifiableType<?> target
+                && target.hasSingleIdAttribute() && singleId(target).getType() instanceof EmbeddableType<?> id
+                && id.getAttributes().isEmpty()) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1001, column + ": an insert writes the to-one "
+                    + entity.getJavaType().getSimpleName() + "." + column.name() + " by each attribute of its id, and "
+                    + "the provider reports the id of " + target.getJavaType().getSimpleName() + " as "
+                    + id.getJavaType().getSimpleName() + ", with none; declare the @EmbeddedId in the entity, or write "
+                    + "it with an update or persist(...)");
+        }
+    }
+
+    /** {@code MQ1001} for {@code column}, a to-one of {@code entity} to {@code target}, whose id is of another type. */
+    static ModelQueryDefinitionException notTheId(EntityType<?> entity, ColumnField<?, ?, ?> column,
+            IdentifiableType<?> target) {
+        Class<?> given = givenIdType(target);
+        Class<?> idType = given != null ? given : idType(target);
+        return new ModelQueryDefinitionException(MqCode.MQ1001, column + ": writes the to-one "
+                + entity.getJavaType().getSimpleName() + "." + column.name() + " by id, whose type is "
+                + idType.getSimpleName() + ", not " + column.attributeType().getSimpleName());
+    }
+
+    /**
+     * Refuses an expression assigned to {@code column} where it is a to-one whose foreign key has several columns: an
+     * expression is one value, and Hibernate 6 renders the first column of such a path for each of them. Refuses one
+     * too whose target's id the provider knows only by a type variable's bound, which it assigns no expression of the
+     * id's own type to.
+     *
+     * @throws ModelQueryDefinitionException {@code MQ1609} for the first, {@code MQ1001} for the second (R-WRT-14,
+     *     D-422)
+     */
+    static void checkExpressionColumn(EntityType<?> entity, ColumnField<?, ?, ?> column) {
+        if (severalColumns(entity, column.name())) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1609, column + ": setExpression(...) on the to-one "
+                    + entity.getJavaType().getSimpleName() + "." + column.name() + ", whose foreign key has several "
+                    + "columns; an expression is one value, so write it with set(column, id)");
+        }
+        SingularAttribute<?, ?> toOne = toOne(entity, column.name());
+        Class<?> reported = toOne == null || holdsEntity(column, toOne) ? null
+                : idType((IdentifiableType<?>) toOne.getType());
+        if (reported != null && reported != column.attributeType()
+                && reported.isAssignableFrom(column.attributeType())) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1001, column + ": setExpression(...) on the to-one "
+                    + entity.getJavaType().getSimpleName() + "." + column.name() + ", whose id the provider reports as "
+                    + reported.getSimpleName() + ", not " + column.attributeType().getSimpleName()
+                    + "; write it with set(column, id)");
+        }
+    }
+
+    /**
+     * Checks that an insert-select's {@code set(...)} of {@code column} is no to-one by its entity: the provider's
+     * select reads the constant as one value, and an entity is none.
+     *
+     * @throws ModelQueryDefinitionException {@code MQ1801} for one (R-WRT-27, D-422)
+     */
+    static void checkSelectedConstant(EntityType<?> entity, ColumnField<?, ?, ?> column) {
+        SingularAttribute<?, ?> toOne = toOne(entity, column.name());
+        if (toOne != null && holdsEntity(column, toOne)) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1801, column + ": an insert-select's set(...) writes the "
+                    + "to-one " + entity.getJavaType().getSimpleName() + "." + column.name() + " by its entity, which "
+                    + "is no value the source select can hold; set it by its target's id");
+        }
+    }
+
+    /**
+     * Checks that a to-one {@code column} an insert writes has its value in the root's foreign key: the target's id,
+     * where it is written by id, or an attribute of the entity, where the column holds that.
+     *
+     * @throws ModelQueryDefinitionException {@code MQ1801} for one that {@code lookup} reports it does not, as with a
+     *     {@code referencedColumnName} of another attribute, {@code @NotFound} or a target the provider always joins,
+     *     the last two by entity too ({@link #joinsTarget}, R-WRT-30, D-422)
+     */
+    static void checkInsertColumn(EntityType<?> entity, ColumnField<?, ?, ?> column, ForeignKeyLookup lookup) {
+        String name = column.name();
+        SingularAttribute<?, ?> toOne = toOne(entity, name);
+        boolean byEntity = toOne != null && holdsEntity(column, toOne);
+        if (toOne == null || !idJoins(entity, name, lookup)) {
+            return;
+        }
+        boolean joined = joinsTarget(entity, name, lookup);
+        if (byEntity && name.indexOf('.') < 0 && !joined) {
+            return;
+        }
+        List<String> referenced = referenced(entity, name, lookup);
+        // By its entity a foreign key of several columns is bound by each, which no path of the target names
+        if (!byEntity || joined || referenced.isEmpty() && !severalColumns(entity, name)) {
+            throw idNotHeld(MqCode.MQ1801, "an insert writes", entity, column, !byEntity, referenced);
+        }
+    }
+
+    /**
+     * Checks that {@code mapping}, from a to-one by its entity to another, copies the source's foreign key, and that
+     * both are proven to reference the same attributes: the database copies it whatever its values stand for.
+     *
+     * @throws ModelQueryDefinitionException {@code MQ1801} for a source whose target the provider joins to read it,
+     *     which would drop each row whose key is {@code null} or of no target ({@link #joinsTarget}), and for two not
+     *     proven so ({@link #sameReference}, R-WRT-27, D-422)
+     */
+    static void checkCopiedForeignKey(EntityType<?> entity, EntityType<?> source, InsertDraft.Mapped mapping,
+            ForeignKeyLookup lookup) {
+        String name = mapping.target().name();
+        SingularAttribute<?, ?> written = toOne(entity, name);
+        if (written == null || !holdsEntity(mapping.target(), written)) {
+            return;
+        }
+        // The source column may lie past joins: its to-one is an attribute of the last entity before it, itself or
+        // through embeddables, which may be the elements of a collection
+        EntityType<?> owner = source;
+        String path = mapping.source().path();
+        for (int dot = path.indexOf('.'); dot > 0; dot = path.indexOf('.', dot + 1)) {
+            Attribute<?, ?> crossed = attribute(owner, path.substring(0, dot));
+            if (crossed != null && valueType(crossed) instanceof EntityType<?> next) {
+                owner = next;
+                path = path.substring(dot + 1);
+                dot = -1;
+            }
+        }
+        if (!(attribute(owner, path) instanceof SingularAttribute<?, ?> copied) || !copied.isAssociation()
+                || !holdsEntity(mapping.source(), copied)) {
+            return;
+        }
+        if (joinsTarget(owner, path, lookup)) {
+            String read = owner.getJavaType().getSimpleName();
+            throw new ModelQueryDefinitionException(MqCode.MQ1801, mapping.target() + ": mapped from "
+                    + mapping.source() + ", but the provider joins " + copied.getType().getJavaType().getSimpleName()
+                    + " to read " + read + "." + path + ", so a row with no such target would not be copied; a basic "
+                    + "attribute of the foreign key's own column, where " + read + " has one, copies every row");
+        }
+        if (!sameReference(entity, name, owner, path, lookup)) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1801, mapping.target() + ": mapped from "
+                    + mapping.source() + ", but the engine cannot tell that the foreign keys of "
+                    + entity.getJavaType().getSimpleName() + "." + name + " and " + owner.getJavaType().getSimpleName()
+                    + "." + path + " reference the same attributes of "
+                    + written.getType().getJavaType().getSimpleName() + ", and the database copies the stored foreign "
+                    + "key; it can where each is a column of its entity's own table that holds the id, or names the "
+                    + "same referencedColumnName in its own @JoinColumn");
+        }
+    }
+
+    /**
+     * Whether {@code column}, a to-one inside an embeddable by its entity, is copied from {@code from}, a to-one that
+     * a read would join.
+     */
+    static boolean copiesForeignKey(EntityType<?> entity, ColumnField<?, ?, ?> column, EntityType<?> source,
+            ColumnField<?, ?, ?> from) {
+        SingularAttribute<?, ?> toOne = column.name().indexOf('.') < 0 ? null : toOne(entity, column.name());
+        return toOne != null && holdsEntity(column, toOne) && from.name().indexOf('.') < 0
+                && attribute(source, from.path()) instanceof SingularAttribute<?, ?> copied && copied.isAssociation();
+    }
+
+    /**
+     * Whether the provider joins the target of the to-one {@code name} to read it by its entity, which drops a row
+     * that has none: one with {@code @NotFound}, one it always joins ({@link #alwaysJoined}) and one whose target
+     * holds the foreign key. The first is told by its annotation, since {@code lookup} answers alike for a foreign key
+     * that is a formula or of another table, which are read with no join of the target; one only in a mapping file is
+     * not seen (D-422).
+     */
+    private static boolean joinsTarget(EntityType<?> entity, String name, ForeignKeyLookup lookup) {
+        return idJoins(entity, name, lookup)
+                && (lookup.answer(entity.getJavaType(), name) == ForeignKeyLookup.Answer.LOCAL_COLUMN
+                        || !mappedBy(attribute(entity, name)).isEmpty()
+                        || annotated(attribute(entity, name), Set.of(NOT_FOUND)));
+    }
+
+    /** Whether the member of {@code attribute} has one of the {@code annotations}, by name. */
+    private static boolean annotated(Attribute<?, ?> attribute, Set<String> annotations) {
+        return attribute.getJavaMember() instanceof AnnotatedElement member && Stream.of(member.getAnnotations())
+                .anyMatch(annotation -> annotations.contains(annotation.annotationType().getName()));
+    }
+
+    /**
+     * Whether the foreign keys of two to-ones are proven to reference the same attributes of one target: {@code lookup}
+     * reports that each holds its target's id, or both name the same columns. Where it can tell of neither, as without
+     * a provider's support, they pass; nothing else tells what a foreign key references (D-422).
+     */
+    private static boolean sameReference(EntityType<?> entity, String toOne, EntityType<?> other, String otherToOne,
+            ForeignKeyLookup lookup) {
+        Set<ForeignKeyLookup.Answer> answers = idAnswers(entity, toOne, lookup);
+        answers.addAll(idAnswers(other, otherToOne, lookup));
+        if (answers.equals(Set.of(ForeignKeyLookup.Answer.UNKNOWN))) {
+            return true;
+        }
+        List<String> named = referencedColumns(entity, toOne);
+        return ((SingularAttribute<?, ?>) attribute(entity, toOne)).getType().getJavaType()
+                == ((SingularAttribute<?, ?>) attribute(other, otherToOne)).getType().getJavaType()
+                && (answers.equals(Set.of(ForeignKeyLookup.Answer.LOCAL_COLUMN))
+                        || !named.isEmpty() && named.equals(referencedColumns(other, otherToOne)));
+    }
+
+    /**
+     * The columns the foreign key of {@code toOne} references, sorted, where each of its own {@code @JoinColumn}s names
+     * one and nothing else can say otherwise: no {@code @AssociationOverride} of it on the way and none of
+     * {@link #OTHER_REFERENCES}; else empty.
+     */
+    private static List<String> referencedColumns(EntityType<?> entity, String toOne) {
+        Attribute<?, ?> attribute = attribute(entity, toOne);
+        List<String> named = joinColumns(attribute).stream().map(JoinColumn::referencedColumnName).sorted().toList();
+        return named.contains("") || annotated(attribute, OTHER_REFERENCES) || overridden(entity, toOne) ? List.of()
+                : named;
+    }
+
+    /** Whether an attribute or a class on the way to {@code toOne} overrides its {@code @JoinColumn}s. */
+    private static boolean overridden(EntityType<?> entity, String toOne) {
+        String name = toOne.substring(toOne.lastIndexOf('.') + 1);
+        var holders = new ArrayList<AnnotatedElement>();
+        ManagedType<?> owner = entity;
+        for (String segment : toOne.split("\\.")) {
+            for (Class<?> type = owner.getJavaType(); type != null; type = type.getSuperclass()) {
+                holders.add(type);
+            }
+            Attribute<?, ?> attribute = owner.getAttribute(segment);
+            if (attribute.getJavaMember() instanceof AnnotatedElement member) {
+                holders.add(member);
+            }
+            owner = valueType(attribute) instanceof ManagedType<?> next ? next : owner;
+        }
+        return holders.stream().flatMap(holder -> Stream.of(holder.getAnnotationsByType(AssociationOverride.class)))
+                .anyMatch(override -> ("." + override.name()).endsWith("." + name));
     }
 
     /**
@@ -334,16 +773,33 @@ final class InsertMetamodel {
                 || !idJoins(entity, name, lookup)) {
             return;
         }
-        boolean byId = !toOneIdPath(entity, name).equals(name) || !holdsEntity(column, assigned);
-        // By its entity a to-one is written by its mapping, whatever it references, unless the provider always joins
-        // the target: it then reports the to-one as a column and the id below it as none.
-        if (byId || lookup.answer(entity.getJavaType(), name) == ForeignKeyLookup.Answer.LOCAL_COLUMN) {
-            throw new ModelQueryDefinitionException(MqCode.MQ1804, column + ": doUpdate(...) assigns the to-one " + root
-                    + "." + name + (byId ? " by its target's id" : "") + ", but the provider reports that no foreign "
-                    + "key column of " + root + " it can write holds " + (byId ? "that id" : "its target's id")
-                    + referenced(entity, name, lookup).map(path -> "; assign " + root + "." + path
-                            + ", which the foreign key references").orElse(""));
+        boolean byId = !toOneIdPath(entity, column).equals(name) || !holdsEntity(column, assigned);
+        // By its entity a to-one is written by its mapping, whatever it references, unless its target is always joined
+        if (byId || alwaysJoined(entity, name, lookup)) {
+            throw idNotHeld(MqCode.MQ1804, "doUpdate(...) assigns", entity, column, byId,
+                    referenced(entity, name, lookup));
         }
+    }
+
+    /** The refusal {@code code} of {@code column}, a to-one that a clause {@code writes} by an id not in the root. */
+    private static ModelQueryDefinitionException idNotHeld(MqCode code, String writes, EntityType<?> entity,
+            ColumnField<?, ?, ?> column, boolean byId, List<String> referenced) {
+        String root = entity.getJavaType().getSimpleName();
+        return new ModelQueryDefinitionException(code, column + ": " + writes + " the to-one " + root + "."
+                + column.name() + (byId ? " by its target's id" : "") + ", but the provider reports that no foreign "
+                + "key column of " + root + " it can write holds " + (byId ? "that id" : "its target's id")
+                + (referenced.isEmpty() ? "" : "; assign " + root + "." + referenced.get(0) + ", which the foreign key "
+                        + "references"));
+    }
+
+    /**
+     * Whether the provider joins the target of the to-one {@code name} wherever a statement reads it, as one that is
+     * soft-deleted: {@code lookup} then reports the to-one as a column of {@code entity} and the id below it as none
+     * (D-421, D-422). One it cannot tell of is not.
+     */
+    static boolean alwaysJoined(EntityType<?> entity, String name, ForeignKeyLookup lookup) {
+        return toOne(entity, name) != null && idJoins(entity, name, lookup)
+                && lookup.answer(entity.getJavaType(), name) == ForeignKeyLookup.Answer.LOCAL_COLUMN;
     }
 
     /**
@@ -357,7 +813,9 @@ final class InsertMetamodel {
     static void checkConflictCopy(EntityType<?> entity, ColumnField<?, ?, ?> column, boolean expression,
             ForeignKeyLookup lookup) {
         String name = column.name();
-        if (!severalColumns(entity, name) || !toOneIdPath(entity, name).equals(name)) {
+        // A root to-one by an @EmbeddedId is assigned as that embeddable, which the provider renders whole
+        if (!severalColumns(entity, name) || name.indexOf('.') < 0
+                && !toOneIdPath(entity, column).equals(name)) {
             return;
         }
         Set<String> parts = columnPaths(entity, name);
@@ -374,12 +832,13 @@ final class InsertMetamodel {
     }
 
     /**
-     * The paths a conflict update assigns to set {@code name} from the row: {@code name} as {@link #toOneIdPath} has
+     * The paths a conflict update assigns to set {@code column} from the row: the one {@link #toOneIdPath} has for
      * it, or for a to-one whose foreign key has several columns the target's id attributes, as Hibernate 6 renders
      * the first column for each of them. {@link #checkConflictCopy} has refused a foreign key that holds others.
      */
-    static List<String> rowPaths(EntityType<?> entity, String name) {
-        String path = toOneIdPath(entity, name);
+    static List<String> rowPaths(EntityType<?> entity, ColumnField<?, ?, ?> column) {
+        String name = column.name();
+        String path = toOneIdPath(entity, column);
         if (!path.equals(name) || !severalColumns(entity, name)) {
             return List.of(path);
         }
@@ -421,17 +880,24 @@ final class InsertMetamodel {
 
     /** Whether {@code lookup} reports that the foreign key of {@code toOne} does not hold its target's id. */
     private static boolean idJoins(EntityType<?> entity, String toOne, ForeignKeyLookup lookup) {
+        return idAnswers(entity, toOne, lookup).contains(ForeignKeyLookup.Answer.JOINS);
+    }
+
+    /** What {@code lookup} answers for the attributes of the id of {@code toOne}'s target. */
+    private static Set<ForeignKeyLookup.Answer> idAnswers(EntityType<?> entity, String toOne,
+            ForeignKeyLookup lookup) {
         var ids = new ArrayList<String>();
         addIdPaths(toOne, attribute(entity, toOne), ids);
-        return ids.stream().anyMatch(path -> lookup.answer(entity.getJavaType(), path)
-                == ForeignKeyLookup.Answer.JOINS);
+        return ids.stream().map(path -> lookup.answer(entity.getJavaType(), path))
+                .collect(Collectors.toCollection(HashSet::new));
     }
 
     /** Whether {@code column}, on {@code toOne}, holds the target itself, as its class or one it extends, not an id. */
     private static boolean holdsEntity(ColumnField<?, ?, ?> column, SingularAttribute<?, ?> toOne) {
         Class<?> declared = column.attributeType();
         Class<?> target = toOne.getType().getJavaType();
-        return declared != Object.class && (declared.isAssignableFrom(target) || target.isAssignableFrom(declared));
+        return target != null && declared != Object.class
+                && (declared.isAssignableFrom(target) || target.isAssignableFrom(declared));
     }
 
     /** The {@code mappedBy} of an inverse {@code @OneToOne}, or an empty string for any other attribute. */
@@ -441,20 +907,23 @@ final class InsertMetamodel {
         return toOne == null ? "" : toOne.mappedBy();
     }
 
-    /** The first attribute of {@code toOne}'s target, by name, that {@code lookup} reports the foreign key holds. */
-    private static Optional<String> referenced(EntityType<?> entity, String toOne, ForeignKeyLookup lookup) {
+    /** The attributes of {@code toOne}'s target, by name, that {@code lookup} reports the foreign key holds. */
+    private static List<String> referenced(EntityType<?> entity, String toOne, ForeignKeyLookup lookup) {
         return ((SingularAttribute<?, ?>) attribute(entity, toOne)).getType() instanceof ManagedType<?> target
                 ? target.getSingularAttributes().stream().map(part -> toOne + "." + part.getName()).sorted()
                         .filter(path -> lookup.answer(entity.getJavaType(), path)
-                                == ForeignKeyLookup.Answer.LOCAL_COLUMN).findFirst()
-                : Optional.empty();
+                                == ForeignKeyLookup.Answer.LOCAL_COLUMN).toList()
+                : List.of();
     }
 
-    /** The to-one {@code name} goes through, by its path from {@code entity}, or {@code null} when it ends before. */
+    /**
+     * The to-one that {@code name} goes through, or the collection, which a write refuses ({@link #checkNoCollection}),
+     * by its path from {@code entity}, or {@code null} when it ends before.
+     */
     private static String toOneAbove(EntityType<?> entity, String name) {
         for (int dot = name.indexOf('.'); dot > 0; dot = name.indexOf('.', dot + 1)) {
-            if (attribute(entity, name.substring(0, dot)) instanceof SingularAttribute<?, ?> singular
-                    && singular.isAssociation()) {
+            Attribute<?, ?> crossed = attribute(entity, name.substring(0, dot));
+            if (crossed instanceof PluralAttribute || crossed != null && crossed.isAssociation()) {
                 return name.substring(0, dot);
             }
         }
@@ -545,11 +1014,15 @@ final class InsertMetamodel {
             } catch (IllegalArgumentException e) {
                 return null; // rendering the column reports MQ1002
             }
-            Type<?> next = found instanceof PluralAttribute<?, ?, ?> plural ? plural.getElementType()
-                    : ((SingularAttribute<?, ?>) found).getType();
-            owner = next instanceof ManagedType<?> managed ? managed : null;
+            owner = valueType(found) instanceof ManagedType<?> managed ? managed : null;
         }
         return found;
+    }
+
+    /** The type of {@code attribute}'s value, or of its elements where it is a collection. */
+    private static Type<?> valueType(Attribute<?, ?> attribute) {
+        return attribute instanceof PluralAttribute<?, ?, ?> plural ? plural.getElementType()
+                : ((SingularAttribute<?, ?>) attribute).getType();
     }
 
     /** Whether the two attributes hold one type, a to-one beside a basic attribute counting as its target's id. */
@@ -566,8 +1039,8 @@ final class InsertMetamodel {
     /** A to-one attribute's boxed target id type, or {@code null} for any other attribute. */
     private static Class<?> toOneId(Attribute<?, ?> attribute) {
         if (attribute instanceof SingularAttribute<?, ?> singular && singular.isAssociation()
-                && singular.getType() instanceof IdentifiableType<?> target && target.getIdType() != null) {
-            return ColumnField.boxed(target.getIdType().getJavaType());
+                && singular.getType() instanceof IdentifiableType<?> target) {
+            return idType(target);
         }
         return null;
     }

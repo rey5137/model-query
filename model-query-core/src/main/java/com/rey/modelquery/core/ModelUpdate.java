@@ -127,13 +127,16 @@ public final class ModelUpdate<E, M> {
      *     embeddable and its attribute,
      *     {@code MQ1606} for {@code expectVersion} on a root with no {@code @Version} attribute or with a value of
      *     another type, and for a {@code @Version} of a type a bulk update cannot increment, unless
-     *     {@code keepVersion()}, {@code MQ1001} for a to-one column whose type is not the target's id type
+     *     {@code keepVersion()}, {@code MQ1001} for a to-one column whose type is not the target's id type, nor for
+     *     one inside an embeddable the target's, {@code MQ1609} for a {@code setExpression} on a to-one whose foreign
+     *     key has several columns, {@code MQ1002} for a column through a collection
      */
     @EngineFacing
     public void checkMetamodel(Metamodel metamodel) {
         EntityType<E> entity = metamodel.entity(rootEntity());
         WriteRendering.checkKey(entity, definition.root(), definition.primaryKey(), modelName());
         WriteRendering.checkAssignable(entity, definition.assignments());
+        definition.assignments().forEach(assignment -> InsertMetamodel.checkNoCollection(entity, assignment.column()));
         List<ColumnField<?, ?, ?>> twice = InsertMetamodel.writtenTwice(entity,
                 definition.assignments().stream().<ColumnField<?, ?, ?>>map(Assignment::column).toList());
         if (!twice.isEmpty()) {
@@ -142,7 +145,9 @@ public final class ModelUpdate<E, M> {
                     + "assign it once, a foreign key through its to-one");
         }
         for (Assignment<M, ?> assignment : definition.assignments()) {
-            if (!expression(assignment)) {
+            if (expression(assignment)) {
+                InsertMetamodel.checkExpressionColumn(entity, assignment.column());
+            } else {
                 EntityType<?> target = toOneTarget(entity, assignment.column().name());
                 if (target != null) {
                     checkToOneId(entity, assignment.column(), target);
@@ -297,10 +302,13 @@ public final class ModelUpdate<E, M> {
      * Checks that each to-one column the statement reads by its id, which it renders as the foreign-key column, takes
      * no join: {@code lookup}, the executor's answer for an entity and its to-one attribute, must report a column of
      * the entity's own table. It renders the statement, so every clause is covered, the {@code SET} included. Call it
-     * once per factory, before any statement (D-136).
+     * once per factory, before any statement (D-136). A bulk update assigns no to-one whose target the provider always
+     * joins, as a soft-deleted one, either: it renders the root's id as the foreign key there. One
+     * {@code throughEntities()} writes it through its mapping.
      *
-     * @throws ModelQueryDefinitionException {@code MQ1004} naming the first column it does not report
-     * @implSpec R-COL-29
+     * @throws ModelQueryDefinitionException {@code MQ1004} naming the first column it does not report, or that a bulk
+     *     update assigns so
+     * @implSpec R-COL-29, R-WRT-14
      */
     @EngineFacing
     public void checkForeignKeys(CriteriaBuilder cb, RenderOptions options,
@@ -309,6 +317,18 @@ public final class ModelUpdate<E, M> {
         Objects.requireNonNull(options, "options");
         Objects.requireNonNull(references, "references");
         Objects.requireNonNull(lookup, "lookup");
+        if (!definition.entityMode()) {
+            EntityType<E> entity = cb.createCriteriaUpdate(rootEntity()).from(rootEntity()).getModel();
+            for (Assignment<M, ?> assignment : definition.assignments()) {
+                if (InsertMetamodel.alwaysJoined(entity, assignment.column().name(), lookup)) {
+                    String toOne = rootEntity().getSimpleName() + "." + assignment.column().name();
+                    throw new ModelQueryDefinitionException(MqCode.MQ1004, assignment.column() + ": a bulk update "
+                            + "assigns the to-one " + toOne + ", whose target the provider always joins, as a "
+                            + "soft-deleted one, so it would write the root's own id; use throughEntities(), which "
+                            + "writes it through its mapping");
+                }
+            }
+        }
         WriteRendering.checkForeignKeys(render(cb, options, references, null, false).joins(), lookup);
     }
 
@@ -450,11 +470,11 @@ public final class ModelUpdate<E, M> {
         // Expressions first, so one reading a column a plain assignment writes sees the old value on MySQL too.
         for (Assignment<M, ?> assignment : definition.assignments()) {
             if (assignment instanceof Assignment.Expression expression) {
-                Path path = expression.column().path(ctx);
+                Path path = expressionPath(expression.column(), from, ctx, entity);
                 setTo(update, path, (Expression) expression.expression().apply(path, cb));
             } else if (assignment instanceof Assignment.Computed computed) {
                 // Evaluated per written row: a sequence gives each row its own value (R-WRT-53).
-                setTo(update, computed.column().path(ctx), computed.value().expression(ctx));
+                setTo(update, expressionPath(computed.column(), from, ctx, entity), computed.value().expression(ctx));
             }
         }
         for (Assignment<M, ?> assignment : definition.assignments()) {
@@ -493,20 +513,43 @@ public final class ModelUpdate<E, M> {
         return new Rendered<>(update, ctx);
     }
 
-    /** @throws ModelQueryDefinitionException {@code MQ1001} when the column's type is not the target's id type */
+    /**
+     * @throws ModelQueryDefinitionException {@code MQ1001} when the column's type is not the target's id type, nor for
+     *     a to-one inside an embeddable the target's
+     */
     private static void checkToOneId(EntityType<?> entity, ColumnField<?, ?, ?> column, EntityType<?> target) {
-        Class<?> idType = ColumnField.boxed(target.getIdType().getJavaType());
-        if (idType != column.attributeType()) {
-            throw new ModelQueryDefinitionException(MqCode.MQ1001, column + ": writes the to-one "
-                    + entity.getJavaType().getSimpleName() + "." + column.name() + " by id, whose type is "
-                    + idType.getSimpleName() + ", not " + column.attributeType().getSimpleName());
+        Class<?> idType = InsertMetamodel.idType(target);
+        if (idType != null && idType != column.attributeType() && !byEntity(column, target)
+                && !InsertMetamodel.narrowsId(column.attributeType(), target)) {
+            throw InsertMetamodel.notTheId(entity, column, target);
         }
     }
 
+    /** Whether {@code column}, a to-one to {@code target} inside an embeddable, holds the target itself. */
+    private static boolean byEntity(ColumnField<?, ?, ?> column, EntityType<?> target) {
+        return column.name().indexOf('.') >= 0 && column.attributeType() == target.getJavaType();
+    }
+
     /**
-     * One value or NULL assignment; a to-one attribute written by id binds a reference to the target (R-WRT-14). Under
-     * inline value handling a value binds as an explicit parameter by {@link ValueOperands#valueOperand}'s rule, and a
-     * reference as a parameter typed by the target entity, whose class alone gives its mapping (R-FLT-08, D-177).
+     * The path an expression is assigned to and reads: a to-one inside an embeddable by its target's id is the foreign
+     * key column, as {@link ColumnField#path} renders one of the root; any other column is its own path.
+     */
+    private static Path<?> expressionPath(ColumnField<?, ?, ?> column, Root<?> from, JoinContext ctx,
+            EntityType<?> entity) {
+        SingularAttribute<?, ?> id = column.name().indexOf('.') < 0 ? null
+                : column.idOf(InsertMetamodel.toOne(entity, column.name()));
+        if (id == null) {
+            return column.path(ctx);
+        }
+        ctx.readByForeignKey(column, entity.getJavaType()); // the executor asks the provider for its join (MQ1004)
+        return ModelInsert.path(from, column.name()).get(id.getName());
+    }
+
+    /**
+     * One value or NULL assignment; a to-one attribute written by id binds a reference to the target (R-WRT-14), and
+     * one inside an embeddable by its entity that entity. Under inline value handling a value binds as an explicit
+     * parameter by {@link ValueOperands#valueOperand}'s rule, and a reference as a parameter typed by the target
+     * entity, whose class alone gives its mapping (R-FLT-08, D-177).
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static <E> void assign(CriteriaUpdate<E> update, Root<E> from, JoinContext ctx, EntityType<E> entity,
@@ -518,14 +561,15 @@ public final class ModelUpdate<E, M> {
             path = column.path(ctx);
         } else {
             checkToOneId(entity, column, target); // an executor ran it in checkMetamodel already
-            path = from.get(column.name());
+            path = ModelInsert.path(from, column.name());
         }
         if (assignment instanceof Assignment.Value value) {
             Object attribute = column.toAttribute(value.value());
             if (target == null) {
                 setBound(update, path, attribute, ctx, column + ": the update assignment under inline value handling");
             } else {
-                Object reference = references.apply(target.getJavaType(), attribute);
+                Object reference = byEntity(column, target) ? attribute
+                        : references.apply(target.getJavaType(), attribute);
                 if (reference == null || !ctx.renderOptions().inlinesValues()) {
                     setValue(update, path, reference);
                 } else {
@@ -576,19 +620,13 @@ public final class ModelUpdate<E, M> {
         update.set(path, (Y) value);
     }
 
-    /** The entity a root attribute named {@code name} leads to when it is a to-one association, else {@code null}. */
+    /**
+     * The entity the root's attribute {@code name}, its own or inside embeddables, leads to when it is a to-one
+     * association, else {@code null}; the column's own path reports one that does not exist.
+     */
     private static EntityType<?> toOneTarget(EntityType<?> entity, String name) {
-        if (name.indexOf('.') >= 0) {
-            return null;
-        }
-        Attribute<?, ?> attribute;
-        try {
-            attribute = entity.getAttribute(name);
-        } catch (IllegalArgumentException e) {
-            return null; // the column's own path reports MQ1002
-        }
-        return attribute instanceof SingularAttribute<?, ?> singular && singular.isAssociation()
-                && singular.getType() instanceof EntityType<?> target ? target : null;
+        SingularAttribute<?, ?> toOne = InsertMetamodel.toOne(entity, name);
+        return toOne != null && toOne.getType() instanceof EntityType<?> target ? target : null;
     }
 
     /** {@code version + 1}, or the current time for a timestamp version (R-WRT-16). */
@@ -871,7 +909,8 @@ public final class ModelUpdate<E, M> {
          * Expression assignments render before the others, so one reading a column a plain assignment writes sees
          * the old value on every vendor; one reading a column another {@code setExpression} writes is
          * vendor-dependent: MySQL reads the new value, PostgreSQL and H2 the old one. A column with a converter
-         * throws {@code MQ1609} at {@link Options#build()}, since the path has the entity attribute's type
+         * throws {@code MQ1609} at {@link Options#build()}, since the path has the entity attribute's type; so
+         * does a to-one whose foreign key has several columns, on first execution, since an expression is one value
          * (R-WRT-13, R-WRT-14).
          */
         public <C> Builder<E, K, M> setExpression(ColumnField<M, E, C> column,

@@ -7,11 +7,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.entry;
 
 import jakarta.persistence.JoinColumn;
+import jakarta.persistence.JoinTable;
 import jakarta.persistence.metamodel.EmbeddableType;
 import jakarta.persistence.metamodel.EntityType;
 import jakarta.persistence.metamodel.Metamodel;
 import jakarta.persistence.metamodel.SingularAttribute;
 import jakarta.persistence.metamodel.Type;
+import java.lang.reflect.Field;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -278,11 +280,12 @@ class OneForeignKeyTest {
     @Test
     void ac_wrt_56_a_to_one_with_several_foreign_key_columns_is_set_from_the_row_by_each_and_by_no_expression() {
         var sale = METAMODEL.entity(Sale.class);
-        assertThat(InsertMetamodel.rowPaths(sale, "lot")).containsExactly("lot.a", "lot.b");
-        assertThat(InsertMetamodel.rowPaths(sale, "part")).containsExactly("part.id");
-        assertThat(InsertMetamodel.rowPaths(sale, "buyer")).containsExactly("buyer.code");
-        for (String whole : List.of("place.buyer", "place", "part.id", "status")) {
-            assertThat(InsertMetamodel.rowPaths(sale, whole)).containsExactly(whole);
+        assertThat(InsertMetamodel.rowPaths(sale, column("lot"))).containsExactly("lot.a", "lot.b");
+        assertThat(InsertMetamodel.rowPaths(sale, column("part"))).containsExactly("part.id");
+        assertThat(InsertMetamodel.rowPaths(sale, column("buyer"))).containsExactly("buyer.code");
+        assertThat(InsertMetamodel.rowPaths(sale, column("place.buyer"))).containsExactly("place.buyer.code");
+        for (String whole : List.of("place", "part.id", "status")) {
+            assertThat(InsertMetamodel.rowPaths(sale, column(whole))).containsExactly(whole);
         }
 
         assertThatThrownBy(() -> checkForeignKeys(ID, u -> u.setExpression(column("lot"),
@@ -290,6 +293,170 @@ class OneForeignKeyTest {
                 .hasMessage("MQ1804: NewSale.lot: doUpdate(...) assigns the to-one Sale.lot, whose foreign key has "
                         + "several columns, with setExpression(...); assign its attributes one by one, Sale.lot.a, "
                         + "Sale.lot.b");
+    }
+
+    @Test
+    void ac_wrt_57_where_the_provider_cannot_tell_an_insert_and_an_update_write_every_to_one() {
+        var sale = METAMODEL.entity(Sale.class);
+        ForeignKeyLookup unknown = (entity, path) -> ForeignKeyLookup.Answer.UNKNOWN;
+        for (String path : List.of("buyer", "place.buyer", "part", "lot", "status")) {
+            assertThatCode(() -> InsertMetamodel.checkInsertColumn(sale, column(path), unknown)).as(path)
+                    .doesNotThrowAnyException();
+            assertThat(InsertMetamodel.alwaysJoined(sale, path, unknown)).as(path).isFalse();
+        }
+    }
+
+    @Test
+    void ac_wrt_57_an_insert_by_an_id_no_foreign_key_holds_names_the_attribute_one_references() {
+        var sale = METAMODEL.entity(Sale.class);
+        var toCity = Map.of("part.id", ForeignKeyLookup.Answer.JOINS, "part.city",
+                ForeignKeyLookup.Answer.LOCAL_COLUMN);
+
+        assertThatThrownBy(() -> InsertMetamodel.checkInsertColumn(sale, column("part"),
+                (entity, path) -> toCity.getOrDefault(path, ForeignKeyLookup.Answer.UNKNOWN)))
+                .isInstanceOf(ModelQueryDefinitionException.class)
+                .hasMessage("MQ1801: NewSale.part: an insert writes the to-one Sale.part by its target's id, but the "
+                        + "provider reports that no foreign key column of Sale it can write holds that id; assign "
+                        + "Sale.part.city, which the foreign key references");
+        // The to-one a column and its id none: the provider joins the target wherever a statement reads it
+        assertThat(InsertMetamodel.alwaysJoined(sale, "part", (entity, path) -> path.equals("part")
+                ? ForeignKeyLookup.Answer.LOCAL_COLUMN : ForeignKeyLookup.Answer.JOINS)).isTrue();
+        assertThat(InsertMetamodel.alwaysJoined(sale, "part", (entity, path) -> ForeignKeyLookup.Answer.JOINS))
+                .isFalse();
+    }
+
+    @Test
+    void ac_wrt_57_a_conflict_update_counts_each_column_of_a_composite_key() {
+        var insert = upsert(BUYER, ID, u -> u.setNull(column("lot")).set(STATUS, "PAID")
+                .where(f -> f.eq(STATUS, "NEW")));
+
+        // where: 1 value; assignments: the key's two columns, the status and the version increment
+        assertThat(insert.conflictRepeatedBinds(METAMODEL, List.of())).isEqualTo(4);
+        assertThat(insert.conflictBinds(METAMODEL, List.of())).isEqualTo(4 + 1 + 4);
+    }
+
+    /** A key class that holds the target of its to-one part, where a value to write would be its id. */
+    static final class HoldsBuyer {
+        Sale buyer;
+    }
+
+    @Test
+    void ac_wrt_57_a_key_is_split_only_where_each_of_its_parts_is_a_value() {
+        var a = attribute("a", Map.of("isId", true));
+        var b = attribute("b", Map.of("isId", true));
+        var part = attribute("part", Map.of("isAssociation", true, "getType", keyed(Pair.class, a, b)));
+        assertThat(parts(part)).containsExactly("part.a", "part.b");
+
+        Type<?> sale = fake(EntityType.class, Map.of("getJavaType", Sale.class));
+        var buyer = attribute("buyer", Map.of("isId", true, "isAssociation", true, "getType", sale));
+        assertThat(parts(attribute("part", Map.of("isAssociation", true, "getType", keyed(HoldsBuyer.class, buyer)))))
+                .containsExactly("part");
+        assertThat(parts(attribute("part", Map.of("isAssociation", true, "getType", keyed(HoldsBuyer.class, a)))))
+                .containsExactly("part");
+    }
+
+    record Pair(Long a, String b) {}
+
+    /** An entity of the {@code @IdClass} {@code key}, with {@code ids}. */
+    private static EntityType<?> keyed(Class<?> key, SingularAttribute<?, ?>... ids) {
+        return fake(EntityType.class, Map.of("getIdType", fake(Type.class, Map.of("getJavaType", key)),
+                "getSingularAttributes", Set.of(ids)));
+    }
+
+    private static List<String> parts(SingularAttribute<?, ?> toOne) {
+        EntityType<?> root = fake(EntityType.class, Map.of("getAttribute", toOne));
+        return InsertMetamodel.writtenParts(root, column("part")).stream().map(KeyPart::path).toList();
+    }
+
+    static final class Unit {}
+
+    /** To-ones to a unit, by columns named alike, in another order or form, in part or not at all. */
+    static final class ToUnit {
+        @JoinColumn(name = "a", referencedColumnName = "line")
+        @JoinColumn(name = "b", referencedColumnName = "code")
+        Object pair;
+        @JoinColumn(name = "c", referencedColumnName = "code")
+        @JoinColumn(name = "d", referencedColumnName = "line")
+        Object swapped;
+        @JoinColumn(name = "a", referencedColumnName = "code")
+        Object code;
+        @JoinColumn(name = "a", referencedColumnName = "`code`")
+        Object quoted;
+        @JoinColumn(name = "a", referencedColumnName = "code")
+        @JoinTable(name = "unit_code")
+        Object tabled;
+        @JoinColumn(name = "a", referencedColumnName = "code")
+        @JoinColumn(name = "b")
+        Object partly;
+        @JoinColumn(name = "a")
+        Object unnamed;
+    }
+
+    @Test
+    void ac_wrt_57_a_foreign_key_is_copied_only_where_the_provider_or_the_columns_both_name_prove_the_reference()
+            throws NoSuchFieldException {
+        var unit = fake(EntityType.class, Map.of("getJavaType", Unit.class, "hasSingleIdAttribute", true,
+                "getSingularAttributes", Set.of(attribute("id", Map.of("isId", true)))));
+        var toOnes = new HashMap<String, Object>();
+        for (Field field : ToUnit.class.getDeclaredFields()) {
+            toOnes.put(field.getName(), attribute(field.getName(), Map.of("isAssociation", true, "getType", unit,
+                    "getJavaMember", field)));
+        }
+        for (String name : List.of("local", "other")) {
+            toOnes.put(name, attribute(name, Map.of("isAssociation", true, "getType", unit)));
+        }
+        var sale = fake(EntityType.class, Map.of("getJavaType", Sale.class, "getAttribute",
+                (Function<Object[], Object>) args -> toOnes.get(args[0])));
+        ForeignKeyLookup lookup = (entity, path) -> path.startsWith("local") || path.startsWith("other")
+                ? ForeignKeyLookup.Answer.LOCAL_COLUMN : ForeignKeyLookup.Answer.JOINS;
+
+        for (var mapping : List.of(mapping("local", "other"), mapping("pair", "swapped"), mapping("code", "code"))) {
+            assertThatCode(() -> InsertMetamodel.checkCopiedForeignKey(sale, sale, mapping, lookup)).as("%s", mapping)
+                    .doesNotThrowAnyException();
+        }
+        for (var mapping : List.of(mapping("local", "code"), mapping("code", "local"), mapping("pair", "code"),
+                mapping("code", "quoted"), mapping("code", "tabled"), mapping("tabled", "tabled"),
+                mapping("partly", "partly"), mapping("unnamed", "unnamed"), mapping("local", "unnamed"))) {
+            assertThatThrownBy(() -> InsertMetamodel.checkCopiedForeignKey(sale, sale, mapping, lookup))
+                    .as("%s", mapping).isInstanceOf(ModelQueryDefinitionException.class)
+                    .hasMessageContaining("the engine cannot tell that the foreign keys of Sale.");
+            // Without a provider's answer nothing more is refused than before; one it has for either is held to it
+            assertThatCode(() -> InsertMetamodel.checkCopiedForeignKey(sale, sale, mapping,
+                    (entity, path) -> ForeignKeyLookup.Answer.UNKNOWN)).doesNotThrowAnyException();
+        }
+        assertThatThrownBy(() -> InsertMetamodel.checkCopiedForeignKey(sale, sale, mapping("local", "other"),
+                (entity, path) -> path.startsWith("local") ? ForeignKeyLookup.Answer.LOCAL_COLUMN
+                        : ForeignKeyLookup.Answer.UNKNOWN)).isInstanceOf(ModelQueryDefinitionException.class);
+    }
+
+    private static InsertDraft.Mapped mapping(String target, String source) {
+        return new InsertDraft.Mapped(ColumnField.of(NewSale.class, ROOT, target, Unit.class),
+                ColumnField.of(NewSale.class, ROOT, source, Unit.class));
+    }
+
+    /** The bound a provider reports for an id is all there is to go by where no class says what it stands for. */
+    @Test
+    void ac_wrt_57_a_to_one_takes_any_type_its_reported_id_type_is_assignable_from() {
+        assertThatCode(() -> checkToOneType(Number.class, Long.class)).doesNotThrowAnyException();
+        assertThatCode(() -> checkToOneType(Long.class, Number.class)).doesNotThrowAnyException();
+        for (Class<?> wrong : List.of(String.class, Integer.class)) {
+            assertThatThrownBy(() -> checkToOneType(Long.class, wrong))
+                    .isInstanceOf(ModelQueryDefinitionException.class)
+                    .hasMessage("MQ1001: NewSale.part: writes the to-one Sale.part by id, whose type is Long, not "
+                            + wrong.getSimpleName());
+        }
+        assertThatThrownBy(() -> checkToOneType(Number.class, String.class))
+                .isInstanceOf(ModelQueryDefinitionException.class).hasMessageContaining("whose type is Number, not");
+    }
+
+    /** Checks the to-one {@code part} as a {@code declared}, whose target's id the metamodel reports as another. */
+    private static void checkToOneType(Class<?> reported, Class<?> declared) {
+        var id = attribute("id", Map.of("isId", true));
+        var part = attribute("part", Map.of("isAssociation", true, "getType", fake(EntityType.class, Map.of(
+                "getIdType", fake(Type.class, Map.of("getJavaType", reported)), "hasSingleIdAttribute", true,
+                "getSingularAttributes", Set.of(id), "getJavaType", Unit.class))));
+        InsertMetamodel.checkToOneType(fake(EntityType.class, Map.of("getAttribute", part, "getJavaType", Sale.class)),
+                ColumnField.of(NewSale.class, ROOT, "part", declared));
     }
 
     /** To-ones whose foreign keys do not have as many columns as their target's id has attributes. */

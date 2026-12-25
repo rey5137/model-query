@@ -183,6 +183,29 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 - **Breaking change** — An insert with a conflict clause now fails with `MQ1808` when two rows' conflict keys are equal
   after conversion, or differ only in the scale of a `BigDecimal` (`1.0` and `1.00`); databases disagreed on which row
   they kept. Merge such rows before the call. A key that its converter refuses is now `MQ1308` at `build()`.
+- **Breaking:** a bulk update or an insert with `setExpression` on a to-one whose foreign key has several columns is now
+  `MQ1609`. On Hibernate 6 it stored the first key column in every column. Write the key with `set(column, id)`.
+- **Breaking:** a bulk update that assigns a to-one to a `@SoftDelete` entity, or on Hibernate 7 to an `@SQLRestriction`
+  one, is now `MQ1004`; it stored the updated row's own id. Use `throughEntities()`.
+- **Breaking:** a write of a column through a collection (`lines.sku`) is now `MQ1002` before any statement. A
+  `doUpdate` set the root's own column of the same name, or failed in the database; an insert and `persist` failed with
+  an uncoded error.
+- **Breaking:** an insert-select `map` between two to-ones typed as entities is now `MQ1801` unless both foreign keys
+  are proven to reference the same attributes; it could store one's key as the other's. They are where the provider
+  reports that each holds its target's id in its entity's own table, or where both name the same
+  `referencedColumnName`s, letter for letter, in their own `@JoinColumn`s. This and the next hold for a source past a
+  to-one or collection join too, an element collection included.
+- **Breaking:** that rule also refuses these sources and targets inside an embeddable, which were copied right: a
+  foreign key in a `@SecondaryTable`, or a to-one that is part of an `@EmbeddedId`, unless both sides name the same
+  columns; a `@JoinTable`, `@JoinFormula` or `@PropertyRef` to-one; one whose `@AssociationOverride` references another
+  column than the id; one that a `JOINED` parent entity of the source or the written root declares; and two that name one
+  column in another case or with quotes. Name the same columns on both sides,
+  or map a basic attribute of the foreign key's column.
+- **Breaking:** an insert-select `map` from a `@NotFound` to-one typed as its entity is now `MQ1801`. The provider joins
+  the target, so source rows with a `null` or dangling key were not copied; those with a target were. Map a basic
+  attribute of the foreign key's column. The inverse side of a one-to-one is refused likewise.
+- **Breaking:** the `@EngineFacing` methods `valueRows`, `selectParameters`, `conflictBinds` and `conflictRepeatedBinds`
+  of `ModelInsert` take the JPA `Metamodel` first.
 - **Breaking change** — A `doUpdate` that assigns a to-one and its target's id (`customer` and `customer.id`), or that
   assigns the conflict key by its other name, now fails with `MQ1804` before any statement. MySQL ran the first and the
   last assignment won; the second rewrote the key on every database. Assign the foreign key once. An update that sets
@@ -205,6 +228,14 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Fixed
 
+- A to-one inside an embeddable, or one whose target has an `@IdClass`, can be written by its target's id in an update,
+  an insert, a `doUpdate` and `persist`; these failed with `MQ1001`, a provider error or a `NullPointerException`. An
+  insert by an id that the foreign key does not hold (`referencedColumnName`, `@NotFound`, `@SoftDelete`) and an
+  insert-select `set` by an entity are now `MQ1801`, and a value of another type is `MQ1001`, before any statement.
+- A to-one whose target's id is declared by a type variable of a mapped superclass (`@Id ID id`) can be written by its
+  id in a bulk update, an insert on Hibernate 7 and an insert-select `set`; these failed with `MQ1001` or a provider
+  error.
+- An insert counts each column of a composite to-one key against the bind limit.
 - A `WriteAssignment` declared `java.util.Date` works on a `Date` attribute. Hibernate 6.6 refused it with `MQ1612`; 7.4
   failed on inserts into a `DATE` or `TIME` column, and could store a `TIME` an hour off.
 - On MySQL, a `doUpdate` whose `where` reads `customer` and that assigns `customer.id` no longer loses its later

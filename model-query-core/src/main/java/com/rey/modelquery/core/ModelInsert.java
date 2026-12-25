@@ -26,6 +26,7 @@ import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 
 /**
  * An immutable bulk-insert definition: an insert-select, the rows a filter over a source model matches, or an
@@ -153,7 +154,10 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
      * @throws ModelQueryDefinitionException {@code MQ1802} when the columns and constants write part of the root's
      *     id, or a {@code setExpression} writes any of it; {@code MQ1801} for an insert-select {@code map} or
      *     {@code where} reading a column that is not on the source root, or a {@code map} between attributes of
-     *     different types; {@code MQ1804} for a conflict update assigning an id or the {@code @Version} attribute,
+     *     different types, or a {@code set} of a to-one by its entity; {@code MQ1002} for a column written, or a
+     *     conflict key, through a collection; {@code MQ1001} for a to-one written by another type than its target's
+     *     id; {@code MQ1609} for a {@code setExpression} on a to-one whose foreign key has several columns;
+     *     {@code MQ1804} for a conflict update assigning an id or the {@code @Version} attribute,
      *     or one column twice or that of a key column, as {@code customer} and {@code customer.id} name one, or an
      *     embeddable and its attribute;
      *     and {@code MQ1606} for a {@code @Version} of a type it cannot increment, unless {@code keepVersion()}
@@ -171,7 +175,16 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
             }
         }
         InsertMetamodel.writesId(entity, written(), toString());
+        // A conflict key and a setFromRow column are among them, as build() checked
+        writtenColumns().forEach(column -> {
+            InsertMetamodel.checkNoCollection(entity, column);
+            InsertMetamodel.checkToOneType(entity, column);
+            InsertMetamodel.checkKeyAttributes(entity, column);
+        });
+        computed().forEach(computed -> InsertMetamodel.checkExpressionColumn(entity, computed.column()));
         sourceEntity().ifPresent(source -> {
+            valueConstants().forEach(constant ->
+                    InsertMetamodel.checkSelectedConstant(entity, constant.column()));
             InsertMetamodel.checkMappings(metamodel, entity, source, definition.mappings());
             InsertMetamodel.checkWhere(source, ConditionGroup.conditions(definition.where().where()));
         });
@@ -208,6 +221,13 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
         Set<String> ids = WriteRendering.idNames(entity);
         Optional<String> version = WriteRendering.version(entity).map(Attribute::getName);
         List<ColumnField<?, ?, ?>> written = conflictAssigned(conflict);
+        written.forEach(column -> {
+            InsertMetamodel.checkNoCollection(entity, column);
+            InsertMetamodel.checkToOneType(entity, column);
+        });
+        conflict.update().fromRow().forEach(column -> InsertMetamodel.checkKeyAttributes(entity, column));
+        conflict.update().assignments().stream().filter(assignment -> !(assignment instanceof Assignment.Null<?, ?>))
+                .forEach(assignment -> InsertMetamodel.checkKeyAttributes(entity, assignment.column()));
         for (ColumnField<?, ?, ?> column : written) {
             String name = column.name();
             String head = InsertMetamodel.head(name);
@@ -317,31 +337,39 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
      * The attributes an insert-select writes, in the order {@link #buildSelect} selects their values: each column of
      * the model's {@code InsertColumns}, then each {@code setExpression} value, then each {@code set} constant. A
      * to-one attribute, which a column writes by id, is named with its target's id attribute below it
-     * ({@code customer.id}): the select copies an id, never an entity (R-WRT-27).
+     * ({@code customer.id}): the select copies an id, never an entity (R-WRT-27). A {@code set} constant of a to-one by
+     * a composite id is each attribute of the key.
      *
      * @throws IllegalStateException for an insert-values
      */
     @EngineFacing
     public List<String> selectedAttributes(Metamodel metamodel) {
         requireSource();
-        return paths(metamodel, written());
+        EntityType<E> entity = metamodel.entity(rootEntity());
+        var paths = new ArrayList<String>();
+        definition.columns().columns().forEach(column -> paths.add(InsertMetamodel.toOneIdPath(entity, column)));
+        computed().forEach(computed -> paths.add(InsertMetamodel.toOneIdPath(entity, computed.column())));
+        constantParts(entity).forEach(constant -> paths.add(constant.part().path()));
+        return paths;
     }
 
     /**
      * The attributes an insert-values writes, in the order of each row of {@link #valueRows}: each column of the
      * model's {@code InsertColumns}, then each {@code set} constant; a {@code setExpression} value is not among them
      * but in {@link #computedValues}. A to-one attribute is named with its target's id attribute below it
-     * ({@code customer.id}), so a row writes the id, as an insert-select does (R-WRT-30).
+     * ({@code customer.id}), so a row writes the id, as an insert-select does (R-WRT-30); one by a composite id is
+     * each attribute of the key, so the names are the values each row binds.
      *
      * @throws IllegalStateException for an insert-select
      */
     @EngineFacing
     public List<String> valueAttributes(Metamodel metamodel) {
         requireValues();
-        var names = new ArrayList<String>();
-        definition.columns().columns().forEach(column -> names.add(column.name()));
-        valueConstants().forEach(constant -> names.add(constant.column().name()));
-        return paths(metamodel, names);
+        EntityType<E> entity = metamodel.entity(rootEntity());
+        var paths = new ArrayList<String>();
+        columnParts(entity).forEach(parts -> parts.forEach(part -> paths.add(part.path())));
+        constantParts(entity).forEach(constant -> paths.add(constant.part().path()));
+        return paths;
     }
 
     /**
@@ -361,7 +389,7 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
         var values = new LinkedHashMap<String, Function<CriteriaBuilder, Expression<?>>>();
         for (Assignment.Computed<?, ?> computed : computed()) {
             ExpressionField<?, ?> value = computed.value();
-            values.put(InsertMetamodel.toOneIdPath(entity, computed.column().name()),
+            values.put(InsertMetamodel.toOneIdPath(entity, computed.column()),
                     cb -> value.expression(JoinContext.rootless(cb, options)));
         }
         return Collections.unmodifiableMap(values);
@@ -380,24 +408,57 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
     /**
      * Rows {@code from} (inclusive) to {@code to} (exclusive) of an insert-values, each a new list of attribute values
      * in the order of {@link #valueAttributes}: each model value passed through its column's converter, a
-     * {@code null} kept, then each {@code set} constant's value likewise (R-WRT-25, R-WRT-30). The rows
-     * {@code build()} read are not changed.
+     * {@code null} kept, then each {@code set} constant's value likewise (R-WRT-25, R-WRT-30). A composite id of a
+     * to-one is split into its attributes, each {@code null} for a {@code null} key. The rows {@code build()} read are
+     * not changed.
      *
      * @throws IllegalStateException for an insert-select
      * @throws IndexOutOfBoundsException for a range outside {@code 0} to {@link #rowCount()}
      */
     @EngineFacing
-    public List<List<Object>> valueRows(int from, int to) {
+    public List<List<Object>> valueRows(Metamodel metamodel, int from, int to) {
         List<List<Object>> read = requireValues().subList(from, to);
-        List<Object> constants = constantValues();
+        EntityType<E> entity = metamodel.entity(rootEntity());
+        List<List<KeyPart>> parts = columnParts(entity);
+        List<Object> constants = constantParts(entity).stream().map(ConstantPart::value)
+                .collect(Collectors.toCollection(ArrayList::new));
         InsertColumns<M, E> columns = definition.columns();
         var rows = new ArrayList<List<Object>>(read.size());
         for (List<Object> row : read) {
-            var values = new ArrayList<>(columns.toAttributes(row));
+            var values = new ArrayList<Object>();
+            List<Object> attributes = columns.toAttributes(row);
+            for (int c = 0; c < attributes.size(); c++) {
+                for (KeyPart part : parts.get(c)) {
+                    values.add(part.of(attributes.get(c)));
+                }
+            }
             values.addAll(constants);
             rows.add(values);
         }
         return rows;
+    }
+
+    /** The attributes each column writes, in column order. */
+    private List<List<KeyPart>> columnParts(EntityType<E> entity) {
+        return definition.columns().columns().stream()
+                .map(column -> InsertMetamodel.writtenParts(entity, column)).toList();
+    }
+
+    /** One attribute a {@code set} constant on {@code column} writes, and its value. */
+    private record ConstantPart(ColumnField<?, ?, ?> column, KeyPart part, Object value) {}
+
+    /** The attributes the {@code set} constants write, in the order set. */
+    private List<ConstantPart> constantParts(EntityType<E> entity) {
+        List<Assignment.Value<?, ?>> constants = valueConstants();
+        List<Object> values = constantValues();
+        var parts = new ArrayList<ConstantPart>();
+        for (int c = 0; c < constants.size(); c++) {
+            ColumnField<?, ?, ?> column = constants.get(c).column();
+            for (KeyPart part : InsertMetamodel.writtenParts(entity, column)) {
+                parts.add(new ConstantPart(column, part, part.of(values.get(c))));
+            }
+        }
+        return parts;
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
@@ -466,23 +527,19 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
     }
 
     /**
-     * The values of the {@code set} constants, by the name of the parameter {@link #buildSelect} renders each as:
-     * each value passed through its column's converter, a to-one's the target id, in the order of the attributes they
-     * are written to. The executor hands them to the provider's insert, which binds each as its attribute's type
-     * (R-WRT-14, R-WRT-25, R-WRT-30).
+     * The values of the {@code set} constants, by the name of the parameter {@link #buildSelect} renders each as: each
+     * value passed through its column's converter, a to-one's the target id, a composite one attribute by attribute, in
+     * the order of the attributes they are written to. The executor hands them to the provider's insert, which binds
+     * each as its attribute's type (R-WRT-14, R-WRT-25, R-WRT-30).
      *
      * @throws IllegalStateException for an insert-values
      */
     @EngineFacing
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    public Map<String, Object> selectParameters() {
+    public Map<String, Object> selectParameters(Metamodel metamodel) {
         requireSource();
         var parameters = new LinkedHashMap<String, Object>();
-        List<Assignment.Value<?, ?>> constants = valueConstants();
-        for (int c = 0; c < constants.size(); c++) {
-            Assignment.Value<?, ?> constant = constants.get(c);
-            parameters.put(CONSTANT + c, ((ColumnField) constant.column()).toAttribute(constant.value()));
-        }
+        constantParts(metamodel.entity(rootEntity())).forEach(constant ->
+                parameters.put(CONSTANT + parameters.size(), constant.value()));
         return Collections.unmodifiableMap(parameters);
     }
 
@@ -540,16 +597,15 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
      * attribute, each {@code set} as a {@code value} the provider binds as the attribute's type and each
      * {@code setNull} as a {@code null} value bound likewise, each {@code setExpression} value of R-WRT-53 as an
      * {@code expression} written only for the rows the update writes, in the order assigned, and the root's
-     * {@code @Version}
-     * increment unless {@code keepVersion()}; an assignment to a column the {@code where} reads comes after the
-     * others, since MySQL renders the {@code where} into each assignment and reads the columns earlier assignments
-     * wrote. A to-one attribute is written by its target's id ({@code customer.id}), as the rows are, one whose
-     * foreign key has several columns from the incoming row by an assignment to each id attribute. Then each of
-     * {@code written}, the engine's write assignments, as a {@code value}, unless the clause assigns its attribute
-     * itself (R-WRT-49). Returns the {@code where} over the stored row, {@code target}, or empty without one or when
-     * every filter was skipped (R-WRT-13, R-WRT-34, R-WRT-35). Under inline value handling the {@code where}'s
-     * values are statement parameters, each passed to {@code parameter} with its value for the executor to bind on
-     * the statement that renders them (R-FLT-08).
+     * {@code @Version} increment unless {@code keepVersion()}; an assignment to a column the {@code where} reads comes
+     * after the others, since MySQL renders the {@code where} into each assignment and reads the columns earlier
+     * assignments wrote. A to-one attribute is written by its target's id ({@code customer.id}), as the rows are, a
+     * composite id and one whose foreign key has several columns from the incoming row by an assignment to each id
+     * attribute. Then each of {@code written}, the engine's write assignments, as a {@code value}, unless the clause
+     * assigns its attribute itself (R-WRT-49). Returns the {@code where} over the stored row, {@code target}, or empty
+     * without one or when every filter was skipped (R-WRT-13, R-WRT-34, R-WRT-35). Under inline value handling the
+     * {@code where}'s values are statement parameters, each passed to {@code parameter} with its value for the executor
+     * to bind on the statement that renders them (R-FLT-08).
      *
      * @param written attribute values by attribute path, dotted through embeddables, in the order to assign them
      * @throws IllegalStateException without a {@code doUpdate} clause
@@ -573,7 +629,7 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
         // it, not as the earlier assignments rewrote it.
         for (Assignment<?, ?> assignment : conflict.update().assignments()) {
             if (assignment instanceof Assignment.Conflict<?, ?> conflictAssignment) {
-                String name = InsertMetamodel.toOneIdPath(entity, conflictAssignment.column().name());
+                String name = InsertMetamodel.toOneIdPath(entity, conflictAssignment.column());
                 Path stored = (Path) path(target, name);
                 Path incoming = (Path) path(excluded, name);
                 Expression<?> rendered = conflictAssignment.expression().apply(stored, incoming, cb);
@@ -581,14 +637,14 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
             } else if (assignment instanceof Assignment.Computed<?, ?> computed) {
                 // Reads no column, so the context's root is never resolved; evaluated only for the rows the update
                 // writes (R-WRT-53).
-                String name = InsertMetamodel.toOneIdPath(entity, computed.column().name());
+                String name = InsertMetamodel.toOneIdPath(entity, computed.column());
                 Path<?> stored = path(target, name);
                 Expression<?> rendered = computed.value().expression(JoinContext.of(target, cb, null, options));
                 (reads(name, read) ? last : first).add(() -> expression.accept(stored, rendered));
             }
         }
         for (ColumnField<M, E, ?> column : conflict.update().fromRow()) {
-            for (String path : InsertMetamodel.rowPaths(entity, column.name())) {
+            for (String path : InsertMetamodel.rowPaths(entity, column)) {
                 (reads(path, read) ? last : first).add(() -> expression.accept(path(target, path),
                         path(excluded, path)));
             }
@@ -598,13 +654,15 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
                 continue;
             }
             ColumnField column = assignment.column();
-            String name = InsertMetamodel.toOneIdPath(entity, column.name());
-            Path<?> path = path(target, name);
             // A setNull binds a null as the attribute's type: a NULL literal typed by its Java class fails for a
             // converted class, which the provider does not know as a type.
-            Object bound = assignment instanceof Assignment.Value<?, ?> assigned ? column.toAttribute(assigned.value())
-                    : null;
-            (reads(name, read) ? last : first).add(() -> value.accept(path, bound));
+            Object assignedValue = assignment instanceof Assignment.Value<?, ?> assigned
+                    ? column.toAttribute(assigned.value()) : null;
+            for (KeyPart part : InsertMetamodel.writtenParts(entity, column)) {
+                Path<?> path = path(target, part.path());
+                Object bound = part.of(assignedValue);
+                (reads(part.path(), read) ? last : first).add(() -> value.accept(path, bound));
+            }
         }
         for (String attribute : addedAssignments(written.keySet())) {
             Path<?> path = path(target, attribute);
@@ -660,37 +718,58 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
     }
 
     /**
-     * Checks that each assignment of the {@code doUpdate} clause through a to-one writes a foreign key column of the
-     * root (D-421), and that each to-one column its {@code where} reads by its id, which the conflict action renders
-     * as the foreign-key column, takes no join, as {@link ModelUpdate#checkForeignKeys} does. Does nothing without a
-     * {@code doUpdate} clause. Call it once per factory, before any statement (D-136).
+     * Checks that each to-one the insert writes has its value in the root's foreign key, and that each one an
+     * insert-select copies by its entity comes from a foreign key that references the same attributes (D-422).
      *
-     * @throws ModelQueryDefinitionException {@code MQ1002} for an assignment to an attribute of a to-one's target that
-     *     {@code lookup} does not report as held by the root's foreign key, the target's id excepted where it cannot
-     *     tell; {@code MQ1804} for one to a to-one by its target's id that {@code lookup} reports is not so held, or
-     *     for a to-one and the attribute its foreign key references, both assigned, or one a key column and the other
-     *     assigned, or a {@code setExpression} on a to-one whose foreign key has several columns, or a
-     *     {@code setFromRow} of one where they do not hold the target's id; {@code MQ1004} naming the first column
-     *     the {@code where} reads that {@code lookup} does not report
-     * @implSpec R-COL-29, R-WRT-34
+     * @param source the entity an insert-select reads, or {@code null} for an insert-values
+     * @throws ModelQueryDefinitionException {@code MQ1801}, as {@link #checkForeignKeys} states
+     */
+    void checkWrittenForeignKeys(EntityType<E> entity, EntityType<?> source, ForeignKeyLookup lookup) {
+        writtenColumns().forEach(column -> InsertMetamodel.checkInsertColumn(entity, column, lookup));
+        if (source != null) {
+            definition.mappings().forEach(mapping ->
+                    InsertMetamodel.checkCopiedForeignKey(entity, source, mapping, lookup));
+        }
+    }
+
+    /**
+     * Checks that each to-one the insert writes takes its value in the root's foreign key (D-422), that each assignment
+     * of the {@code doUpdate} clause through a to-one writes a foreign key column of the root (D-421), and that each
+     * to-one column its {@code where} reads by its id, which the conflict action renders as the foreign-key column,
+     * takes no join, as {@link ModelUpdate#checkForeignKeys} does. Call it once per factory, before any statement
+     * (D-136).
+     *
+     * @throws ModelQueryDefinitionException {@code MQ1801} for a column, a {@code set} or a {@code setExpression} of a
+     *     to-one by its target's id that {@code lookup} reports the root's foreign key does not hold, for one by its
+     *     entity whose target the provider joins, and for a {@code map} of a to-one by its entity from one whose
+     *     foreign key references other attributes or whose target the provider joins; {@code MQ1002} for a conflict
+     *     update's
+     *     assignment to an attribute of a to-one's target that {@code lookup} does not report as held by the root's
+     *     foreign key, the target's id excepted where it cannot tell; {@code MQ1804} for one to a to-one by its
+     *     target's id that {@code lookup} reports is not so held, or for a to-one and the attribute its foreign key
+     *     references, both assigned, or one a key column and the other assigned, or a {@code setExpression} on a to-one
+     *     whose foreign key has several columns, or a {@code setFromRow} of one where they do not hold the target's id;
+     *     {@code MQ1004} naming the first column the {@code where} reads that {@code lookup} does not report
+     * @implSpec R-COL-29, R-WRT-27, R-WRT-30, R-WRT-34
      */
     @EngineFacing
     public void checkForeignKeys(CriteriaBuilder cb, RenderOptions options, ForeignKeyLookup lookup) {
         Objects.requireNonNull(cb, "cb");
         Objects.requireNonNull(options, "options");
         Objects.requireNonNull(lookup, "lookup");
-        ConflictUpdate.Action<E, M> update = conflictUpdate();
-        if (update == null) {
-            return;
-        }
         Root<E> scratch = cb.createCriteriaUpdate(rootEntity()).from(rootEntity());
-        checkConflictForeignKeys(scratch.getModel(), lookup);
-        if (update.where().isEmpty()) {
-            return;
+        ConflictUpdate.Action<E, M> update = conflictUpdate();
+        if (update != null) {
+            // Before the insert's own columns: its MQ1804 also names what the clause can assign instead
+            checkConflictForeignKeys(scratch.getModel(), lookup);
+            if (!update.where().isEmpty()) {
+                JoinContext ctx = JoinContext.of(scratch, cb, null, options); // as buildConflictUpdate renders it
+                ConditionGroup.toPredicates(update.where(), ctx);
+                WriteRendering.checkForeignKeys(ctx, lookup);
+            }
         }
-        JoinContext ctx = JoinContext.of(scratch, cb, null, options); // as buildConflictUpdate renders the where
-        ConditionGroup.toPredicates(update.where(), ctx);
-        WriteRendering.checkForeignKeys(ctx, lookup);
+        checkWrittenForeignKeys(scratch.getModel(), sourceEntity().<EntityType<?>>map(source ->
+                cb.createQuery().from(source).getModel()).orElse(null), lookup);
     }
 
     /**
@@ -766,13 +845,15 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
      * The most binds the conflict clause adds to a statement, besides its rows: the {@code where}'s values once per
      * assignment and once more, since MySQL renders it as a {@code CASE} in each assignment, plus each {@code set} or
      * {@code setNull} value, each of {@code written} the clause does not assign and the version increment; 0 for
-     * {@code doNothing()} or without a clause (R-WRT-29, R-WRT-49, D-80).
+     * {@code doNothing()} or without a clause (R-WRT-29, R-WRT-49, D-80). An assignment of several columns, as of a
+     * to-one by a composite id, counts once for each.
      *
      * @param written the attribute paths of the engine's write assignments
      */
     @EngineFacing
-    public int conflictBinds(Collection<String> written) {
-        return conflictWhereBinds() * (conflictAssignments(written) + 1) + conflictValueBinds(written);
+    public int conflictBinds(Metamodel metamodel, Collection<String> written) {
+        return conflictWhereBinds() * (conflictAssignments(metamodel, written) + 1)
+                + conflictValueBinds(metamodel, written);
     }
 
     /**
@@ -782,8 +863,8 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
      * @param written the attribute paths of the engine's write assignments
      */
     @EngineFacing
-    public int conflictRepeatedBinds(Collection<String> written) {
-        return conflictWhereBinds() * conflictAssignments(written);
+    public int conflictRepeatedBinds(Metamodel metamodel, Collection<String> written) {
+        return conflictWhereBinds() * conflictAssignments(metamodel, written);
     }
 
     /** The conflict clause's {@code doUpdate} action, or null for {@code doNothing()} or without a clause. */
@@ -805,13 +886,17 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
     }
 
     /**
-     * The conflict update's assignments, those of {@code written} it adds and the version increment counted unless
-     * {@code keepVersion()}. A {@code setExpression} assignment repeats the {@code where} on MySQL's {@code CASE} as
-     * the others do, so it counts here.
+     * The columns the conflict update assigns, those of {@code written} it adds and the version increment counted
+     * unless {@code keepVersion()}. A {@code setExpression} assignment repeats the {@code where} on MySQL's
+     * {@code CASE} as the others do, so it counts here.
      */
-    private int conflictAssignments(Collection<String> written) {
-        ConflictUpdate.Action<E, M> update = conflictUpdate();
-        return update == null ? 0 : update.fromRow().size() + update.assignments().size()
+    private int conflictAssignments(Metamodel metamodel, Collection<String> written) {
+        if (conflictUpdate() == null) {
+            return 0;
+        }
+        EntityType<E> entity = metamodel.entity(rootEntity());
+        return conflictAssigned(definition.conflict()).stream()
+                .mapToInt(column -> InsertMetamodel.assignedColumns(entity, column.name()).size()).sum()
                 + addedAssignments(written).size() + (definition.conflict().keepVersion() ? 0 : 1);
     }
 
@@ -820,15 +905,16 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
      * increment's, counted unless {@code keepVersion()}. A {@code setExpression} assignment binds no value of its own:
      * it renders the expression.
      */
-    private int conflictValueBinds(Collection<String> written) {
+    private int conflictValueBinds(Metamodel metamodel, Collection<String> written) {
         ConflictUpdate.Action<E, M> update = conflictUpdate();
         if (update == null) {
             return 0;
         }
+        EntityType<E> entity = metamodel.entity(rootEntity());
         int values = 0;
         for (Assignment<?, ?> assignment : update.assignments()) {
             if (assignment instanceof Assignment.Value<?, ?> || assignment instanceof Assignment.Null<?, ?>) {
-                values++;
+                values += InsertMetamodel.assignedColumns(entity, assignment.column().name()).size();
             }
         }
         return values + addedAssignments(written).size() + (definition.conflict().keepVersion() ? 0 : 1);
@@ -864,7 +950,7 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
     }
 
     /** The path of {@code attribute}, dotted, below {@code root}. */
-    private static Path<?> path(Root<?> root, String attribute) {
+    static Path<?> path(Root<?> root, String attribute) {
         Path<?> path = root;
         for (String segment : attribute.split("\\.")) {
             path = path.get(segment);
@@ -885,25 +971,24 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
                 null));
         definition.mappings().forEach(mapping -> sources.set(definition.columns().indexOf(mapping.target()),
                 mapping.source()));
+        EntityType<E> target = metamodel.entity(rootEntity());
+        EntityType<?> read = metamodel.entity(requireSource().rootEntity());
         joins.ownReads(probe -> {
-            sources.forEach(source -> source.path(probe));
+            copied(sources, target, read, probe);
             computed().forEach(computed -> computed.value().expression(probe));
             if (keys != null) {
                 key.columns().forEach(column -> column.path(probe));
             }
             ConditionGroup.toPredicates(definition.where().where(), probe);
         });
-        var selected = new ArrayList<Selection<?>>();
-        sources.forEach(source -> selected.add(source.path(joins)));
+        var selected = new ArrayList<Selection<?>>(copied(sources, target, read, joins));
         // Once per source row, as a select's column of the expression is (R-WRT-53).
         computed().forEach(computed -> selected.add(computed.value().expression(joins)));
         // A parameter, not cb.literal, which a provider may inline: a value is always bound (R-WRT-14).
-        List<Assignment.Value<?, ?>> constants = valueConstants();
-        EntityType<E> target = constants.isEmpty() ? null : metamodel.entity(rootEntity());
-        for (int c = 0; c < constants.size(); c++) {
-            ColumnField<?, ?, ?> column = constants.get(c).column();
-            selected.add(cb.parameter(InsertMetamodel.storedType(target, column.name(), column.attributeType()),
-                    CONSTANT + c));
+        int c = 0;
+        for (ConstantPart constant : constantParts(target)) {
+            selected.add(cb.parameter(InsertMetamodel.partType(target, constant.column(), constant.part()),
+                    CONSTANT + c++));
         }
         query.multiselect(selected);
         var predicates = new ArrayList<Predicate>();
@@ -919,6 +1004,22 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
         return new BuiltQuery<>(query, joins, RowSelection.of(sources), row -> {
             throw new UnsupportedOperationException(label + ": an insert-select's source select maps no model");
         });
+    }
+
+    /**
+     * The path each column copies its value from, in column order: a to-one by its entity as the foreign key itself
+     * where another takes it, which no join is needed for and which Hibernate 6 cannot assign from the join a read
+     * has; any other column as a read has it.
+     */
+    private List<Path<?>> copied(List<ColumnField<?, ?, ?>> sources, EntityType<E> target, EntityType<?> read,
+            JoinContext ctx) {
+        var paths = new ArrayList<Path<?>>();
+        for (int i = 0; i < sources.size(); i++) {
+            ColumnField<?, ?, ?> source = sources.get(i);
+            paths.add(InsertMetamodel.copiesForeignKey(target, definition.columns().columns().get(i), read, source)
+                    ? source.table().resolve(ctx, source).get(source.name()) : source.path(ctx));
+        }
+        return paths;
     }
 
     private TableField<?, ?> requireSource() {
@@ -937,26 +1038,21 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
         return definition.values();
     }
 
-    /** {@code names}, attributes of the root, a to-one's with its target's id attribute appended. */
-    private List<String> paths(Metamodel metamodel, List<String> names) {
-        EntityType<E> entity = metamodel.entity(rootEntity());
-        var paths = new ArrayList<String>();
-        for (String name : names) {
-            paths.add(InsertMetamodel.toOneIdPath(entity, name));
-        }
-        return paths;
+    /** The names of {@link #writtenColumns()}. */
+    private List<String> written() {
+        return writtenColumns().stream().map(ColumnField::name).toList();
     }
 
     /**
-     * The attributes the insert writes, in the order an insert-select selects them: its columns, then its
-     * {@code setExpression} values, then its {@code set} constants, which the provider binds as the last attributes.
+     * The columns the insert writes, in the order an insert-select selects them: its own, then those of its
+     * {@code setExpression} values, then those of its {@code set} constants, which the provider binds as the last
+     * attributes.
      */
-    private List<String> written() {
-        var names = new ArrayList<String>();
-        definition.columns().columns().forEach(column -> names.add(column.name()));
-        computed().forEach(computed -> names.add(computed.column().name()));
-        valueConstants().forEach(constant -> names.add(constant.column().name()));
-        return names;
+    private List<ColumnField<?, ?, ?>> writtenColumns() {
+        var columns = new ArrayList<ColumnField<?, ?, ?>>(definition.columns().columns());
+        computed().forEach(computed -> columns.add(computed.column()));
+        valueConstants().forEach(constant -> columns.add(constant.column()));
+        return columns;
     }
 
     /** The {@code set} constants, in the order set. */
@@ -1064,7 +1160,8 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
          * Writes {@code value}, an expression reading no column and binding nothing (e.g. {@code Expr.nextval}), to
          * {@code column}, rendered in the source select, once per source row. As for {@link #set}, a column the
          * model has, or one set twice, throws {@code MQ1801} at {@code build()}; a column with a converter throws
-         * {@code MQ1609} there, and the root's id {@code MQ1802} on first execution (R-WRT-53).
+         * {@code MQ1609} there, as a to-one whose foreign key has several columns does on first execution, and the
+         * root's id {@code MQ1802} then (R-WRT-53).
          *
          * @throws ModelQueryDefinitionException {@code MQ1613} for an expression that reads a column or binds a
          *     parameter

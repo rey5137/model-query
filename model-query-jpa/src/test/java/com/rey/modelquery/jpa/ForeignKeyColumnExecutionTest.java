@@ -113,7 +113,9 @@ class ForeignKeyColumnExecutionTest {
             assertThat(executor.update(inFilter)).isZero();
             assertThat(executor.update(inSet)).isZero();
         });
-        assertThat(Answering.ASKED).containsOnly("LockParentEntity.child");
+        // By the to-one alone for a read of its id, and by its id too for an assignment, which tells a target the
+        // provider always joins (D-422)
+        assertThat(Answering.ASKED).containsOnly("LockParentEntity.child", "LockParentEntity.child.id");
         assertThat(SQL).hasSize(2).allSatisfy(sql -> assertThat(sql).startsWith("update").doesNotContain("join"));
 
         for (var refused : List.of(ForeignKeyColumn.JOINS, ForeignKeyColumn.UNKNOWN)) {

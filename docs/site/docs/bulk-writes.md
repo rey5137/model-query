@@ -138,8 +138,11 @@ ModelUpdate<OrderEntity, OrderPatch> u = QOrderPatch.update(changes)
   do a to-one and its target's id (`customer` and `customer.id`), which are one foreign key, or an embeddable and one of
   its attributes.
 - An update with nothing to write returns 0 without running SQL.
-- Values are bound parameters and pass through the column's converter. A to-one association set by id binds a
-  reference, so no row is loaded.
+- Values are bound parameters and pass through the column's converter. A to-one association set by id, a composite one
+  or one inside an embeddable included, binds a reference, so no row is loaded, unless its foreign key references
+  another attribute than the id. A to-one to a soft-deleted entity fails with `MQ1004`; use `throughEntities()`. A
+  `setExpression` on a to-one whose foreign key has several columns fails with `MQ1609`; use `set(column, id)`. Test:
+  `ToOneByIdWriteTest.ac_wrt_57_a_bulk_update_writes_a_to_one_by_id_or_by_its_entity`.
 - `setExpression` is an escape hatch for expressions over the entity's own columns. Expressions that read a column
   another `setExpression` writes behave differently on MySQL (new value) than on PostgreSQL and H2 (old value).
 

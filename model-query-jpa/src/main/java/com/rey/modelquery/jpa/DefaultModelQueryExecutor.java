@@ -2876,7 +2876,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             Returning<?> returning) {
         CriteriaBuilder cb = em.getCriteriaBuilder();
         List<String> attributes = i.selectedAttributes(em.getMetamodel());
-        Map<String, Object> constants = i.selectParameters();
+        Map<String, Object> constants = i.selectParameters(em.getMetamodel());
         List<WriteAssignments.Written> added = assignments.execution().values(WriteKind.INSERT, attributes);
         if (!added.isEmpty()) {
             attributes = new ArrayList<>(attributes);
@@ -3014,14 +3014,15 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             attributes.add(idAttribute());
         }
         int providerBinds = support.providerBindsPerRow(emf, rootEntity);
-        int conflictRepeatedBinds = i.conflictRepeatedBinds(updated.keySet());
-        int perStatement = rowsPerStatement(i, attributes.size() + providerBinds, i.conflictBinds(updated.keySet()));
+        int conflictRepeatedBinds = i.conflictRepeatedBinds(em.getMetamodel(), updated.keySet());
+        int perStatement = rowsPerStatement(i, attributes.size() + providerBinds,
+                i.conflictBinds(em.getMetamodel(), updated.keySet()));
         Map<String, Object> written = updated;
         ValuesWrite.Statement statement = (on, from, to) -> {
             // A clause per statement: it keeps the parameters of the where it renders for this statement alone.
             InsertConflict<E> clause = i.hasConflict() ? new InsertConflict<>(i, renderOptions, written) : null;
             Optional<ConflictClause<E>> conflict = Optional.ofNullable(clause);
-            List<List<Object>> values = i.valueRows(from, to);
+            List<List<Object>> values = i.valueRows(em.getMetamodel(), from, to);
             values.forEach(row -> row.addAll(added));
             if (drawn) {
                 List<Object> drawnKeys = support.generateKeys(on, rootEntity, to - from);
@@ -3185,10 +3186,11 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         checkWriteOnce(i, metamodel -> {
             EntityManagerFactory emf = em.getEntityManagerFactory();
             i.checkMetamodel(metamodel);
-            // A to-one the doUpdate where reads by its id: MQ1004 unless its foreign key renders with no join (D-136)
-            i.checkForeignKeys(em.getCriteriaBuilder(), renderOptions, this::foreignKeyColumn);
             InsertChecks.checkTarget(i, insertTarget(support), i.sourceEntity().isPresent(),
                     i.writesId(metamodel));
+            // A to-one written by an id its foreign key does not hold (D-422), and one the doUpdate where reads by its
+            // id: MQ1004 unless its foreign key renders with no join (D-136)
+            i.checkForeignKeys(em.getCriteriaBuilder(), renderOptions, this::foreignKeyColumn);
             if (!i.conflictKeys().isEmpty()) {
                 InsertChecks.checkConflict(i, i.conflictKeys(), support.uniqueKeys(emf, rootEntity),
                         !i.conflictSkips() || support.doNothingRendered(emf), i.conflictArbiter().isEmpty());

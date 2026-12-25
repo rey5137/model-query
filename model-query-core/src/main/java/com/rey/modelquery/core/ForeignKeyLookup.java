@@ -11,7 +11,8 @@ public interface ForeignKeyLookup {
 
     /**
      * What the executor knows of {@code toOne}, a to-one attribute of {@code entity}, by its name or its path through
-     * embeddables ({@code place.agent}), or of a path below one ({@code customer.code}).
+     * embeddables ({@code place.agent}), or of a path below one ({@code customer.code}). Embeddables that are the
+     * elements of a collection count by its own table.
      */
     Answer answer(Class<?> entity, String toOne);
 

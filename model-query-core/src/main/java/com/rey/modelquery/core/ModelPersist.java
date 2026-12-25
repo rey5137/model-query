@@ -66,15 +66,18 @@ public final class ModelPersist<E, K, M> {
      * @throws ModelQueryDefinitionException {@code MQ1807} when the key type is not the root's boxed id type, as an
      *     {@code orm.xml} mapping can make it (R-WRT-39, D-117); {@code MQ1802} when the columns write part of the
      *     root's id; {@code MQ1805} when a column is set on a record or
-     *     an embeddable with no no-arg constructor (R-WRT-39)
+     *     an embeddable with no no-arg constructor (R-WRT-39); {@code MQ1001} for a to-one written by another type
+     *     than its target's id; {@code MQ1002} for a column through a collection
      */
     @EngineFacing
     public void checkMetamodel(Metamodel metamodel) {
         EntityType<E> entity = metamodel.entity(rootEntity());
         InsertMetamodel.checkKeyType(entity, keyType, toString());
         writesId(metamodel);
-        for (String attribute : attributes()) {
-            InsertMetamodel.checkInstantiable(entity, attribute, toString());
+        for (ColumnField<M, E, ?> column : columns.columns()) {
+            InsertMetamodel.checkNoCollection(entity, column);
+            InsertMetamodel.checkToOneType(entity, column);
+            InsertMetamodel.checkInstantiable(entity, column.name(), toString());
         }
     }
 

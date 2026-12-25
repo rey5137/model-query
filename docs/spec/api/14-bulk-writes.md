@@ -206,11 +206,19 @@ writes is vendor-dependent (MySQL reads the new value, PostgreSQL and H2 the old
 lifted columns (D-153).
 
 **R-WRT-14** **Assigned values are typed and bound.** Values pass through the column's converter and are always bind
-parameters, never inlined. A to-one attribute set by id binds `EntityManager#getReference(target, id)`, so no row is
-loaded. Types are checked as for queries (INV-3, `api/10` R-COL-08). `setExpression` on a column with a converter
-throws `MQ1609` at `build()`, because the expression's path has the entity attribute's type, not the model's; so does
-the `ExpressionField` form of R-WRT-53, whose value is the attribute's type too, on an update, a conflict update and an
-insert alike.
+parameters, never inlined. A to-one attribute set by id, at the root or inside embeddables (`place.buyer`), binds
+`EntityManager#getReference(target, id)`, so no row is loaded, except where a `referencedColumnName` names another
+attribute, which the provider reads from the target. Inside an embeddable a column typed as the target's entity binds
+that entity. Any other type is `MQ1001`, on every write, before any statement (D-422), and a column through a collection
+(`lines.sku`) `MQ1002`, since its rows are another table's and the provider writes the root's own column of that name.
+An id that a mapped superclass declares by a type variable (`@Id ID id`) has the type the target's class gives it. A
+bulk update refuses with `MQ1004` a to-one whose target the provider always joins (`@SoftDelete`, on Hibernate 7.x
+`@SQLRestriction`), which it would render as the root's id; `throughEntities()` writes one (D-422). A `setExpression` of
+a to-one whose foreign key has several columns is `MQ1609` on the definition's first execution, on a bulk update and an
+insert, since an expression is one value: `set(column, id)` writes it; a `doUpdate` is `MQ1804` (R-WRT-34). Types are
+checked as for queries (INV-3, `api/10` R-COL-08). `setExpression` on a column with a converter throws `MQ1609` at
+`build()`, because the expression's path has the entity attribute's type, not the model's; so does the `ExpressionField`
+form of R-WRT-53, whose value is the attribute's type too, on an update, a conflict update and an insert alike.
 
 **R-WRT-15** **The persistence context is not left stale.** Once per write, before its first statement, the engine calls
 `flush()` when the `EntityManager` is joined to a transaction, so pending entity changes are written first and not
@@ -387,6 +395,7 @@ public interface ModelQueryExecutor<E> {
 | AC-WRT-54 | A write assignment declared `java.util.Date` writes a `DATE`, a `TIME` and a `TIMESTAMP` attribute through a bulk update, chunked or not, an entity-mode update, insert-values, an insert-select, chunked or not, a `doUpdate` and `persist`, on both Hibernate lines; a row that holds the values is not written again in entity mode; a supplied `Timestamp` keeps its fraction; a `Timestamp` declared on an attribute reported as a `java.sql.Date`, and any other type, stays `MQ1612` (R-WRT-49, D-122, D-389, D-420). |
 | AC-WRT-55 | A bulk update and a `doUpdate` leave a `NULL` version `NULL` and increment another row's (R-WRT-16, D-420). |
 | AC-WRT-56 | A `doUpdate` assignment (`set`, `setNull`, `setFromRow`, `setExpression`) through a to-one writes a foreign key column of the root or nothing: a path that none holds (`parent.status`, `parent.owner`, `owner.name`, and the id below a to-one mapped by `referencedColumnName` to another column, at the root or in an embeddable) is `MQ1002`, and a to-one by its target's id where the foreign key does not hold that id (`referencedColumnName`, `@NotFound`, a `@SoftDelete` target, on Hibernate 7.x only an `@SQLRestriction` target, the inverse side), at the root or in an embeddable, is `MQ1804`, both before any statement; the `MQ1804` names the attribute the foreign key references, which is written, a converted one in its stored form; a to-one in an embeddable assigned as an entity is `MQ1804` where its target is one of the two kinds the provider always joins (`@SoftDelete`, on 7.x `@SQLRestriction`); on Hibernate 6.x a to-one to an `@SQLRestriction` target is written; `setFromRow` of a to-one with a composite key (`@IdClass`, `@EmbeddedId`, a part that is itself such a to-one; at the root or in an embeddable) stores every column of the incoming key, and `setExpression` of one is `MQ1804`, while a path to its `@EmbeddedId` takes either, as are both of a to-one by a composite reference to other columns than the id, which `set` and `setNull` write, though under a `where` that reads it they are `MQ1804`; a to-one of one column whose target has a composite id counts as one in that `where`; a to-one that a `TABLE_PER_CLASS` subtype inherits, from a concrete or an abstract base, is written; that attribute and its to-one assigned together, or one of them a key column, are `MQ1804`, and a `where` on the to-one reads the stored row on every vendor when that attribute is assigned; every other to-one, by itself or by its target's id, stays written, and where the provider cannot tell, only those are (R-WRT-34, `vendor/40` R-VND-13, D-421). |
+| AC-WRT-57 | A to-one written by its target's id, a plain id, an `@IdClass`, an `@EmbeddedId` or an id with a to-one part, at the root or inside an embeddable, nested or not, stores that key in the root's own columns, and one inside an embeddable written by its entity stores the attribute its foreign key references: through a bulk update (`set`, a change set, `setNull`, `setExpression` of a single-column key, a sequence included), an update `throughEntities()`, insert-values (a column, a `null` among them, `set`, `setExpression`), an insert-select (`map`, `set` by id), a `doUpdate` (`set`, `setNull`, `setFromRow`, `setExpression` of either row's single-column key, under a `where` that reads it) and `persist`, each reading a composite key's parts by its access type and taking an id declared by a type variable of a mapped superclass, also under inline value handling where the write binds values; a composite key is a conflict key, and its columns are counted one by one against the bind limit. Before any statement: a column through a collection (`needs.buyer`) is `MQ1002` on every path, and changes no row where the root has a column of that name; a type that is neither the id's nor, inside an embeddable, the entity's is `MQ1001` on every path, as an `@EmbeddedId` declared by a type variable is in an insert; a bulk `setExpression` or an insert's of a to-one with several foreign key columns is `MQ1609`; a bulk update of a to-one whose target the provider always joins is `MQ1004`, while `throughEntities()` writes it; an insert by an id the foreign key does not hold, an insert-select `set` by entity, a `map` between to-ones by entity whose foreign keys are not proven to reference the same attributes, and one from a to-one whose target the provider joins, where a source row without one would be lost, are `MQ1801`, both also for a source past to-one and collection joins. A provider that cannot tell refuses no ordinary to-one (R-WRT-13, R-WRT-14, R-WRT-27, R-WRT-30, R-WRT-34, R-WRT-39, D-422). |
 
 ## 10. Inserts
 
@@ -484,11 +493,21 @@ column of another model, an aggregate or a grouped source does not compile (P-2)
 `set(ColumnField<?, E, C>, C)`; then `where(UnaryOperator<Filters<Q>>)` or `all()` (R-WRT-12, `MQ1601`); then the
 options `chunked(...)` and `persistenceContext(...)`, and `build()`. There is no conflict clause (D-116), no
 `keepVersion` and no `startAfter`: a resumed copy narrows the `where` on the source key. No converter runs inside the
-statement (the database copies stored values), so `build()` requires both columns of a `map` to store their values
-alike (`api/10` R-COL-14), and the first execution (D-61) requires equal entity attribute types. Either failure is
-`MQ1801`, as is, at `build()`, a column of `columns` not mapped, a column mapped twice or not in `columns`, a `set` on a
-column the model has, a column set twice, or a `set` column not on the root. A source column may be joined: the select
-is built with the same `JoinContext` as the read path.
+statement (the database copies stored values), so `build()` requires both columns of a `map` to store their values alike
+(`api/10` R-COL-14), and the first execution (D-61) requires equal entity attribute types. Either failure is `MQ1801`,
+as is, at `build()`, a column of `columns` not mapped, a column mapped twice or not in `columns`, a `set` on a column
+the model has, a column set twice, or a `set` column not on the root. On first execution so is a `set` of a to-one by
+its entity, which no select can hold as one value: set it by its target's id (D-422). So is a `map` between to-ones,
+both typed as their entity, unless both foreign keys are proven to reference the same attributes, since the database
+would store one's key as the other's. They are when the provider answers `LOCAL_COLUMN` for the target's id of both
+(R-VND-13), or when both name the same `referencedColumnName`s of one target, compared exactly and in any order, in
+`@JoinColumn`s on the attribute itself, with no `@AssociationOverride` of it, `@JoinTable`, formula or `@PropertyRef`; a
+provider that answers `UNKNOWN` for both refuses none (D-422). So is a `map` from a to-one by its entity whose target
+the provider joins to read it (`@NotFound`, the inverse side of a one-to-one, a target it always joins), at any depth of
+embeddables or past a join, since a source row whose key is `null` or of no target would not be written: map a basic
+attribute of the foreign key's own column, where the source has one (D-422). Both hold past any number of to-one and
+collection joins, an element collection of embeddables included. A source column may be joined: the select is built with
+the same `JoinContext` as the read path.
 
 **R-WRT-28** **An insert-select writes exactly the rows the equivalent read returns** (D-17), duplicates from a to-many
 join included: seeding child rows from a parent's matches is that multiplication. `chunked(...)` pages key-first over
@@ -532,12 +551,19 @@ empty list). Stages follow D-60: `insert(rows)` returns `ValuesInsert.Rows`, whi
 `MQ1801` at `build()`.
 
 **R-WRT-30** Values pass through the column's converter and are always bind parameters (R-WRT-14); a `setExpression`
-value (R-WRT-53) is not a value but SQL the provider renders, which binds nothing. A to-one column
-binds its target's id to the target's id attribute (`customer.id`), as an insert-select copies it (R-WRT-27), so no
-reference is loaded or created. `build()` reads each row once, through `InsertColumns`, into an
-immutable array of its column values, and never reads the model instance again; the copy is shallow, so a mutable
-value inside a row is the caller's (INV-9). A `null` row therefore throws `MQ1803` at `build()`, as do `MQ1802`
-(R-WRT-26) and `MQ1808` (R-WRT-37).
+value (R-WRT-53) is not a value but SQL the provider renders, which binds nothing. A to-one column binds its target's id
+to the target's id attribute (`customer.id`), as an insert-select copies it (R-WRT-27), so no reference is loaded or
+created; so does one inside embeddables, unless its column is typed as the target's entity, which binds that entity's
+key. A composite id (`@IdClass` or `@EmbeddedId`, a part that is itself such a to-one's id included) is split into its
+attributes, each written to its own column and counted as a bind of its own; a `null` key is a `null` in each. Each part
+is read by the key's access type, a field or a getter, as the provider reads it, so every write stores one key. An
+`@EmbeddedId` declared by a type variable of a mapped superclass, whose attributes the provider does not report, is
+`MQ1001`. A to-one by an id its foreign key does not hold (`referencedColumnName` of another column, `@NotFound`, a
+target the provider always joins), and one by its entity where the provider joins the target (the last two), is `MQ1801`
+on first execution, before any statement; the message names the path that works where there is one (`place.agent.code`)
+(D-422). `build()` reads each row once, through `InsertColumns`, into an immutable array of its column values, and never
+reads the model instance again; the copy is shallow, so a mutable value inside a row is the caller's (INV-9). A `null`
+row therefore throws `MQ1803` at `build()`, as do `MQ1802` (R-WRT-26) and `MQ1808` (R-WRT-37).
 
 **R-WRT-31** The library does not validate rows (R-WRT-24). Because every field of an insert-model row is present, a
 plain `@Valid List<NewOrder>` on the caller's method checks them with the model's own constraints, `@NotNull`
@@ -695,7 +721,9 @@ does (R-WRT-30: `MQ1803`, `MQ1802`). The engine instantiates the root entity wit
 model column through the attribute's metamodel member: the field, or for property access the setter paired with the
 getter `Attribute#getJavaMember` returns, after the column's converter. An embeddable path instantiates the embeddable
 with its no-arg constructor where the root's constructor left it `null`; a record or constructor-only embeddable is
-`MQ1805`, on first execution (D-117). A to-one column binds `EntityManager#getReference`. For a `@MapsId` id the model names the to-one association (and
+`MQ1805`, on first execution (D-117). A to-one column binds `EntityManager#getReference` of its target's id, and one
+inside an embeddable typed as the entity a reference by that entity's id, so nothing cascades to the instance given
+(D-422). For a `@MapsId` id the model names the to-one association (and
 `@PrimaryKey` the id) for `persist` to work. It then calls `persist`
 and `flush`, reads `PersistenceUnitUtil#getIdentifier`, and calls `detach` on the entity, in that order.
 Constructors and fields are reached with `setAccessible`, so a modular application `opens` its entity package to the

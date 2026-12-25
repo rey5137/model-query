@@ -5539,9 +5539,91 @@ mapped by `referencedColumnName`, wrote 2 to the root's primary key, on every ve
   `where` reads. The mapping's annotations tell both, so the answer is the same where the provider cannot tell.
   The bulk update's `MQ1602` check is unchanged, since `byCode.code` is `MQ1002` there.
 - **An insert's own columns.** The provider refuses these paths there with an error of its own before any statement, so
-  no row is written wrongly. They have no `MQ` code; a `doUpdate` that names one as well is refused first.
+  no row is written wrongly. They have no `MQ` code; a `doUpdate` that names one as well is refused first. *Amended by
+  D-422:* a to-one by an id its foreign key does not hold is `MQ1801` there.
 
 → `api/14` R-WRT-13, R-WRT-34, AC-WRT-53, AC-WRT-56, `vendor/40` R-VND-13, `reference/90`.
+
+**D-422 — A to-one written by its target's id stores that key, or is refused by a code (M52.35, 2026-12-25).** Only a
+root to-one with a plain id was handled: one inside an embeddable was `MQ1001` in an update and an uncoded provider
+error in an insert, and one whose target has an `@IdClass` a `NullPointerException` on Hibernate 6, whose metamodel
+reports no id type for it. The class then comes from the target's `@IdClass` annotation, and one mapped only in
+`orm.xml` is not checked there.
+- **By id or by entity.** A to-one inside an embeddable is by its entity when the column's type is the target's, as in
+  D-421, and by its id otherwise. An update binds a reference either way, as for the root, which for a
+  `referencedColumnName` of another attribute the provider loads to find the value, so `place.agent` by id stores the
+  agent's code. An entity write sets a reference by the entity's id, never the instance given.
+- **A composite key in an insert.** Hibernate binds a key by its class: an `@IdClass` has no mapping, and on Hibernate 6
+  an `@EmbeddedId`'s class that another attribute maps too takes that attribute's columns. So the engine splits the
+  value into its id attributes, at any depth, and writes each to its own path (`rack.batch.plant`), in insert-values, an
+  insert-select's constants and a `doUpdate`'s `set`. R-WRT-30 still holds: no reference is made. A part is read as the
+  provider reads it, so that a getter that changes the value stores one key on every write: an embeddable's by the
+  member the metamodel reports, and an `@IdClass`'s, which has none, by a getter where the target's own id attribute is
+  mapped by one, else by a field. The other kind is read where the key class lacks the first. A key that holds an entity
+  in place of its id, or a property that cannot be read, is bound whole, as the provider takes it.
+  `ModelInsert.valueRows` and `selectParameters` (`@EngineFacing`) take the metamodel for it, and so do `conflictBinds`
+  and `conflictRepeatedBinds`, since binds are counted by column.
+- **An id declared by a type variable.** For `Tag extends Base<Long>` with `@Id ID id` in `Base<ID extends
+  Serializable>` the metamodel reports `Serializable`. The type is then the one the class declarations give the
+  variable, and where they do not tell, any type the reported one is assignable from; another is `MQ1001`. The
+  provider's insert binds such a value by the attribute's mapping, since Hibernate 7 wrote its serialized form. It takes
+  no expression of the id's own type, so a `setExpression` stays `MQ1001` in a bulk update and an insert. Hibernate
+  reports no attributes of an `@EmbeddedId` declared so, so an insert and a value of a `doUpdate` are `MQ1001` there,
+  while a bulk update, `throughEntities()` and `persist` write it by reference. A `map` from a basic attribute to such a
+  to-one stays `MQ1801`, since the reported types differ.
+- **An expression is one value.** Hibernate 6 renders `setExpression(place.batch, stored -> stored)` as
+  `in_plant = in_plant, in_serial = in_plant`, a wrong row; 7.x is right. A bulk update and an insert refuse it on both
+  lines with `MQ1609`, and `set(column, id)` is the way out. A `doUpdate` keeps D-421's `MQ1804`.
+- **A target the provider always joins.** A bulk update of a to-one to a `@SoftDelete` target, and on 7.x an
+  `@SQLRestriction` one, wrote the root's own id as the foreign key, at the root too. It is `MQ1004`, told by D-421's
+  pair of answers in the one check both share; `throughEntities()` stays allowed. A `@NotFound` one is written right.
+- **What an insert refuses.** An insert has no reference to bind, so a to-one by an id its foreign key does not hold is
+  `MQ1801`, naming the attribute it references, a column of the root an insert writes. By its entity one inside an
+  embeddable is written whatever its foreign key references, unless the provider joins the target (`@NotFound`, or
+  always), which Hibernate then does in the insert's own target and refuses: `MQ1801`, a composite key and a root to-one
+  included. In an insert with a `doUpdate` the clause is checked first, so D-421's codes stay. An insert-select `set` by
+  entity is `MQ1801`: a select's constant is one value.
+- **A copy needs proof of what both keys reference.** `map(place.agent, place.buyer)` stored a trader's id in the column
+  of its code. A `map` between to-ones by entity is allowed only where both foreign keys are proven to reference the
+  same attributes of one target: the provider answers `LOCAL_COLUMN` for the target's id of both; or both name the same
+  `referencedColumnName`s, compared exactly and in any order, in `@JoinColumn`s on the attribute itself, with no
+  `@AssociationOverride` of it on an attribute or class on the way, `@JoinTable`, formula or `@PropertyRef`. Everything
+  else is `MQ1801`, saying that the engine cannot tell. Rejected: finding the attribute a column stands for from the
+  target's annotations, which took a code for an id with those four and with columns named alike. The rule refuses some
+  copies that would be right, as from a `@SecondaryTable` key that names nothing or a to-one of an `@EmbeddedId`, which
+  the provider answers `UNKNOWN` for; naming the columns on both sides allows both. Where it answers `UNKNOWN` for both,
+  as without a provider's support, nothing is refused, so a `map` between two to-ones that are both part of an
+  `@EmbeddedId` is not checked. The annotations are read as written, not what a mapping file has in their place. A copy
+  from a root to-one, or one past a join, is of the foreign key itself, as Hibernate 6 cannot assign the join a read
+  has.
+- **A write through a collection** (`wants.buyer`) is `MQ1002` on every write, before any statement: the provider
+  renders it as the root's own column of that name. Only the source of an insert-select goes on through one.
+- **A copy the provider joins.** It inner-joins the target of a `@NotFound` to-one read by its entity, so an
+  insert-select dropped each source row whose key is `null` or dangling, and stored the target's id where the key
+  references another attribute. It joins the inverse side of a one-to-one too. Both are `MQ1801` as the source of a
+  `map`, at the root, in embeddables and past a join. No `LEFT` join: it would turn a dangling key into `null` unseen.
+  No path through the to-one copies every row, so the message names none and points at a basic attribute of the same
+  column. The provider's answer is the same for a foreign key that is a formula or in another table
+  (`@JoinTable`, `@SecondaryTable`), which it reads with no join of the target, so `@NotFound` is told by its
+  annotation, by name (INV-7); one set only in a mapping file is not seen. A target that is always joined refuses the
+  insert's own column first, whatever the source.
+- **Past a collection join.** Both checks ask of the last entity on the path, which a collection's element type gives as
+  a to-one's target does: past one collection or several, inherited, in an embeddable or a map. An `@ElementCollection`
+  of embeddables has no entity of its own, so there the provider answers for a path from its owner (`wants.agent`), by
+  the collection's table. A treated join is `MQ4016` in any insert-select, before these.
+- **A provider that cannot tell** refuses no ordinary to-one in an insert or an assignment. A `setExpression` by id
+  reads the foreign key, so there it stays `MQ1004`, as for the root (D-136).
+- **Not covered.** A root to-one typed as its entity in an insert, and a path to one attribute of an `@IdClass`
+  (`batch.serial`) in `persist`, stay as they were. So does a `map` from a root `@NotFound` to-one by its target's id,
+  which reads it as any query does (D-124): every row is copied, a dangling key as `null`.
+  A to-one that a `JOINED` parent entity declares is in the parent's table, which the provider does not count as the
+  entity's own, so a copy of one from or to an entity below it needs both sides to name the same columns, though the
+  plain copy was right. A `map` of a whole embeddable compares no foreign key inside it, so where the two entities map
+  its to-one to different attributes one's key is stored as the other's. A `doUpdate` path through a collection that
+  only a subclass of the root declares is not in the root's metamodel and is not refused: Hibernate 6 writes the root's
+  column of that name, 7.x fails with an error of its own.
+
+→ `api/14` R-WRT-14, R-WRT-27, R-WRT-30, R-WRT-39, AC-WRT-57, `reference/90`.
 
 ## 2. Open questions
 

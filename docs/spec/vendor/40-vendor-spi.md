@@ -119,9 +119,10 @@ action (checked on the mapping, so `orm.xml` counts), no formula part and a key 
 inside embeddables (`place.agent`), with the same meaning, or below a to-one (`customer.id`, `customer.code`), where
 `LOCAL_COLUMN` means that the path renders as a foreign key column of the entity's own table, whatever that key
 references, and `JOINS` that it does not. A `doUpdate` checks its assignments through a to-one by these answers
-(`api/14` R-WRT-34). The executor refuses with `MQ1004` a write's to-one id the provider does not answer `LOCAL_COLUMN`
-for (`api/10` R-COL-29); `core` receives the answer as the `@EngineFacing` `ForeignKeyLookup` and never sees the
-provider.
+(`api/14` R-WRT-34). A path into an `@ElementCollection` of embeddables (`wants.agent`) is answered by the collection's
+own table, for the source of an insert-select only: a write through a collection is refused first (`api/14` R-WRT-14,
+R-WRT-27, D-422). The executor refuses with `MQ1004` a write's to-one id the provider does not answer `LOCAL_COLUMN` for
+(`api/10` R-COL-29); `core` receives the answer as the `@EngineFacing` `ForeignKeyLookup` and never sees the provider.
 
 **R-VND-14** Bulk inserts split the database facts from the provider mechanism as R-VND-12 does (D-117).
 `ProviderSupport#inserts()` returns an `Optional<InsertSupport>`, empty by default; `InsertSupport` lives in `jpa.spi`

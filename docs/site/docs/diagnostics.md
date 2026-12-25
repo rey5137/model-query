@@ -41,10 +41,10 @@ throws when it affects no rows (see [Bulk writes](bulk-writes.md)).
 
 | Code | What went wrong |
 |---|---|
-| `MQ1001` | A column's declared type does not match the entity attribute; two compared columns are not [stored alike](filters.md#columns-stored-alike); a value or map child field's declared element, key or value type is not the element collection's, at the plan build. |
-| `MQ1002` | An attribute named by a column or join does not exist on its entity. |
+| `MQ1001` | A column's declared type does not match the entity attribute; a to-one is written by a type that is not its target's id type; two compared columns are not [stored alike](filters.md#columns-stored-alike); a value or map child field's declared element, key or value type is not the element collection's, at the plan build. |
+| `MQ1002` | An attribute named by a column or join does not exist on its entity, or a write assigns a column through a collection (`lines.sku`), whose rows are in another table. |
 | `MQ1003` | A column or table sits on a root entity the query is not rooted at. |
-| `MQ1004` | A write reads a to-one by its id in its filter, set clause or an upsert's `doUpdate(...).where(...)`, but the provider does not report the foreign key as a column of the entity's own table referencing the target's primary key. The message says "the provider reports that it is not" or "the provider cannot tell". |
+| `MQ1004` | A write reads a to-one by its id in its filter, set clause or an upsert's `doUpdate(...).where(...)`, but the provider does not report the foreign key as a column of the entity's own table referencing the target's primary key. The message says "the provider reports that it is not" or "the provider cannot tell". Also a bulk update that sets a to-one whose target is soft-deleted: use `throughEntities()`. |
 | `MQ1101` | Two TableFields share a join key but carry different `on(...)` conditions. |
 | `MQ1102` | `on(...)` used without `as(...)`. |
 | `MQ1103` | Two `Agg.of` fields share a name with different expressions. |
@@ -113,12 +113,12 @@ throws when it affects no rows (see [Bulk writes](bulk-writes.md)).
 | `MQ1606` | Bulk write: `expectVersion` used incorrectly or on a root with wrong type. |
 | `MQ1607` | Bulk write: `Changes.from(...)` names a column that is not writable. |
 | `MQ1608` | Bulk write: `@PrimaryKey` is not the root entity's id. |
-| `MQ1609` | Bulk write: `setExpression` on a column with a converter. |
+| `MQ1609` | Bulk write: `setExpression` on a column with a converter, or on a to-one whose foreign key has several columns: use `set(column, id)`. |
 | `MQ1610` | Bulk write: an update `throughEntities()` combined with `keepVersion()`, `expectVersion(v)` or `setExpression`, whatever the call order. |
 | `MQ1611` | Write assignment: an unknown path, an id, a `@Version`, a collection, a to-one or a whole embeddable, overlapping kinds for one path, or an entity class that is a subclass of the write's root. |
 | `MQ1612` | Write assignment: a type the attribute cannot take, or a supplier returning `null` or the wrong type. |
 | `MQ1613` | Write assignment: a `setExpression(column, ExpressionField)` whose expression reads a column or binds a parameter, or an insert-values with one on a provider that cannot render it. |
-| `MQ1801` | Insert: a column is not mapped, is mapped or set twice, is not on the written root, or is not in the model's `InsertColumns`; a `map` between columns of different types or not [stored alike](filters.md#columns-stored-alike); `lockKeys()` on insert-values; `insertReturningKeys` with `commitEachChunk()`. |
+| `MQ1801` | Insert: a column is not mapped, is mapped or set twice, is not on the written root, or is not in the model's `InsertColumns`; a `map` between columns of different types or not [stored alike](filters.md#columns-stored-alike), or between to-ones by entity whose foreign keys the engine cannot tell reference the same attributes (see [insert-select](inserts.md#insert-select)), or from a `@NotFound` to-one or the inverse side of a one-to-one, which would lose the rows without a target; a to-one written by an id its foreign key does not hold, or set by its entity in an insert-select; `lockKeys()` on insert-values; `insertReturningKeys` with `commitEachChunk()`. |
 | `MQ1802` | Insert: the model names a generated id, lacks an id that has no generator, a `setExpression` writes the id, or a row has a `null` assigned id; `persist` names a generated id (where the provider reports the generator) or part of a composite id. |
 | `MQ1803` | Insert: a `null` row. |
 | `MQ1804` | Invalid insert conflict clause or unsupported conflict filter; see below. |

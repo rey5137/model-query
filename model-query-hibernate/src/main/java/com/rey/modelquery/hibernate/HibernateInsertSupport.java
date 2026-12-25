@@ -57,6 +57,7 @@ import org.hibernate.id.CompositeNestedGeneratedValueGenerator;
 import org.hibernate.id.IdentityGenerator;
 import org.hibernate.id.enhanced.SequenceStyleGenerator;
 import org.hibernate.id.enhanced.TableGenerator;
+import org.hibernate.metamodel.mapping.BasicValuedMapping;
 import org.hibernate.metamodel.mapping.JdbcMapping;
 import org.hibernate.metamodel.mapping.NaturalIdMapping;
 import org.hibernate.persister.entity.AbstractEntityPersister;
@@ -462,9 +463,12 @@ final class HibernateInsertSupport implements InsertSupport {
         var values = new ArrayList<JpaValues>(rows.size());
         var types = new ArrayList<Object>(paths.size());
         var javaTypes = new ArrayList<Class<?>>(paths.size());
-        for (Path<?> path : paths) {
-            types.add(TypedBinding.typeOf(path));
-            javaTypes.add(boxed(path.getJavaType()));
+        EntityPersister persister = persister(em.getEntityManagerFactory().unwrap(SessionFactoryImplementor.class),
+                entity);
+        for (int c = 0; c < paths.size(); c++) {
+            Class<?> javaType = boxed(paths.get(c).getJavaType());
+            types.add(mappedType(persister, attributes.get(c), javaType).orElse(TypedBinding.typeOf(paths.get(c))));
+            javaTypes.add(javaType);
         }
         var bound = new ArrayList<Object>(rows.size() * paths.size());
         for (List<Object> row : rows) {
@@ -507,6 +511,20 @@ final class HibernateInsertSupport implements InsertSupport {
         HibernateMutations.requireLine(factory);
         return new ArbiterSql(new HibernateConstantRenderer(factory), persister(factory, entity), entity)
                 .render(arbiter);
+    }
+
+    /**
+     * The mapped type of {@code attribute} where its path knows only {@code javaType}, the bound of the type variable
+     * an id is declared by: Hibernate 7 binds a value of that by its serialized form.
+     */
+    private static Optional<Object> mappedType(EntityPersister persister, String attribute, Class<?> javaType) {
+        if (javaType == java.util.Date.class
+                || !(persister.findByPath(attribute) instanceof BasicValuedMapping basic)) {
+            return Optional.empty();
+        }
+        JdbcMapping mapping = basic.getSingleJdbcMapping();
+        Class<?> mapped = mapping.getMappedJavaType().getJavaTypeClass();
+        return javaType != mapped && javaType.isAssignableFrom(mapped) ? Optional.of(mapping) : Optional.empty();
     }
 
     /**

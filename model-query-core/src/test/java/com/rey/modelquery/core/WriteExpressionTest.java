@@ -1,5 +1,6 @@
 package com.rey.modelquery.core;
 
+import static com.rey.modelquery.core.OneForeignKeyTest.METAMODEL;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -147,7 +148,7 @@ class WriteExpressionTest {
         ModelInsert<Counter, NewCounter> upsert = values().onConflict(ID)
                 .doUpdate(u -> u.set(LABEL, "x").setExpression(NEXT, SEQUENCE)).keepVersion().build();
         // The set's value only: the computed one renders SQL.
-        assertThat(upsert.conflictBinds(List.of())).isEqualTo(1);
+        assertThat(upsert.conflictBinds(METAMODEL, List.of())).isEqualTo(1);
     }
 
     @Test

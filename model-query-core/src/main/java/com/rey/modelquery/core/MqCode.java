@@ -17,7 +17,10 @@ public enum MqCode {
      */
     MQ1001("A column's declared type does not match the entity attribute"),
 
-    /** An attribute named by a column or join does not exist on its entity (R-COL-01, R-COL-08). */
+    /**
+     * An attribute named by a column or join does not exist on its entity (R-COL-01, R-COL-08), or a written column
+     * goes through a to-one or a collection to an attribute the root's row does not hold (R-WRT-34, D-422).
+     */
     MQ1002("An attribute named by a column or join does not exist"),
 
     /**
@@ -299,8 +302,9 @@ public enum MqCode {
     /** A bulk write's {@code @PrimaryKey} is not the root entity's id, checked on first execution (R-WRT-08, D-61). */
     MQ1608("A bulk write's primary key does not name exactly the root entity's id attributes"),
 
-    /** {@code setExpression} on a column with a {@code ColumnConverter} (R-WRT-14). */
-    MQ1609("setExpression(...) does not take a column that has a ColumnConverter"),
+    /** {@code setExpression} on a converted column, or on a to-one of several foreign key columns (R-WRT-14). */
+    MQ1609("setExpression(...) does not take a column that has a ColumnConverter, nor a to-one whose foreign key has "
+            + "several columns"),
 
     /**
      * An update {@code throughEntities()} combined with {@code keepVersion()}, {@code expectVersion(v)} or a
@@ -392,12 +396,14 @@ public enum MqCode {
     MQ1716("firstPerParent exceeds maxPerParent"),
 
     /**
-     * An insert column not mapped, mapped twice or from a column that stores its values unlike it, set twice or
-     * set though the model has it, or not on the root; {@code lockKeys()} on insert-values; or
-     * {@code insertReturningKeys} with {@code commitEachChunk()} (R-WRT-27, R-WRT-29, R-WRT-32, R-WRT-33, D-117).
+     * An insert column not mapped, mapped twice or from a column that stores its values unlike it, set twice or set
+     * though the model has it, or not on the root; a to-one whose foreign key does not hold the value written;
+     * {@code lockKeys()} on insert-values; or {@code insertReturningKeys} with {@code commitEachChunk()} (R-WRT-27,
+     * R-WRT-29, R-WRT-32, R-WRT-33, D-117).
      */
-    MQ1801("An insert column is unmapped, mapped or set twice, mapped from one stored unlike it, or not on the "
-            + "root; or the insert's chunk options do not apply"),
+    MQ1801("An insert column is unmapped, mapped or set twice, mapped from one stored unlike it, a to-one whose "
+            + "foreign key does not hold the value written, or not on the root; or the insert's chunk options do not "
+            + "apply"),
 
     /** An insert row with a {@code null} assigned id, or a model naming the id against its generator (R-WRT-26). */
     MQ1802("An insert's id does not match the root's generator, or a row has a null assigned id"),

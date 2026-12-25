@@ -137,8 +137,8 @@ final class PersistedEntity {
 
     /**
      * Sets {@code toOne}, at {@code path} from the entity, on {@code owner} to {@link EntityManager#getReference} of
-     * {@code id}, its target's id, which the column names as {@code idPath} after the to-one, or {@code null} when it
-     * names the to-one alone.
+     * {@code id}, its target's id or the target itself, which the column names as {@code idPath} after the to-one, or
+     * {@code null} when it names the to-one alone.
      */
     private static void setReference(Target target, String path, SingularAttribute<?, ?> toOne, Object owner,
             String idPath, Object id) {
@@ -147,8 +147,12 @@ final class PersistedEntity {
             throw new IllegalStateException(describe(toOne) + ": an entity write sets a to-one by its target's id, "
                     + "and the column names " + idPath + " on it");
         }
-        target.write(path, toOne, owner, id == null ? null : target.em().getReference(toOne.getType().getJavaType(),
-                id));
+        Class<?> type = toOne.getType().getJavaType();
+        // By its entity, a to-one inside an embeddable is still a reference: the write sets a foreign key and never
+        // cascades to the entity given. One with no id is left for the provider to refuse.
+        Object key = type.isInstance(id) ? target.em().getEntityManagerFactory().getPersistenceUnitUtil()
+                .getIdentifier(id) : id;
+        target.write(path, toOne, owner, key == null ? id : target.em().getReference(type, key));
     }
 
     private static <T> T instantiate(Class<T> type) {

@@ -59,6 +59,18 @@ var insert = ModelInsert.select(ARCHIVE_COLUMNS, ORDERS)
     long written = archives.insert(insert);
     ```
 
+An insert-select `map` between two to-ones typed as their entity copies the stored foreign key, so it fails with
+`MQ1801` unless both keys are proven to reference the same attributes: each holds its target's id in its entity's own
+table, or both name the same `referencedColumnName` in their own `@JoinColumn`, letter for letter. A `@JoinTable`, a
+`@JoinFormula` or an `@AssociationOverride` of the reference proves nothing. Name the columns on both sides, or map a
+basic attribute of the foreign key's column. Test:
+`ToOneKeyWriteTest.ac_wrt_57_an_insert_select_between_foreign_keys_that_name_the_same_columns_copies_every_row`.
+
+An insert-select `map` from a `@NotFound` to-one, or from the inverse side of a one-to-one, fails with `MQ1801` when
+both columns are typed as the entity: the provider joins the target, so the rows without one would not be copied. Map a
+basic attribute of the same column instead. Test:
+`ToOneKeyWriteTest.ac_wrt_57_an_insert_select_from_the_foreign_key_column_itself_copies_every_row`.
+
 ### Chunked
 
 Add `chunked(ChunkOptions)` to write in key-first chunks over the distinct source ids, so each source row is written
@@ -109,7 +121,10 @@ the vendor's bind and `VALUES` limits. An empty list runs no SQL. Test:
     long written = archives.insert(insert);
     ```
 
-The library does not validate rows. A to-one column binds its target's id, so no row is loaded.
+The library does not validate rows. A to-one column binds its target's id, so no row is loaded; a composite id
+(`@IdClass` or `@EmbeddedId`) writes each of its columns, and each counts against the bind limit. A to-one mapped by
+`referencedColumnName` to another column than the id fails with `MQ1801`: write the attribute it references
+(`byCode.code`). Test: `ToOneByIdWriteTest.ac_wrt_57_an_insert_writes_a_to_one_by_id_or_by_its_entity`.
 
 ### Returning keys
 

@@ -158,7 +158,8 @@ public interface ProviderSupport {
      * own table holds that attribute and the path renders as it: {@code LOCAL_COLUMN} when so, whatever the key
      * references, {@code JOINS} when not. A {@code doUpdate} refuses an assignment through a to-one from these
      * answers, before any statement, a path past the target's id also where the answer is {@code UNKNOWN}
-     * (R-WRT-34, D-421).
+     * (R-WRT-34, D-421). A path into an {@code @ElementCollection} of embeddables ({@code wants.agent}) is asked of
+     * the collection's own table in place of the entity's, for the source of an insert-select (R-WRT-27, D-422).
      *
      * @param toOne the to-one's attribute name, or a dotted path to or below one
      */
