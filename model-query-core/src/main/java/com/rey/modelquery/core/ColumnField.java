@@ -921,18 +921,21 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
 
     /** The value a filter binds for {@code value}, which is not {@code null}: the attribute value when converted. */
     Object toAttribute(C value) {
+        return Objects.requireNonNull(converted(value),
+                () -> this + ": " + converter.getClass().getSimpleName() + ".toAttribute returned null");
+    }
+
+    /** {@link #toAttribute} without its null check: {@code null} where the converter returned it. */
+    Object converted(C value) {
         if (converter == null) {
             return value;
         }
-        Object attributeValue;
         try {
-            attributeValue = converter.toAttribute(value);
+            return converter.toAttribute(value);
         } catch (IllegalArgumentException e) {
             throw new ModelQueryDefinitionException(MqCode.MQ1308, this + ": " + converter.getClass().getSimpleName()
                     + ".toAttribute cannot convert " + value + ": " + e.getMessage(), e);
         }
-        return Objects.requireNonNull(attributeValue,
-                () -> this + ": " + converter.getClass().getSimpleName() + ".toAttribute returned null");
     }
 
     static Class<?> boxed(Class<?> type) {

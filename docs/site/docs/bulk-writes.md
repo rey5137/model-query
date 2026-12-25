@@ -134,7 +134,9 @@ ModelUpdate<OrderEntity, OrderPatch> u = QOrderPatch.update(changes)
 - `set(column, null)` fails with `MQ1603`: write NULL with `setNull` or a change set. On an attribute with a JPA
   `AttributeConverter`, `setNull` writes what the converter gives for `null`. Test:
   `UpdateNullConvertedTest.ac_wrt_01_null_on_a_jpa_converted_attribute_writes_what_the_converter_gives_null`.
-- Primary-key and `@Version` columns cannot be assigned (`MQ1605`), and a column assigned twice fails with `MQ1602`.
+- Primary-key and `@Version` columns cannot be assigned (`MQ1605`), and a column assigned twice fails with `MQ1602`, as
+  do a to-one and its target's id (`customer` and `customer.id`), which are one foreign key, or an embeddable and one of
+  its attributes.
 - An update with nothing to write returns 0 without running SQL.
 - Values are bound parameters and pass through the column's converter. A to-one association set by id binds a
   reference, so no row is loaded.
@@ -164,6 +166,9 @@ write lock.
 When the entity has a `@Version`, every update increments it unless you call `keepVersion()`. After `whereKey`, you
 can call `expectVersion(version)` to add `AND version = ?`; zero affected rows then throws JPA's
 `OptimisticLockException`. `expectVersion` on an entity without a `@Version` fails with `MQ1606`.
+
+A row whose version is `NULL`, such as one written by a migration, keeps it `NULL` after a bulk update or a `doUpdate`,
+so optimistic locking does not see that write. Fill the column first.
 
 ### Sequence values and other write expressions
 
@@ -416,3 +421,5 @@ Deletes and `doNothing` apply none.
   `@Version`, a collection, a to-one, a whole embeddable, overlapping kinds for one path, or a strict subclass of the
   root is `MQ1611`; a type the
   attribute cannot take, or a supplier returning `null` or the wrong type, is `MQ1612`.
+- Declare a `java.util.Date` attribute's assignment as `Date.class`: the value is written as the `DATE`, `TIME` or
+  `TIMESTAMP` the attribute is stored as.

@@ -5444,6 +5444,50 @@ of join type and reading site that no test had, and in most of them `list` was a
 
 → `delivery/60` R-QA-19, AC-QA-13, `reference/91`.
 
+**D-420 — Write guards: conflict keys, one foreign key under two names, `Date` assignments and a `NULL` version (M52.15,
+2026-12-25).** What D-389 left open for its write lines.
+- **When each check runs.** `MQ1808` stays at `build()`, so a conflict column's converter now runs there, and one that
+  refuses a value is `MQ1308` at `build()`, not at the statement. Whether two columns are one foreign key needs the JPA
+  metamodel, so that check runs on the definition's first execution, before any statement: `MQ1602` for an update and
+  `MQ1804` for a `doUpdate`. An update of a to-one's id was `MQ1002` before a statement already, so there only the code
+  changes. A `doUpdate` ran on MySQL, where the last assignment won, and failed on H2 and PostgreSQL.
+- **When two names share a column.** Each name stands for the attributes its columns belong to: a to-one for its
+  target's id attributes, each component of an `@EmbeddedId` or an `@IdClass`, an embeddable for its attributes, at any
+  depth. Two names that have one in common write one column twice: `place.buyer` and `place.buyer.code`, `part` and
+  `part.id.a`, and `spot` and `spot.x`, which an update ran on MySQL too. `part.id.a` and `part.id.b` are two columns.
+  Only the checks and the order of the assignments use this; what is rendered is unchanged.
+- **What that comparison does not cover.** It compares a to-one with its target's `@Id` attributes. A path through a
+  to-one past that id, `part.name` or `parent.status`, is no column of the root for a `doUpdate` to assign,
+  but this check does not refuse it. A to-one mapped by `referencedColumnName` to a column other than the id's is compared
+  by the id all the same, so its two names are not seen as one column.
+- **One assignment of several columns.** MySQL evaluates the `where` again for each column, so `part` assigned under a
+  `where` that reads it could store half a key and drop the version increment. Such an assignment counts as all of its
+  columns once the `where` reads any, so the rule for two assigned columns applies to it on every vendor. The message
+  names the assignment; its attributes assigned one by one, with a `where` that reads one, run on every vendor.
+- **A write assignment inside an embeddable the definition sets** is skipped, as one on the attribute itself is: the
+  definition's value wins (R-WRT-49). It was written as well, which MySQL ran and the others refused.
+- **A key column under its other name.** A `doUpdate` that assigns `customer.id` with the key `customer`, or the
+  reverse, is `MQ1804` too: it rewrote the conflict key, on every vendor. The `where` rules count the two names as one
+  column, so on MySQL an assignment to `customer.id`, or to one component of a composite id, renders after the others
+  when the `where` reads `customer`; the assignments behind it, and the version increment, were lost.
+- **What counts as an equal key.** Values are compared as written: converted, a `BigDecimal` by `stripTrailingZeros()`,
+  an array by content. A `null` after conversion is SQL `NULL` and never conflicts. The collation of a text key stays
+  the database's (D-64).
+- **An insert's own columns are left alone.** `InsertColumns`, or a `set` beside them, that name one foreign key twice
+  are not refused: every vendor rejects a statement that names a column twice, so no row is written wrongly.
+- **What a `Date` assignment writes.** Hibernate 6.6 reports a `java.util.Date` attribute as its `java.sql` type, and
+  7.4 as `java.util.Date`. The value is converted once per execution, beside the supplier's call, so every path gets it:
+  to the reported type, or on 7.4 to the one that `@Temporal` names. Left a plain `Date`, 7.4 refused an insert into a
+  `DATE` or a `TIME`, and stored a `TIME` an hour off where the zone's offset has changed since 1970. The insert support
+  types the parameter of such a value by the value, since 7.4 takes a `Date` parameter for a timestamp. An attribute
+  reported as `Date` with no `@Temporal` keeps the supplied value, since its storage is not known. Such an attribute
+  also takes a declared `Timestamp`, a subtype, as it did.
+- **A `NULL` version stays `NULL`.** `NULL + 1` is `NULL`, as in Hibernate's own `update versioned`. Rejected:
+  `coalesce(version, 0) + 1`, which changes the SQL of every update to repair rows that were written outside the
+  provider.
+
+→ `api/14` R-WRT-13, R-WRT-16, R-WRT-34, R-WRT-37, R-WRT-49, AC-WRT-52 to AC-WRT-55, `reference/90`.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

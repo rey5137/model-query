@@ -154,6 +154,8 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
      *     id, or a {@code setExpression} writes any of it; {@code MQ1801} for an insert-select {@code map} or
      *     {@code where} reading a column that is not on the source root, or a {@code map} between attributes of
      *     different types; {@code MQ1804} for a conflict update assigning an id or the {@code @Version} attribute,
+     *     or one column twice or that of a key column, as {@code customer} and {@code customer.id} name one, or an
+     *     embeddable and its attribute;
      *     and {@code MQ1606} for a {@code @Version} of a type it cannot increment, unless {@code keepVersion()}
      *     (R-WRT-26, R-WRT-27, R-WRT-34, R-WRT-53)
      */
@@ -197,7 +199,8 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
     }
 
     /**
-     * Checks a conflict update against the root's id and {@code @Version}, which {@code build()} cannot see.
+     * Checks a conflict update against the root's id, {@code @Version} and to-one attributes, which {@code build()}
+     * cannot see.
      *
      * @throws ModelQueryDefinitionException {@code MQ1804} or {@code MQ1606}, as {@link #checkMetamodel} states
      */
@@ -214,6 +217,23 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
                         + entity.getJavaType().getSimpleName() + "." + head + ", "
                         + (ids.contains(head) ? "an id attribute, which stays as stored"
                                 : "the @Version attribute, which the update increments unless keepVersion()"));
+            }
+        }
+        List<ColumnField<?, ?, ?>> twice = InsertMetamodel.writtenTwice(entity, written);
+        if (!twice.isEmpty()) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1804, twice.get(0) + " and " + twice.get(1)
+                    + ": doUpdate(...) assigns one column twice, as a to-one and its target's id do, or an embeddable "
+                    + "and its attribute; assign it through one of them");
+        }
+        var keys = new ArrayList<ColumnField<?, ?, ?>>(conflict.keys());
+        keys.addAll(definition.columns().keyColumns());
+        for (ColumnField<?, ?, ?> key : keys) {
+            for (ColumnField<?, ?, ?> column : written) {
+                if (!InsertMetamodel.writtenTwice(entity, List.of(key, column)).isEmpty()) {
+                    throw new ModelQueryDefinitionException(MqCode.MQ1804, column + ": doUpdate(...) assigns a "
+                            + "column that the key column " + key + " names too; the conflict key and the id stay as "
+                            + "stored");
+                }
             }
         }
         if (!conflict.keepVersion()) {
@@ -492,7 +512,7 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
         }
         InsertDraft.Conflict<E, M> conflict = definition.conflict();
         EntityType<E> entity = target.getModel();
-        Set<String> read = conflictWhereReads(conflict);
+        Set<String> read = conflictWhereReads(entity, conflict);
         var first = new ArrayList<Runnable>();
         var last = new ArrayList<Runnable>();
         // A setExpression assignment renders before the others (R-WRT-13): it reads the stored row as the insert left
@@ -503,19 +523,19 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
                 Path stored = (Path) path(target, name);
                 Path incoming = (Path) path(excluded, name);
                 Expression<?> rendered = conflictAssignment.expression().apply(stored, incoming, cb);
-                (read.contains(conflictAssignment.column().name()) ? last : first)
-                        .add(() -> expression.accept(stored, rendered));
+                (reads(entity, name, read) ? last : first).add(() -> expression.accept(stored, rendered));
             } else if (assignment instanceof Assignment.Computed<?, ?> computed) {
                 // Reads no column, so the context's root is never resolved; evaluated only for the rows the update
                 // writes (R-WRT-53).
-                Path<?> stored = path(target, InsertMetamodel.toOneIdPath(entity, computed.column().name()));
+                String name = InsertMetamodel.toOneIdPath(entity, computed.column().name());
+                Path<?> stored = path(target, name);
                 Expression<?> rendered = computed.value().expression(JoinContext.of(target, cb, null, options));
-                (read.contains(computed.column().name()) ? last : first).add(() -> expression.accept(stored, rendered));
+                (reads(entity, name, read) ? last : first).add(() -> expression.accept(stored, rendered));
             }
         }
         for (ColumnField<M, E, ?> column : conflict.update().fromRow()) {
             String path = InsertMetamodel.toOneIdPath(entity, column.name());
-            (read.contains(column.name()) ? last : first).add(() -> expression.accept(path(target, path),
+            (reads(entity, path, read) ? last : first).add(() -> expression.accept(path(target, path),
                     path(excluded, path)));
         }
         for (Assignment<?, ?> assignment : conflict.update().assignments()) {
@@ -523,23 +543,24 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
                 continue;
             }
             ColumnField column = assignment.column();
-            Path<?> path = path(target, InsertMetamodel.toOneIdPath(entity, column.name()));
+            String name = InsertMetamodel.toOneIdPath(entity, column.name());
+            Path<?> path = path(target, name);
             // A setNull binds a null as the attribute's type: a NULL literal typed by its Java class fails for a
             // converted class, which the provider does not know as a type.
             Object bound = assignment instanceof Assignment.Value<?, ?> assigned ? column.toAttribute(assigned.value())
                     : null;
-            (read.contains(column.name()) ? last : first).add(() -> value.accept(path, bound));
+            (reads(entity, name, read) ? last : first).add(() -> value.accept(path, bound));
         }
         for (String attribute : addedAssignments(written.keySet())) {
             Path<?> path = path(target, attribute);
             Object bound = written.get(attribute);
-            (read.contains(attribute) ? last : first).add(() -> value.accept(path, bound));
+            (reads(entity, attribute, read) ? last : first).add(() -> value.accept(path, bound));
         }
         if (!conflict.keepVersion()) {
             WriteRendering.version(entity).ifPresent(version -> {
                 Path<?> path = target.get(version.getName());
                 Object next = ModelUpdate.nextVersion(path, cb);
-                (read.contains(version.getName()) ? last : first).add(next instanceof Expression<?> increment
+                (reads(entity, version.getName(), read) ? last : first).add(next instanceof Expression<?> increment
                         ? () -> expression.accept(path, increment) : () -> value.accept(path, next));
             });
         }
@@ -607,38 +628,56 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
     }
 
     /**
-     * The columns a {@code doUpdate} clause's {@code where} reads that the update also assigns, the root's
-     * {@code @Version} included unless {@code keepVersion()}, in the order assigned; empty for {@code doNothing()},
-     * without a clause or without a {@code where}, the attributes of {@code written} the clause does not assign
-     * included, as {@link #buildConflictUpdate} assigns them. Two or more are refused unless the executor's
-     * configuration allows them on a vendor whose {@code where} reads the stored row (R-WRT-34, R-WRT-49, D-117).
+     * The assignments of a {@code doUpdate} clause that write a column its {@code where} reads, each by the name it
+     * assigns with the columns it writes, the root's {@code @Version} included unless {@code keepVersion()}, in the
+     * order assigned; empty for {@code doNothing()}, without a clause or without a {@code where}, the attributes of
+     * {@code written} the clause does not assign included, as {@link #buildConflictUpdate} assigns them. An assignment
+     * of several columns, as of a to-one whose target has a composite id or of an embeddable, has each of them, read or
+     * not, since MySQL writes them one after another (D-420). Two or more columns in all are refused unless the
+     * executor's configuration allows them on a vendor whose {@code where} reads the stored row (R-WRT-34, R-WRT-49,
+     * D-117).
      *
      * @param written the attribute paths of the engine's write assignments
      */
     @EngineFacing
-    public List<String> conflictWhereReadsAssigned(Metamodel metamodel, Collection<String> written) {
+    public Map<String, List<String>> conflictWhereReadsAssigned(Metamodel metamodel, Collection<String> written) {
         ConflictUpdate.Action<E, M> update = conflictUpdate();
         if (update == null) {
-            return List.of();
+            return Map.of();
         }
         InsertDraft.Conflict<E, M> conflict = definition.conflict();
-        Set<String> read = conflictWhereReads(conflict);
+        EntityType<E> entity = metamodel.entity(rootEntity());
+        Set<String> read = conflictWhereReads(entity, conflict);
         var assigned = new ArrayList<String>();
         conflict.update().fromRow().forEach(column -> assigned.add(column.name()));
         conflict.update().assignments().forEach(assignment -> assigned.add(assignment.column().name()));
         assigned.addAll(addedAssignments(written));
         if (!conflict.keepVersion()) {
-            WriteRendering.version(metamodel.entity(rootEntity()))
-                    .ifPresent(version -> assigned.add(version.getName()));
+            WriteRendering.version(entity).ifPresent(version -> assigned.add(version.getName()));
         }
-        return assigned.stream().filter(read::contains).toList();
+        var shared = new LinkedHashMap<String, List<String>>();
+        for (String name : assigned) {
+            Set<String> paths = InsertMetamodel.columnPaths(entity, name);
+            if (!Collections.disjoint(paths, read)) {
+                // One assignment of several columns writes them one after another, as several assignments do
+                shared.put(name, paths.size() == 1 ? List.of(name) : List.copyOf(paths));
+            }
+        }
+        return shared;
     }
 
-    /** The names of the root columns a conflict update's {@code where} reads. */
-    private static Set<String> conflictWhereReads(InsertDraft.Conflict<?, ?> conflict) {
+    /** Whether the columns {@code read}, as {@link #conflictWhereReads} returns them, hold one {@code name} writes. */
+    private static boolean reads(EntityType<?> entity, String name, Set<String> read) {
+        return !read.isEmpty() && !Collections.disjoint(InsertMetamodel.columnPaths(entity, name), read);
+    }
+
+    /** The columns a conflict update's {@code where} reads, as {@link InsertMetamodel#columnPaths} names them. */
+    private static Set<String> conflictWhereReads(EntityType<?> entity, InsertDraft.Conflict<?, ?> conflict) {
         Set<String> read = new HashSet<>();
         conflictWhereColumns(ConditionGroup.conditions(conflict.update().where()), read);
-        return read;
+        var paths = new HashSet<String>();
+        read.forEach(name -> paths.addAll(InsertMetamodel.columnPaths(entity, name)));
+        return paths;
     }
 
     /** Adds the names of the root columns {@code conditions} read, through expressions and groups, to {@code read}. */
@@ -733,8 +772,8 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
 
     /**
      * The attributes of {@code written}, the engine's write assignments, a {@code doUpdate} clause adds, in order:
-     * those it does not assign itself, whose own assignment wins (R-WRT-49); none for {@code doNothing()} or without a
-     * clause. An executor calls the suppliers of these alone.
+     * those it does not assign itself, alone or with their embeddable, whose own assignment wins (R-WRT-49); none for
+     * {@code doNothing()} or without a clause. An executor calls the suppliers of these alone.
      *
      * @param written the attribute paths of the engine's write assignments
      */
@@ -747,7 +786,17 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
         if (ownAssignments == null) {
             return List.of();
         }
-        return written.stream().filter(attribute -> !ownAssignments.contains(attribute)).toList();
+        return written.stream().filter(attribute -> !assigns(attribute)).toList();
+    }
+
+    /** Whether the {@code doUpdate} clause assigns {@code attribute} itself, or an embeddable that holds it. */
+    private boolean assigns(String attribute) {
+        for (int end = attribute.length(); end > 0; end = attribute.lastIndexOf('.', end - 1)) {
+            if (ownAssignments.contains(attribute.substring(0, end))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The path of {@code attribute}, dotted, below {@code root}. */
@@ -1067,7 +1116,8 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
 
         /**
          * Updates the stored row a new row conflicts with, as {@code update} states. A root {@code @Version} is
-         * incremented unless {@code keepVersion()} (R-WRT-34).
+         * incremented unless {@code keepVersion()} (R-WRT-34); one that is {@code NULL} stays {@code NULL}, so
+         * optimistic locking does not see that write: fill the column first (R-WRT-16).
          */
         public Upserting<E, M> doUpdate(Function<ConflictUpdate<E, M>, ConflictUpdate.Action<E, M>> update) {
             ConflictUpdate.Action<E, M> action = Objects.requireNonNull(
@@ -1149,7 +1199,9 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
          * Checks the definition, reads every row once into the definition, and returns it (INV-9, R-WRT-30).
          *
          * @throws ModelQueryDefinitionException {@code MQ1803} for a {@code null} row, {@code MQ1802} for a row with
-         *     a {@code null} assigned id, {@code MQ1808} for two rows sharing a conflict-key tuple; {@code MQ1801}
+         *     a {@code null} assigned id, {@code MQ1808} for two rows sharing a conflict-key tuple, compared as
+         *     the values written, a {@code BigDecimal}'s scale ignored, and {@code MQ1308} when the converter of a
+         *     conflict column cannot convert its value; {@code MQ1801}
          *     for {@code lockKeys()}, a {@code set} on a column the model has, a column set twice or a {@code set}
          *     column not on the root; {@code MQ1804} for a conflict column named twice or not in the model's
          *     {@code InsertColumns}, a {@code doUpdate} assigning a key column, a column twice or a column not on the

@@ -6,7 +6,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.MqCode;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -41,5 +43,48 @@ class InsertChecksTest {
                     assertThat(e.code()).isEqualTo(MqCode.MQ1804);
                     assertThat(e.getMessage()).contains("onConflict[sku] names no unique key of the mapping");
                 });
+    }
+
+    @Test
+    void ac_wrt_53_a_where_reading_one_assignment_of_several_columns_names_it_and_the_way_out() {
+        Map<String, List<String>> spot = Map.of("spot", List.of("spot.x", "spot.y"));
+        assertThatCode(() -> InsertChecks.checkConflictWhere("Insert", spot, true, false)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> InsertChecks.checkConflictWhere("Insert", spot, false, false))
+                .isInstanceOf(ModelQueryDefinitionException.class)
+                .hasMessage("MQ1804: Insert: the doUpdate(...) assigns spot as a whole, which writes several columns, "
+                        + "[spot.x, spot.y], and its where reads spot or part of it; some databases would filter on "
+                        + "the values already written to the earlier columns. Assign those columns one by one and "
+                        + "filter on at most one of them, or filter on another column, or set "
+                        + "ModelQueryConfig.conflictUpdateWhereOnAssignedColumns(true) "
+                        + "(modelquery.bulk-write.conflict-update-where-on-assigned-columns) where the database reads "
+                        + "the stored row");
+        assertThatThrownBy(() -> InsertChecks.checkConflictWhere("Insert", spot, true, true))
+                .isInstanceOf(ModelQueryDefinitionException.class)
+                .hasMessage("MQ1804: Insert: the doUpdate(...) assigns spot as a whole, which writes several columns, "
+                        + "[spot.x, spot.y], and its where reads spot or part of it; this database would filter on "
+                        + "the values already written to the earlier columns. Assign those columns one by one and "
+                        + "filter on at most one of them, or filter on another column");
+    }
+
+    @Test
+    void ac_wrt_25_a_where_reading_two_separate_assignments_lists_them_and_one_assigned_column_runs() {
+        var two = new LinkedHashMap<String, List<String>>();
+        two.put("code", List.of("code"));
+        assertThatCode(() -> InsertChecks.checkConflictWhere("Insert", two, false, true)).doesNotThrowAnyException();
+        two.put("name", List.of("name"));
+        assertThatCode(() -> InsertChecks.checkConflictWhere("Insert", two, true, false)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> InsertChecks.checkConflictWhere("Insert", two, false, false))
+                .isInstanceOf(ModelQueryDefinitionException.class)
+                .hasMessage("MQ1804: Insert: the doUpdate(...) where reads [code, name], which the update also "
+                        + "assigns; on some databases it would filter on the values the earlier assignments wrote. "
+                        + "Filter on at most one of them, or set "
+                        + "ModelQueryConfig.conflictUpdateWhereOnAssignedColumns(true) "
+                        + "(modelquery.bulk-write.conflict-update-where-on-assigned-columns) where the database reads "
+                        + "the stored row");
+        assertThatThrownBy(() -> InsertChecks.checkConflictWhere("Insert", two, true, true))
+                .isInstanceOf(ModelQueryDefinitionException.class)
+                .hasMessage("MQ1804: Insert: the doUpdate(...) where reads [code, name], which the update also "
+                        + "assigns, and this database evaluates it per assignment, after the earlier assignments, so "
+                        + "it would filter on the values they wrote; filter on at most one of them");
     }
 }

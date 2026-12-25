@@ -278,7 +278,9 @@ public interface ModelQueryExecutor<E> {
      *     definition's primary key is not the root entity's id, {@code MQ1605} when a column writes an id or the
      *     {@code @Version} attribute, {@code MQ1606} for {@code expectVersion} on a root with no {@code @Version}
      *     attribute or with a value of another type, and for an update of a root whose {@code @Version} type cannot
-     *     be incremented, unless {@code keepVersion()}, {@code MQ1001} for a to-one column of the wrong id type
+     *     be incremented, unless {@code keepVersion()}, {@code MQ1001} for a to-one column of the wrong id type,
+     *     {@code MQ1602} when a to-one and its target's id, one foreign key, or an embeddable and its attribute are
+     *     both assigned (R-WRT-13)
      * @throws com.rey.modelquery.core.ModelQueryExecutionException {@code MQ2501}, before any statement, when the
      *     {@code EntityManager} is not joined to a transaction and the write is not {@code commitEachChunk()}
      *     (R-WRT-18); key-first or chunked, {@code MQ2205} when a key select returns a key the round before already
@@ -427,7 +429,8 @@ public interface ModelQueryExecutor<E> {
      *     mapping of the root that the insert cannot write, {@code MQ1806} for a chunked insert-select whose target
      *     is of one entity hierarchy with, or shares a table with, the source root or an entity the select joins, or
      *     whose tables the provider does not name, or whose source joins through a link or collection table, {@code MQ1804} for conflict columns that are not exactly a unique
-     *     key the mapping declares, a conflict update assigning an id or the {@code @Version}, a vendor detecting a
+     *     key the mapping declares, a conflict update assigning an id or the {@code @Version}, or assigning one
+     *     foreign key, or a key column's, by a to-one and by its target's id, a vendor detecting a
      *     conflict on any unique key without {@code anyUniqueKey()}, a {@code doNothing()} the provider does not
      *     render, or a conflict update whose {@code where} reads two or more of the columns it assigns, the version
      *     increment included, unless {@code ModelQueryConfig.conflictUpdateWhereOnAssignedColumns(true)} on a vendor

@@ -151,7 +151,7 @@ assertThat(failure[0].nextRowIndex()).hasValue(4);
 
 `onConflict(columns...)` makes an insert-values conditional: one statement per chunk, and a conflict is detected on the
 named key, which must be the id, a natural id or a declared unique constraint in the mapping (`MQ1804` otherwise).
-The key is trusted from the mapping, so the database must enforce it: `MERGE` vendors (H2, Oracle, SQL Server) and MySQL with `anyUniqueKey()` do not detect a key the schema does not enforce, and would update every matching row or insert duplicates. It is offered on insert-values only; an insert-select guards with `notExists`. Two rows of one call that share a conflict key throw `MQ1808` at `build()`. The count returned
+The key is trusted from the mapping, so the database must enforce it: `MERGE` vendors (H2, Oracle, SQL Server) and MySQL with `anyUniqueKey()` do not detect a key the schema does not enforce, and would update every matching row or insert duplicates. It is offered on insert-values only; an insert-select guards with `notExists`. Two rows of one call that share a conflict key throw `MQ1808` at `build()`; keys are compared after conversion, and `1.0` is the same key as `1.00`. The count returned
 is the vendor's:
 MySQL counts a skipped or changed row differently from PostgreSQL and H2, and the tests pin each.
 
@@ -169,7 +169,12 @@ Where the provider does not render `doNothing` (H2 on Hibernate 6.6), the first 
 ### `doUpdate`
 
 `doUpdate` assigns with `setFromRow` (the incoming value), `set`, or `setNull`, optionally limited by one `where`; the
-`@Version` is incremented unless `keepVersion()`. Test:
+`@Version` is incremented unless `keepVersion()`, and one that is `NULL` stays `NULL`
+([optimistic locking](bulk-writes.md#optimistic-locking)). A to-one and its target's id (`customer` and `customer.id`)
+are one column: assigning both, or one when the other is a key column, is `MQ1804`, and so is an embeddable with one of
+its attributes. A `where` may read one assigned column. Assigning a whole embeddable, or a to-one whose target has a
+composite id, writes several columns, so a `where` that reads any of them is `MQ1804`: assign the attributes one by one
+(`spot.x` and `spot.y`, not `spot`) and read at most one of them, or filter on another column. Test:
 `InsertConflictTest.ac_wrt_25_do_update_from_the_row_where_the_stored_row_matches_increments_the_version`.
 
 ```java

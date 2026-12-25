@@ -16,6 +16,9 @@ import java.util.function.Supplier;
  * statement: an unknown path, an id, a {@code @Version}, a collection, a to-one, a whole embeddable, two assignments
  * of overlapping kinds for one root and path, or an entity class that is a strict subclass of the root, whose writes
  * reach every subclass's rows, throws {@code MQ1611}; a type the attribute cannot take, after boxing, {@code MQ1612}.
+ * A {@code java.util.Date} attribute takes the type {@code Date}, also where the provider reports it as the
+ * {@code java.sql} type it is stored as: the value is written as that type, and a {@code Timestamp} supplied for one
+ * keeps its nanoseconds.
  *
  * <p>The supplier is called once per write execution, so every chunk and row of one write gets the same value, and
  * again on each resume after a {@code ChunkedWriteException}. It may be called from several threads at once and must
@@ -48,7 +51,7 @@ public final class WriteAssignment {
      *
      * @param entity the entity class, or a {@code @MappedSuperclass} its roots extend
      * @param attribute the attribute path, dot-separated through embeddables
-     * @param type the attribute's type; a primitive attribute may be named by its wrapper
+     * @param type the attribute's type, as its field declares it; a primitive attribute may be named by its wrapper
      * @param kind the writes it applies to
      * @param value the value's supplier, called once per write execution
      * @param <A> the attribute's type

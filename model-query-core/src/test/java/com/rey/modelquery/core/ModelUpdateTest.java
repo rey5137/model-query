@@ -279,7 +279,8 @@ class ModelUpdateTest {
         var version = fake(SingularAttribute.class,
                 Map.of("getName", "version", "isVersion", true, "getJavaType", versionType));
         Type<?> idType = fake(Type.class, Map.of("getJavaType", parentIdType));
-        EntityType<?> parentType = fake(EntityType.class, Map.of("getIdType", idType));
+        EntityType<?> parentType = fake(EntityType.class,
+                Map.of("getIdType", idType, "getSingularAttributes", Set.of()));
         var parent = fake(SingularAttribute.class,
                 Map.of("getName", "parent", "isAssociation", true, "getType", parentType));
         var plain = fake(SingularAttribute.class, Map.of("getName", "status"));
@@ -291,11 +292,14 @@ class ModelUpdateTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static <T> T fake(Class<T> type, Map<String, Object> results) {
+    static <T> T fake(Class<T> type, Map<String, Object> results) {
         return (T) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, (proxy, method, args) -> {
             Object result = results.get(method.getName());
             if (result instanceof java.util.function.Function<?, ?> function) {
                 return ((java.util.function.Function<Object[], Object>) function).apply(args);
+            }
+            if (result == null && method.getName().equals("hashCode")) {
+                return System.identityHashCode(proxy); // so a set can hold it
             }
             if (result == null && method.getReturnType() == boolean.class) {
                 return false;

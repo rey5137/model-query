@@ -127,8 +127,6 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.sql.SQLException;
 import java.sql.SQLTimeoutException;
-import java.sql.Time;
-import java.sql.Timestamp;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -2933,12 +2931,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         var bound = new LinkedHashMap<>(constants);
         for (ParameterExpression<?> parameter : select.getParameters()) {
             if (bound.get(parameter.getName()) instanceof Date date) {
-                Class<?> type = parameter.getParameterType();
-                long time = date.getTime();
-                bound.put(parameter.getName(), type == java.sql.Date.class && !(date instanceof java.sql.Date)
-                        ? new java.sql.Date(time)
-                        : type == Time.class && !(date instanceof Time) ? new Time(time)
-                        : type == Timestamp.class && !(date instanceof Timestamp) ? new Timestamp(time) : date);
+                bound.put(parameter.getName(), WriteAssignments.asStored(date, parameter.getParameterType()));
             }
         }
         return bound;

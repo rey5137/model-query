@@ -87,6 +87,11 @@ public final class InsertProbes implements AutoCloseable {
         return open(db, null, List.of(InsAuditedEntity.class));
     }
 
+    /** As {@link #open(TckDatabase)}, also mapping {@code extra}, a test's own roots. */
+    public static InsertProbes withRoots(TckDatabase db, Class<?>... extra) {
+        return open(db, null, List.of(extra));
+    }
+
     /** As {@link #open(TckDatabase)}, also mapping the root with a defaulted column (R-PROC-27). */
     public static InsertProbes withStampedRoot(TckDatabase db) {
         return open(db, null, List.of(InsStampedEntity.class));

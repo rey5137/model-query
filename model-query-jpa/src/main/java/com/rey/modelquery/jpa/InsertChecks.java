@@ -9,6 +9,7 @@ import com.rey.modelquery.jpa.spi.InsertTarget;
 import jakarta.persistence.EntityManagerFactory;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -17,6 +18,10 @@ import java.util.Set;
  * {@code where}. Run on the definition's first execution, before any statement (D-61, D-116, D-117).
  */
 final class InsertChecks {
+
+    private static final String ALLOW_WHERE = "ModelQueryConfig.conflictUpdateWhereOnAssignedColumns(true) "
+            + "(modelquery.bulk-write.conflict-update-where-on-assigned-columns) where the database reads the stored "
+            + "row";
 
     private InsertChecks() {
     }
@@ -128,32 +133,38 @@ final class InsertChecks {
     }
 
     /**
-     * Checks a conflict update whose {@code where} reads the {@code assigned} columns the update also assigns, given
-     * whether the executor's configuration {@code allows} two or more and whether the vendor's {@code where}
-     * {@code seesEarlierAssignments} (R-WRT-34, D-117).
+     * Checks a conflict update whose {@code where} reads columns the update also assigns, given whether the executor's
+     * configuration {@code allows} two or more and whether the vendor's {@code where} {@code seesEarlierAssignments}
+     * (R-WRT-34, D-117).
      *
+     * @param assigned the columns each such assignment writes, by the name it assigns; several for a whole embeddable
+     *     or a to-one whose target has a composite id
      * @throws ModelQueryDefinitionException {@code MQ1804} for two or more such columns unless allowed, and where the
      *     vendor's {@code where} reads the values earlier assignments wrote even then
      */
-    static void checkConflictWhere(Object insert, List<String> assigned, boolean allows,
+    static void checkConflictWhere(Object insert, Map<String, List<String>> assigned, boolean allows,
             boolean seesEarlierAssignments) {
-        if (assigned.size() < 2) {
+        List<String> columns = assigned.values().stream().flatMap(List::stream).toList();
+        if (columns.size() < 2 || allows && !seesEarlierAssignments) {
             return;
+        }
+        if (assigned.size() == 1) {
+            String name = assigned.keySet().iterator().next();
+            throw new ModelQueryDefinitionException(MqCode.MQ1804, insert + ": the doUpdate(...) assigns " + name
+                    + " as a whole, which writes several columns, " + columns + ", and its where reads " + name
+                    + " or part of it; " + (allows ? "this database" : "some databases") + " would filter on the "
+                    + "values already written to the earlier columns. Assign those columns one by one and filter on "
+                    + "at most one of them, or filter on another column" + (allows ? "" : ", or set " + ALLOW_WHERE));
         }
         if (!allows) {
             throw new ModelQueryDefinitionException(MqCode.MQ1804, insert + ": the doUpdate(...) where reads "
-                    + assigned + ", which the update also assigns; on some databases it would filter on the values "
-                    + "the earlier assignments wrote. Filter on at most one of them, or set "
-                    + "ModelQueryConfig.conflictUpdateWhereOnAssignedColumns(true) "
-                    + "(modelquery.bulk-write.conflict-update-where-on-assigned-columns) where the database reads "
-                    + "the stored row");
+                    + columns + ", which the update also assigns; on some databases it would filter on the values "
+                    + "the earlier assignments wrote. Filter on at most one of them, or set " + ALLOW_WHERE);
         }
-        if (seesEarlierAssignments) {
-            throw new ModelQueryDefinitionException(MqCode.MQ1804, insert + ": the doUpdate(...) where reads "
-                    + assigned + ", which the update also assigns, and this database evaluates it per assignment, "
-                    + "after the earlier assignments, so it would filter on the values they wrote; filter on at most "
-                    + "one of them");
-        }
+        throw new ModelQueryDefinitionException(MqCode.MQ1804, insert + ": the doUpdate(...) where reads "
+                + columns + ", which the update also assigns, and this database evaluates it per assignment, "
+                + "after the earlier assignments, so it would filter on the values they wrote; filter on at most "
+                + "one of them");
     }
 
     /**

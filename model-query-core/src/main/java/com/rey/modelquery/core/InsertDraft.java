@@ -1,11 +1,14 @@
 package com.rey.modelquery.core;
 
+import java.lang.reflect.Array;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.IntStream;
 
 /**
  * Everything an insert's stages hold; each stage call returns a copy with one part changed, and {@link #build} checks
@@ -261,11 +264,13 @@ record InsertDraft<E, M>(
         }
 
         /**
-         * Checks that no two rows share a conflict-key tuple, compared by {@code equals} (R-WRT-37). A tuple holding a
-         * {@code null} is left out: SQL {@code NULL}s never conflict, and a unique index that treats them as equal
-         * reports its own constraint error.
+         * Checks that no two rows share a conflict-key tuple, compared as the values written: each passed through its
+         * column's converter, a {@code BigDecimal}'s scale ignored (R-WRT-37, D-389). A tuple holding a {@code null},
+         * before or after conversion, is left out: SQL {@code NULL}s never conflict, and a unique index that treats
+         * them as equal reports its own constraint error.
          *
-         * @throws ModelQueryDefinitionException {@code MQ1808} naming the two rows' positions, never their values
+         * @throws ModelQueryDefinitionException {@code MQ1808} naming the two rows' positions, never their values;
+         *     {@code MQ1308} when a key column's converter cannot convert a value
          */
         void checkDistinct(InsertColumns<M, E> columns, List<List<Object>> rows) {
             if (keys.isEmpty()) {
@@ -276,7 +281,7 @@ record InsertDraft<E, M>(
             for (int i = 0; i < rows.size(); i++) {
                 var tuple = new ArrayList<>(at.length);
                 for (int index : at) {
-                    tuple.add(rows.get(i).get(index));
+                    tuple.add(comparable(columns.columns().get(index), rows.get(i).get(index)));
                 }
                 if (tuple.contains(null)) {
                     continue;
@@ -288,6 +293,22 @@ record InsertDraft<E, M>(
                             + "disagree on such rows, so one call may not hold both");
                 }
             }
+        }
+
+        /**
+         * {@code value} of {@code column} as its attribute value, in a form whose {@code equals} is the database's
+         * equality: a {@code BigDecimal} without its trailing zeros, an array as the list of its elements.
+         */
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        private static Object comparable(ColumnField column, Object value) {
+            Object attribute = value == null ? null : column.converted(value);
+            if (attribute instanceof BigDecimal decimal) {
+                return decimal.stripTrailingZeros();
+            }
+            if (attribute != null && attribute.getClass().isArray()) {
+                return IntStream.range(0, Array.getLength(attribute)).mapToObj(i -> Array.get(attribute, i)).toList();
+            }
+            return attribute;
         }
     }
 }

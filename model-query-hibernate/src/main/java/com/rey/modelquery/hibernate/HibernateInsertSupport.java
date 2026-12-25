@@ -30,6 +30,8 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
+import java.sql.Time;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -55,6 +57,7 @@ import org.hibernate.id.CompositeNestedGeneratedValueGenerator;
 import org.hibernate.id.IdentityGenerator;
 import org.hibernate.id.enhanced.SequenceStyleGenerator;
 import org.hibernate.id.enhanced.TableGenerator;
+import org.hibernate.metamodel.mapping.JdbcMapping;
 import org.hibernate.metamodel.mapping.NaturalIdMapping;
 import org.hibernate.persister.entity.AbstractEntityPersister;
 import org.hibernate.persister.entity.EntityPersister;
@@ -471,7 +474,8 @@ final class HibernateInsertSupport implements InsertSupport {
             }
             var parameters = new ArrayList<Expression<?>>(row.size() + computed.size());
             for (int c = 0; c < row.size(); c++) {
-                parameters.add(cb.parameter(javaTypes.get(c), VALUE + bound.size()));
+                parameters.add(cb.parameter(parameterType(javaTypes.get(c), types.get(c), row.get(c)),
+                        VALUE + bound.size()));
                 bound.add(row.get(c));
             }
             computed.values().forEach(factory -> parameters.add(factory.apply(cb)));
@@ -503,6 +507,25 @@ final class HibernateInsertSupport implements InsertSupport {
         HibernateMutations.requireLine(factory);
         return new ArbiterSql(new HibernateConstantRenderer(factory), persister(factory, entity), entity)
                 .render(arbiter);
+    }
+
+    /**
+     * The type of the parameter that writes {@code value} to an attribute of {@code javaType} and Hibernate
+     * {@code type}: {@code javaType}, except a {@code java.sql.Date} or {@code Time} of a {@code java.util.Date}
+     * attribute stored as one, which keeps its own. Hibernate 7 reads a {@code Date} parameter as a timestamp, which it
+     * refuses to assign to a {@code DATE} or a {@code TIME} (D-122).
+     */
+    private static Class<?> parameterType(Class<?> javaType, Object type, Object value) {
+        if (javaType == java.util.Date.class && type instanceof JdbcMapping mapping) {
+            int code = mapping.getJdbcType().getDdlTypeCode();
+            if (code == Types.DATE && value instanceof java.sql.Date) {
+                return java.sql.Date.class;
+            }
+            if (code == Types.TIME && value instanceof Time) {
+                return Time.class;
+            }
+        }
+        return javaType;
     }
 
     /**

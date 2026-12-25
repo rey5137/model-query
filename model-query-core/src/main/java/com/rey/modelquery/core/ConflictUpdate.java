@@ -13,7 +13,11 @@ import java.util.function.UnaryOperator;
  *
  * <p>The assignments follow R-WRT-13: a key column (a conflict column or the model's {@code @PrimaryKey}), or a
  * column assigned twice, throws {@code MQ1804} at {@code build()}, and the {@code @Version} column on first execution
- * (R-WRT-34).
+ * (R-WRT-34). So does, on first execution, a to-one and its target's id, {@code customer} and {@code customer.id},
+ * which name one foreign key, and an embeddable and its attribute, whether both are assigned or one is a key column.
+ * That check compares a to-one with its target's {@code @Id} attributes. It does not cover a path through a to-one past
+ * that id, {@code customer.name}, which is no column of the root to assign, nor a to-one mapped by
+ * {@code referencedColumnName} to a column other than the id's.
  *
  * @param <E> the root entity
  * @param <M> the insert model

@@ -106,7 +106,7 @@ throws when it affects no rows (see [Bulk writes](bulk-writes.md)).
 | `MQ1715` | The child cannot be [ranked per parent](fetch-plans.md#first-n-children-per-parent). |
 | `MQ1716` | The selected child cap exceeds the application maximum in `projectCapped`. |
 | `MQ1601` | Bulk write: no predicate left after skipping rows, or a conflict arbiter's `where(...)` whose filters were all skipped. |
-| `MQ1602` | Bulk write: column is assigned twice. |
+| `MQ1602` | Bulk write: column is assigned twice, or a to-one and its target's id both are, or an embeddable and its attribute. |
 | `MQ1603` | Bulk write: `set(column, null)` called; NULL must be written with `setNull`. |
 | `MQ1604` | Bulk write: assigned column is not on the root (self-referencing join). |
 | `MQ1605` | Bulk write: primary-key or `@Version` column is assigned. |
@@ -208,10 +208,11 @@ fails with `MQ1502`, naming the operator and column, before any statement runs (
 
 For `MQ1804`, conflict columns must be the id, a natural id or a declared unique constraint. Other causes include
 `doNothing` the provider cannot render; a vendor detecting any unique key without `anyUniqueKey()`; a `doUpdate`
-assigning a key column or reading two or more assigned columns in its `where` without
-`conflictUpdateWhereOnAssignedColumns(true)`; a blank `onConstraint` name; or an `onConstraint` or arbiter `where`
-the vendor does not support. Any `op` in an arbiter's `where` fails at `build()`; a value-form `op` in a conflict
-update's `where` fails on first execution, naming the operator. Field-form `op` is allowed there (R-WRT-34, R-WRT-52).
+assigning a key column, or a to-one and its target's id both, or an embeddable and its attribute, or reading two or more
+assigned columns in its `where` without `conflictUpdateWhereOnAssignedColumns(true)`; a blank `onConstraint` name; or an
+`onConstraint` or arbiter `where` the vendor does not support. Any `op` in an arbiter's `where` fails at `build()`; a
+value-form `op` in a conflict update's `where` fails on first execution, naming the operator. Field-form `op` is allowed
+there (R-WRT-34, R-WRT-52).
 
 See [Running queries](queries.md), [Filters](filters.md), [Grouped queries](grouped-queries.md),
 [Bulk writes](bulk-writes.md) and [Inserts](inserts.md).

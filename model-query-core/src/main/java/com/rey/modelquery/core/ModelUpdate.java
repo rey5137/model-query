@@ -123,6 +123,8 @@ public final class ModelUpdate<E, M> {
      *
      * @throws ModelQueryDefinitionException {@code MQ1608} when the primary key does not name exactly the root
      *     entity's id attributes, {@code MQ1605} when a column writes an id or the {@code @Version} attribute,
+     *     {@code MQ1602} when two assign one column, as {@code customer} and {@code customer.id} do, or an
+     *     embeddable and its attribute,
      *     {@code MQ1606} for {@code expectVersion} on a root with no {@code @Version} attribute or with a value of
      *     another type, and for a {@code @Version} of a type a bulk update cannot increment, unless
      *     {@code keepVersion()}, {@code MQ1001} for a to-one column whose type is not the target's id type
@@ -132,6 +134,13 @@ public final class ModelUpdate<E, M> {
         EntityType<E> entity = metamodel.entity(rootEntity());
         WriteRendering.checkKey(entity, definition.root(), definition.primaryKey(), modelName());
         WriteRendering.checkAssignable(entity, definition.assignments());
+        List<ColumnField<?, ?, ?>> twice = InsertMetamodel.writtenTwice(entity,
+                definition.assignments().stream().<ColumnField<?, ?, ?>>map(Assignment::column).toList());
+        if (!twice.isEmpty()) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1602, twice.get(0) + " and " + twice.get(1) + ": both "
+                    + "assign one column, as a to-one and its target's id do, or an embeddable and its attribute; "
+                    + "assign it once, a foreign key through its to-one");
+        }
         for (Assignment<M, ?> assignment : definition.assignments()) {
             if (!expression(assignment)) {
                 EntityType<?> target = toOneTarget(entity, assignment.column().name());
@@ -929,7 +938,11 @@ public final class ModelUpdate<E, M> {
             this.draft = draft;
         }
 
-        /** Leaves the root's {@code @Version} attribute as it is, instead of incrementing it (R-WRT-16). */
+        /**
+         * Leaves the root's {@code @Version} attribute as it is, instead of incrementing it (R-WRT-16). An increment
+         * leaves a version that is {@code NULL} as it is too, so optimistic locking does not see the write to such a
+         * row: fill the column first.
+         */
         public Options<E, K, M> keepVersion() {
             return new Options<>(draft.keep());
         }

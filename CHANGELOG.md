@@ -180,9 +180,28 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
   in the query over the source.
 - The `FIRST_USE` audit of trusted keys scans the whole target first instead of the filtered one, so the first scan can
   take longer. A clean result now also covers filters first used after later writes.
+- **Breaking change** — An insert with a conflict clause now fails with `MQ1808` when two rows' conflict keys are equal
+  after conversion, or differ only in the scale of a `BigDecimal` (`1.0` and `1.00`); databases disagreed on which row
+  they kept. Merge such rows before the call. A key that its converter refuses is now `MQ1308` at `build()`.
+- **Breaking change** — A `doUpdate` that assigns a to-one and its target's id (`customer` and `customer.id`), or that
+  assigns the conflict key by its other name, now fails with `MQ1804` before any statement. MySQL ran the first and the
+  last assignment won; the second rewrote the key on every database. Assign the foreign key once. An update that sets
+  both already failed, and now does so with `MQ1602` instead of `MQ1002`. The same holds for a to-one inside an
+  embeddable, for a to-one and a component of its target's composite id, and for an embeddable and one of its
+  attributes, which an update ran on MySQL too (now `MQ1602`).
+- **Breaking change** — A `doUpdate` that assigns a to-one whose target has a composite id, or an embeddable, and whose
+  `where` reads it or part of it now fails with `MQ1804`, as for any two assigned columns: MySQL could store half of the
+  value. Assign its attributes one by one with a `where` that reads at most one of them, which runs on every database,
+  filter on another column, or set `conflictUpdateWhereOnAssignedColumns(true)` where the database reads the stored row.
 
 ### Fixed
 
+- A `WriteAssignment` declared `java.util.Date` works on a `Date` attribute. Hibernate 6.6 refused it with `MQ1612`; 7.4
+  failed on inserts into a `DATE` or `TIME` column, and could store a `TIME` an hour off.
+- On MySQL, a `doUpdate` whose `where` reads `customer` and that assigns `customer.id` no longer loses its later
+  assignments and the version increment.
+- A write assignment on an attribute of an embeddable that the write sets as a whole is skipped, as for the attribute
+  itself. Such an update overwrote the value set or failed, by database; an insert failed.
 - A generated class name that is not legal Java, or is the qualified name of the model or of another source
   class (`MQ3015`), two annotated models generating one
   name (`MQ3023`), and an abstract, inner (`MQ3008`) or private (`MQ3024`) model are reported on the model. They failed

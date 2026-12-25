@@ -13,11 +13,14 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -456,6 +459,85 @@ class InsertDefinitionTest {
                 MqCode.MQ1808).hasMessageStartingWith("MQ1808: Order: rows 1 and 3 share the conflict key");
     }
 
+    /** A row of the conflict-key conversion tests; {@code code} and {@code token} are keys through a converter. */
+    record Coded(String code, BigDecimal amount, String token) {}
+
+    /** Upper-cases a code, has no attribute value for a blank one and refuses {@code ?}. */
+    static final class CodeConverter implements ColumnConverter<String, String> {
+        @Override
+        public String toModel(String attribute) {
+            return attribute;
+        }
+
+        @Override
+        public String toAttribute(String model) {
+            if (model.equals("?")) {
+                throw new IllegalArgumentException("no code");
+            }
+            return model.isBlank() ? null : model.toUpperCase(Locale.ROOT);
+        }
+    }
+
+    /** Stores a token as its bytes, whose {@code equals} is identity. */
+    static final class TokenConverter implements ColumnConverter<String, byte[]> {
+        @Override
+        public String toModel(byte[] attribute) {
+            return new String(attribute, StandardCharsets.UTF_8);
+        }
+
+        @Override
+        public byte[] toAttribute(String model) {
+            return model.getBytes(StandardCharsets.UTF_8);
+        }
+    }
+
+    private static final ColumnField<Coded, Order, String> CODE =
+            ColumnField.of(Coded.class, ROOT, "code", String.class, String.class, new CodeConverter());
+    private static final ColumnField<Coded, Order, BigDecimal> AMOUNT =
+            ColumnField.of(Coded.class, ROOT, "amount", BigDecimal.class);
+    private static final ColumnField<Coded, Order, String> TOKEN =
+            ColumnField.of(Coded.class, ROOT, "token", String.class, byte[].class, new TokenConverter());
+
+    /** An insert of {@code rows} that does nothing where one conflicts on {@code key}. */
+    private static ModelInsert<Order, Coded> coded(ColumnField<Coded, Order, ?> key, Coded... rows) {
+        var columns = InsertColumns.<Coded, Order>of(ROOT).add(CODE, Coded::code).add(AMOUNT, Coded::amount)
+                .add(TOKEN, Coded::token);
+        return ValuesInsert.builder(columns, Long.class, List.of(rows)).onConflict(key).doNothing().build();
+    }
+
+    @Test
+    void ac_wrt_52_conflict_keys_equal_after_conversion_throw_mq1808_naming_positions_only() {
+        assertCode(() -> coded(CODE, new Coded("ab", null, null), new Coded("cd", null, null),
+                new Coded("AB", null, null)), MqCode.MQ1808).hasMessage("MQ1808: Order: rows 0 and 2 share the "
+                        + "conflict key [Coded.code]; vendors disagree on such rows, so one call may not hold both");
+        // an attribute value compared by identity, a byte array, still counts by its content
+        assertCode(() -> coded(TOKEN, new Coded("a", null, "t"), new Coded("b", null, "t")), MqCode.MQ1808);
+        assertThatCode(() -> coded(TOKEN, new Coded("a", null, "t"), new Coded("b", null, "u")))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void ac_wrt_52_conflict_keys_ignore_decimal_scale_and_the_rows_keep_their_own_values() {
+        for (var pair : List.of(List.of("1.0", "1.00"), List.of("0", "0.00"), List.of("1E+2", "100"))) {
+            assertCode(() -> coded(AMOUNT, new Coded("a", new BigDecimal(pair.get(0)), null),
+                    new Coded("b", new BigDecimal(pair.get(1)), null)), MqCode.MQ1808);
+        }
+        ModelInsert<Order, Coded> distinct = coded(AMOUNT, new Coded("a", new BigDecimal("1.0"), null),
+                new Coded("b", new BigDecimal("1.10"), null));
+        assertThat(distinct.definition().values()).containsExactly(Arrays.asList("a", new BigDecimal("1.0"), null),
+                Arrays.asList("b", new BigDecimal("1.10"), null));
+    }
+
+    @Test
+    void ac_wrt_52_a_conflict_key_converted_to_null_never_counts_as_shared_and_one_unconvertible_is_mq1308() {
+        assertThatCode(() -> coded(CODE, new Coded(" ", null, null), new Coded("", null, null)))
+                .doesNotThrowAnyException();
+        assertCode(() -> coded(CODE, new Coded("?", null, null)), MqCode.MQ1308)
+                .hasMessage("MQ1308: Coded.code: CodeConverter.toAttribute cannot convert ?: no code");
+        // only the key columns convert at build(): the others wait for the statement
+        assertThatCode(() -> coded(AMOUNT, new Coded("?", BigDecimal.ONE, null))).doesNotThrowAnyException();
+    }
+
     @Test
     void ac_wrt_32_a_conflict_column_outside_the_model_or_named_twice_throws_mq1804() {
         assertCode(() -> values().onConflict(NOTE).doNothing().build(), MqCode.MQ1804)
@@ -577,11 +659,11 @@ class InsertDefinitionTest {
         assertThat(upsert.conflictBinds(List.of())).isEqualTo(1 * 4 + 2);
         assertThat(upsert.conflictRepeatedBinds(List.of())).isEqualTo(1 * 3);
 
-        // The setExpression column counts as an assigned column, so a where reading it is R-WRT-34's case; keepVersion
-        // makes the metamodel, read only for the version column, unnecessary here.
+        // The setExpression column counts as an assigned column, so a where reading it is R-WRT-34's case
         ModelInsert<Order, NewOrder> read = values().onConflict(REF)
                 .doUpdate(u -> u.setExpression(STATUS, newest).where(f -> f.eq(STATUS, "NEW"))).keepVersion().build();
-        assertThat(read.conflictWhereReadsAssigned(null, List.of())).containsExactly("status");
+        assertThat(read.conflictWhereReadsAssigned(OneForeignKeyTest.METAMODEL, List.of()))
+                .containsOnlyKeys("status");
     }
 
     @Test

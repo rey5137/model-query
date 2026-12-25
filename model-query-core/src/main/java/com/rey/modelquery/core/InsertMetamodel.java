@@ -16,9 +16,11 @@ import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * The checks of an insert definition against the JPA metamodel, which {@code build()} cannot see: an executor runs
@@ -196,6 +198,57 @@ final class InsertMetamodel {
             return name + "." + singleId(target).getName();
         }
         return name;
+    }
+
+    /**
+     * The attributes of {@code entity} whose columns {@code name} stands for, each a dotted path: a to-one's are its
+     * target's id attributes, an embeddable's its own attributes, both at any depth, and any other attribute's is
+     * itself. Two names write a column in common when they share one, as {@code customer} and {@code customer.id} do,
+     * or {@code part} and one component of its composite id, while two components share none (D-389, D-420).
+     *
+     * <p>Not covered: a path through a to-one past its target's id ({@code part.name}) stands for itself, though it is
+     * no column of {@code entity}, and a to-one whose {@code referencedColumnName} is another attribute's column still
+     * stands for the {@code @Id} attributes.
+     */
+    static Set<String> columnPaths(EntityType<?> entity, String name) {
+        var paths = new TreeSet<String>();
+        addColumnPaths(name, attribute(entity, name), paths);
+        return paths;
+    }
+
+    private static void addColumnPaths(String path, Attribute<?, ?> attribute, Set<String> paths) {
+        int before = paths.size();
+        if (attribute instanceof SingularAttribute<?, ?> singular) {
+            if (singular.getType() instanceof EmbeddableType<?> embeddable) {
+                embeddable.getSingularAttributes()
+                        .forEach(part -> addColumnPaths(path + "." + part.getName(), part, paths));
+            } else if (singular.isAssociation() && singular.getType() instanceof IdentifiableType<?> target) {
+                // The one @Id or @EmbeddedId, or each @IdClass attribute
+                target.getSingularAttributes().stream().filter(SingularAttribute::isId)
+                        .forEach(id -> addColumnPaths(path + "." + id.getName(), id, paths));
+            }
+        }
+        if (paths.size() == before) {
+            paths.add(path);
+        }
+    }
+
+    /**
+     * The first two of {@code columns}, in order, that write one column of {@code entity} under two names, as
+     * {@link #columnPaths} tells: a to-one and its target's id, or an embeddable and one of its attributes; empty when
+     * none do (D-389, D-420). {@code build()} has refused two columns of one name.
+     */
+    static List<ColumnField<?, ?, ?>> writtenTwice(EntityType<?> entity, List<ColumnField<?, ?, ?>> columns) {
+        var seen = new HashMap<String, ColumnField<?, ?, ?>>();
+        for (ColumnField<?, ?, ?> column : columns) {
+            for (String path : columnPaths(entity, column.name())) {
+                ColumnField<?, ?, ?> first = seen.putIfAbsent(path, column);
+                if (first != null) {
+                    return List.of(first, column);
+                }
+            }
+        }
+        return List.of();
     }
 
     /**

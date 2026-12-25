@@ -187,15 +187,20 @@ a join throws `MQ1203`.
 
 **R-WRT-13** **Only what was set is written.** The `SET` clause holds exactly the columns marked in the change set plus
 the explicit `set`/`setNull`/`setExpression` calls. "Set to NULL" writes NULL; "not set" writes nothing. A column
-assigned twice throws `MQ1602` at `build()`. Primary-key columns and the `@Version` attribute are never assignable; a
-hand-written column naming one throws `MQ1605`, at `build()` when it is a column of the definition's `@PrimaryKey`,
-otherwise on the definition's first execution, before any statement, from the JPA metamodel (D-61). A column the server sets, such as an audit timestamp, stays out of any
-update model bound from a request and is assigned with a hand-written `ColumnField` (`api/10` §3); otherwise a client
-that sends it turns a normal request into `MQ1602`. `setExpression` assignments render first, then the others in
-declaration order, so an expression reading a column that a plain assignment writes sees the old value on every
-vendor. An expression reading a column that another `setExpression` writes is vendor-dependent (MySQL reads the new
-value, PostgreSQL and H2 the old one) and the Javadoc says so. `setExpression` is an escape hatch like `Agg.of`
-(`reference/92` §3).
+assigned twice throws `MQ1602` at `build()`; so does, on the definition's first execution, before any statement, a
+to-one and its target's id (`customer` and `customer.id`), which are one foreign key, and any two columns of which one
+writes part of the other: a to-one inside an embeddable by both names, a to-one and one component of its target's
+composite id (`@EmbeddedId` or `@IdClass`), an embeddable and one of its attributes. Two components or two attributes
+are two columns (D-389, D-420). A to-one is compared with its target's `@Id` attributes, so one mapped by
+`referencedColumnName` to another column is not covered. Primary-key columns and the `@Version` attribute are never
+assignable; a hand-written column naming one throws `MQ1605`, at `build()` when it is a column of the definition's
+`@PrimaryKey`, otherwise on the definition's first execution, before any statement, from the JPA metamodel (D-61). A
+column the server sets, such as an audit timestamp, stays out of any update model bound from a request and is assigned
+with a hand-written `ColumnField` (`api/10` §3); otherwise a client that sends it turns a normal request into `MQ1602`.
+`setExpression` assignments render first, then the others in declaration order, so an expression reading a column that a
+plain assignment writes sees the old value on every vendor. An expression reading a column that another `setExpression`
+writes is vendor-dependent (MySQL reads the new value, PostgreSQL and H2 the old one) and the Javadoc says so.
+`setExpression` is an escape hatch like `Agg.of` (`reference/92` §3).
 `setExpression` with a correlated value (`Correlated.sum`, R-COL-31) is `MQ1613`, since it reads the root's
 lifted columns (D-153).
 
@@ -220,6 +225,8 @@ first chunk but clears per chunk and skips the eviction (R-WRT-43, R-WRT-45).
 
 **R-WRT-16** **Bulk updates respect optimistic locking.** When the root has a `@Version` attribute, every update renders
 `version = version + 1` (or the current timestamp for a timestamp version) unless `keepVersion()` is set.
+A row whose version is `NULL` keeps it `NULL`, after a bulk update and a `doUpdate` alike, so optimistic locking does
+not see that write: fill the column first (D-420).
 `expectVersion(v)` adds `AND version = ?`. It is offered only after `whereKey`, so without one it doesn't compile
 (D-60); on a root with no `@Version` attribute, or with a value of the wrong type, or (without `keepVersion()`) with a
 `@Version` of a type an update cannot increment, the definition's first execution throws `MQ1606` before any statement
@@ -361,7 +368,7 @@ public interface ModelQueryExecutor<E> {
 | AC-WRT-36 | An entity-mode write loads one select per chunk, holds at most one chunk of entities under `CLEAR`, and resumes from `ChunkedWriteException` after an `OptimisticLockException` (R-WRT-42, R-WRT-45, R-WRT-46, R-WRT-47). |
 | AC-WRT-37 | `throughEntities()` with `setExpression`, `keepVersion()` or `expectVersion(v)` is `MQ1610` at `build()`, whatever the call order; a delete accepts `throughEntities()` with any option (R-WRT-41, R-WRT-46). |
 | AC-WRT-38 | `persist(persist, returning)` returns the generated id, `@PrePersist` values and constructor defaults with one insert and no select; a `returning` query with a `where` (or another R-WRT-48 clause) or an unfillable column is `MQ1809` before any statement (R-WRT-48). |
-| AC-WRT-39 | A write assignment is applied by each write in the R-WRT-49 table, skipped where the definition sets the attribute, called once per execution (again on resume), and overridden by an entity callback under `persist`; an empty update stays a no-op; an assignment on a superclass applies to a subclass root, and a `Timestamp` one is written by insert-select and `doUpdate`; `MQ1611` (including two overlapping kinds for one path, and an assignment on a strict subclass of the root), `MQ1612` (including a supplier returning `null`); `WriteAssignment.of` rejects a `null` argument, a primitive or array entity class and a blank or malformed path (R-WRT-49). |
+| AC-WRT-39 | A write assignment is applied by each write in the R-WRT-49 table, skipped where the definition sets the attribute or an embeddable that holds it (not a sibling, nor one nested beside it), called once per execution (again on resume), and overridden by an entity callback under `persist`; an empty update stays a no-op; an assignment on a superclass applies to a subclass root, and a `Timestamp` one is written by insert-select and `doUpdate`; `MQ1611` (including two overlapping kinds for one path, and an assignment on a strict subclass of the root), `MQ1612` (including a supplier returning `null`); `WriteAssignment.of` rejects a `null` argument, a primitive or array entity class and a blank or malformed path (R-WRT-49). |
 | AC-WRT-40 | On a `generateInserts` query model, `insert(rows).set(CREATED_AT, now)` on an `@ExcludeFromInserts` field writes the set value on every row (not `MQ1801`: an excluded field's constant is no model column), and an excluded `DEFAULT` column gets its database default through `insert` and the no-arg constructor's value through `persist` (R-PROC-27, D-125). |
 | AC-WRT-41 | `ModelUpdate.setExpression(COL, (path, cb) -> cb.sum(path, 1))` on an integer column adds one to exactly the filtered rows on every Tier-1 vendor, and no other row changes (R-WRT-13, R-WRT-14). |
 | AC-WRT-42 | `updateReturning` and `deleteReturning` return one model per changed row in the shapes of `vendor/41` §7 on every Tier-1 vendor (H2's `FINAL TABLE`/`OLD TABLE`, PostgreSQL's `RETURNING`), with a chunked write's chunks concatenated and no row twice; a selected column on a table other than the written one, `throughEntities()`, `commitEachChunk()` or a returning query clause R-WRT-48 refuses is `MQ1809`, and MySQL, an unrendered shape, a provider without `ReturningSupport` or a multi-table root is `MQ4011`, all before any statement; `expectVersion` with zero rows still throws `OptimisticLockException`. A plain delete flags soft-deleted rows and cleans collection tables. For either mapping anywhere in the hierarchy, `deleteReturning` is `MQ4011` before the flush or any statement. `updateReturning` changes and returns only live rows, and `insertReturning` remains available (R-WRT-09, R-WRT-50, R-VND-17, D-129, D-371). |
@@ -374,6 +381,10 @@ public interface ModelQueryExecutor<E> {
 | AC-WRT-49 | A `map` between columns that do not store their values alike is `MQ1801` at `build()`, with no statement run: `ORDINAL` against `STRING` both ways, different `@Convert` classes or one against none, different model converters, and `DATE` against `TIMESTAMP`. Each case R-COL-14 lists as unseen builds. On every Tier-1 vendor and both lines, a `map` between two attributes of one `@Convert` class and one between two `STRING` enums copy the stored values and read back equal (R-WRT-27, D-373, D-397). |
 | AC-WRT-50 | A change set whose model puts constraints in validation groups reports each violation once in its group and in no other: `Default`, one group, two at once, a group extending `Default` or another group, a `@GroupSequence`, a constraint in two groups, an unset field and a NULL assignment (R-WRT-21, D-401). Tested by `ChangeSetGroupsTest` and `ValidChangesValidatorTest`. |
 | AC-WRT-51 | An update, a delete and a key-first write whose `or` holds for every row after a branch bound a value run, in default mode and under inline value handling, and bind only the parameters their statement holds (R-COL-26, D-403). |
+| AC-WRT-52 | Two rows of an insert-values with a conflict clause are `MQ1808` when their keys are equal after conversion, differ only in a `BigDecimal`'s scale, or are arrays of one content, a to-one key compared by its converted id; the message names positions, never values; a key that is `null` after conversion is left out, one its converter refuses is `MQ1308`, and the rows keep their own values (R-WRT-37, D-389, D-420). |
+| AC-WRT-53 | A to-one and its target's id assigned by one update (`set`, `setNull`, `setExpression`, a change set, entity mode) are `MQ1602`, and by one `doUpdate`, or one of them with the other a key column, `MQ1804`, in either order and before any statement; the same holds for a to-one inside an embeddable, nested or not, for a to-one and a component of its target's `@EmbeddedId` or `@IdClass`, and for an embeddable and its attribute; two to-ones, two parts of an embeddable, two components of one id, and names that share only a text prefix stay distinct; a to-one is compared with its target's `@Id` attributes, so a path past that id (`part.name`, `parent.status`) and a to-one mapped by `referencedColumnName` to another column are not covered; a `doUpdate`'s `where` on the to-one reads the stored row on every vendor when its target's id, or one component of it, is assigned, and is `MQ1804` when two of its components are, by two assignments or by one, whose message names that assignment; an embeddable's attributes assigned one by one under a `where` reading one of them are right on every vendor (R-WRT-13, R-WRT-34, R-WRT-35, D-389, D-420). |
+| AC-WRT-54 | A write assignment declared `java.util.Date` writes a `DATE`, a `TIME` and a `TIMESTAMP` attribute through a bulk update, chunked or not, an entity-mode update, insert-values, an insert-select, chunked or not, a `doUpdate` and `persist`, on both Hibernate lines; a row that holds the values is not written again in entity mode; a supplied `Timestamp` keeps its fraction; a `Timestamp` declared on an attribute reported as a `java.sql.Date`, and any other type, stays `MQ1612` (R-WRT-49, D-122, D-389, D-420). |
+| AC-WRT-55 | A bulk update and a `doUpdate` leave a `NULL` version `NULL` and increment another row's (R-WRT-16, D-420). |
 
 ## 10. Inserts
 
@@ -586,26 +597,32 @@ value is such a parameter, naming the operator; a field-form `op`, `Expr.constan
 `ConflictOptions` offers `anyUniqueKey()` (R-WRT-36), `chunked`, `persistenceContext` and `build()`, which returns a
 `ModelInsert`; `Upserting` adds `keepVersion()`. The assignments follow R-WRT-13: a key column (the conflict columns or
 the model's `@PrimaryKey`), a column assigned twice or a column not on the root is `MQ1804` at `build()`, as is a
-`setFromRow` column not in the model's `InsertColumns`; an id or `@Version` attribute is `MQ1804` on first execution.
+`setFromRow` column not in the model's `InsertColumns`; an id or `@Version` attribute is `MQ1804` on first execution,
+and so are a to-one and its target's id (`customer` and `customer.id`), one foreign key, and the other pairs of
+R-WRT-13 that share a column, when both are assigned or when one is a key column and the other is assigned (D-389,
+D-420). Not covered: a path through a to-one past its target's id (`part.name`), which is no column of the root and is
+not refused here, and a to-one mapped by `referencedColumnName` to a column other than the id's.
 A `setExpression` column with a converter is `MQ1609` at `build()`, since its path has the entity attribute's type, not
 the model's.
 The `where` filters the stored row on root columns only: the conflict action has no join context, so a joined column,
 `exists` or a sub-select is `MQ1804` at `build()`. If every filter in it is skipped, the update applies to every
-conflicting row (not `MQ1601`). A `where` that reads two or more of the columns the update assigns, the version
-increment counted unless `keepVersion()`, is `MQ1804` on execution, before any statement, on every vendor, unless the
-executor is configured with `ModelQueryConfig.conflictUpdateWhereOnAssignedColumns(true)`
-(`modelquery.bulk-write.conflict-update-where-on-assigned-columns`, default false); with it, it is still `MQ1804`
-where the profile's `conflictWhereSeesEarlierAssignments()` is true (`vendor/40` R-VND-14), since there the `where`
-would filter on the values the earlier assignments wrote (R-WRT-35). The check runs on each execution, after the
-first-execution checks, because the option is the executor's; so does R-WRT-36's, because the profile is. A
-`where` reading at most one assigned column runs on every vendor. A root `@Version` is incremented unless
-`keepVersion()`; `MQ1606` applies to a version type it cannot increment. `onConstraint(String)` names a unique
-constraint or index instead of columns, so a partial or expression index no column set names can be targeted; its
-stage has no `where`, so `onConstraint(...).where(...)` does not compile, and a blank name is `MQ1804` at `build()`.
-Its columns are unknown to the engine, so only the model's `@PrimaryKey` is checked by R-WRT-34's key-column rule, not
-the mapping's declared keys; the database checks the name. `doNothing()` throws `MQ1804` on first execution where the
-provider reports that it does not
-render it for the dialect (Hibernate 6 on a `MERGE` vendor writes a plain insert), rather than failing per row (D-116).
+conflicting row (not `MQ1601`). A `where` that reads two or more of the columns the update assigns, a to-one and its
+target's id counted as one column, the version increment counted unless `keepVersion()`, and an assignment of several
+columns (a to-one of a composite id, an embeddable) counted as each of them where the `where` reads any, is `MQ1804` on
+execution, before any statement, on every vendor, unless the executor is configured with
+`ModelQueryConfig.conflictUpdateWhereOnAssignedColumns(true)`
+(`modelquery.bulk-write.conflict-update-where-on-assigned-columns`, default false); with it, it is still `MQ1804` where
+the profile's `conflictWhereSeesEarlierAssignments()` is true (`vendor/40` R-VND-14), since there the `where` would
+filter on the values the earlier assignments wrote (R-WRT-35). For one assignment of several columns the message names
+it and says to assign its columns one by one. The check runs on each execution, after the first-execution checks,
+because the option is the executor's; so does R-WRT-36's, because the profile is. A `where` reading at most one assigned
+column runs on every vendor. A root `@Version` is incremented unless `keepVersion()`; `MQ1606` applies to a version type
+it cannot increment. `onConstraint(String)` names a unique constraint or index instead of columns, so a partial or
+expression index no column set names can be targeted; its stage has no `where`, so `onConstraint(...).where(...)` does
+not compile, and a blank name is `MQ1804` at `build()`. Its columns are unknown to the engine, so only the model's
+`@PrimaryKey` is checked by R-WRT-34's key-column rule, not the mapping's declared keys; the database checks the name.
+`doNothing()` throws `MQ1804` on first execution where the provider reports that it does not render it for the dialect
+(Hibernate 6 on a `MERGE` vendor writes a plain insert), rather than failing per row (D-116).
 
 **R-WRT-35** Rendering is the provider's: `ON CONFLICT` on PostgreSQL; `ON DUPLICATE KEY UPDATE` with a row alias on
 MySQL and MariaDB, `doNothing` rendered as a self-assignment and a `doUpdate`'s `where` as a `CASE` per assignment;
@@ -630,9 +647,12 @@ any-unique-key detection, the vendor's count (R-WRT-35) and the vendor's key col
 **R-WRT-37** **Duplicate conflict keys within one call.** Vendors disagree (PostgreSQL skips them for `doNothing` and
 fails for `doUpdate`; MySQL writes the first or the last; `MERGE` vendors fail), and the outcome would depend on the
 chunk size. An insert-values with a conflict clause throws `MQ1808` at `build()`, before any statement, when two rows
-share a conflict-key tuple, compared by `equals` on the model values. A tuple holding a `null` is left out of the
-check: SQL `NULL`s never conflict, and a unique index that treats them as equal (PostgreSQL's `NULLS NOT DISTINCT`)
-reports its own constraint error.
+share a conflict-key tuple, compared as the values written: each passes through its column's converter, a `BigDecimal`'s
+scale is ignored (`1.0` is `1.00`) and an array is compared by content (D-389, D-420). The rows written
+keep their own values. A converter that refuses a key's value is `MQ1308`, at `build()` too. A text key's collation is
+not seen: `ab` and `AB` are two keys here, though a case-insensitive database takes them for one. A tuple holding a
+`null`, before or after conversion, is left out of the check: SQL `NULL`s never conflict, and a unique index that treats
+them as equal (PostgreSQL's `NULLS NOT DISTINCT`) reports its own constraint error.
 
 **R-WRT-38** Persistence context: every bulk insert applies R-WRT-15 unchanged (flush before; `CLEAR` by default,
 `KEEP` available; the root evicted from the second-level cache). An insert without `doUpdate` still leaves managed
@@ -817,7 +837,12 @@ checked on the first write per root per `EntityManagerFactory` (D-61's `checkWri
 the config is built, since one config can serve several factories: an unknown path, an id, a `@Version`, a collection, a
 to-one, a whole embeddable, two assignments of overlapping kinds for one root and path, or an assignment naming a
 strict subclass of the root, is `MQ1611`; a type the
-attribute cannot take (after boxing) is `MQ1612`. A supplier that returns `null` or a value of the wrong type is
+attribute cannot take (after boxing) is `MQ1612`. An assignment declared `java.util.Date` is taken where the provider
+reports `java.sql.Date`, `Time` or `Timestamp`, as a model column is (D-122, D-389); no other type is widened. Its value
+is written on every path as the type the attribute is stored as: the reported one, or, where the provider reports
+`java.util.Date` itself, the one its `@Temporal` names, and unchanged without one. A `Date` becomes the start of its day
+and a `Time` keeps its time of day on 1970-01-01, both in the JVM's zone; a supplied `Timestamp` keeps its nanoseconds
+(D-420). A supplier that returns `null` or a value of the wrong type is
 `MQ1612` at execution, before any statement. The supplier is called once per write execution, so every chunk and every
 row of one write gets the same value; it may be called from several threads at once and must be thread-safe, and a
 `Clock` keeps tests deterministic.
@@ -834,8 +859,9 @@ They apply to:
 
 In a bulk update an assignment is rendered as a plain `set` of a bound value, after the definition's own assignments;
 insert-values counts its extra bind per row in `rowsPerStatement` (R-WRT-29). An explicit `set`, `setNull` or
-change-set field for the same attribute wins and the assignment is skipped, which is not `MQ1602`, so a backfill can
-still set the column on purpose; keeping the column out of a change set bound from a request stays the model's job
+change-set field for the same attribute, or for an embeddable that holds it, wins and the assignment is skipped, which
+is not `MQ1602`, so a backfill can still set the column on purpose; keeping the column out of a change set bound from a
+request stays the model's job
 (R-WRT-13). An update with nothing to write stays a no-op: assignments never turn an empty update into a write. Under
 `persist` and entity mode the value is set on the entity through the metamodel member before the flush, so an entity
 callback that sets the same attribute runs after it and wins. In entity mode an `UPDATE` assignment dirties a matched
