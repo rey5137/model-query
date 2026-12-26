@@ -81,7 +81,7 @@ class TreatedPathReadsAgreeTest {
                 types -> path(types, treated, conditioned), c -> refusal(c, treated),
                 c -> c.depth(EnumSet.allOf(Site.class)) >= treated, c -> c.depth(EnumSet.of(Site.ORDER)) >= treated,
                 c -> false, c -> strategy == InheritanceType.JOINED && keepsOthers(c, treated)
-                        ? Optional.of(new Stray(Defect.OTHERS_KEPT, treated,
+                        ? Optional.of(new Stray(treated,
                                 place -> AgreeEntities.target(AgreeEntities.POST, place.next(), conditioned)))
                         : Optional.empty());
     }

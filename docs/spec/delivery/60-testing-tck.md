@@ -137,8 +137,8 @@ satisfies relations between queries and is sorted as asked, since all reads can 
 adds are worked out from the fixture. State each refusal by shape, code and rule, and hold every read to it. Give the
 cases that agree a floor and the refusals an exact count. A few shapes also match SQL written by hand on every vendor.
 Set a known defect's cases apart only by a named rule that D-419 lists, and there hold the wrong rows to what the defect
-says: defects 1 and 2 list every right row and some they should not. Defects 3 to 5 are pinned as expected results
-inside cases that agree. The number of cases of each of the five is exact.
+says. Defect 2 lists every right row and some it should not. Defects 3 to 5 are pinned as expected results inside
+cases that agree. Each remaining defect has an exact count. The cases of defect 1 must agree (D-426).
 
 **R-QA-17** Apply RFC 0029 Part C to every optimisation. Its adoption decision records the reference switch, the
 catalogue with path assertions and fault tests, the benchmark result, and the supported reference path (R-REL-16).

@@ -256,6 +256,8 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Fixed
 
+- A custom predicate in a to-many `exists` could match extra rows when it read an `INNER` to-one of the enclosing
+  row. Reads, updates and deletes now apply that join's `on(...)` condition.
 - Updates and deletes, including entity mode, now skip rows added by a `RIGHT` or `FULL` join without a root.
   A chunked delete could fail with `MQ2201` after removing the last matching row. A chunked insert-select
   still raises `MQ2201` for a missing source key because the joined row may supply a target row.

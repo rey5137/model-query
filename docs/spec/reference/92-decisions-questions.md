@@ -5394,6 +5394,11 @@ of join type and reading site that no test had, and in most of them `list` was a
 | Treat of a path, `SINGLE_TABLE` | 2,070 | `MQ4016` 19,764 | 0 |
 | Treat of a path, `JOINED` | 1,924 | `MQ4016` 19,764 | 146, and the count of 109 of the refused |
 
+*Amended by D-426:* The 87 cases of defect 1 now agree. The to-one row has 9,588 agreeing, 0 refused and 0 wrong
+by a known defect. All other counts stand. The enumeration reaches neither open case in D-426. Its custom
+predicate asks only `isNotNull` in a single to-many `exists`, so it misses both a deeper nested path and a
+missing null-extended row.
+
 - **What is left out, by rule and never by a seed.** Of the 27 lists of three join types, the 14 with at least two
   `INNER` or two `LEFT` run; a to-one and an embeddable path without a condition stop at two steps. A query has at most
   two sites, the first on the whole path, and a pair on the same step runs in one order, except that the term-order
@@ -5428,7 +5433,7 @@ of join type and reading site that no test had, and in most of them `list` was a
   1. **A condition lost** (`losesCondition`). A custom predicate inside a to-many `exists` that reads an `INNER` to-one
      of the root lists that join in the sub-query's `from` without its `on(...)` condition, so too many rows match.
      A `LEFT` first step keeps the condition. Another site hides the loss where it drops the rows without that target
-     from the query itself: any site but an `or`, and an `or` through a `RIGHT` step. 87 cases.
+     from the query itself: any site but an `or`, and an `or` through a `RIGHT` step. 87 cases. *Fixed by D-426*
   2. **Other subtypes kept** (`keepsOthers`). On `JOINED`, a `RIGHT` join to a treat keeps the rows whose target is of
      another subtype, since Hibernate joins the subtype's table `LEFT` after it. A filter on the treat, or a later
      `INNER` or `RIGHT` step, drops them. 146 cases list them, some also as rows without a root, and the count that runs
@@ -5768,6 +5773,38 @@ the third select on every Tier-1 database.
   would silently insert fewer rows than the unchunked statement.
 
 → `api/14` R-WRT-11, R-WRT-17, R-WRT-28, AC-WRT-60.
+
+**D-426 — A custom predicate keeps the enclosing row's INNER join condition (M52.31, 2026-12-26).** In a to-many
+`exists`, a predicate added with `add((ctx, cb) -> ...)` can read an `INNER` to-one of the enclosing row beside
+the path being tested. Hibernate 6.6 and 7.4 can list that join as a table in `FROM`, dropping its `ON`. A visit
+then qualifies even when the next stop is closed. Only joins on the tested path already put their conditions
+in `WHERE` (D-419, defect 1).
+
+- Keep that rendering for the tested path. Also put the condition of an `INNER` join directly off the correlated
+  row in the sub-query's `WHERE`. The row can be the root or the row of an enclosing `exists`. An embeddable or
+  treat of it denotes the same row. An inner join returns only matching pairs, so testing the condition in
+  `WHERE` selects exactly the pairs that testing it in `ON` selects.
+- Moving every condition would drop null-extended rows of an outer join. Use the resolved join type, since an
+  `INNER` path first needed in an `or` or `not` can resolve as `LEFT` (R-FLT-10). Adding the path to the required
+  keys would instead force it to be `INNER`. Joining it on the outer query would restrict other branches of an
+  `or` and change `notExists` (R-FLT-12).
+- Only the path `exists` needs this change. A correlated sub-select starts from its own root. A lifted column
+  resolves its joins in the enclosing context before correlating the resulting node (R-FLT-27).
+
+*Open, not fixed here.* Both cases predate this change on Hibernate 6.6 and 7.4. These are stop ids on H2
+for visits with quantity at least 5.
+
+- In an `exists` on `visits.stop.visits` nested inside one on `visits`, a separate to-one off the enclosing
+  visit that resolves as `LEFT` loses its `on(...)` and becomes an inner table. With `visits.stop` declared
+  `INNER` and `on(id <> 7)`, the inner filter `quantity = 99 or other.code is not null` makes it `LEFT`.
+  It returns 1, 2, 4, 7, 10, 12 instead of 1, 2, 4, 10, 12. Negating `other.code is not null` returns
+  no rows instead of 7. With a declared `LEFT` and `on(id <> 2)`, `other.code is not null` returns
+  1, 2, 4, 7, 10, 12 instead of 1, 4, 7, 10, 12.
+- In a to-many `exists`, an `INNER` embeddable `link` followed by a `LEFT` to-one `link.near` renders the
+  to-one as an inner table. With `on(opened)` in `WHERE`, `near.code is null` returns no rows instead of
+  2 and 4. Without the condition it still returns no rows instead of 2.
+
+→ `api/12` R-FLT-10, R-FLT-11, R-FLT-12, AC-FLT-52, `delivery/60` R-QA-19.
 
 ## 2. Open questions
 

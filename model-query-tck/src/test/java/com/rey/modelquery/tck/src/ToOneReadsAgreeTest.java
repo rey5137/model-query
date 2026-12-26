@@ -1,7 +1,5 @@
 package com.rey.modelquery.tck.src;
 
-import static jakarta.persistence.criteria.JoinType.INNER;
-import static jakarta.persistence.criteria.JoinType.RIGHT;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.rey.modelquery.core.ColumnField;
@@ -10,16 +8,12 @@ import com.rey.modelquery.tck.harness.TckDatabases;
 import com.rey.modelquery.tck.harness.TckTarget;
 import com.rey.modelquery.tck.src.AgreeEntities.Place;
 import com.rey.modelquery.tck.src.AgreeEntities.Stop;
-import com.rey.modelquery.tck.src.PathReads.Case;
 import com.rey.modelquery.tck.src.PathReads.Defect;
 import com.rey.modelquery.tck.src.PathReads.Kind;
-import com.rey.modelquery.tck.src.PathReads.Site;
 import com.rey.modelquery.tck.src.PathReads.Step;
-import com.rey.modelquery.tck.src.PathReads.Stray;
 import jakarta.persistence.criteria.JoinType;
 import java.sql.SQLException;
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -33,8 +27,8 @@ class ToOneReadsAgreeTest {
         try (var factory = AgreeEntities.stops(TckDatabases.get(TckTarget.h2()))) {
             var result = PathReads.run(factory, kind(false), AgreeEntities.IDS)
                     .plus(PathReads.run(factory, kind(true), AgreeEntities.IDS));
-            result.assertAgreed(9501, Map.of(), Map.of(Defect.CONDITION_LOST, 87, Defect.JOINED_TWICE, 12,
-                    Defect.LIFTED_NULL, 12, Defect.ADDED_DROPPED, 334));
+            result.assertAgreed(9588, Map.of(),
+                    Map.of(Defect.JOINED_TWICE, 12, Defect.LIFTED_NULL, 12, Defect.ADDED_DROPPED, 334));
         }
     }
 
@@ -66,25 +60,7 @@ class ToOneReadsAgreeTest {
 
     static Kind<Stop> kind(boolean conditioned) {
         return new Kind<>("to-one" + (conditioned ? " on" : ""), AgreeEntities.STOP, PathReads.types(conditioned),
-                types -> path(types, conditioned), c -> Optional.empty(), c -> conditioned && losesCondition(c)
-                        ? Optional.of(new Stray(Defect.CONDITION_LOST, 1,
-                                place -> AgreeEntities.target(AgreeEntities.STOP, place.next(), false)))
-                        : Optional.empty());
-    }
-
-    /**
-     * A sub-query on a to-many path whose custom predicate reads an {@code INNER} to-one of the query's root
-     * lists it in its {@code from}, where Hibernate leaves out the join's {@code on(...)} condition: the target it
-     * refuses is found. A {@code LEFT} first step keeps the condition, and nothing shows where another site drops the
-     * rows without that target from the query itself: any but an {@code or}, and an {@code or} through a {@code RIGHT}
-     * step.
-     */
-    // Open, not fixed here (D-419); drop this rule with its fix.
-    private static boolean losesCondition(Case c) {
-        var ors = EnumSet.of(Site.OR, Site.OR_TO_MANY);
-        return c.types().get(0) == INNER && c.depth(EnumSet.of(Site.IN_TO_MANY)) > 0
-                && c.reads().stream().allMatch(read -> read.site() == Site.IN_TO_MANY || ors.contains(read.site()))
-                && !c.types().subList(0, c.depth(ors)).contains(RIGHT);
+                types -> path(types, conditioned), c -> Optional.empty());
     }
 
     /** The next stop at each step. */

@@ -32,7 +32,7 @@ class EmbeddableReadsAgreeTest {
 
     static Kind<Stop> kind(boolean conditioned) {
         return new Kind<>("embeddable" + (conditioned ? " on" : ""), AgreeEntities.STOP, PathReads.types(conditioned),
-                types -> path(types, conditioned), c -> Optional.empty(), c -> Optional.empty());
+                types -> path(types, conditioned), c -> Optional.empty());
     }
 
     /** A stop's link and the stop near it, by turns: a path ends in an embeddable or in the to-one it holds. */

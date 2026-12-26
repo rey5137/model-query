@@ -49,7 +49,7 @@ class EntityJoinReadsAgreeTest {
         String name = (from == to ? "entity join at " + to : "entity joins to " + to) + (conditioned ? " on" : "");
         return new Kind<>(name, AgreeEntities.STOP, PathReads.types(true).stream().filter(types -> types.size() >= to
                         && !types.subList(from - 1, to).contains(RIGHT)).toList(),
-                types -> path(types, from, to, conditioned), c -> refusal(c, from, to), c -> Optional.empty());
+                types -> path(types, from, to, conditioned), c -> refusal(c, from, to));
     }
 
     /**

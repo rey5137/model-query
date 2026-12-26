@@ -128,15 +128,13 @@ final class PathReads<E> {
 
         /** A kind whose paths have no treat. */
         Kind(String name, Root<E> root, List<List<JoinType>> types, Function<List<JoinType>, List<Step>> path,
-                Function<Case, Optional<MqCode>> refusal, Function<Case, Optional<Stray>> stray) {
-            this(name, root, types, path, refusal, c -> false, c -> false, c -> false, stray);
+                Function<Case, Optional<MqCode>> refusal) {
+            this(name, root, types, path, refusal, c -> false, c -> false, c -> false, c -> Optional.empty());
         }
     }
 
     /** The known defects of D-419, open and not fixed here, each with an exact number of cases. */
     enum Defect {
-        /** A case lists rows whose target the step's {@code on(...)} refuses. */
-        CONDITION_LOST,
         /** A case lists rows whose target is of another subtype than the treat's. */
         OTHERS_KEPT,
         /** A count includes those rows, where {@code list} is refused. */
@@ -156,7 +154,7 @@ final class PathReads<E> {
      *
      * @param target the row found from one of the step before
      */
-    record Stray(Defect defect, int step, UnaryOperator<Place> target) {}
+    record Stray(int step, UnaryOperator<Place> target) {}
 
     /** A path's join types and the sites that read it, {@code second} null for a site alone. */
     record Case(List<JoinType> types, Read first, Read second) {
@@ -355,7 +353,7 @@ final class PathReads<E> {
                     failing(shape, () -> refused(shape, () -> terms(c), refusal.get(), counted, stray));
                 } else {
                     failing(shape, () -> relate(shape, c, left, agree(shape, c), stray));
-                    stray.ifPresentOrElse(known -> result.pin(known.defect()), () -> result.run++);
+                    stray.ifPresentOrElse(ignored -> result.pin(Defect.OTHERS_KEPT), () -> result.run++);
                 }
             }
         }
@@ -583,7 +581,8 @@ final class PathReads<E> {
         boolean every = expected.stream().allMatch(more::remove);
         if (!every || more.isEmpty() || !more.stream().allMatch(row ->
                 strays(stray, kind.root().places().get().get(Long.valueOf(key(row)))))) {
-            result.fail("not as " + stray.defect() + " says", shape, "expected " + expected + " and more but " + rows);
+            result.fail("not as " + Defect.OTHERS_KEPT + " says", shape,
+                    "expected " + expected + " and more but " + rows);
         }
     }
 

@@ -140,8 +140,8 @@ public final class JoinContext {
     private final Set<From<?, ?>> restricting = Collections.newSetFromMap(new IdentityHashMap<>());
     /**
      * What a sub-query's joins require, rendered in its WHERE instead: the {@code on(...)} conditions of an
-     * {@code exists}'s required joins, and the targets of the joins below an entity join that restrict it. Read it
-     * once the sub-query's terms have rendered, since each may add to it.
+     * {@code exists}'s path and INNER joins off its correlated row, and the targets required below an entity join.
+     * Read it once the sub-query's terms have rendered, since each may add to it.
      */
     private final List<Predicate> requiredConditions = new ArrayList<>();
     /** In an {@code exists}, its path and the join it resolved to, for a nested {@code exists} to correlate with. */
@@ -1995,9 +1995,9 @@ public final class JoinContext {
         predicates.addAll(joinFilter(key));
         if (!predicates.isEmpty()) {
             Predicate on = predicates.size() == 1 ? predicates.get(0) : cb.and(predicates.toArray(Predicate[]::new));
-            if (required.contains(key)) {
-                // Hibernate 6 renders the join off a correlated root as the sub-query's FROM and drops its ON.
-                // For an INNER join the condition means the same in WHERE, where every provider keeps it.
+            if (existsPath != null && resolvedType == JoinType.INNER && (required.contains(key) || isOnRoot(parent))) {
+                // Hibernate can render a join off the correlated row as FROM and drop its ON, even for a
+                // custom predicate beside the exists path. For INNER it means the same in WHERE (D-426).
                 requiredConditions.add(on);
             } else {
                 join.on(on);
