@@ -32,6 +32,8 @@ class OneForeignKeyTest {
 
     static final class Sale {}
 
+    static final class BuyerTarget {}
+
     record NewSale(Long id, String buyer, String status) {}
 
     private static final TableField<Sale, Sale> ROOT = TableField.root(Sale.class);
@@ -56,8 +58,10 @@ class OneForeignKeyTest {
         var code = fake(SingularAttribute.class, Map.of("getName", "code", "isId", true, "getJavaType", String.class));
         var plain = fake(SingularAttribute.class, Map.of("getName", "plain"));
         Type<?> string = fake(Type.class, Map.of("getJavaType", String.class));
-        var buyerType = fake(EntityType.class, Map.of("getIdType", string, "hasSingleIdAttribute", true,
-                "getSingularAttributes", Set.of(code), "getAttribute", plain));
+        var region = embeddable("region", code);
+        var buyerType = fake(EntityType.class, Map.of("getJavaType", BuyerTarget.class, "getIdType", string,
+                "hasSingleIdAttribute", true, "getSingularAttributes", Set.of(code),
+                "getAttribute", (Function<Object[], Object>) args -> args[0].equals("region") ? region : plain));
         var buyer = toOne("buyer", buyerType);
         var city = fake(SingularAttribute.class, Map.of("getName", "city"));
         var place = fake(SingularAttribute.class, Map.of("getName", "place", "getType",
@@ -280,19 +284,41 @@ class OneForeignKeyTest {
     @Test
     void ac_wrt_56_a_to_one_with_several_foreign_key_columns_is_set_from_the_row_by_each_and_by_no_expression() {
         var sale = METAMODEL.entity(Sale.class);
-        assertThat(InsertMetamodel.rowPaths(sale, column("lot"))).containsExactly("lot.a", "lot.b");
-        assertThat(InsertMetamodel.rowPaths(sale, column("part"))).containsExactly("part.id");
-        assertThat(InsertMetamodel.rowPaths(sale, column("buyer"))).containsExactly("buyer.code");
-        assertThat(InsertMetamodel.rowPaths(sale, column("place.buyer"))).containsExactly("place.buyer.code");
+        assertThat(InsertMetamodel.rowPaths(sale, column("lot"), false)).containsExactly("lot.a", "lot.b");
+        assertThat(InsertMetamodel.rowPaths(sale, column("part"), false)).containsExactly("part.id");
+        assertThat(InsertMetamodel.rowPaths(sale, column("buyer"), false)).containsExactly("buyer.code");
+        assertThat(InsertMetamodel.rowPaths(sale, column("place.buyer"), false)).containsExactly("place.buyer.code");
         for (String whole : List.of("place", "part.id", "status")) {
-            assertThat(InsertMetamodel.rowPaths(sale, column(whole))).containsExactly(whole);
+            assertThat(InsertMetamodel.rowPaths(sale, column(whole), false)).containsExactly(whole);
         }
+        // An entity-typed to-one inside an embeddable stays whole without a where and expands to its id path with one
+        var entityBuyer = ColumnField.of(NewSale.class, ROOT, "place.buyer", BuyerTarget.class);
+        assertThat(InsertMetamodel.rowPaths(sale, entityBuyer, false)).containsExactly("place.buyer");
+        assertThat(InsertMetamodel.rowPaths(sale, entityBuyer, true)).containsExactly("place.buyer.code");
 
         assertThatThrownBy(() -> checkForeignKeys(ID, u -> u.setExpression(column("lot"),
                 (stored, incoming, cb) -> incoming), Map.of())).isInstanceOf(ModelQueryDefinitionException.class)
                 .hasMessage("MQ1804: NewSale.lot: doUpdate(...) assigns the to-one Sale.lot, whose foreign key has "
                         + "several columns, with setExpression(...); assign its attributes one by one, Sale.lot.a, "
                         + "Sale.lot.b");
+    }
+
+    @Test
+    void ac_wrt_58_conditional_set_from_row_of_an_embedded_entity_to_one_requires_local_column() {
+        var sale = METAMODEL.entity(Sale.class);
+        var entityBuyer = ColumnField.of(NewSale.class, ROOT, "place.buyer", BuyerTarget.class);
+        assertThatCode(() -> InsertMetamodel.checkConflictCopy(sale, entityBuyer, false, true,
+                (entity, path) -> ForeignKeyLookup.Answer.LOCAL_COLUMN)).doesNotThrowAnyException();
+        for (var answer : List.of(ForeignKeyLookup.Answer.JOINS, ForeignKeyLookup.Answer.TARGET_JOINED,
+                ForeignKeyLookup.Answer.PARENT_COLUMN, ForeignKeyLookup.Answer.UNKNOWN)) {
+            assertThatCode(() -> InsertMetamodel.checkConflictCopy(sale, entityBuyer, false, false,
+                    (entity, path) -> answer)).as("unconditional %s", answer).doesNotThrowAnyException();
+            assertThatThrownBy(() -> InsertMetamodel.checkConflictCopy(sale, entityBuyer, false, true,
+                    (entity, path) -> answer)).as("conditional %s", answer)
+                    .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                            e -> assertThat(e.code()).isEqualTo(MqCode.MQ1804))
+                    .hasMessageContaining("NewSale.place.buyer").hasMessageContaining("set(...)");
+        }
     }
 
     @Test
@@ -318,11 +344,15 @@ class OneForeignKeyTest {
                 .hasMessage("MQ1801: NewSale.part: an insert writes the to-one Sale.part by its target's id, but the "
                         + "provider reports that no foreign key column of Sale it can write holds that id; assign "
                         + "Sale.part.city, which the foreign key references");
-        // The to-one a column and its id none: the provider joins the target wherever a statement reads it
+        // TARGET_JOINED directly marks a target the provider always joins; the old pair of answers is not special-cased
+        assertThat(InsertMetamodel.alwaysJoined(sale, "part", (entity, path) -> ForeignKeyLookup.Answer.TARGET_JOINED))
+                .isTrue();
+        for (var other : List.of(ForeignKeyLookup.Answer.LOCAL_COLUMN, ForeignKeyLookup.Answer.PARENT_COLUMN,
+                ForeignKeyLookup.Answer.JOINS, ForeignKeyLookup.Answer.UNKNOWN)) {
+            assertThat(InsertMetamodel.alwaysJoined(sale, "part", (entity, path) -> other)).as("%s", other).isFalse();
+        }
         assertThat(InsertMetamodel.alwaysJoined(sale, "part", (entity, path) -> path.equals("part")
-                ? ForeignKeyLookup.Answer.LOCAL_COLUMN : ForeignKeyLookup.Answer.JOINS)).isTrue();
-        assertThat(InsertMetamodel.alwaysJoined(sale, "part", (entity, path) -> ForeignKeyLookup.Answer.JOINS))
-                .isFalse();
+                ? ForeignKeyLookup.Answer.LOCAL_COLUMN : ForeignKeyLookup.Answer.JOINS)).isFalse();
     }
 
     @Test
@@ -427,6 +457,39 @@ class OneForeignKeyTest {
         assertThatThrownBy(() -> InsertMetamodel.checkCopiedForeignKey(sale, sale, mapping("local", "other"),
                 (entity, path) -> path.startsWith("local") ? ForeignKeyLookup.Answer.LOCAL_COLUMN
                         : ForeignKeyLookup.Answer.UNKNOWN)).isInstanceOf(ModelQueryDefinitionException.class);
+    }
+
+    /** A source of its own class, whose to-ones the provider may answer for apart from {@code Sale}'s. */
+    static final class Archive {}
+
+    @Test
+    void ac_wrt_58_a_whole_embeddable_is_copied_where_no_answer_contradicts_that_its_to_ones_have_one_mapping() {
+        var unit = fake(EntityType.class, Map.of("getJavaType", Unit.class, "hasSingleIdAttribute", true,
+                "getSingularAttributes", Set.of(attribute("id", Map.of("isId", true)))));
+        var spot = embeddable("spot", attribute("unit", Map.of("isAssociation", true, "getType", unit)));
+        var sale = fake(EntityType.class, Map.of("getJavaType", Sale.class, "getAttribute", spot));
+        var archive = fake(EntityType.class, Map.of("getJavaType", Archive.class, "getAttribute", spot));
+        var local = ForeignKeyLookup.Answer.LOCAL_COLUMN;
+        var parent = ForeignKeyLookup.Answer.PARENT_COLUMN;
+        var joins = ForeignKeyLookup.Answer.JOINS;
+        var unknown = ForeignKeyLookup.Answer.UNKNOWN;
+
+        for (var same : List.of(List.of(local, parent), List.of(joins, joins), List.of(unknown, unknown))) {
+            assertThatCode(() -> copySpot(sale, archive, same)).as("%s", same).doesNotThrowAnyException();
+        }
+        // As by an override that only a mapping file declares
+        for (var other : List.of(List.of(local, joins), List.of(joins, parent), List.of(unknown, local))) {
+            assertThatThrownBy(() -> copySpot(sale, archive, other)).as("%s", other)
+                    .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                            e -> assertThat(e.code()).isEqualTo(MqCode.MQ1801))
+                    .hasMessageContaining("the foreign keys of Sale.spot.unit and Archive.spot.unit reference");
+        }
+    }
+
+    /** Checks a {@code map} of {@code spot} to itself, with {@code answers} for its target and its source. */
+    private static void copySpot(EntityType<?> target, EntityType<?> source, List<ForeignKeyLookup.Answer> answers) {
+        InsertMetamodel.checkCopiedForeignKey(target, source, mapping("spot", "spot"),
+                (entity, path) -> answers.get(entity == Sale.class ? 0 : 1));
     }
 
     private static InsertDraft.Mapped mapping(String target, String source) {

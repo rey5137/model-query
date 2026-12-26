@@ -25,10 +25,28 @@ public interface ForeignKeyLookup {
          */
         LOCAL_COLUMN,
 
+        /**
+         * The provider joins the target wherever it reads the to-one, as with {@code @SoftDelete} or on Hibernate 7
+         * {@code @SQLRestriction}, whatever the foreign key references and whichever table holds it: no proof of
+         * either. A kind of {@link #JOINS}.
+         */
+        TARGET_JOINED,
+
+        /**
+         * The foreign key references the target's primary key in a {@code JOINED} supertype's table, not the entity's
+         * own table. A kind of {@link #JOINS}.
+         */
+        PARENT_COLUMN,
+
         /** The id, or the path below the to-one, renders through a join, a formula or another table. */
         JOINS,
 
         /** The executor cannot tell. */
-        UNKNOWN
+        UNKNOWN;
+
+        /** Whether this answer is one of the joining kinds: not a local column, and known (D-423). */
+        boolean joins() {
+            return this == JOINS || this == TARGET_JOINED || this == PARENT_COLUMN;
+        }
     }
 }

@@ -415,7 +415,7 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
         if (attribute.equals(ELEMENT)) {
             path = elementPath(from);
         } else if (attribute.indexOf('.') >= 0) {
-            path = embeddedPath(from);
+            path = embeddedPath(from, ctx);
         } else {
             try {
                 path = attributePath(from, ctx);
@@ -530,6 +530,9 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
         }
         Path<?> association = ctx.readsToOneLeft() ? leftJoined(ctx) : from.get(attribute);
         if (id == null) {
+            if (!ctx.readsToOneLeft()) {
+                ctx.readByEntity(this, from.getJavaType());
+            }
             return (Path<C>) association; // unchecked until the MQ1001 check in path(JoinContext) compares the type
         }
         if (!ctx.readsToOneLeft()) {
@@ -623,7 +626,7 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
      * outside the join key.
      */
     @SuppressWarnings("unchecked")
-    private Path<C> embeddedPath(From<?, T> from) {
+    private Path<C> embeddedPath(From<?, T> from, JoinContext ctx) {
         String[] segments = attribute.split("\\.", -1);
         ManagedType<?> owner = managedType(from);
         if (owner == null) {
@@ -658,6 +661,8 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
                             segments[i + 1]));
                 }
                 owner = embeddable;
+            } else if (found instanceof SingularAttribute<?, ?> && found.isAssociation() && !ctx.readsToOneLeft()) {
+                ctx.readByEntity(this, from.getJavaType());
             }
             path = path.get(segment);
         }

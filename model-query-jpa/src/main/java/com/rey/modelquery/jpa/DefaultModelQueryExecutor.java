@@ -2754,6 +2754,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         return vendor.providerSupport()
                 .map(support -> switch (support.foreignKeyColumn(em.getEntityManagerFactory(), entity, toOne)) {
                     case LOCAL_COLUMN -> ForeignKeyLookup.Answer.LOCAL_COLUMN;
+                    case TARGET_JOINED -> ForeignKeyLookup.Answer.TARGET_JOINED;
+                    case PARENT_COLUMN -> ForeignKeyLookup.Answer.PARENT_COLUMN;
                     case JOINS -> ForeignKeyLookup.Answer.JOINS;
                     case UNKNOWN -> ForeignKeyLookup.Answer.UNKNOWN;
                 }).orElse(ForeignKeyLookup.Answer.UNKNOWN);

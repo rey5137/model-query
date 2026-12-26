@@ -98,9 +98,10 @@ class AssociationPathWriteTest {
             var support = new HibernateProviderSupport();
             Map.of(ForeignKeyColumn.LOCAL_COLUMN, List.of("owner", "owner.id", "partner", "partner.id", "place.payer",
                             "place.payer.id", "byCode.code", "place.agent.code"),
+                    ForeignKeyColumn.TARGET_JOINED, List.of("soft", "soft.id"),
                     ForeignKeyColumn.JOINS, List.of("byCode", "byCode.id", "byCode.status", "place.agent",
                             "place.agent.id", "parent.status", "parent.owner", "parent.owner.id", "owner.code",
-                            "ghost", "ghost.id", "inverse", "inverse.id", "place.receipt", "soft.id"),
+                            "ghost", "ghost.id", "inverse", "inverse.id", "place.receipt"),
                     ForeignKeyColumn.UNKNOWN, List.of("id", "status", "place", "place.none", "none", "none.id"))
                     .forEach((answer, paths) -> paths.forEach(path -> assertThat(
                             support.foreignKeyColumn(p.factory(), Bill.class, path)).as(path).isEqualTo(answer)));

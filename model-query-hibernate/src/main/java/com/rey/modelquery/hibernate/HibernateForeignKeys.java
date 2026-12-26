@@ -3,15 +3,17 @@ package com.rey.modelquery.hibernate;
 import com.rey.modelquery.jpa.spi.ForeignKeyColumn;
 import java.util.Arrays;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
-import org.hibernate.metamodel.mapping.AttributeMapping;
 import org.hibernate.metamodel.mapping.EmbeddableValuedModelPart;
 import org.hibernate.metamodel.mapping.EntityAssociationMapping;
+import org.hibernate.metamodel.mapping.EntityIdentifierMapping;
 import org.hibernate.metamodel.mapping.EntityMappingType;
 import org.hibernate.metamodel.mapping.ForeignKeyDescriptor;
 import org.hibernate.metamodel.mapping.ManagedMappingType;
 import org.hibernate.metamodel.mapping.ModelPart;
+import org.hibernate.metamodel.mapping.NonAggregatedIdentifierMapping;
 import org.hibernate.metamodel.mapping.PluralAttributeMapping;
 import org.hibernate.persister.entity.EntityPersister;
+import org.hibernate.persister.entity.JoinedSubclassEntityPersister;
 import org.hibernate.persister.entity.UnionSubclassEntityPersister;
 
 /**
@@ -31,17 +33,15 @@ final class HibernateForeignKeys {
         String table = null;
         String[] segments = toOne.split("\\.");
         for (int i = 0; owner != null && i < segments.length; i++) {
-            AttributeMapping attribute = owner.findAttributeMapping(segments[i]);
-            if (attribute instanceof EntityAssociationMapping association) {
-                String below = String.join(".", Arrays.asList(segments).subList(i + 1, segments.length));
-                boolean local = below.isEmpty() ? association.isReferenceToPrimaryKey()
-                        : association.isFkOptimizationAllowed()
-                                && association.getTargetKeyPropertyNames().contains(below);
-                return local && ownColumn(association, persister, table) ? ForeignKeyColumn.LOCAL_COLUMN
-                        : ForeignKeyColumn.JOINS;
+            ModelPart part = owner.findAttributeMapping(segments[i]);
+            if (part == null && owner == persister) {
+                part = idPart(persister, segments[i]);
             }
-            ModelPart part = attribute;
-            if (attribute instanceof PluralAttributeMapping collection) {
+            if (part instanceof EntityAssociationMapping association) {
+                String below = String.join(".", Arrays.asList(segments).subList(i + 1, segments.length));
+                return classify(association, persister, table, below);
+            }
+            if (part instanceof PluralAttributeMapping collection) {
                 part = collection.getElementDescriptor();
                 table = collection.getSeparateCollectionTable();
             }
@@ -51,17 +51,50 @@ final class HibernateForeignKeys {
     }
 
     /**
-     * Whether {@code association}'s foreign key is a column of {@code entity}'s own table, or of {@code collection},
-     * that of the element collection it is in, with no forced join.
+     * What {@code name} is of {@code entity}'s composite id, which is none of its attribute mappings: the
+     * {@code @EmbeddedId} itself or an attribute with {@code @Id}; {@code null} for neither.
      */
-    private static boolean ownColumn(EntityAssociationMapping association, EntityPersister entity,
-            String collection) {
-        ForeignKeyDescriptor key = association.getForeignKeyDescriptor();
+    private static ModelPart idPart(EntityPersister entity, String name) {
+        EntityIdentifierMapping id = entity.getIdentifierMapping();
+        if (id instanceof NonAggregatedIdentifierMapping ids) {
+            return ids.getPartMappingType().findAttributeMapping(name);
+        }
+        return id instanceof EmbeddableValuedModelPart && name.equals(id.getAttributeName()) ? id : null;
+    }
+
+    /**
+     * Classifies {@code association} on {@code persister} (or on {@code collection}, when inside an element
+     * collection) for the path {@code below} it, which is empty when asking about the to-one itself (R-VND-13, D-423).
+     * A target that Hibernate joins whatever the column is answered first: neither what the key references nor its
+     * table changes how the to-one renders then.
+     */
+    private static ForeignKeyColumn classify(EntityAssociationMapping association, EntityPersister persister,
+            String collection, String below) {
+        boolean held = below.isEmpty() || association.getTargetKeyPropertyNames().contains(below);
+        if (!held || association.getSideNature() != ForeignKeyDescriptor.Nature.KEY || hasNotFoundAction(association)) {
+            return ForeignKeyColumn.JOINS;
+        }
+        if (!association.isFkOptimizationAllowed()) {
+            return ForeignKeyColumn.TARGET_JOINED;
+        }
+        boolean id = association.isReferenceToPrimaryKey();
+        if (below.isEmpty() && !id || hasFormula(association)) {
+            return ForeignKeyColumn.JOINS;
+        }
+        String keyTable = association.getForeignKeyDescriptor().getKeyTable();
+        if (collection == null ? holdsTable(persister, keyTable) : sameTable(collection, keyTable)) {
+            return ForeignKeyColumn.LOCAL_COLUMN;
+        }
+        return id && collection == null && parentTable(persister, keyTable) ? ForeignKeyColumn.PARENT_COLUMN
+                : ForeignKeyColumn.JOINS;
+    }
+
+    /** Whether a part of {@code association}'s foreign key is a formula. */
+    private static boolean hasFormula(EntityAssociationMapping association) {
         boolean[] formula = new boolean[1];
-        key.getKeyPart().forEachSelectable((index, selectable) -> formula[0] |= selectable.isFormula());
-        return association.getSideNature() == ForeignKeyDescriptor.Nature.KEY && !hasNotFoundAction(association)
-                && !formula[0] && (collection == null ? holdsTable(entity, key.getKeyTable())
-                        : sameTable(collection, key.getKeyTable()));
+        association.getForeignKeyDescriptor().getKeyPart()
+                .forEachSelectable((index, selectable) -> formula[0] |= selectable.isFormula());
+        return formula[0];
     }
 
     /**
@@ -75,6 +108,20 @@ final class HibernateForeignKeys {
             }
             if (!(owner instanceof UnionSubclassEntityPersister)) {
                 return false;
+            }
+        }
+        return false;
+    }
+
+    /** Whether {@code table} is the primary table of a {@code JOINED} supertype of {@code entity}. */
+    private static boolean parentTable(EntityPersister entity, String table) {
+        if (!(entity instanceof JoinedSubclassEntityPersister)) {
+            return false;
+        }
+        for (EntityMappingType owner = entity.getSuperMappingType(); owner != null;
+                owner = owner.getSuperMappingType()) {
+            if (sameTable(table, owner.getMappedTableDetails().getTableName())) {
+                return true;
             }
         }
         return false;

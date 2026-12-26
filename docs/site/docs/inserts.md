@@ -61,9 +61,11 @@ var insert = ModelInsert.select(ARCHIVE_COLUMNS, ORDERS)
 
 An insert-select `map` between two to-ones typed as their entity copies the stored foreign key, so it fails with
 `MQ1801` unless both keys are proven to reference the same attributes: each holds its target's id in its entity's own
-table, or both name the same `referencedColumnName` in their own `@JoinColumn`, letter for letter. A `@JoinTable`, a
-`@JoinFormula` or an `@AssociationOverride` of the reference proves nothing. Name the columns on both sides, or map a
-basic attribute of the foreign key's column. Test:
+table or a `JOINED` parent's, or both name the same `referencedColumnName` in their own `@JoinColumn`, letter for
+letter. A `@JoinTable`, a `@JoinFormula` or an `@AssociationOverride` of the reference proves nothing. Name the columns
+on both sides, or map a basic attribute of the foreign key's column. A `map` of a whole embeddable is held to the same
+for each to-one in it, and passes where neither side has an `@AssociationOverride` of it. So is a `map` of an
+`@EmbeddedId` to a to-one by that id; for the other way round, read the id past a join of the to-one. Test:
 `ToOneKeyWriteTest.ac_wrt_57_an_insert_select_between_foreign_keys_that_name_the_same_columns_copies_every_row`.
 
 An insert-select `map` from a `@NotFound` to-one, or from the inverse side of a one-to-one, fails with `MQ1801` when
@@ -188,12 +190,15 @@ Where the provider does not render `doNothing` (H2 on Hibernate 6.6), the first 
 ([optimistic locking](bulk-writes.md#optimistic-locking)). A to-one and its target's id (`customer` and `customer.id`)
 are one column: assigning both, or one when the other is a key column, is `MQ1804`, and so is an embeddable with one of
 its attributes. An assignment through a to-one must name a foreign key column of the written table: `parent.status` is
-`MQ1002`, and a to-one mapped by `referencedColumnName` to another column than the id is `MQ1804`, so assign the
-attribute it references (`byCode.code`). A to-one whose foreign key has several columns is `MQ1804` in a
-`setExpression`: assign its attributes there one by one. A `where` may read one assigned column. Assigning a whole
-embeddable, or a to-one whose foreign key has several columns, writes several columns, so a `where` that reads any of
-them is `MQ1804`: assign the attributes one by one (`spot.x` and `spot.y`, not `spot`) and read at most one of them, or
-filter on another column.
+`MQ1002`, as is a column that only a subclass of the entity declares, and a to-one mapped by `referencedColumnName` to
+another column than the id is `MQ1804`, so assign the attribute it references (`byCode.code`). A to-one whose foreign
+key has several columns is `MQ1804` in a `setExpression`: assign its attributes there one by one. With a `where`,
+`setFromRow` of a to-one inside an embeddable, typed as its entity, is `MQ1804` unless its foreign key holds the
+target's id: use `set`. A `where` may read one assigned column. Assigning a whole embeddable, or a to-one whose foreign
+key has several columns, writes several columns, so a `where` that reads any of them is `MQ1804`: assign the attributes
+one by one (`spot.x` and `spot.y`, not `spot`) and read at most one of them, or filter on another column.
+In an embeddable that a mapped superclass declares by a type variable (`@Embedded S spot`), assign a to-one by its
+entity or its target's id (`spot.owner.id`); any other path through it is `MQ1002`.
 Test:
 `InsertConflictTest.ac_wrt_25_do_update_from_the_row_where_the_stored_row_matches_increments_the_version`.
 

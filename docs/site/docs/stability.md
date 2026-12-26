@@ -134,9 +134,9 @@ and incubating (D-135): the option name, the set of annotations and where they g
 [Processor options](models.md#processor-options).
 
 `ProviderSupport.foreignKeyColumn`, the `ForeignKeyColumn` enum in `com.rey.modelquery.jpa.spi` and core's
-`ForeignKeyLookup` are new in 0.9.0 and incubating (D-136): the answers `LOCAL_COLUMN`, `JOINS` and `UNKNOWN` may change
-in a minor release. A provider module that does not override the method answers `UNKNOWN`, so a bulk write of a
-to-one's id is refused with `MQ1004`.
+`ForeignKeyLookup` are new in 0.9.0 and incubating (D-136): the answers `LOCAL_COLUMN`, `TARGET_JOINED`,
+`PARENT_COLUMN`, `JOINS` and `UNKNOWN` may change in a minor release. A provider module that does not override the
+method answers `UNKNOWN`, so a bulk write of a to-one's id is refused with `MQ1004`.
 
 The portability module is new in 0.9.0 and incubating (D-133, D-139): `model-query-portability` with `Target` (`Target.of`)
 and `PortabilityCheck` and the kinds of result it reports, and `ProviderSupport#offlineProperties(DatabaseVendor)` in

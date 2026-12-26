@@ -155,11 +155,14 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
      *     id, or a {@code setExpression} writes any of it; {@code MQ1801} for an insert-select {@code map} or
      *     {@code where} reading a column that is not on the source root, or a {@code map} between attributes of
      *     different types, or a {@code set} of a to-one by its entity; {@code MQ1002} for a column written, or a
-     *     conflict key, through a collection; {@code MQ1001} for a to-one written by another type than its target's
-     *     id; {@code MQ1609} for a {@code setExpression} on a to-one whose foreign key has several columns;
+     *     conflict key, that the root does not declare or that goes through a collection; {@code MQ1001} for a to-one
+     *     written by another type than its target's id; {@code MQ1609} for a {@code setExpression} on a to-one whose
+     *     foreign key has several columns;
      *     {@code MQ1804} for a conflict update assigning an id or the {@code @Version} attribute,
      *     or one column twice or that of a key column, as {@code customer} and {@code customer.id} name one, or an
-     *     embeddable and its attribute;
+     *     embeddable and its attribute, or by its id a to-one below an embeddable that a type variable declares;
+     *     {@code MQ1002} for one assigning, below such an embeddable, a path through a to-one or a collection, or any
+     *     path where no superclass declaration settles the variable;
      *     and {@code MQ1606} for a {@code @Version} of a type it cannot increment, unless {@code keepVersion()}
      *     (R-WRT-26, R-WRT-27, R-WRT-34, R-WRT-53)
      */
@@ -177,7 +180,7 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
         InsertMetamodel.writesId(entity, written(), toString());
         // A conflict key and a setFromRow column are among them, as build() checked
         writtenColumns().forEach(column -> {
-            InsertMetamodel.checkNoCollection(entity, column);
+            InsertMetamodel.checkWritePath(entity, column);
             InsertMetamodel.checkToOneType(entity, column);
             InsertMetamodel.checkKeyAttributes(entity, column);
         });
@@ -190,7 +193,7 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
         });
         InsertDraft.Conflict<E, M> conflict = definition.conflict();
         if (conflict != null && conflict.update() != null) {
-            checkConflictUpdate(entity, conflict);
+            checkConflictUpdate(metamodel, entity, conflict);
         }
     }
 
@@ -217,14 +220,16 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
      *
      * @throws ModelQueryDefinitionException {@code MQ1804} or {@code MQ1606}, as {@link #checkMetamodel} states
      */
-    private void checkConflictUpdate(EntityType<E> entity, InsertDraft.Conflict<E, M> conflict) {
+    private void checkConflictUpdate(Metamodel metamodel, EntityType<E> entity,
+            InsertDraft.Conflict<E, M> conflict) {
         Set<String> ids = WriteRendering.idNames(entity);
         Optional<String> version = WriteRendering.version(entity).map(Attribute::getName);
         List<ColumnField<?, ?, ?>> written = conflictAssigned(conflict);
         written.forEach(column -> {
-            InsertMetamodel.checkNoCollection(entity, column);
+            InsertMetamodel.checkWritePath(entity, column);
             InsertMetamodel.checkToOneType(entity, column);
         });
+        InsertMetamodel.checkBelowVariables(metamodel, entity, conflict.update());
         conflict.update().fromRow().forEach(column -> InsertMetamodel.checkKeyAttributes(entity, column));
         conflict.update().assignments().stream().filter(assignment -> !(assignment instanceof Assignment.Null<?, ?>))
                 .forEach(assignment -> InsertMetamodel.checkKeyAttributes(entity, assignment.column()));
@@ -274,10 +279,12 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
         InsertDraft.Conflict<E, M> conflict = definition.conflict();
         List<ColumnField<?, ?, ?>> written = conflictAssigned(conflict);
         written.forEach(column -> InsertMetamodel.checkConflictColumn(entity, column, lookup));
-        conflict.update().fromRow().forEach(column -> InsertMetamodel.checkConflictCopy(entity, column, false, lookup));
+        boolean conditional = !conflict.update().where().isEmpty();
+        conflict.update().fromRow().forEach(column -> InsertMetamodel.checkConflictCopy(entity, column, false,
+                conditional, lookup));
         for (Assignment<?, ?> assignment : conflict.update().assignments()) {
             if (assignment instanceof Assignment.Conflict<?, ?> || assignment instanceof Assignment.Computed<?, ?>) {
-                InsertMetamodel.checkConflictCopy(entity, assignment.column(), true, lookup);
+                InsertMetamodel.checkConflictCopy(entity, assignment.column(), true, conditional, lookup);
             }
         }
         for (int second = 1; second < written.size(); second++) {
@@ -643,8 +650,9 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
                 (reads(name, read) ? last : first).add(() -> expression.accept(stored, rendered));
             }
         }
+        boolean conditional = !conflict.update().where().isEmpty();
         for (ColumnField<M, E, ?> column : conflict.update().fromRow()) {
-            for (String path : InsertMetamodel.rowPaths(entity, column)) {
+            for (String path : InsertMetamodel.rowPaths(entity, column, conditional)) {
                 (reads(path, read) ? last : first).add(() -> expression.accept(path(target, path),
                         path(excluded, path)));
             }
@@ -719,7 +727,8 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
 
     /**
      * Checks that each to-one the insert writes has its value in the root's foreign key, and that each one an
-     * insert-select copies by its entity comes from a foreign key that references the same attributes (D-422).
+     * insert-select copies by its entity, or in an embeddable, comes from a foreign key that references the same
+     * attributes (D-422, D-423).
      *
      * @param source the entity an insert-select reads, or {@code null} for an insert-values
      * @throws ModelQueryDefinitionException {@code MQ1801}, as {@link #checkForeignKeys} states
@@ -741,9 +750,9 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
      *
      * @throws ModelQueryDefinitionException {@code MQ1801} for a column, a {@code set} or a {@code setExpression} of a
      *     to-one by its target's id that {@code lookup} reports the root's foreign key does not hold, for one by its
-     *     entity whose target the provider joins, and for a {@code map} of a to-one by its entity from one whose
-     *     foreign key references other attributes or whose target the provider joins; {@code MQ1002} for a conflict
-     *     update's
+     *     entity whose target the provider joins, and for a {@code map} of a to-one by its entity, or of an
+     *     embeddable that holds one, from one whose foreign key is not proven to reference the same attributes, or by
+     *     its entity from one whose target the provider joins; {@code MQ1002} for a conflict update's
      *     assignment to an attribute of a to-one's target that {@code lookup} does not report as held by the root's
      *     foreign key, the target's id excepted where it cannot tell; {@code MQ1804} for one to a to-one by its
      *     target's id that {@code lookup} reports is not so held, or for a to-one and the attribute its foreign key

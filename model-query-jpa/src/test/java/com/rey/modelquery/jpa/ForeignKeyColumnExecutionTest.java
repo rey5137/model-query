@@ -113,24 +113,37 @@ class ForeignKeyColumnExecutionTest {
             assertThat(executor.update(inFilter)).isZero();
             assertThat(executor.update(inSet)).isZero();
         });
-        // By the to-one alone for a read of its id, and by its id too for an assignment, which tells a target the
-        // provider always joins (D-422)
-        assertThat(Answering.ASKED).containsOnly("LockParentEntity.child", "LockParentEntity.child.id");
+        // Both the read of its id and the assignment ask the to-one alone (D-423)
+        assertThat(Answering.ASKED).containsOnly("LockParentEntity.child");
         assertThat(SQL).hasSize(2).allSatisfy(sql -> assertThat(sql).startsWith("update").doesNotContain("join"));
 
-        for (var refused : List.of(ForeignKeyColumn.JOINS, ForeignKeyColumn.UNKNOWN)) {
-            var again = ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID)).setNull(CHILD)
-                    .where(f -> f.isNull(CHILD)).build();
+        for (var refused : List.of(ForeignKeyColumn.JOINS, ForeignKeyColumn.TARGET_JOINED,
+                ForeignKeyColumn.PARENT_COLUMN, ForeignKeyColumn.UNKNOWN)) {
+            var delete = ModelDelete.builder(PARENTS).primaryKey(PrimaryKey.of(ID)).where(f -> f.isNull(CHILD))
+                    .build();
             Answering.answer = refused;
             SQL.clear();
             inTransaction(answering, em -> assertThatThrownBy(() -> ModelQueryExecutor
-                    .create(em, LockParentEntity.class, H2).update(again))
+                    .create(em, LockParentEntity.class, H2).delete(delete))
                     .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
                             e -> assertThat(e.code()).isEqualTo(MqCode.MQ1004))
-                    .hasMessageContaining(refused == ForeignKeyColumn.JOINS
-                            ? "the provider reports that it is not" : "the provider cannot tell"));
+                    .hasMessageContaining(switch (refused) {
+                        case UNKNOWN -> "the provider cannot tell";
+                        case TARGET_JOINED -> "whose target the provider always joins";
+                        default -> "the provider reports that it is not";
+                    }));
             assertThat(SQL).isEmpty();
         }
+        // A bulk update assigning a TARGET_JOINED to-one is refused on its assignment first (D-423)
+        Answering.answer = ForeignKeyColumn.TARGET_JOINED;
+        var assigned = ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID)).setNull(CHILD)
+                .where(f -> f.eq(ID, 1L)).build();
+        inTransaction(answering, em -> assertThatThrownBy(() -> ModelQueryExecutor
+                .create(em, LockParentEntity.class, H2).update(assigned))
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ1004))
+                .hasMessageContaining("whose target the provider always joins"));
+        assertThat(SQL).isEmpty();
     }
 
     @Test

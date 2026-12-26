@@ -129,14 +129,15 @@ public final class ModelUpdate<E, M> {
      *     another type, and for a {@code @Version} of a type a bulk update cannot increment, unless
      *     {@code keepVersion()}, {@code MQ1001} for a to-one column whose type is not the target's id type, nor for
      *     one inside an embeddable the target's, {@code MQ1609} for a {@code setExpression} on a to-one whose foreign
-     *     key has several columns, {@code MQ1002} for a column through a collection
+     *     key has several columns, {@code MQ1002} for a column that the root does not declare or that
+     *     goes through a collection
      */
     @EngineFacing
     public void checkMetamodel(Metamodel metamodel) {
         EntityType<E> entity = metamodel.entity(rootEntity());
         WriteRendering.checkKey(entity, definition.root(), definition.primaryKey(), modelName());
         WriteRendering.checkAssignable(entity, definition.assignments());
-        definition.assignments().forEach(assignment -> InsertMetamodel.checkNoCollection(entity, assignment.column()));
+        definition.assignments().forEach(assignment -> InsertMetamodel.checkWritePath(entity, assignment.column()));
         List<ColumnField<?, ?, ?>> twice = InsertMetamodel.writtenTwice(entity,
                 definition.assignments().stream().<ColumnField<?, ?, ?>>map(Assignment::column).toList());
         if (!twice.isEmpty()) {
@@ -301,10 +302,11 @@ public final class ModelUpdate<E, M> {
     /**
      * Checks that each to-one column the statement reads by its id, which it renders as the foreign-key column, takes
      * no join: {@code lookup}, the executor's answer for an entity and its to-one attribute, must report a column of
-     * the entity's own table. It renders the statement, so every clause is covered, the {@code SET} included. Call it
-     * once per factory, before any statement (D-136). A bulk update assigns no to-one whose target the provider always
-     * joins, as a soft-deleted one, either: it renders the root's id as the foreign key there. One
-     * {@code throughEntities()} writes it through its mapping.
+     * the entity's own table; one it reads by its entity must not be one whose target the provider always joins
+     * (D-423). It renders the statement, so every clause is covered, the {@code SET} included. Call it once per
+     * factory, before any statement (D-136). A bulk update assigns no to-one whose target the provider always
+     * joins, as a soft-deleted one, either: it renders the root's id as the foreign key there, or none for one in a
+     * {@code @JoinTable}. One {@code throughEntities()} writes it through its mapping.
      *
      * @throws ModelQueryDefinitionException {@code MQ1004} naming the first column it does not report, or that a bulk
      *     update assigns so
@@ -324,8 +326,8 @@ public final class ModelUpdate<E, M> {
                     String toOne = rootEntity().getSimpleName() + "." + assignment.column().name();
                     throw new ModelQueryDefinitionException(MqCode.MQ1004, assignment.column() + ": a bulk update "
                             + "assigns the to-one " + toOne + ", whose target the provider always joins, as a "
-                            + "soft-deleted one, so it would write the root's own id; use throughEntities(), which "
-                            + "writes it through its mapping");
+                            + "soft-deleted one, so it would not write the foreign key, but the root's own id or "
+                            + "nothing; use throughEntities(), which writes it through its mapping");
                 }
             }
         }

@@ -148,10 +148,13 @@ public interface ProviderSupport {
     /**
      * How, in {@code emf}, the path of the to-one attribute {@code toOne} of {@code entity} to its target's id renders
      * in a bulk statement: {@link ForeignKeyColumn#LOCAL_COLUMN} when as a column of the entity's own table, with no
-     * join or formula, referencing the target's primary key; {@link ForeignKeyColumn#JOINS} when not;
+     * join or formula, referencing the target's primary key; {@link ForeignKeyColumn#TARGET_JOINED} when the provider
+     * joins the target wherever it reads the to-one ({@code @SoftDelete}, on Hibernate 7 {@code @SQLRestriction}),
+     * whatever the foreign key references and whichever table holds it; {@link ForeignKeyColumn#PARENT_COLUMN} when it
+     * is a local column but for being in a {@code JOINED} supertype's table; {@link ForeignKeyColumn#JOINS} when not;
      * {@link ForeignKeyColumn#UNKNOWN}, the default, when the provider cannot tell. A write that reads a to-one by its
-     * id is refused with {@code MQ1004}, before any statement, unless it reports {@code LOCAL_COLUMN}
-     * (R-COL-29, D-136).
+     * id is refused with {@code MQ1004}, before any statement, unless it reports {@code LOCAL_COLUMN}, and one that
+     * reads it by its entity where it reports {@code TARGET_JOINED} (R-COL-29, D-136, D-423).
      *
      * <p>{@code toOne} may be a dotted path: to a to-one inside embeddables ({@code place.agent}), asked as above, or
      * below a to-one ({@code customer.id}, {@code customer.code}), asked whether a foreign key column of the entity's

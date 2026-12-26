@@ -192,8 +192,9 @@ public final class ModelDelete<E, M> {
     /**
      * Checks that each to-one column the statement reads by its id, which it renders as the foreign-key column, takes
      * no join: {@code lookup}, the executor's answer for an entity and its to-one attribute, must report a column of
-     * the entity's own table. It renders the statement, so every clause is covered, the {@code SET} included. Call it
-     * once per factory, before any statement (D-136).
+     * the entity's own table; one it reads by its entity must not be one whose target the provider always joins
+     * (D-423). It renders the statement, so every clause is covered. Call it once per factory, before any statement
+     * (D-136).
      *
      * @throws ModelQueryDefinitionException {@code MQ1004} naming the first column it does not report
      * @implSpec R-COL-29

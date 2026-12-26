@@ -211,9 +211,13 @@ parameters, never inlined. A to-one attribute set by id, at the root or inside e
 attribute, which the provider reads from the target. Inside an embeddable a column typed as the target's entity binds
 that entity. Any other type is `MQ1001`, on every write, before any statement (D-422), and a column through a collection
 (`lines.sku`) `MQ1002`, since its rows are another table's and the provider writes the root's own column of that name.
+So is, on every write, a column the root's metamodel does not have, one that only a subclass declares included. A path
+below an embeddable that a type variable declares (`@Embedded S spot`) is left to the provider in an insert, since the
+metamodel reports the variable's bound, a bulk update cannot write it, and a `doUpdate` holds it to R-WRT-34 (D-423).
 An id that a mapped superclass declares by a type variable (`@Id ID id`) has the type the target's class gives it. A
 bulk update refuses with `MQ1004` a to-one whose target the provider always joins (`@SoftDelete`, on Hibernate 7.x
-`@SQLRestriction`), which it would render as the root's id; `throughEntities()` writes one (D-422). A `setExpression` of
+`@SQLRestriction`), whatever its foreign key references and in whichever table it is, which it would render as the
+root's id or not at all; `throughEntities()` writes one (D-422, D-423). A `setExpression` of
 a to-one whose foreign key has several columns is `MQ1609` on the definition's first execution, on a bulk update and an
 insert, since an expression is one value: `set(column, id)` writes it; a `doUpdate` is `MQ1804` (R-WRT-34). Types are
 checked as for queries (INV-3, `api/10` R-COL-08). `setExpression` on a column with a converter throws `MQ1609` at
@@ -396,6 +400,7 @@ public interface ModelQueryExecutor<E> {
 | AC-WRT-55 | A bulk update and a `doUpdate` leave a `NULL` version `NULL` and increment another row's (R-WRT-16, D-420). |
 | AC-WRT-56 | A `doUpdate` assignment (`set`, `setNull`, `setFromRow`, `setExpression`) through a to-one writes a foreign key column of the root or nothing: a path that none holds (`parent.status`, `parent.owner`, `owner.name`, and the id below a to-one mapped by `referencedColumnName` to another column, at the root or in an embeddable) is `MQ1002`, and a to-one by its target's id where the foreign key does not hold that id (`referencedColumnName`, `@NotFound`, a `@SoftDelete` target, on Hibernate 7.x only an `@SQLRestriction` target, the inverse side), at the root or in an embeddable, is `MQ1804`, both before any statement; the `MQ1804` names the attribute the foreign key references, which is written, a converted one in its stored form; a to-one in an embeddable assigned as an entity is `MQ1804` where its target is one of the two kinds the provider always joins (`@SoftDelete`, on 7.x `@SQLRestriction`); on Hibernate 6.x a to-one to an `@SQLRestriction` target is written; `setFromRow` of a to-one with a composite key (`@IdClass`, `@EmbeddedId`, a part that is itself such a to-one; at the root or in an embeddable) stores every column of the incoming key, and `setExpression` of one is `MQ1804`, while a path to its `@EmbeddedId` takes either, as are both of a to-one by a composite reference to other columns than the id, which `set` and `setNull` write, though under a `where` that reads it they are `MQ1804`; a to-one of one column whose target has a composite id counts as one in that `where`; a to-one that a `TABLE_PER_CLASS` subtype inherits, from a concrete or an abstract base, is written; that attribute and its to-one assigned together, or one of them a key column, are `MQ1804`, and a `where` on the to-one reads the stored row on every vendor when that attribute is assigned; every other to-one, by itself or by its target's id, stays written, and where the provider cannot tell, only those are (R-WRT-34, `vendor/40` R-VND-13, D-421). |
 | AC-WRT-57 | A to-one written by its target's id, a plain id, an `@IdClass`, an `@EmbeddedId` or an id with a to-one part, at the root or inside an embeddable, nested or not, stores that key in the root's own columns, and one inside an embeddable written by its entity stores the attribute its foreign key references: through a bulk update (`set`, a change set, `setNull`, `setExpression` of a single-column key, a sequence included), an update `throughEntities()`, insert-values (a column, a `null` among them, `set`, `setExpression`), an insert-select (`map`, `set` by id), a `doUpdate` (`set`, `setNull`, `setFromRow`, `setExpression` of either row's single-column key, under a `where` that reads it) and `persist`, each reading a composite key's parts by its access type and taking an id declared by a type variable of a mapped superclass, also under inline value handling where the write binds values; a composite key is a conflict key, and its columns are counted one by one against the bind limit. Before any statement: a column through a collection (`needs.buyer`) is `MQ1002` on every path, and changes no row where the root has a column of that name; a type that is neither the id's nor, inside an embeddable, the entity's is `MQ1001` on every path, as an `@EmbeddedId` declared by a type variable is in an insert; a bulk `setExpression` or an insert's of a to-one with several foreign key columns is `MQ1609`; a bulk update of a to-one whose target the provider always joins is `MQ1004`, while `throughEntities()` writes it; an insert by an id the foreign key does not hold, an insert-select `set` by entity, a `map` between to-ones by entity whose foreign keys are not proven to reference the same attributes, and one from a to-one whose target the provider joins, where a source row without one would be lost, are `MQ1801`, both also for a source past to-one and collection joins. A provider that cannot tell refuses no ordinary to-one (R-WRT-13, R-WRT-14, R-WRT-27, R-WRT-30, R-WRT-34, R-WRT-39, D-422). |
+| AC-WRT-58 | On both Hibernate lines and every Tier-1 vendor, before any statement: a filter of a bulk update or delete, `throughEntities()` or not, or of a `doUpdate`, on a to-one whose target the provider always joins (`@SoftDelete`, on 7.x `@SQLRestriction`), by its id or by its entity, at the root or in an embeddable, is `MQ1004`, whatever the key references (`referencedColumnName`), whichever table holds it (a `@JoinTable`) and inside `or`, `not`, a custom predicate or an `exists` over another entity too, while a basic attribute of the key's column finds the rows whose key is `null` or of a hidden target, and one on a `@NotFound` to-one by its entity runs and finds those; an assignment of such a to-one never writes the root's id: a bulk `set` or `setNull` is `MQ1004` and `throughEntities()` stores the key, a `doUpdate`'s `set`, `setNull` or `setFromRow` is `MQ1804`; `setFromRow` of a to-one in an embeddable by its entity, under a `where`, stores the incoming key where the foreign key holds the target's id and is `MQ1804` elsewhere; a write of a column that the root does not declare, one through a collection of its subclass included, is `MQ1002` on every write and changes no row, while an insert and a `doUpdate` write a basic column of an embeddable that a type variable declares; a `doUpdate` below one, through any to-one or collection, of a to-one by another type than its entity, or of one whose target the provider always joins (one typed by a type variable itself too), changes no row, the primary key included, and is `MQ1002` or `MQ1804`, as is every path below a variable that no superclass settles, while such a to-one by its entity, or its target's id by its path, stores the right key. An insert-select copies every row, a `null` key included, from a to-one that a `JOINED` parent declares, at its root or in an embeddable, and from one that is part of an `@EmbeddedId` or an `@IdClass` id; a `map` of a whole embeddable, a whole `@EmbeddedId` included, is `MQ1801` where a to-one in it, at any depth, is not proven to have one reference on both sides, as with an `@AssociationOverride` on either side, on the attribute, an outer embeddable or the entity's class, as is one between an `@EmbeddedId` and a to-one by that id, from the id to the to-one or, past a join of the to-one, from its target's id to the `@EmbeddedId`, and otherwise copies every row, those of a `@NotFound`, `@SoftDelete` or `@SQLRestriction` to-one included; the filter of a write on a to-one of such an id renders no join (`api/10` R-COL-29, R-WRT-14, R-WRT-27, R-WRT-34, `vendor/40` R-VND-13, D-423). |
 
 ## 10. Inserts
 
@@ -499,15 +504,21 @@ as is, at `build()`, a column of `columns` not mapped, a column mapped twice or 
 the model has, a column set twice, or a `set` column not on the root. On first execution so is a `set` of a to-one by
 its entity, which no select can hold as one value: set it by its target's id (D-422). So is a `map` between to-ones,
 both typed as their entity, unless both foreign keys are proven to reference the same attributes, since the database
-would store one's key as the other's. They are when the provider answers `LOCAL_COLUMN` for the target's id of both
-(R-VND-13), or when both name the same `referencedColumnName`s of one target, compared exactly and in any order, in
-`@JoinColumn`s on the attribute itself, with no `@AssociationOverride` of it, `@JoinTable`, formula or `@PropertyRef`; a
-provider that answers `UNKNOWN` for both refuses none (D-422). So is a `map` from a to-one by its entity whose target
-the provider joins to read it (`@NotFound`, the inverse side of a one-to-one, a target it always joins), at any depth of
-embeddables or past a join, since a source row whose key is `null` or of no target would not be written: map a basic
-attribute of the foreign key's own column, where the source has one (D-422). Both hold past any number of to-one and
-collection joins, an element collection of embeddables included. A source column may be joined: the select is built with
-the same `JoinContext` as the read path.
+would store one's key as the other's. They are when the provider answers `LOCAL_COLUMN` or `PARENT_COLUMN` for the
+target's id of both (R-VND-13), or when both name the same `referencedColumnName`s of one target, compared exactly and
+in any order, in `@JoinColumn`s on the attribute itself, with no `@AssociationOverride` of it, `@JoinTable`, formula or
+`@PropertyRef`; a provider that answers `UNKNOWN` for both refuses none (D-422). A `map` of an embeddable is held to the
+same for each to-one in it, at any depth, on both sides; there one attribute of one entity, and one attribute of the
+embeddable's class with no `@AssociationOverride` on the way on either side, prove it too, unless the provider answers
+that one key holds the id and the other does not (D-423). A `map` of an `@EmbeddedId` to a to-one by that id
+is one of an embeddable: the to-one's side is the id of its target. The other way round the id is read past a join of
+the to-one (`a.id`), since reading a to-one as its target's `@EmbeddedId` is `MQ1001` (`api/10` R-COL-08). `MQ1801` too
+is a `map` from a to-one by its entity whose target the provider joins to read it (`@NotFound`, the inverse side of a
+one-to-one, a target it always joins), at any depth of embeddables or past a join, since a source row whose key is
+`null` or of no target would not be written: map a basic attribute of the foreign key's own column, where the source has
+one (D-422). An embeddable that holds such a to-one is read with no join, so a `map` of it writes every source row
+(D-423). Both hold past any number of to-one and collection joins, an element collection of embeddables included. A
+source column may be joined: the select is built with the same `JoinContext` as the read path.
 
 **R-WRT-28** **An insert-select writes exactly the rows the equivalent read returns** (D-17), duplicates from a to-many
 join included: seeding child rows from a parent's matches is that multiplication. `chunked(...)` pages key-first over
@@ -650,6 +661,19 @@ statement, since the provider would render any other attribute of the target as 
   `@EmbeddedId` (`part.id`, or `part` by its id's type) both are written, as an embeddable is. A foreign key of several
   columns that reference other attributes than the id has no such paths, so `setFromRow` is `MQ1804` too; `set` and
   `setNull` write it.
+- Under a `where`, `setFromRow` of a to-one inside an embeddable, typed as its entity, is written by its target's id
+  attributes where the provider answers `LOCAL_COLUMN` for them, and is `MQ1804` for any other foreign key, on every
+  vendor: MySQL has no form for the entity in the `CASE` that carries the condition. `set` and `setNull` write it, as
+  does `setFromRow` without a `where` (D-423).
+- Below an embeddable that a type variable declares (`@Embedded S spot`), the embeddable is the one that the superclass
+  declarations give the variable (`Shelf extends Placed<Spot>`), at any depth. Its basic attributes, its to-ones by
+  their entity, a `null` and the target's id where the foreign key holds it (`spot.owner.id`) are written. A collection
+  and any other path through a to-one, `spot.byCode.code` included, are `MQ1002`; a value of a to-one by its id is
+  `MQ1804`, as are a to-one whose target the provider always joins, the inverse side, and one with several foreign key
+  columns, or under a `where`, from the row. Where no superclass settles the variable (`@Embedded T item` in a generic
+  embeddable `Box<T>`), every path below it is `MQ1002` (D-423).
+- A to-one that is itself typed by a variable (`@ManyToOne P parent`) is written by its entity and by its target's id
+  (`parent.id`), at the root and in embeddables; any other path through it, `parent.code` included, is `MQ1002` (D-423).
 - A to-one and the attribute its foreign key references (`byCode` and `byCode.code`) are one column to the checks
   above and to the `where` rules below.
 

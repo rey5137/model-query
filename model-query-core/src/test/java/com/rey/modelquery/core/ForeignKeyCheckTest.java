@@ -46,11 +46,42 @@ class ForeignKeyCheckTest {
         JoinContext ctx = reading();
         ctx.readByForeignKey(PARENT_CHILD, Parent.class);
 
-        assertThatThrownBy(() -> WriteRendering.checkForeignKeys(ctx, (entity, toOne) -> Answer.JOINS))
-                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
-                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ1004))
-                .hasMessageContaining("Parent.child").hasMessageContaining("the provider reports that it is not")
-                .hasMessageNotContaining("cannot tell");
+        for (Answer joining : List.of(Answer.JOINS, Answer.PARENT_COLUMN)) {
+            assertThatThrownBy(() -> WriteRendering.checkForeignKeys(ctx, (entity, toOne) -> joining))
+                    .as("%s", joining)
+                    .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                            e -> assertThat(e.code()).isEqualTo(MqCode.MQ1004))
+                    .hasMessageContaining("Parent.child").hasMessageContaining("the provider reports that it is not")
+                    .hasMessageNotContaining("cannot tell");
+        }
+    }
+
+    @Test
+    void ac_wrt_58_a_target_always_joined_is_mq1004_by_its_id_and_by_its_entity() {
+        for (boolean byId : List.of(true, false)) {
+            JoinContext ctx = reading();
+            if (byId) {
+                ctx.readByForeignKey(PARENT_CHILD, Parent.class);
+            } else {
+                ctx.readByEntity(PARENT_CHILD, Parent.class);
+            }
+            assertThatThrownBy(() -> WriteRendering.checkForeignKeys(ctx, (entity, toOne) -> Answer.TARGET_JOINED))
+                    .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                            e -> assertThat(e.code()).isEqualTo(MqCode.MQ1004))
+                    .hasMessageContaining("Parent.child, whose target the provider always joins")
+                    .hasMessageContaining("a basic attribute of the foreign key's own column");
+        }
+    }
+
+    @Test
+    void ac_wrt_58_a_to_one_read_by_its_entity_is_accepted_for_every_other_answer() {
+        JoinContext ctx = reading();
+        ctx.readByEntity(PARENT_CHILD, Parent.class);
+
+        for (Answer other : List.of(Answer.LOCAL_COLUMN, Answer.PARENT_COLUMN, Answer.JOINS, Answer.UNKNOWN)) {
+            assertThatCode(() -> WriteRendering.checkForeignKeys(ctx, (entity, toOne) -> other)).as("%s", other)
+                    .doesNotThrowAnyException();
+        }
     }
 
     @Test

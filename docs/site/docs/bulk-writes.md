@@ -164,6 +164,13 @@ read the target table of an `UPDATE` in a sub-query (error 1093), the engine sel
 writes them in chunks; see [Vendor notes](vendors.md). `ChunkOptions.lockKeys()` selects those keys with a pessimistic
 write lock.
 
+A filter on a to-one whose target is soft-deleted, or on Hibernate 7 has an `@SQLRestriction`, fails with `MQ1004`, by
+its id or its entity, inside an `exists` too, and with `throughEntities()` too: Hibernate joins the target, so `isNull`
+would miss the rows without one. Map a basic attribute of the same column (`insertable = false, updatable = false`) and
+filter on that. A foreign key in a `@JoinTable` has no such attribute: read the keys with a query, then write with
+`whereKeys`. Test:
+`ForeignKeyWriteTest.ac_wrt_58_a_write_filter_on_a_soft_delete_to_one_is_mq1004_before_any_statement`.
+
 ### Optimistic locking
 
 When the entity has a `@Version`, every update increments it unless you call `keepVersion()`. After `whereKey`, you

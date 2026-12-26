@@ -5514,7 +5514,7 @@ mapped by `referencedColumnName`, wrote 2 to the root's primary key, on every ve
   entity, inside an embeddable, wrote the root's id as well and is `MQ1804`. The provider still answers `LOCAL_COLUMN`
   for the plain name of such a to-one and `JOINS` for the id below it, and that pair of answers is how the check tells
   it from a `@NotFound` or `referencedColumnName` one, which it answers `JOINS` for by name and which Hibernate writes
-  from an entity.
+  from an entity. *Amended by D-423:* it answers `TARGET_JOINED` for both.
 - **A foreign key with several columns.** Hibernate 6 renders the first column of an entity path for each column, so
   `setFromRow(lot)`, and a `setExpression` returning its `incoming`, stored the key (2, 2) for (2, 3); 7.x is right.
   `setFromRow` is expanded into the target's id attributes, one assignment each, on both lines; the `where` rules see
@@ -5576,7 +5576,8 @@ reports no id type for it. The class then comes from the target's `@IdClass` ann
   lines with `MQ1609`, and `set(column, id)` is the way out. A `doUpdate` keeps D-421's `MQ1804`.
 - **A target the provider always joins.** A bulk update of a to-one to a `@SoftDelete` target, and on 7.x an
   `@SQLRestriction` one, wrote the root's own id as the foreign key, at the root too. It is `MQ1004`, told by D-421's
-  pair of answers in the one check both share; `throughEntities()` stays allowed. A `@NotFound` one is written right.
+  pair of answers in the one check both share; `throughEntities()` stays allowed. *Amended by D-423:* told by
+  `TARGET_JOINED`. A `@NotFound` one is written right.
 - **What an insert refuses.** An insert has no reference to bind, so a to-one by an id its foreign key does not hold is
   `MQ1801`, naming the attribute it references, a column of the root an insert writes. By its entity one inside an
   embeddable is written whatever its foreign key references, unless the provider joins the target (`@NotFound`, or
@@ -5593,7 +5594,8 @@ reports no id type for it. The class then comes from the target's `@IdClass` ann
   copies that would be right, as from a `@SecondaryTable` key that names nothing or a to-one of an `@EmbeddedId`, which
   the provider answers `UNKNOWN` for; naming the columns on both sides allows both. Where it answers `UNKNOWN` for both,
   as without a provider's support, nothing is refused, so a `map` between two to-ones that are both part of an
-  `@EmbeddedId` is not checked. The annotations are read as written, not what a mapping file has in their place. A copy
+  `@EmbeddedId` is not checked. *Amended by D-423:* the provider answers for those, and a key in a `JOINED` parent's
+  table proves the id too. The annotations are read as written, not what a mapping file has in their place. A copy
   from a root to-one, or one past a join, is of the foreign key itself, as Hibernate 6 cannot assign the join a read
   has.
 - **A write through a collection** (`wants.buyer`) is `MQ1002` on every write, before any statement: the provider
@@ -5621,9 +5623,91 @@ reports no id type for it. The class then comes from the target's `@IdClass` ann
   plain copy was right. A `map` of a whole embeddable compares no foreign key inside it, so where the two entities map
   its to-one to different attributes one's key is stored as the other's. A `doUpdate` path through a collection that
   only a subclass of the root declares is not in the root's metamodel and is not refused: Hibernate 6 writes the root's
-  column of that name, 7.x fails with an error of its own.
+  column of that name, 7.x fails with an error of its own. *Amended by D-423:* the last three are covered there.
 
 → `api/14` R-WRT-14, R-WRT-27, R-WRT-30, R-WRT-39, AC-WRT-57, `reference/90`.
+
+**D-423 — A foreign key the provider joins, or that is in another place than the entity's table (M52.36, 2026-12-26).**
+Closes the cases D-421 and D-422 left. Before it, `isNull` on a to-one to a `@SoftDelete` entity updated or deleted no
+row whose key is `null`, a whole embeddable copied one key as another's, and a plain copy from a `JOINED` parent was
+refused.
+- **Two more answers.** `ForeignKeyColumn` and `ForeignKeyLookup.Answer` gain `TARGET_JOINED` and `PARENT_COLUMN`, each
+  a kind of `JOINS` that says why, for the to-one and its target's id alike. D-421 told an always-joined target by a
+  pair, `LOCAL_COLUMN` for the name and `JOINS` for the id below it. That was no signal: `LOCAL_COLUMN` for the name is
+  what lets a filter pass, so the answer the assignments needed kept the filter's wrong one. A provider that still gives
+  the pair is not special-cased. Both enums may change in a minor release (`delivery/61`).
+- **`TARGET_JOINED` says only that the target is joined**, and comes before every other answer. The join is the same for
+  a key by `referencedColumnName`, in a `@JoinTable` or by a formula as for one that references the id: for those too a
+  `doUpdate` `set` changed the root's primary key, a bulk `set` or `setNull` wrote the root's id column or failed, and a
+  filter missed the rows with no key. It is therefore no proof of what the key references. Hibernate joins an optional
+  one-to-one by `@PrimaryKeyJoinColumn` the same way, so that is `TARGET_JOINED` as well: `isNull` missed the rows whose
+  target is missing. A `@NotFound` target stays `JOINS`, a soft-deleted one too: Hibernate joins it `LEFT`, so `isNull`
+  finds the rows with no key and those of a missing target, and its assignments write the key.
+- **A filter on an always-joined to-one is `MQ1004`**, by its id and by its entity, at the root and in embeddables, in a
+  bulk update, a delete and a `doUpdate`'s `where`. The inner join misses each row whose key is `null` or of a hidden
+  target. `eq` to a live target gave the right rows by luck and is refused with the rest, so the answer does not depend
+  on the operator. `throughEntities()` loads the rows by the same filter, so it is refused too. The way out is a basic
+  attribute of the key's column (`insertable = false, updatable = false`), or, for a `@JoinTable` key, which has none,
+  the keys that a query reads. A read inside an `exists` over another entity is refused too, though `isNotNull` and `eq`
+  gave the right rows there: with `isNull` the `exists` misses each child with no key, and its `not` then matches the
+  parents it should leave out.
+- **`setFromRow` under a `where`** of a to-one in an embeddable by its entity threw a `ClassCastException` on MySQL,
+  whose `CASE` takes basic values. It is assigned by its target's id attributes, as D-421 does a key of several columns,
+  where the foreign key is `LOCAL_COLUMN` for them; else it is `MQ1804` on every vendor, naming `set`.
+- **A `JOINED` parent's key proves a copy.** `PARENT_COLUMN` counts with `LOCAL_COLUMN` for the source of a `map`, mixed
+  too. Nothing else takes it: a filter on it by id stays `MQ1004`. No written root has one, since an insert-select into
+  a `JOINED` hierarchy is `MQ1805`.
+- **A whole embeddable is checked by each to-one in it**, at any depth and on both sides, a whole `@EmbeddedId`
+  included, by D-422's rule for a reference. Two more proofs hold there: one path of one entity on both sides, and one
+  attribute of the embeddable's class with no `@AssociationOverride` of it on any attribute or class on the way, since
+  that is one mapping. An override that only a mapping file has is not seen by its annotation, so the second needs the
+  provider to agree: a key that holds the id on one side only is refused. An override that repeats the mapping is
+  refused as well; nothing compares it. No source row is lost: Hibernate reads the embeddable's columns with no join, on
+  both lines, for a `@NotFound`, `@SoftDelete` or `@SQLRestriction` to-one in it, so D-422's rule for a joined source
+  does not apply.
+- **An `@EmbeddedId` mapped to a to-one by that id** is such an embeddable. The to-one's key columns hold what the id's
+  columns of its target hold, so the to-ones in the two ids are compared, by the entities that declare them. The id of
+  one entity on both sides is proven by itself, with an `@AssociationOverride` too. The other way round, the id is read
+  past a join of the to-one (`a.id`) and compared alike: a query reads a to-one as its entity only, so a `map` from the
+  to-one itself as that id is `MQ1001`.
+- **A to-one of an id is answered.** `model-query-hibernate` resolves the attributes of an `@EmbeddedId` and an
+  `@IdClass`, where it answered `UNKNOWN`. A `map` from one is then proven or refused like any other. A write's filter
+  on an `@IdClass` to-one by its id, which was `MQ1004`, runs and renders the column with no join; one whose
+  `referencedColumnName` is another attribute's stays `MQ1004`, now saying that the provider reports it. An insert of
+  such a part by an id its foreign key does not hold is `MQ1801`.
+- **A path the root does not have** is `MQ1002` on every write, before any statement, for an assigned, an inserted and a
+  conflict key column. It was refused by the rendering of a bulk update only. Below an embeddable that a type variable
+  declares the metamodel has no answer, only the variable's bound, so such a path goes to the provider as before in an
+  insert, which writes it or fails with the provider's error; a bulk update is `MQ1002`.
+- **A `doUpdate` below a type variable** cannot go to the provider: through a to-one or a collection there it wrote the
+  root's own column of the last name, its primary key with `spot.byCode.id` or a `@SoftDelete` `spot.owner`. The
+  superclass declarations settle the variable, as they do for an id (D-422), and the metamodel has that embeddable. The
+  statement is still built from the root's attributes alone, so what needs a to-one's target to render is refused, not
+  written: a value by the target's id (`MQ1804`; it failed with the provider's type error), and `setFromRow` under a
+  `where` or of several foreign key columns. A path through a to-one is written for the target's id only.
+  `spot.byCode.code`, which was written, is `MQ1002` with the rest, since only the provider could tell it from
+  `spot.byCode.status`: assign `spot.byCode` by its entity. A variable that no superclass settles, as `Box<T>`'s in an
+  attribute of type `Box<Item>`, makes every path below it `MQ1002`. An always-joined to-one that is itself typed by a
+  variable (`@ManyToOne T parent`) is refused by what the provider says of it, since the metamodel gives its target no
+  id; `set` of one changed the primary key too. Its target is the entity the declarations give the variable, so
+  `parent.id` is written at the root and in embeddables; `parent.code` is `MQ1002` at the root too. The id path of an
+  `@Any` attribute there is `MQ1002`, as it has no one target.
+- **Not covered.** Each of these fails, and before a row changes (tried on H2, PostgreSQL and MySQL, both lines): a
+  `setExpression` of a to-one in an embeddable by its entity under a `where` (`ClassCastException` on MySQL, before the
+  statement; H2 and PostgreSQL write it), a `doUpdate`'s `where` on a `@NotFound` to-one by its entity (the database
+  refuses the statement on every vendor, as it names the joined table), `setFromRow` or `set` of a whole embeddable
+  of one column under a `where` (`ClassCastException` on MySQL with 7.x, before the statement; one of several columns is
+  written), and `setNull` `throughEntities()` of a `@JoinTable` to-one in an embeddable (MySQL with 7.x: the provider's
+  flush writes a `null` to the join table, which refuses it). A root to-one typed as its entity stays as D-422 left it:
+  an insert-select to one fails with the provider's type error, before the statement. A to-one that the metamodel does
+  not report in an embeddable, as of a subclass of it or of an id declared by a type variable, is not checked in a whole
+  copy. One case can store a wrong key: on Hibernate 6, a `doUpdate`'s `setFromRow` or `setExpression`, by its entity, of
+  a to-one that is typed by a variable, whose target has a composite id and which declares no `@JoinColumn`s, writes the
+  first key column into each, which only a foreign key constraint stops. 7.x is right. Its several columns are not seen,
+  as the metamodel gives the target no id: declare the `@JoinColumn`s, or use `set`.
+
+→ `api/10` R-COL-29, `api/14` R-WRT-14, R-WRT-27, R-WRT-34, AC-WRT-58, `vendor/40` R-VND-13, `delivery/61`,
+`reference/90`.
 
 ## 2. Open questions
 

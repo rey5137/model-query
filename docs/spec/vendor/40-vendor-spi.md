@@ -112,17 +112,25 @@ them in `jpa` only, to tell that a bulk write's sub-query reads a second entity 
 `@Incubating ProviderSupport.foreignKeyColumn(emf, entity, toOne)` is a second mapping fact of the same kind (D-136). It
 returns the `@Incubating` enum `ForeignKeyColumn`: `LOCAL_COLUMN` when `toOne.id` renders as a column of the entity's
 own table, with no join and no formula, referencing the target's primary key; `JOINS` when it renders a join (a key on
-another table, a formula, a reference to another column); `UNKNOWN` when the provider cannot tell, the default.
+another table, a formula, a reference to another column); `UNKNOWN` when the provider cannot tell, the default. Two more
+answers are kinds of `JOINS` that say why (D-423): `TARGET_JOINED` when the provider joins the target wherever it reads
+the to-one (`@SoftDelete`, on Hibernate 7.x `@SQLRestriction`), and `PARENT_COLUMN` when the key is a `LOCAL_COLUMN` in
+all but its table, which is a `JOINED` supertype's. `TARGET_JOINED` comes first: it is the answer whatever the key
+references (`referencedColumnName`) and whichever table holds it (a `@JoinTable`, a formula), so it proves neither. It
+is not one for a join that keeps the row, as Hibernate's `LEFT` join of a `@NotFound` target. Only a copy (`api/14`
+R-WRT-27) takes `PARENT_COLUMN` as holding the id; every other check of an id treats the three alike.
 `model-query-hibernate` answers `LOCAL_COLUMN` only for the key side, a reference to the primary key, no not-found
 action (checked on the mapping, so `orm.xml` counts), no formula part and a key on the entity's own table, which under
-`TABLE_PER_CLASS` repeats the columns of its supertypes' tables. `toOne` may be a dotted path (D-421): to a to-one
-inside embeddables (`place.agent`), with the same meaning, or below a to-one (`customer.id`, `customer.code`), where
+`TABLE_PER_CLASS` repeats the columns of its supertypes' tables. A to-one that is part of an `@EmbeddedId` or an
+`@IdClass` id is answered by the same rules (D-423). `toOne` may be a dotted path (D-421): to a to-one inside
+embeddables (`place.agent`), with the same meaning, or below a to-one (`customer.id`, `customer.code`), where
 `LOCAL_COLUMN` means that the path renders as a foreign key column of the entity's own table, whatever that key
 references, and `JOINS` that it does not. A `doUpdate` checks its assignments through a to-one by these answers
 (`api/14` R-WRT-34). A path into an `@ElementCollection` of embeddables (`wants.agent`) is answered by the collection's
 own table, for the source of an insert-select only: a write through a collection is refused first (`api/14` R-WRT-14,
-R-WRT-27, D-422). The executor refuses with `MQ1004` a write's to-one id the provider does not answer `LOCAL_COLUMN` for
-(`api/10` R-COL-29); `core` receives the answer as the `@EngineFacing` `ForeignKeyLookup` and never sees the provider.
+R-WRT-27, D-422). The executor refuses with `MQ1004` a write's to-one id the provider does not answer `LOCAL_COLUMN`
+for, and a to-one a write filters on by its entity where it answers `TARGET_JOINED` (`api/10` R-COL-29); `core` receives
+the answer as the `@EngineFacing` `ForeignKeyLookup` and never sees the provider.
 
 **R-VND-14** Bulk inserts split the database facts from the provider mechanism as R-VND-12 does (D-117).
 `ProviderSupport#inserts()` returns an `Optional<InsertSupport>`, empty by default; `InsertSupport` lives in `jpa.spi`

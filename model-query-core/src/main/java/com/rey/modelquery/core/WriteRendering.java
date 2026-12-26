@@ -158,20 +158,28 @@ final class WriteRendering {
      * Refuses a to-one column a statement rendered by its id, which a write renders as the foreign-key column, unless
      * {@code lookup}, the executor's answer for an entity and its to-one attribute, reports that it is a column of
      * the entity's own table with no join: else the provider joins the target, which drops the rows whose foreign key
-     * is {@code NULL} (R-COL-29, D-136). {@code ctx} is the context that rendered the whole statement, so every clause
-     * it renders is covered.
+     * is {@code NULL} (R-COL-29, D-136). One read by its entity is refused only where the provider always joins the
+     * target: any other renders the foreign key, or the {@code LEFT} join of a {@code @NotFound} one (D-423).
+     * {@code ctx} is the context that rendered the whole statement, so every clause it renders is covered.
      *
      * @throws ModelQueryDefinitionException {@code MQ1004} naming the first such column
      */
     static void checkForeignKeys(JoinContext ctx, ForeignKeyLookup lookup) {
         ctx.foreignKeyReads().forEach((read, column) -> {
             ForeignKeyLookup.Answer answer = lookup.answer(read.entity(), read.attribute());
-            if (answer != ForeignKeyLookup.Answer.LOCAL_COLUMN) {
+            if (answer == ForeignKeyLookup.Answer.TARGET_JOINED) {
+                throw new ModelQueryDefinitionException(MqCode.MQ1004, column + ": a write reads the to-one "
+                        + read.entity().getSimpleName() + "." + read.attribute() + ", whose target the provider "
+                        + "always joins, as a soft-deleted one, so it would miss the rows whose foreign key is null "
+                        + "or of a hidden target; read a basic attribute of the foreign key's own column instead, or "
+                        + "where it has none, as in a @JoinTable, choose the rows by the keys that a query reads");
+            }
+            if (read.byId() && answer != ForeignKeyLookup.Answer.LOCAL_COLUMN) {
                 throw new ModelQueryDefinitionException(MqCode.MQ1004, column + ": a write reads the to-one "
                         + read.entity().getSimpleName() + "." + read.attribute() + " by its id as its foreign-key "
                         + "column, which takes no join only when it is a column of the entity's own table "
                         + "referencing its target's primary key, and "
-                        + (answer == ForeignKeyLookup.Answer.JOINS ? "the provider reports that it is not"
+                        + (answer.joins() ? "the provider reports that it is not"
                                 : "the provider cannot tell")
                         + "; read a column of the joined target instead");
             }

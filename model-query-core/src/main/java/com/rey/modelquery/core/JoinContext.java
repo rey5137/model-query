@@ -562,7 +562,15 @@ public final class JoinContext {
 
     /** Records that {@code column}, a to-one of {@code entity}, rendered as its foreign-key column (R-COL-29). */
     void readByForeignKey(ColumnField<?, ?, ?> column, Class<?> entity) {
-        foreignKeyReads.putIfAbsent(new ForeignKeyRead(entity, column.name()), column);
+        foreignKeyReads.putIfAbsent(new ForeignKeyRead(entity, column.name(), true), column);
+    }
+
+    /**
+     * Records that {@code column}, a to-one of {@code entity}, itself or through embeddables, rendered by its entity,
+     * which the provider reads from the foreign key unless it always joins the target (D-423).
+     */
+    void readByEntity(ColumnField<?, ?, ?> column, Class<?> entity) {
+        foreignKeyReads.putIfAbsent(new ForeignKeyRead(entity, column.name(), false), column);
     }
 
     /** Records the foreign-key reads {@code other}, a context of a scratch sub-query of this statement, made. */
@@ -570,8 +578,11 @@ public final class JoinContext {
         other.foreignKeyReads.forEach(foreignKeyReads::putIfAbsent);
     }
 
-    /** A to-one attribute of an entity that a build rendered as its foreign-key column (R-COL-29). */
-    record ForeignKeyRead(Class<?> entity, String attribute) {
+    /**
+     * A to-one attribute of an entity that a build rendered as its foreign-key column, by its target's id (R-COL-29)
+     * or by its entity (D-423).
+     */
+    record ForeignKeyRead(Class<?> entity, String attribute, boolean byId) {
     }
 
     /** The to-one attributes this build rendered as their foreign-key column, each with its column (R-COL-29). */

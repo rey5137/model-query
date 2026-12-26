@@ -277,15 +277,19 @@ public final class HibernateProviderSupport implements ProviderSupport {
 
     /**
      * {@link ForeignKeyColumn#LOCAL_COLUMN} when {@code toOne} of {@code entity} is a to-one whose foreign key is on
-     * the entity's own table, in columns and not a formula, references its target's primary key and has no not-found
-     * action, from Hibernate's mapping: then {@code toOne.id} in a bulk statement renders that column with no join,
-     * where a {@code referencedColumnName} of another column, a join table, a secondary table, a formula or a
-     * not-found action renders a join (the M22.1 spike). For a path below the to-one, when its foreign key is such a
-     * column, whatever it references, that Hibernate reads the path from: {@code toOne.code} for a
-     * {@code referencedColumnName} of {@code code}, and not {@code toOne.id}, nor any path below a to-one of a
-     * {@code @SoftDelete} target, or on Hibernate 7 of an {@code @SQLRestriction} one, which Hibernate always joins.
-     * {@code UNKNOWN} for a type that is not an entity in {@code emf}, or a path that meets no to-one (R-COL-29, D-136,
-     * D-421).
+     * the entity's own table, in columns and not a formula, references its target's primary key, has no not-found
+     * action and does not force a join of the target, from Hibernate's mapping: then {@code toOne.id} in a bulk
+     * statement renders that column with no join, where a {@code referencedColumnName} of another column, a join
+     * table, a secondary table, a formula or a not-found action renders a join (the M22.1 spike).
+     * {@link ForeignKeyColumn#TARGET_JOINED} when Hibernate always joins the target ({@code @SoftDelete}, or on
+     * Hibernate 7 {@code @SQLRestriction}), whatever the foreign key references and whichever table holds it, but not
+     * for a not-found action, whose join is {@code LEFT}; {@link ForeignKeyColumn#PARENT_COLUMN} when the foreign key
+     * is on a {@code JOINED} supertype's table and references the primary key without forcing a target join. For a path
+     * below the to-one, {@code LOCAL_COLUMN} when its foreign key is on the entity's own table, whatever it references,
+     * and Hibernate reads the path from it without joining: {@code toOne.code} for a {@code referencedColumnName} of
+     * {@code code}, and not {@code toOne.id}. A to-one that is part of an {@code @EmbeddedId} or an {@code @IdClass} id
+     * is answered by the same rules. {@code UNKNOWN} for a type that is not an entity in {@code emf}, or a path that
+     * meets no to-one (R-COL-29, D-136, D-421, D-423).
      */
     @Override
     public ForeignKeyColumn foreignKeyColumn(EntityManagerFactory emf, Class<?> entity, String toOne) {

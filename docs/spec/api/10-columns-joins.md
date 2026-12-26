@@ -809,7 +809,14 @@ dotted `referrer.id` stays a path through an embeddable (`MQ1002`), so the spell
   executor asks the provider's `ProviderSupport.foreignKeyColumn` for each such column once per definition and factory,
   before any statement, and refuses it with `MQ1004` unless the provider answers `LOCAL_COLUMN` (`vendor/40` R-VND-13).
   It checks every clause the write renders: the `where`, the set clause (a `setExpression` or computed target and the
-  columns read in it) and an upsert's `doUpdate(...).where(...)`. Generated models never reach `MQ1004`, since the processor refuses those mappings.
+  columns read in it) and an upsert's `doUpdate(...).where(...)`. A to-one typed as its entity, at the root or inside
+  embeddables, is refused there too where the provider answers `TARGET_JOINED`, `throughEntities()` included: the join
+  it adds would miss each row whose key is `null` or of a hidden target. That holds whatever the key references and in
+  whichever table it is, for a read inside `or`, `not` or a custom predicate, and inside an `exists` too, a to-one of
+  another entity included. A basic attribute of the foreign key's own column finds the rows; a `@JoinTable` key has
+  none, so read the rows' keys with a query and write by those. A `@NotFound` to-one by its entity is not refused: its
+  join is `LEFT` (D-423). Generated models never reach `MQ1004` by the id form, since the processor refuses those
+  mappings.
 - A returning write reads it from the written row (`api/14` R-WRT-48, R-WRT-50); a set clause writes it by id as an
   update model's column does (R-GEN-19).
 

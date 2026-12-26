@@ -19,6 +19,20 @@ public enum ForeignKeyColumn {
     LOCAL_COLUMN,
 
     /**
+     * The provider joins the target wherever it reads the to-one, as with {@code @SoftDelete} or on Hibernate 7
+     * {@code @SQLRestriction}. It says so whatever the foreign key references ({@code referencedColumnName}) and
+     * whichever table holds it (a {@code @JoinTable}), so it is no proof of either. Not for a join that keeps the row,
+     * as of {@code @NotFound}. A kind of {@link #JOINS}.
+     */
+    TARGET_JOINED,
+
+    /**
+     * The foreign key is a column of a {@code JOINED} supertype's table referencing the target's primary key, not of
+     * the entity's own table. A kind of {@link #JOINS}.
+     */
+    PARENT_COLUMN,
+
+    /**
      * {@code toOne.id}, or the path below the to-one, renders through a join, a formula or another table, so the
      * statement would drop rows, or write another column.
      */

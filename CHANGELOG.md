@@ -186,21 +186,44 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 - **Breaking:** a bulk update or an insert with `setExpression` on a to-one whose foreign key has several columns is now
   `MQ1609`. On Hibernate 6 it stored the first key column in every column. Write the key with `set(column, id)`.
 - **Breaking:** a bulk update that assigns a to-one to a `@SoftDelete` entity, or on Hibernate 7 to an `@SQLRestriction`
-  one, is now `MQ1004`; it stored the updated row's own id. Use `throughEntities()`.
+  one, is now `MQ1004`; it stored the updated row's own id, or with a `referencedColumnName` set the row's primary key.
+  Use `throughEntities()`.
 - **Breaking:** a write of a column through a collection (`lines.sku`) is now `MQ1002` before any statement. A
   `doUpdate` set the root's own column of the same name, or failed in the database; an insert and `persist` failed with
   an uncoded error.
 - **Breaking:** an insert-select `map` between two to-ones typed as entities is now `MQ1801` unless both foreign keys
   are proven to reference the same attributes; it could store one's key as the other's. They are where the provider
-  reports that each holds its target's id in its entity's own table, or where both name the same
+  reports that each holds its target's id in its entity's own table or a `JOINED` parent's, or where both name the same
   `referencedColumnName`s, letter for letter, in their own `@JoinColumn`s. This and the next hold for a source past a
   to-one or collection join too, an element collection included.
 - **Breaking:** that rule also refuses these sources and targets inside an embeddable, which were copied right: a
-  foreign key in a `@SecondaryTable`, or a to-one that is part of an `@EmbeddedId`, unless both sides name the same
-  columns; a `@JoinTable`, `@JoinFormula` or `@PropertyRef` to-one; one whose `@AssociationOverride` references another
-  column than the id; one that a `JOINED` parent entity of the source or the written root declares; and two that name one
-  column in another case or with quotes. Name the same columns on both sides,
-  or map a basic attribute of the foreign key's column.
+  foreign key in a `@SecondaryTable`, unless both sides name the same columns; a `@JoinTable`, `@JoinFormula` or
+  `@PropertyRef` to-one; one whose `@AssociationOverride` references another column than the id; and two that name one
+  column in another case or with quotes. Name the same columns on both sides, or map a basic attribute of the foreign
+  key's column.
+- **Breaking:** an insert-select `map` of a whole embeddable, an `@EmbeddedId` included, is now `MQ1801` where a to-one
+  in it is not proven to have the same reference on both sides, as with an `@AssociationOverride` on one of them; it
+  could store one's key as the other's. Map its attributes one by one. A `map` of an `@EmbeddedId` to a to-one by that
+  id, or from the id past a join of the to-one, is held to the same for the to-ones in the two ids.
+- **Breaking:** a filter of a bulk update, a delete or a `doUpdate` on a to-one to a `@SoftDelete` entity, or on
+  Hibernate 7 to an `@SQLRestriction` one, is now `MQ1004`, by its id or its entity, inside an `exists` too, and with
+  `throughEntities()` too. The provider joins the target, so `isNull` and others missed the rows whose foreign key is
+  `null` or of a deleted row; an `eq` that was right is refused with them. Map a basic attribute of the foreign key's
+  column and filter on that; for a `@JoinTable`, read the keys with a query and write by those. An optional one-to-one
+  by `@PrimaryKeyJoinColumn` is refused likewise: filter on the id.
+- **Breaking:** a `doUpdate` with a `where` and a `setFromRow` of a to-one inside an embeddable, typed as its entity, is
+  now `MQ1804` unless the foreign key holds the target's id in the written table; use `set`. It failed on MySQL with a
+  `ClassCastException`, where one that does hold it is now written.
+- **Breaking:** a write of a column that the written entity does not have, as one only a subclass declares, is now
+  `MQ1002` on every write before any statement. On Hibernate 6 a `doUpdate` through a subclass's collection set the
+  entity's own column of the same name.
+- **Breaking:** a `doUpdate` below an embeddable that a mapped superclass declares by a type variable (`@Embedded S
+  spot`) is now `MQ1002` through a collection or a to-one, except to the target's id, and where no superclass settles
+  the variable; a to-one there by its id, or to a `@SoftDelete` entity, is `MQ1804`. It wrote the row's own column of
+  the last name, its primary key included, as `set` of a `@SoftDelete` to-one typed by a variable did. Assign the to-one
+  by its entity, which also replaces a path to the attribute its `referencedColumnName` names; that path (`parent.code`)
+  is refused for a to-one that is itself typed by a variable (`@ManyToOne P parent`) at the root too, and so is the id
+  path of an `@Any` attribute typed by a variable or below one.
 - **Breaking:** an insert-select `map` from a `@NotFound` to-one typed as its entity is now `MQ1801`. The provider joins
   the target, so source rows with a `null` or dangling key were not copied; those with a target were. Map a basic
   attribute of the foreign key's column. The inverse side of a one-to-one is refused likewise.
@@ -220,6 +243,11 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
   the attribute it references (`customer.code`).
 - **Breaking change (incubating)** — `ProviderSupport.foreignKeyColumn` is now also asked for a dotted path
   (`customer.code`). A provider that answers `UNKNOWN` keeps `doUpdate` to a to-one and its target's id.
+- **Breaking change (incubating)** — `ForeignKeyColumn` and `ForeignKeyLookup.Answer` have two more answers,
+  `TARGET_JOINED` and `PARENT_COLUMN`, so an exhaustive `switch` needs both. A provider should answer `TARGET_JOINED`
+  for a to-one whose target it always joins, whatever the foreign key references. A to-one in an `@EmbeddedId` or
+  `@IdClass` id is no longer `UNKNOWN` on Hibernate, so a bulk update or delete can filter on an `@IdClass` one by its
+  id.
 - **Breaking change** — A `doUpdate` that assigns a to-one whose foreign key has several columns, or an embeddable, and
   whose `where` reads it or part of it now fails with `MQ1804`, as for any two assigned columns: MySQL could store half
   of the value. Assign its attributes one by one with a `where` that reads at most one of them, which runs on every
