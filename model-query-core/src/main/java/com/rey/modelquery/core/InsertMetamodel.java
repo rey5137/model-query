@@ -4,7 +4,6 @@ import jakarta.persistence.AssociationOverride;
 import jakarta.persistence.IdClass;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.OneToOne;
-import jakarta.persistence.Temporal;
 import jakarta.persistence.metamodel.Attribute;
 import jakarta.persistence.metamodel.EmbeddableType;
 import jakarta.persistence.metamodel.EntityType;
@@ -20,8 +19,6 @@ import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.TypeVariable;
-import java.sql.Time;
-import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
@@ -307,7 +304,7 @@ final class InsertMetamodel {
     }
 
     /**
-     * The declared type a value of {@code part}, a part of {@code column}'s, binds as: {@link #storedType}, or for a
+     * The declared type a value of {@code part}, a part of {@code column}'s, binds as: {@link #bindingType}, or for a
      * to-one whose target's id is a type variable the type the provider reports for it, which it checks a value by.
      */
     static Class<?> partType(EntityType<?> entity, ColumnField<?, ?, ?> column, KeyPart part) {
@@ -317,8 +314,8 @@ final class InsertMetamodel {
                 return reported;
             }
         }
-        return part.members().isEmpty() ? storedType(entity, column.name(), column.attributeType())
-                : storedType(entity, part.path(), ColumnField.boxed(attribute(entity, part.path()).getJavaType()));
+        return part.members().isEmpty() ? bindingType(entity, column.name(), column.attributeType())
+                : bindingType(entity, part.path(), ColumnField.boxed(attribute(entity, part.path()).getJavaType()));
     }
 
     /** The to-one {@code name} names, itself or through embeddables, or {@code null} for any other attribute. */
@@ -1283,22 +1280,18 @@ final class InsertMetamodel {
      * {@code java.util.Date} attribute as {@code java.util.Date} whatever its storage, so there the {@code java.sql}
      * type comes from the attribute's {@code @Temporal}.
      */
-    static Class<?> storedType(EntityType<?> entity, String path, Class<?> declared) {
+    static Class<?> bindingType(EntityType<?> entity, String path, Class<?> declared) {
         Attribute<?, ?> attribute = attribute(entity, path);
         if (attribute == null || attribute.getJavaType() == null) {
             return declared;
         }
-        Class<?> stored = ColumnField.boxed(attribute.getJavaType());
-        Temporal temporal = stored == Date.class && attribute.getJavaMember() instanceof AnnotatedElement member
-                ? member.getAnnotation(Temporal.class) : null;
-        if (temporal != null) {
-            stored = switch (temporal.value()) {
-                case DATE -> java.sql.Date.class;
-                case TIME -> Time.class;
-                case TIMESTAMP -> Timestamp.class;
-            };
-        }
+        Class<?> stored = StoredDates.storedType(attribute);
         return ColumnField.reads(declared, stored) ? stored : declared;
+    }
+
+    /** A converted column value at the point a write binds it (R-WRT-14). */
+    static Object storedValue(EntityType<?> entity, String path, Object value) {
+        return value instanceof Date ? StoredDates.asStored(value, bindingType(entity, path, Date.class)) : value;
     }
 
     /** The attribute {@code path} names from {@code type}, dotted through joins and embeddables, or {@code null}. */

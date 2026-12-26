@@ -51,6 +51,7 @@ import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.core.TreatChecks;
 import com.rey.modelquery.core.TrustedKey;
 import com.rey.modelquery.core.StatementShape;
+import com.rey.modelquery.core.StoredDates;
 import com.rey.modelquery.core.UniqueKey;
 import com.rey.modelquery.core.Row;
 import com.rey.modelquery.core.RowCounts;
@@ -935,9 +936,14 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         Optional<LockSupport> lock = lockChecks(q, counted, "byKeys(query, keys)");
         // Each caller key to the attribute value it matches by (R-COL-11); keys converting to one value share a row.
         Map<K, Object> converted = new LinkedHashMap<>();
+        // Match by stored key, but bind the attribute value: a JPA converter can depend on its class (D-424).
+        Map<Object, Object> attributes = new LinkedHashMap<>();
         for (K key : keys) {
             if (!converted.containsKey(key)) {
-                converted.put(key, primaryKey.attributeKey(key));
+                Object attribute = primaryKey.attributeKey(key);
+                Object stored = primaryKey.storedKey(attribute, counted.joins());
+                converted.put(key, stored);
+                attributes.putIfAbsent(stored, attribute);
             }
         }
         boolean preflighted = preflights(q);
@@ -949,7 +955,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             return Map.of();
         }
         warnOfIgnoredOrder(q, "byKeys(query, keys)");
-        Set<Object> requested = new LinkedHashSet<>(converted.values());
+        Set<Object> requested = attributes.keySet();
         // A locked call sorts its Comparable keys, so concurrent callers lock in one order (R-EXE-14).
         Optional<List<Object>> sorted = lock.isPresent() ? sortedForLocking(requested) : Optional.empty();
         List<Object> distinct = sorted.orElseGet(() -> List.copyOf(requested));
@@ -966,7 +972,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         // for a child load; the group's binds count against the limits (R-EXE-13, R-EXE-18, R-PAG-07, D-32).
         KeyRun ungrouped = groups == null || (groups.rule().isEmpty() && switches.keyGroups()) ? null
                 : new KeyRun(distinct, groups.catchAll().orElseThrow()); // groupWhen and the reference require one
-        var rounds = new KeyedRounds<>(q, primaryKey, cb, lock, preflighted, requested);
+        var rounds = new KeyedRounds<>(q, primaryKey, cb, lock, preflighted, attributes);
         int size = rounds.size(ungrouped != null && (byGroup.size() > 1 || !switches.keyGroups())
                 ? ungrouped : lockOrdered.get(0));
         boolean grouped = groups != null && grouped(groups, byGroup, distinct.size(), size) && switches.keyGroups();
@@ -1048,7 +1054,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         private final PrimaryKey<M, ?> primaryKey;
         private final CriteriaBuilder cb;
         private final Optional<LockSupport> lock;
-        private final Set<Object> requested;
+        private final Map<Object, Object> attributes;
         private final int keyColumns;
         /** The rows read, by key value. */
         final Map<Object, ReadRow<M>> found = new HashMap<>();
@@ -1061,14 +1067,18 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         private TypedQuery<Tuple> probe;
 
         KeyedRounds(ModelQuery<E, ?, M> q, PrimaryKey<M, ?> primaryKey, CriteriaBuilder cb,
-                Optional<LockSupport> lock, boolean preflighted, Set<Object> requested) {
+                Optional<LockSupport> lock, boolean preflighted, Map<Object, Object> attributes) {
             this.q = q;
             this.primaryKey = primaryKey;
             this.cb = cb;
             this.lock = lock;
             this.preflightNext = preflighted;
-            this.requested = requested;
+            this.attributes = attributes;
             this.keyColumns = primaryKey.columns().size();
+        }
+
+        private List<Object> attributeKeys(List<Object> stored) {
+            return stored.stream().map(attributes::get).toList();
         }
 
         /**
@@ -1080,7 +1090,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         int size(KeyRun first) {
             List<Object> roundKeys = first.keys().subList(0, Math.min(first.keys().size(),
                     keyLimits.clamp(0, keyColumns, OptionalInt.empty())));
-            BuiltQuery<M> built = byKeysChunk(q, primaryKey, cb, lock, roundKeys, first.values());
+            BuiltQuery<M> built = byKeysChunk(q, primaryKey, cb, lock, attributeKeys(roundKeys),
+                    first.values());
             if (preflightNext) {
                 preflight(q, "byKeys(query, keys)", StatementShape.CONTENT, built);
             }
@@ -1109,7 +1120,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     statement = checked(q, probe, null, null, built.joins());
                     probed = null;
                 } else {
-                    built = byKeysChunk(q, primaryKey, cb, lock, roundKeys, run.values());
+                    built = byKeysChunk(q, primaryKey, cb, lock, attributeKeys(roundKeys), run.values());
                     if (preflightNext) {
                         // The first round that runs, built smaller than the sizing round, is preflighted too.
                         preflight(q, "byKeys(query, keys)", StatementShape.CONTENT, built);
@@ -1126,8 +1137,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             RowSelection selection = mappingSelection(q, built);
             for (Tuple tuple : rows(q, built, statement)) {
                 Row row = selection.row(tuple);
-                Object rowKey = Keys.keyOf(q, primaryKey, row);
-                if (!requested.contains(rowKey)) {
+                Object rowKey = primaryKey.storedKey(Keys.keyOf(q, primaryKey, row), built.joins());
+                if (!attributes.containsKey(rowKey)) {
                     throw new ModelQueryExecutionException(MqCode.MQ2005, q + ": byKeys(query, keys) read a row whose "
                             + "key " + rowKey + " equals none of the requested keys, as a case-insensitive or padding "
                             + "collation, or a BigDecimal scale, can match; compare the key as the database does");
@@ -2933,7 +2944,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         var bound = new LinkedHashMap<>(constants);
         for (ParameterExpression<?> parameter : select.getParameters()) {
             if (bound.get(parameter.getName()) instanceof Date date) {
-                bound.put(parameter.getName(), WriteAssignments.asStored(date, parameter.getParameterType()));
+                bound.put(parameter.getName(), StoredDates.asStored(date, parameter.getParameterType()));
             }
         }
         return bound;

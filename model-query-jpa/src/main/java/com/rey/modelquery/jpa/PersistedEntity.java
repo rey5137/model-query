@@ -2,6 +2,7 @@ package com.rey.modelquery.jpa;
 
 import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.MqCode;
+import com.rey.modelquery.core.StoredDates;
 import com.rey.modelquery.jpa.spi.EntityWriteSupport;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceUnitUtil;
@@ -16,6 +17,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.util.Arrays;
+import java.util.Date;
 import java.util.List;
 
 /**
@@ -117,6 +119,15 @@ final class PersistedEntity {
         if (attribute instanceof SingularAttribute<?, ?> toOne && toOne.isAssociation()) {
             setReference(target, path, toOne, owner, null, value);
             return;
+        }
+        if (value instanceof Date) {
+            Date stored = (Date) StoredDates.asStored(value, StoredDates.storedType(attribute));
+            // The metamodel can report a SQL type for a Date member. Callbacks may use Date.toInstant() (D-424).
+            Member member = attribute.getJavaMember();
+            boolean plain = member instanceof Field field && field.getType() == Date.class
+                    || member instanceof Method method && method.getReturnType() == Date.class;
+            value = plain && (stored instanceof java.sql.Date || stored instanceof java.sql.Time)
+                    ? new Date(stored.getTime()) : stored;
         }
         target.write(path, attribute, owner, value);
     }

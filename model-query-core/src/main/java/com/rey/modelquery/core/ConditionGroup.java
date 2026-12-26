@@ -3,10 +3,12 @@ package com.rey.modelquery.core;
 import com.rey.modelquery.core.Condition.Kind;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Predicate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -158,10 +160,10 @@ abstract class ConditionGroup<M, G> {
     // ---- equality and comparison
 
     final <C> G eq(SelectField<M, C> column, C value) {
-        C v = bound(column, required(column, "eq", value));
-        return record(Condition.of(Kind.EQ, column, List.of(value)).withBoundValues(List.of(v)),
-                ctx -> {
-                    Expression<C> expression = column.expression(ctx);
+        C converted = bound(column, required(column, "eq", value));
+        return record(column, Condition.of(Kind.EQ, column, List.of(value)).withBoundValues(List.of(converted)),
+                (ctx, expression, operands) -> {
+                    C v = operands.get(0);
                     return Optional.of(inlines(ctx)
                             ? ctx.cb().equal(expression, parameter(column, "eq", ctx, expression, v))
                             : ctx.cb().equal(expression, v));
@@ -173,13 +175,15 @@ abstract class ConditionGroup<M, G> {
     }
 
     final <C> G ne(SelectField<M, C> column, C value) {
-        C v = bound(column, required(column, "ne", value));
-        return record(Condition.of(Kind.NE, column, List.of(value)).withBoundValues(List.of(v)), ctx -> {
+        C converted = bound(column, required(column, "ne", value));
+        Condition condition = Condition.of(Kind.NE, column, List.of(value)).withBoundValues(List.of(converted));
+        return record(column, condition, (ctx, expression, operands) -> {
             CriteriaBuilder cb = ctx.cb();
-            Expression<C> expression = column.expression(ctx);
+            C v = operands.get(0);
             // Plain SQL <> would drop NULL rows, which a report's "not X" means to keep (R-FLT-04). Rendered for
             // every column: a non-null attribute can still read NULL through a LEFT join.
-            Predicate notEqual = inlines(ctx) ? cb.notEqual(expression, parameter(column, "ne", ctx, expression, v))
+            Predicate notEqual = inlines(ctx)
+                    ? cb.notEqual(expression, parameter(column, "ne", ctx, expression, v))
                     : cb.notEqual(expression, v);
             return Optional.of(cb.or(notEqual, cb.isNull(expression)));
         });
@@ -190,10 +194,10 @@ abstract class ConditionGroup<M, G> {
     }
 
     final <C extends Comparable<? super C>> G gt(SelectField<M, C> column, C value) {
-        C v = bound(column, required(column, "gt", value), Comparable.class, "gt");
-        return record(Condition.of(Kind.GT, column, List.of(value)).withBoundValues(List.of(v)),
-                ctx -> {
-                    Expression<C> expression = column.expression(ctx);
+        C converted = bound(column, required(column, "gt", value), Comparable.class, "gt");
+        return record(column, Condition.of(Kind.GT, column, List.of(value)).withBoundValues(List.of(converted)),
+                (ctx, expression, operands) -> {
+                    C v = operands.get(0);
                     return Optional.of(inlines(ctx)
                             ? ctx.cb().greaterThan(expression, parameter(column, "gt", ctx, expression, v))
                             : ctx.cb().greaterThan(expression, v));
@@ -205,10 +209,10 @@ abstract class ConditionGroup<M, G> {
     }
 
     final <C extends Comparable<? super C>> G gte(SelectField<M, C> column, C value) {
-        C v = bound(column, required(column, "gte", value), Comparable.class, "gte");
-        return record(Condition.of(Kind.GTE, column, List.of(value)).withBoundValues(List.of(v)),
-                ctx -> {
-                    Expression<C> expression = column.expression(ctx);
+        C converted = bound(column, required(column, "gte", value), Comparable.class, "gte");
+        return record(column, Condition.of(Kind.GTE, column, List.of(value)).withBoundValues(List.of(converted)),
+                (ctx, expression, operands) -> {
+                    C v = operands.get(0);
                     return Optional.of(inlines(ctx)
                             ? ctx.cb().greaterThanOrEqualTo(expression, parameter(column, "gte", ctx, expression, v))
                             : ctx.cb().greaterThanOrEqualTo(expression, v));
@@ -220,10 +224,10 @@ abstract class ConditionGroup<M, G> {
     }
 
     final <C extends Comparable<? super C>> G lt(SelectField<M, C> column, C value) {
-        C v = bound(column, required(column, "lt", value), Comparable.class, "lt");
-        return record(Condition.of(Kind.LT, column, List.of(value)).withBoundValues(List.of(v)),
-                ctx -> {
-                    Expression<C> expression = column.expression(ctx);
+        C converted = bound(column, required(column, "lt", value), Comparable.class, "lt");
+        return record(column, Condition.of(Kind.LT, column, List.of(value)).withBoundValues(List.of(converted)),
+                (ctx, expression, operands) -> {
+                    C v = operands.get(0);
                     return Optional.of(inlines(ctx)
                             ? ctx.cb().lessThan(expression, parameter(column, "lt", ctx, expression, v))
                             : ctx.cb().lessThan(expression, v));
@@ -235,10 +239,10 @@ abstract class ConditionGroup<M, G> {
     }
 
     final <C extends Comparable<? super C>> G lte(SelectField<M, C> column, C value) {
-        C v = bound(column, required(column, "lte", value), Comparable.class, "lte");
-        return record(Condition.of(Kind.LTE, column, List.of(value)).withBoundValues(List.of(v)),
-                ctx -> {
-                    Expression<C> expression = column.expression(ctx);
+        C converted = bound(column, required(column, "lte", value), Comparable.class, "lte");
+        return record(column, Condition.of(Kind.LTE, column, List.of(value)).withBoundValues(List.of(converted)),
+                (ctx, expression, operands) -> {
+                    C v = operands.get(0);
                     return Optional.of(inlines(ctx)
                             ? ctx.cb().lessThanOrEqualTo(expression, parameter(column, "lte", ctx, expression, v))
                             : ctx.cb().lessThanOrEqualTo(expression, v));
@@ -255,13 +259,14 @@ abstract class ConditionGroup<M, G> {
     }
 
     final <C extends Comparable<? super C>> G between(SelectField<M, C> column, C fromInclusive, C toInclusive) {
-        C from = bound(column, required(column, "between", fromInclusive), Comparable.class, "between");
-        C to = bound(column, required(column, "between", toInclusive), Comparable.class, "between");
+        C lower = bound(column, required(column, "between", fromInclusive), Comparable.class, "between");
+        C upper = bound(column, required(column, "between", toInclusive), Comparable.class, "between");
         Condition condition = Condition.of(Kind.BETWEEN, column, List.of(fromInclusive, toInclusive))
-                .withBoundValues(List.of(from, to));
-        return record(condition,
-                ctx -> {
-                    Expression<C> expression = column.expression(ctx);
+                .withBoundValues(List.of(lower, upper));
+        return record(column, condition,
+                (ctx, expression, operands) -> {
+                    C from = operands.get(0);
+                    C to = operands.get(1);
                     return Optional.of(inlines(ctx)
                             ? ctx.cb().between(expression, parameter(column, "between", ctx, expression, from),
                                     parameter(column, "between", ctx, expression, to))
@@ -286,23 +291,24 @@ abstract class ConditionGroup<M, G> {
         requireAttribute(column, Comparable.class, "between");
         C lowerValue = Objects.requireNonNull(from, "fromInclusive").orElse(null);
         C upperValue = Objects.requireNonNull(to, toInclusive ? "toInclusive" : "toExclusive").orElse(null);
-        C lower = boundOrNull(column, lowerValue);
-        C upper = boundOrNull(column, upperValue);
-        if (lower == null && upper == null) {
+        C lowerBound = boundOrNull(column, lowerValue);
+        C upperBound = boundOrNull(column, upperValue);
+        if (lowerBound == null && upperBound == null) {
             return self();
         }
         // Recorded as rendered: both bounds of a range, else the one comparison left (R-INS-01). Both bounds of a
         // between never get here.
-        Condition condition = lower == null
+        Condition condition = lowerBound == null
                 ? Condition.of(toInclusive ? Kind.LTE : Kind.LT, column, List.of(upperValue))
-                        .withBoundValues(List.of(upper))
-                : upper == null
-                        ? Condition.of(Kind.GTE, column, List.of(lowerValue)).withBoundValues(List.of(lower))
+                        .withBoundValues(List.of(upperBound))
+                : upperBound == null
+                        ? Condition.of(Kind.GTE, column, List.of(lowerValue)).withBoundValues(List.of(lowerBound))
                         : Condition.of(Kind.RANGE, column, List.of(lowerValue, upperValue))
-                                .withBoundValues(List.of(lower, upper));
-        return record(condition, ctx -> {
+                                .withBoundValues(List.of(lowerBound, upperBound));
+        return record(column, condition, (ctx, expression, operands) -> {
             CriteriaBuilder cb = ctx.cb();
-            Expression<C> expression = column.expression(ctx);
+            C lower = lowerBound == null ? null : operands.get(0);
+            C upper = upperBound == null ? null : operands.get(operands.size() - 1);
             var parts = new ArrayList<Predicate>(2);
             String operation = toInclusive ? "between" : "range";
             boolean inline = inlines(ctx);
@@ -339,8 +345,8 @@ abstract class ConditionGroup<M, G> {
             // An empty selection means "none of these" (R-FLT-02).
             return none(condition);
         }
-        return record(condition, ctx -> {
-            List<Predicate> chunks = inChunks(column, "in", column.expression(ctx), copy, ctx);
+        return record(column, condition, (ctx, expression, operands) -> {
+            List<Predicate> chunks = inChunks(column, "in", expression, operands, ctx);
             return Optional.of(chunks.size() == 1 ? chunks.get(0) : ctx.cb().or(chunks.toArray(Predicate[]::new)));
         });
     }
@@ -356,10 +362,9 @@ abstract class ConditionGroup<M, G> {
             // Holds for every row rather than being skipped: it still counts as a filter inside a group.
             return record(condition, ctx -> Optional.empty());
         }
-        return record(condition, ctx -> {
+        return record(column, condition, (ctx, expression, operands) -> {
             CriteriaBuilder cb = ctx.cb();
-            Expression<C> expression = column.expression(ctx);
-            List<Predicate> notIn = inChunks(column, "notIn", expression, copy, ctx).stream()
+            List<Predicate> notIn = inChunks(column, "notIn", expression, operands, ctx).stream()
                     .map(cb::not)
                     .toList();
             // NULL is unknown in every chunk, so it is ORed in once, outside their AND: NULLs match (R-FLT-04).
@@ -575,10 +580,11 @@ abstract class ConditionGroup<M, G> {
                 return Optional.of(negated ? ctx.cb().isNotNull(expression) : ctx.cb().isNull(expression));
             });
         }
-        C v = bound(column, required(column, operator, value));
-        return record(Condition.of(kind, column, List.of(value)).withBoundValues(List.of(v)), ctx -> {
+        C converted = bound(column, required(column, operator, value));
+        Condition condition = Condition.of(kind, column, List.of(value)).withBoundValues(List.of(converted));
+        return record(column, condition, (ctx, expression, operands) -> {
             CriteriaBuilder cb = ctx.cb();
-            Expression<C> expression = column.expression(ctx);
+            C v = operands.get(0);
             // Branched as eq and ne are: an Object operand would pick the value overload for a parameter too.
             Expression<C> operand = inlines(ctx) ? parameter(column, operator, ctx, expression, v) : null;
             if (negated) {
@@ -699,14 +705,19 @@ abstract class ConditionGroup<M, G> {
             bound = prepared(operator, column, uncheckedColumnValue(Condition.copyOfArray(given)));
         }
         Class<?> type = operator.valueType() != null ? operator.valueType() : ColumnField.boxed(attributeType(column));
-        return record(Condition.operator(operator, column, given).withBoundValues(List.of(bound)), ctx -> {
+        Condition condition = Condition.operator(operator, column, given).withBoundValues(List.of(bound));
+        return record(condition, ctx -> {
             requireGate(operator, column, ctx);
             Expression<C> left = column.expression(ctx);
+            String label = column + ": op(" + operator.name() + ")";
+            Class<?> stored = operator.valueType() == null && bound instanceof Date
+                    ? dateType(column, left, ctx) : null;
             @SuppressWarnings("unchecked")
-            // A <C, V> operator's value is not the column's, so the binder never types it (D-169).
-            Expression<V> right = (Expression<V>) ValueOperands.valueOperand(ctx.renderOptions(), ctx.cb(),
-                    operator.valueType() == null ? left : null, type, bound,
-                    column + ": op(" + operator.name() + ")", ctx.sink());
+            Expression<V> right = stored != null
+                    ? (Expression<V>) ExpressionField.inferredOperand(ctx, column, left, type,
+                            StoredDates.asStored(bound, stored), label)
+                    : (Expression<V>) ValueOperands.valueOperand(ctx.renderOptions(), ctx.cb(),
+                            operator.valueType() == null ? left : null, type, bound, label, ctx.sink());
             return Optional.of(rendered(operator, column, ctx, left, right));
         });
     }
@@ -944,6 +955,52 @@ abstract class ConditionGroup<M, G> {
         return parts.size() == 1 ? parts.get(0) : cb.and(parts.toArray(Predicate[]::new));
     }
 
+    private static Class<?> dateType(SelectField<?, ?> field, Expression<?> expression, JoinContext ctx) {
+        if (field instanceof ColumnField<?, ?, ?> column && expression instanceof Path<?> path) {
+            return StoredDates.storedType(column, path);
+        }
+        if (ExpressionField.carrier(field) instanceof ColumnField<?, ?, ?> column) {
+            Class<?> type = StoredDates.storedType(column, column.path(ctx));
+            // A fallback can widen a DATE to a TIMESTAMP. Let the provider infer the precision then (D-424).
+            for (var result : ExpressionField.resultColumns(field)) {
+                if (result != column && StoredDates.storedType(result, result.path(ctx)) != type) {
+                    return null;
+                }
+            }
+            return type;
+        }
+        return null;
+    }
+
+    private static <C> List<C> storedOperands(SelectField<?, ?> field, Expression<?> expression,
+            JoinContext ctx, List<C> values) {
+        if (!(values.get(0) instanceof Date)) {
+            return values;
+        }
+        Class<?> type = dateType(field, expression, ctx);
+        if (type == null) {
+            return values;
+        }
+        return values.stream().map(value -> ConditionGroup.<C>uncheckedColumnValue(
+                StoredDates.asStored(value, type))).toList();
+    }
+
+    @FunctionalInterface
+    private interface ValueFilter<C> {
+        Optional<Predicate> render(JoinContext ctx, Expression<C> expression, List<C> operands);
+    }
+
+    // The converter has run, but the attribute's temporal precision is known only on the resolved path.
+    // Keep both the model values and the converted values on the condition independent of this execution.
+    @SuppressWarnings("unchecked")
+    private <C> G record(SelectField<M, C> column, Condition condition, ValueFilter<C> filter) {
+        return record(condition, ctx -> {
+            Expression<C> expression = column.expression(ctx);
+            List<C> operands = (List<C>) condition.boundValues();
+            return filter.render(ctx, expression, storedOperands(column, expression, ctx, operands));
+        });
+    }
+
     /** The one point a filter is recorded, with the condition it records, so no predicate lacks one (D-101). */
     final G record(Condition condition, Filter filter) {
         checkOpen();
@@ -1104,7 +1161,7 @@ abstract class ConditionGroup<M, G> {
             to = from + Math.min(size, values.size() - from); // never from + size, which overflows a huge limit
             List<C> chunk = values.subList(from, to);
             // Under inline value handling each element is its own parameter, later elements included (R-FLT-08).
-            chunks.add(!options.inlinesValues() ? expression.in(chunk) : expression.in(chunk.stream()
+            chunks.add(!inlines(ctx) ? expression.in(chunk) : expression.in(chunk.stream()
                     .map(value -> parameter(column, operator, ctx, expression, value))
                     .toArray(Expression<?>[]::new)));
         }

@@ -161,6 +161,9 @@ closed; D-171, D-177).
 ## 5. Bind parameters and large sets
 
 **R-FLT-08** *(D-177)* Every value is a bind parameter. The engine never inlines a value into SQL, for any operator.
+A comparison, range or membership test against an attribute path binds a `java.util.Date` operand as `api/14`
+R-WRT-14 stores it (D-424). This also covers keys, `having` on a column's `min`, `max` or `firstBy`, custom operators
+without a value type and comparisons with `coalesce` or `nullIf` whose result columns share a stored type.
 Inside an expression, values bind as `api/10` R-COL-18 states; `Expr.constant` is definition text, not a value, and so
 is a validated `fullTextMatch` configuration (D-173, `MQ1315`), which renders as an inline literal.
 

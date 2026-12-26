@@ -492,7 +492,16 @@ final class HibernateInsertSupport implements InsertSupport {
         assigned.forEach(value -> TypedBinding.bind(statement, value.name(), value.value(), value.type()));
         // Every row has a value per path, so value p is path p % paths' value.
         for (int p = 0; p < bound.size(); p++) {
-            TypedBinding.bind(statement, VALUE + p, bound.get(p), types.get(p % types.size()));
+            int column = p % types.size();
+            Object value = bound.get(p);
+            Object type = types.get(column);
+            Class<?> javaType = javaTypes.get(column);
+            if (value == null && parameterType(javaType, type, null) != javaType) {
+                // Keep the parameter's DATE or TIME: Hibernate 7 refuses the path's Date type even for a null.
+                statement.setParameter(VALUE + p, value);
+            } else {
+                TypedBinding.bind(statement, VALUE + p, value, type);
+            }
         }
         if (conflict.isPresent() && !conflict.get().arbiter().isEmpty()) {
             return ArbiterQuery.of(statement, arbiter((SessionFactoryImplementor) session.getFactory(), entity,
@@ -530,16 +539,16 @@ final class HibernateInsertSupport implements InsertSupport {
     /**
      * The type of the parameter that writes {@code value} to an attribute of {@code javaType} and Hibernate
      * {@code type}: {@code javaType}, except a {@code java.sql.Date} or {@code Time} of a {@code java.util.Date}
-     * attribute stored as one, which keeps its own. Hibernate 7 reads a {@code Date} parameter as a timestamp, which it
-     * refuses to assign to a {@code DATE} or a {@code TIME} (D-122).
+     * attribute stored as one, which keeps its own. A null there takes the mapping's type too. Hibernate 7 reads a
+     * {@code Date} parameter as a timestamp, which it refuses to assign to a {@code DATE} or a {@code TIME} (D-424).
      */
     private static Class<?> parameterType(Class<?> javaType, Object type, Object value) {
         if (javaType == java.util.Date.class && type instanceof JdbcMapping mapping) {
             int code = mapping.getJdbcType().getDdlTypeCode();
-            if (code == Types.DATE && value instanceof java.sql.Date) {
+            if (code == Types.DATE && (value == null || value instanceof java.sql.Date)) {
                 return java.sql.Date.class;
             }
-            if (code == Types.TIME && value instanceof Time) {
+            if (code == Types.TIME && (value == null || value instanceof Time)) {
                 return Time.class;
             }
         }

@@ -148,6 +148,8 @@ access enabled: otherwise Hibernate reports its H2 dialect minimum and may refus
 - **`*_ci` collations are case-insensitive**, so `eq` matches `'a'` and `'A'`.
 - NULLs sort **first** in ascending order, and explicit `NULLS FIRST/LAST` is emulated by Hibernate with an `ISNULL`
   sort key.
+- **Time comparisons in `having`.** On a `TIME(6)` column, MySQL can miss a group in
+  `having min(time_column) = ?` even when the bound time and the minimum are the same whole second.
 - **Bulk writes and error 1093.** MySQL cannot read the table being updated in a sub-query. When a bulk write's filter
   needs a join, goes through inheritance, or has an `exists(...)` reading the root's table, even through another entity
   mapped to it, the library selects the matching keys first and writes them in chunks. A change to a joined row

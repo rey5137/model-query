@@ -5,7 +5,9 @@ import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Predicate;
+import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Objects;
 
@@ -64,6 +66,10 @@ public final class PrimaryKey<M, K> {
             if (collapseSingle && keys.size() == 1) {
                 return equal(column, path, keys.get(0), ctx, cb);
             }
+            if (!keys.isEmpty() && keys.get(0) instanceof Date) {
+                Class<?> type = StoredDates.storedType(column, path);
+                keys = keys.stream().map(key -> StoredDates.asStored(key, type)).toList();
+            }
             if (!ctx.renderOptions().inlinesValues()) {
                 return path.in(keys);
             }
@@ -83,9 +89,42 @@ public final class PrimaryKey<M, K> {
         return collapseSingle && each.length == 1 ? each[0] : cb.or(each);
     }
 
+    /** The converted key as its columns store it, for matching a caller's key to a row in byKeys (R-EXE-13). */
+    @EngineFacing
+    public Object storedKey(Object key, JoinContext ctx) {
+        if (columns.size() == 1) {
+            return storedComponent(columns.get(0), key, ctx);
+        }
+        List<?> values = (List<?>) key;
+        List<Object> stored = null;
+        for (int i = 0; i < values.size(); i++) {
+            Object value = values.get(i);
+            Object component = storedComponent(columns.get(i), value, ctx);
+            if (component != value) {
+                if (stored == null) {
+                    stored = new ArrayList<>(values);
+                }
+                stored.set(i, component);
+            }
+        }
+        return stored == null ? key : List.copyOf(stored);
+    }
+
+    private static Object storedComponent(ColumnField<?, ?, ?> column, Object value, JoinContext ctx) {
+        if (!(value instanceof Date)) {
+            return value;
+        }
+        Class<?> type = StoredDates.storedType(column, column.path(ctx));
+        // An unannotated Date can read back as a Timestamp, whose equals rejects a plain Date (D-424).
+        return StoredDates.asStored(value, type == Date.class ? Timestamp.class : type);
+    }
+
     /** {@code path = value}, the value an explicit parameter under inline value handling (R-FLT-08). */
     private static Predicate equal(ColumnField<?, ?, ?> column, Path<?> path, Object value, JoinContext ctx,
             CriteriaBuilder cb) {
+        if (value instanceof Date) {
+            value = StoredDates.asStored(value, StoredDates.storedType(column, path));
+        }
         return ctx.renderOptions().inlinesValues() ? cb.equal(path, operand(column, path, value, ctx))
                 : cb.equal(path, value);
     }

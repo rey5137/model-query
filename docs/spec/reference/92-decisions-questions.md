@@ -1672,6 +1672,8 @@ R-COL-08, R-COL-17, AC-COL-28; `api/13` R-AGG-02.
 
 *Amended by D-389:* a write assignment declared `java.util.Date` is accepted too.
 
+*Amended by D-424:* a model column also uses the stored type for writes and attribute filters.
+
 **D-123 — Fewer models, fewer calls (`generateInserts`, `one`, `first`, `one(q, key)`; RFC 0007).** `@QueryModel`
 gains `generateInserts`, the insert twin of `generateChanges`: it generates `INSERT_COLUMNS`, `insert`, `insertFrom`
 and `persist` on the query model, each `@Incubating`, so a screen that reads and creates one row shape keeps one
@@ -5491,6 +5493,8 @@ of join type and reading site that no test had, and in most of them `list` was a
 *Amended by D-421:* a `doUpdate` covers both shapes under "What that comparison does not cover": it refuses a path that
 is no foreign key column of the root, and compares a to-one with the attribute its foreign key references.
 
+*Amended by D-424:* model columns and assignments now share the stored type rule in R-WRT-14.
+
 **D-421 — A `doUpdate` writes a foreign key column of the root, or refuses the path (M52.34, 2026-12-25).** Hibernate
 renders an assignment in a conflict action without a join, so an attribute of a to-one's target became the root's own
 column of the same name: `set(parent.status, "X")` wrote the root's `status`, and `set(byCode, 2L)`, with `byCode`
@@ -5708,6 +5712,45 @@ refused.
 
 → `api/10` R-COL-29, `api/14` R-WRT-14, R-WRT-27, R-WRT-34, AC-WRT-58, `vendor/40` R-VND-13, `delivery/61`,
 `reference/90`.
+
+**D-424 — A `java.util.Date` model column in writes and filters (M52.29, 2026-12-26).** Hibernate 7.4 treats
+a plain `Date` in insert-values as a timestamp and refuses it for a `DATE` or `TIME`. On both lines binding an
+instant as a `TIME` can shift the hour when the JVM's offset on that day differs from its offset on 1970-01-01.
+
+- **One conversion.** Apply D-420's assignment rule (R-WRT-14) to each model column, including members of
+  embeddables, after the column converter runs. Resolve the type per execution. This keeps the definition and the
+  caller's row intact (INV-9) and keeps an entity clean when its attribute already has the stored value.
+  A `@Temporal` given only in `orm.xml` is invisible on the member when the provider reports `java.util.Date`.
+  For `persist` and `throughEntities()`, give a member declared as `java.util.Date` a plain `Date` for a stored
+  `java.sql.Date` or `java.sql.Time` so a callback can call `toInstant()`. A `Timestamp` supports `toInstant()`
+  and passes through with its nanoseconds intact. Members declared with a `java.sql` type keep that type.
+- **A filter finds what the same value wrote.** Previously both lines could compare a `TIME` with the same shift
+  as the write. Fixing only the write would then miss the new row. Apply R-WRT-14 where the operands meet the
+  resolved attribute path, including in a bulk write or a conflict clause and under inline value handling. Keep the
+  caller's operands for inspection, logging and memory matching. A custom operator without a value type compares
+  as the column does. In `having`, `min`, `max` and `firstBy` select a column's own value and keep its mapping.
+  A source or CTE column also keeps the mapping it projects, including through a window that selects a column's
+  value. A comparison that takes its mapping from a column through `coalesce` or `nullIf` uses its stored type
+  only when every column the result reads shares that type. Otherwise the `Date` stays as given so a `TIMESTAMP`
+  fallback after a `DATE` keeps its time of day. An `op` without a value type then binds by the expression itself
+  (`MQ1502` if unbindable). Expressions without a column mapping and operators with an explicit value type keep
+  their own binding.
+  MySQL can miss even the same second in `having min(time_column) = ?` on a `TIME(6)` column. This existing
+  database limitation remains. Casting the operand to `LocalTime` would round fractions to whole seconds on
+  Hibernate 7.4 and break a `Time` mapped to text by an `AttributeConverter`.
+  On all three Tier-1 vendors on both lines, equality and both inclusive bounds on a `DATE` already
+  compared by day even when the operand had a time of day.
+- **Keys.** Bind each component by its path in `one`, `byKeys` and `whereKey`. Match `byKeys` rows by stored
+  key, returning the caller's distinct keys in first-seen order and omitting missing keys (R-EXE-13).
+  Bind the attribute key as in `one`, so a JPA converter sees the same value. Where the stored type is still
+  `java.util.Date`, compare both keys as `Timestamp` only when matching returned rows to requested keys.
+  Hibernate 7.4 reads an unannotated attribute as a `Timestamp`, whose `equals` rejects a plain `Date`.
+  Two caller keys that store as the same key share the model.
+- **Conflict keys.** `MQ1808` compares keys at `build()`, before a metamodel is available. Two instants on one day
+  can still pass that check and bind as one `DATE`. In a single insert-values with `doUpdate` on both lines H2
+  reports a unique constraint violation, PostgreSQL refuses to affect the same row twice and MySQL leaves one row.
+
+→ `api/12` R-FLT-08, `api/14` R-WRT-14, R-WRT-30, R-WRT-49, AC-WRT-59.
 
 ## 2. Open questions
 

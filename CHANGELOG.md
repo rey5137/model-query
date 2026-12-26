@@ -256,6 +256,15 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Fixed
 
+- A plain `java.util.Date` now writes and filters by the same local day or time of day. When the JVM's offset
+  differed from 1970-01-01, Hibernate 6.6 and 7.4 could both store a `TIME` an hour off in bulk updates,
+  `throughEntities()` and a `doUpdate`'s `set`. Insert-values rows and constants could do the same on 6.6, as
+  could `persist` on 7.4. On 7.4 insert-values also refused a `Date` for a `DATE` or `TIME` column. Existing
+  rows keep their stored times. An equality filter binding the same `Date` no longer finds a row stored an hour off.
+  The same conversion applies to `one`, `byKeys`, `whereKey`, custom filter operators without a value type,
+  `having` on `min`, `max` and `firstBy`, and comparisons with `coalesce` or `nullIf` whose result columns share
+  a stored type. MySQL can still miss a match for `min` of a `TIME(6)` column compared
+  with a bound time. `byKeys` returns the caller's keys even when Hibernate reads a plain `Date` as a `Timestamp`.
 - A to-one inside an embeddable, or one whose target has an `@IdClass`, can be written by its target's id in an update,
   an insert, a `doUpdate` and `persist`; these failed with `MQ1001`, a provider error or a `NullPointerException`. An
   insert by an id that the foreign key does not hold (`referencedColumnName`, `@NotFound`, `@SoftDelete`) and an

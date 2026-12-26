@@ -55,9 +55,9 @@ name takes precedence.
 
 A `Date` field over an entity attribute that is itself a `java.util.Date`, with or without `@Temporal`, needs nothing
 either. Hibernate reads such an attribute as a `java.sql.Date`, `Time` or `Timestamp`, so that is the class the field
-holds; each is a `Date`. On a `@Temporal(DATE)` attribute, filter with a date at midnight: whether a time of day in the
-value is kept or dropped before it is compared depends on the JPA provider. A `java.sql.Date` prints as `yyyy-MM-dd`,
-and `Timestamp.equals` is false for a plain `Date`, so compare such values by `getTime()`. A `ColumnConverter` over one
+holds; each is a `Date`. Writes and filters on an attribute use the day of a plain `Date` for `@Temporal(DATE)` and its
+time of day for `@Temporal(TIME)`, both in the JVM's time zone. A `java.sql.Date` prints as `yyyy-MM-dd`, and
+`Timestamp.equals` is false for a plain `Date`, so compare such values by `getTime()`. A `ColumnConverter` over one
 of these attributes is given the `java.sql` instance; `toInstant()` throws on a `java.sql.Date` or `Time`, so convert
 with `getTime()`.
 

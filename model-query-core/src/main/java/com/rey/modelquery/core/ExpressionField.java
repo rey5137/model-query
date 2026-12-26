@@ -565,10 +565,10 @@ public final class ExpressionField<M, C> implements ScalarField<M, C> {
      */
     static Expression<?> inferredOperand(JoinContext ctx, SelectField<?, ?> sibling, Expression<?> rendered,
             Class<?> type, Object value, String label) {
-        ScalarField<?, ?> argument = argument(sibling);
         Optional<OperandBinder> served = ctx.renderOptions().operandBinder();
         if (served.isEmpty()) {
-            if (sibling instanceof AggregateField<?, ?> aggregate && aggregate.rounds() || readsThrough(argument)) {
+            if (sibling instanceof AggregateField<?, ?> aggregate && aggregate.rounds()
+                    || readsThrough(argument(sibling))) {
                 throw unbindable(label, "no operand binder serves this provider version, so nothing types the "
                         + "parameter by the column " + sibling.name() + " reads");
             }
@@ -576,7 +576,7 @@ public final class ExpressionField<M, C> implements ScalarField<M, C> {
         }
         OperandBinder binder = served.get();
         requireNoConvertingCase(ctx, binder, sibling, label);
-        ScalarField<?, ?> carrier = argument == null ? null : carrier(argument);
+        ScalarField<?, ?> carrier = carrier(sibling);
         // A column renders again as the same memoised path: no further join and no bind.
         Expression<?> typedBy = carrier != sibling && carrier instanceof ColumnField<?, ?, ?> column
                 && (sibling instanceof ScalarField<?, ?> || !binder.typesBy(rendered))
@@ -601,9 +601,7 @@ public final class ExpressionField<M, C> implements ScalarField<M, C> {
         if (!holdsCase(argument)) {
             return;
         }
-        var read = new ArrayList<ColumnField<?, ?, ?>>();
-        addResultColumns(argument, read);
-        for (ColumnField<?, ?, ?> column : read) {
+        for (ColumnField<?, ?, ?> column : resultColumns(sibling)) {
             Expression<?> path = column.expression(ctx);
             if (binder.typesBy(path) && ValueOperands.ask(label, () -> binder.converts(path))) {
                 throw unbindable(label, sibling.name() + " reads the converted column " + column
@@ -628,6 +626,12 @@ public final class ExpressionField<M, C> implements ScalarField<M, C> {
             return holdsCase(round.value());
         }
         return node instanceof Case;
+    }
+
+    static List<ColumnField<?, ?, ?>> resultColumns(SelectField<?, ?> sibling) {
+        var read = new ArrayList<ColumnField<?, ?, ?>>();
+        addResultColumns(argument(sibling), read);
+        return read;
     }
 
     /** Adds the columns {@code operand}'s value comes from: as {@code columns()}, but no {@code when} condition's. */
@@ -671,7 +675,8 @@ public final class ExpressionField<M, C> implements ScalarField<M, C> {
      * The operand whose mapping a {@code coalesce}, {@code nullIf} or {@code round} takes over: its first, at any
      * depth. Arithmetic, {@code negate} and {@code concat} take none over (measured on 6.6 and 7.4).
      */
-    private static ScalarField<?, ?> carrier(ScalarField<?, ?> field) {
+    static ScalarField<?, ?> carrier(SelectField<?, ?> sibling) {
+        ScalarField<?, ?> field = argument(sibling);
         if (field instanceof ExpressionField<?, ?> expression) {
             if (expression.node instanceof Coalesce coalesce) {
                 return carrier(coalesce.first());

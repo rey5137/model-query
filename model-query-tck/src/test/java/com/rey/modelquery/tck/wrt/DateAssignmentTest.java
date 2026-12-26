@@ -171,6 +171,23 @@ class DateAssignmentTest {
             p.jdbc("update mq_dated set born_on = null, rings_at = null, logged_at = null, seen_at = null");
             write(p, WriteKind.UPDATE, stamp, executor -> executor.update(update));
             assertThat(p.rows(moments)).containsExactly(expected);
+
+            var entities = ModelUpdate.builder(ROOT).primaryKey(PrimaryKey.of(ID)).set(NAME, "N")
+                    .whereKey(1L).throughEntities().build();
+            // Keep the TIME fraction Hibernate 7 drops on read out of this dirty check.
+            var timestamps = List.of("loggedAt", "seenAt");
+            write(p, WriteKind.UPDATE, stamp, timestamps, executor -> executor.update(entities));
+            assertThat(writes(p.statements(), "update")).isEmpty();
+            assertThat(p.rows(moments)).containsExactly(expected);
+
+            p.jdbc("update mq_dated set logged_at = null, seen_at = null");
+            write(p, WriteKind.UPDATE, stamp, timestamps, executor -> executor.update(entities));
+            assertThat(p.rows(moments)).containsExactly(expected);
+
+            p.jdbc("delete from mq_dated");
+            var persist = ModelPersist.of(COLUMNS, Long.class, new Row(2L, "b"));
+            write(p, WriteKind.INSERT, stamp, executor -> executor.persist(persist));
+            assertThat(p.rows(moments)).containsExactly(expected);
         }
     }
 
@@ -200,8 +217,13 @@ class DateAssignmentTest {
     /** Commits {@code work} under a {@code Date} assignment of {@code value} on each date, for {@code kind}. */
     private static long write(InsertProbes p, WriteKind kind, Supplier<Date> value,
             ToLongFunction<ModelQueryExecutor<Dated>> work) {
+        return write(p, kind, value, List.of("bornOn", "ringsAt", "loggedAt", "seenAt"), work);
+    }
+
+    private static long write(InsertProbes p, WriteKind kind, Supplier<Date> value, List<String> attributes,
+            ToLongFunction<ModelQueryExecutor<Dated>> work) {
         var config = ModelQueryConfig.defaults().writeAssignments(
-                List.of("bornOn", "ringsAt", "loggedAt", "seenAt").stream()
+                attributes.stream()
                         .map(attribute -> WriteAssignment.of(Dated.class, attribute, Date.class, kind, value))
                         .toList());
         p.forget();

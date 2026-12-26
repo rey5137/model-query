@@ -427,7 +427,8 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
         List<List<Object>> read = requireValues().subList(from, to);
         EntityType<E> entity = metamodel.entity(rootEntity());
         List<List<KeyPart>> parts = columnParts(entity);
-        List<Object> constants = constantParts(entity).stream().map(ConstantPart::value)
+        List<Object> constants = constantParts(entity).stream()
+                .map(part -> InsertMetamodel.storedValue(entity, part.part().path(), part.value()))
                 .collect(Collectors.toCollection(ArrayList::new));
         InsertColumns<M, E> columns = definition.columns();
         var rows = new ArrayList<List<Object>>(read.size());
@@ -436,7 +437,7 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
             List<Object> attributes = columns.toAttributes(row);
             for (int c = 0; c < attributes.size(); c++) {
                 for (KeyPart part : parts.get(c)) {
-                    values.add(part.of(attributes.get(c)));
+                    values.add(InsertMetamodel.storedValue(entity, part.path(), part.of(attributes.get(c))));
                 }
             }
             values.addAll(constants);
@@ -668,7 +669,7 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
                     ? column.toAttribute(assigned.value()) : null;
             for (KeyPart part : InsertMetamodel.writtenParts(entity, column)) {
                 Path<?> path = path(target, part.path());
-                Object bound = part.of(assignedValue);
+                Object bound = InsertMetamodel.storedValue(entity, part.path(), part.of(assignedValue));
                 (reads(part.path(), read) ? last : first).add(() -> value.accept(path, bound));
             }
         }

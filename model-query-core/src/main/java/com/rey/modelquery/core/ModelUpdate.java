@@ -568,6 +568,7 @@ public final class ModelUpdate<E, M> {
         if (assignment instanceof Assignment.Value value) {
             Object attribute = column.toAttribute(value.value());
             if (target == null) {
+                attribute = InsertMetamodel.storedValue(entity, column.name(), attribute);
                 setBound(update, path, attribute, ctx, column + ": the update assignment under inline value handling");
             } else {
                 Object reference = byEntity(column, target) ? attribute
