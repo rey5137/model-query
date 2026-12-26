@@ -1357,11 +1357,11 @@ A finding keeps the id given here, with its meaning in brackets.
 | M52.29 `Date` model columns on Hibernate 7.4 (`opus` / `high`) | Insert-values into a `DATE` or `TIME` attribute declared `java.util.Date` fails with an uncoded error; `ModelUpdate.set` on a `TIME` one can store an hour off | Every write path stores the same value on both lines, in a time zone whose offset has changed since 1970 |
 | M52.30 Chunked delete over a `RIGHT` path (`opus` / `high`) | A chunked `ModelDelete` whose own filter reads a `RIGHT` path can fail with `MQ2201` after it deleted rows: the join adds a row without a key, which the next key select reads | The delete ends normally with exactly the matching rows gone, chunked or not; the update and key-first paths are checked for the same |
 | M52.31 A condition lost in a nested `exists` (`opus` / `high`) | Defect 1 of D-419: a custom predicate inside a to-many `exists` that reads an `INNER` to-one of the root loses its `on(...)` | `list` and every other read return the right rows; `losesCondition` is gone from the enumeration |
-| M52.32 `RIGHT` join to a treat on `JOINED` (`opus` / `high`) | Defect 2 of D-419: rows whose target is of another subtype are kept | The rows equal those on `SINGLE_TABLE` where both lines can render them, else `MQ4016`; `keepsOthers` is gone from the enumeration |
-| M52.33 Rows a `RIGHT` join adds (`opus` / `high`) | Defects 4 and 5 of D-419: a step joined twice beside a lift, and an added row dropped by the semi-join of an `or` beside a to-many column | Added rows are listed with the right values, or the shape is refused by a code; both rules are gone from the enumeration |
-| M52.37 A type variable's to-one in a `doUpdate` (`opus` / `high`) | On Hibernate 6.6, `setFromRow` or `setExpression` of a to-one typed by a type variable, with a composite-id target and no `@JoinColumn`, seems to write the first key column into each | The assignment is `MQ1804` before any statement, or stores the right key, alike on both lines |
+| M52.32 Rows a `RIGHT` join adds, and one to a treat on `JOINED` (`opus` / `high`; M52.33 is merged into it) | Defects 2, 4 and 5 of D-419: rows of another subtype are kept; a step joined twice beside a lift gives a wrong value; the semi-join of an `or` beside a to-many column drops an added row | Refusals only: the treat is `MQ4016`, the other two are refused by a code before any statement, with a message that says to declare the step `LEFT`; the three rules in the enumeration become exact counts of refusals |
+| M52.37 A type variable's to-one in a `doUpdate` (`opus` / `high`) | On Hibernate 6.6, `setFromRow` or `setExpression` of a to-one typed by a type variable, with a composite-id target and no `@JoinColumn`, seems to write the first key column into each | Refusal only: the assignment is `MQ1804` before any statement, alike on both lines |
 | M52.38 `lockKeys()` over an outer join (`opus` / `high`) | A key select with a `LEFT` or `RIGHT` join sends no lock clause on PostgreSQL (both lines) and on H2 with 7.4, so `lockKeys()` locks nothing, against R-WRT-11 | Where the database can lock the root's rows the statement does, proven by a concurrent change that waits; elsewhere the write is refused before any statement |
-| M52.39 A `LEFT` join off a correlated row in an `exists` (`opus` / `high`) | The two open cases of D-426: a to-one off the enclosing child that resolves `LEFT` in an `exists` nested on a deeper path loses its `on(...)`; a `LEFT` to-one below an `INNER` embeddable in a to-many `exists` drops the rows without a target | Reads, updates and deletes match native SQL for `LEFT`, `or` and `not` on both lines, and D-426 has no open case |
+| M52.40 A bulk delete that reads the owner's own collection (`opus` / `high`) | Hibernate removes an element collection's or a join table's rows first, then runs the filter again to delete the owners. A bulk delete with `exists(...)` on that collection, locked bulk chunks included, removes the collection rows, deletes no owner and returns 0, on H2 and PostgreSQL with both lines | The delete removes exactly the rows `list` returns, with their collection rows, on every vendor and both lines, by keys selected first; a form that cannot is refused by a code before any statement |
+| M52.39 Joins off a correlated row: admit what is proven, refuse the rest (`opus` / `high`; M52.41 is merged into it) | Hibernate renders a join off a sub-query's correlated row as an inner table with its condition in `WHERE`, and joins no table for an embeddable, so a `LEFT` one loses its `on(...)`. Each fix so far covered one combination (M52.24 to M52.26, M52.31) and left its neighbours wrong, the two open cases of D-426 among them | One rule in `JoinContext.join`: a class of join the enumeration proves is admitted, any other is refused by a code before any statement, as is a non-`INNER` embeddable with its own `on(...)`. Every probe of the two D-426 cases gives native SQL's rows or the code; no agreeing case of the enumeration is refused without the owner's yes; no SQL snapshot changes |
 | M52.16 Annotation pairs and model shape | 4-M3 (`@Discriminator` outside a source model), 13-M2 (annotation pairs silently ignored), 13-L2 (generated class name unchecked), 13-L3 (model type kinds only javac refuses), 4-L3 (two models generate one name) | One matrix row per pair and per shape, class and record; no uncoded processor failure |
 | M52.17 GraphQL and Jackson | 3-M1 (connection `nodes` returns key-only rows), 3-M2 (error handler drops internal failures), 3-M3 (`graphql` uses engine members unlisted), 3-L1 (enum check compares names only), 6-L4 (null selection on a join-scoped model) | `nodes` is `MQ1323` with no SQL; an internal failure is logged once with its cause; the ArchUnit allowlist has a bad fixture |
 | M52.18 Test and portability modules | 12-M3 (six filter operators without a matcher), 6-M2 (replay lacks the "first statement only" mark), 12-L3 (child assertions reach the root plan only), 3-L7 (assertions pass with no arguments) | Every `Filters` operator has a matcher, checked by a test; a replayed `persist` line carries the mark |
@@ -1387,12 +1387,19 @@ One commit per slice, in table order (R-REL-04).
 - M52.27 and M52.28 come from the count defects of M52.24 to M52.26 and follow M52.26 directly, before M52.15 (`JoinContext`).
   Random nightly shapes, a nightly run without Hibernate's assertions and mutation tests of `JoinContext` wait until after 0.22.0.
 - M52.29 to M52.35 were found by M52.15 and by M52.28's enumeration, and accepted on 2026-12-25. They follow M52.15 in this
-  order: M52.34, M52.35, M52.36, M52.29, M52.30, M52.31, M52.32, M52.33. M52.33 and M52.35 are the first to postpone. Defect 3 of D-419
+  order: M52.34, M52.35, M52.36, M52.29, M52.30, M52.31, M52.32, M52.33. Defect 3 of D-419
   stays a documented refusal, and a treated root's count keeps leaving out rows without a root (R-AGG-19, D-407).
 - M52.36 was found while building M52.34 and M52.35, and accepted on 2026-12-25 (`HibernateForeignKeys`, `InsertMetamodel`).
-- M52.37 was found while building M52.36, and accepted on 2026-12-26. It follows M52.33.
+- M52.37 was found while building M52.36, and accepted on 2026-12-26.
 - M52.38 was found while building M52.30, and accepted on 2026-12-26. It follows M52.37.
-- M52.39 was found while reviewing M52.31, and accepted on 2026-12-26. It follows M52.31 directly, before M52.32 (`JoinContext`).
+- M52.40 was found while building M52.39, and accepted on 2026-12-27. It comes first and is never postponed: it loses data silently.
+- M52.39 was found while reviewing M52.31. Its first form, a fix of the two cases, was dropped on 2026-12-27 after three reviews that each
+  found shapes it broke. The refusal rule replaces it and starts with a trial of the rule over the enumeration and the probe queries; the
+  owner sees what it would refuse before it is built. A later release can admit a refused shape without breaking anyone.
+- M52.32 takes over M52.33, and M52.32 and M52.37 only refuse (2026-12-27). From here to the release `JoinContext` gains refusals, never a new rendering.
+- Order from here: M52.40, M52.39, M52.32, M52.37, M52.38, M52.20, M52.21, M52.19, M52.22, M52.23.
+- Before 0.22.0, one review runs at least 100 new queries over admitted shapes against native SQL on both lines. A wrong row in a custom
+  predicate, `RIGHT`, element or embeddable shape gets a refusal; one in a plain typed query over entity rows stops the release.
 - Processor: M52.3, M52.10, M52.16, M52.21 in that order. M52.10 also needs M52.9's rule text (D-373).
 - M52.15 follows M52.9 (`InsertMetamodel`) and M52.7 (executor). M52.19 follows every slice that adds or removes a
   throw (M52.1 to M52.18).
@@ -1582,8 +1589,12 @@ embeddable. A to-one with a declared target type keeps working.
 **M52.38** `core/WriteRendering.java` (`keySelect`), `jpa/KeysetWrite.java`, `jpa/DefaultModelQueryExecutor.java` (`lockKeys`: `grep -n` it).
 Spec: `api/14` R-WRT-11, AC-WRT-18. Tests: `ChunkedWriteTest`, `RightPathWriteTest` (snapshot `wrt-17-right-lock`).
 
-**M52.39** `core/JoinContext.java` (`join`, `onRowAgain`, `exists`: `grep -n` them). Spec: `api/12` R-FLT-10, R-FLT-11, D-426. Tests:
-`CustomPredicateJoinConditionTest`, `NestedExistsSamePathTest`, `*ReadsAgreeTest`.
+**M52.40** `core/ModelDelete.java`, `core/WriteRendering.java`, `jpa/DefaultModelQueryExecutor.java`, `jpa/KeysetWrite.java`: `grep -n` the key-first
+decision (`targetTableInSubquery`, `existsJoined`). Spec: `api/14` R-WRT-11. Check MySQL, a one-to-many with a join table, a collection inside an
+embeddable, an owner in a `JOINED` tree, and whether an update is affected. Tests: `BulkWriteTest`, `ChunkedWriteTest`.
+
+**M52.39** `core/JoinContext.java` (`join`, `onRowAgain`, `requiredConditions`, `exists`: `grep -n` them). Spec: `api/10`, `api/12` R-FLT-10, R-FLT-11,
+D-406, D-426, `delivery/60` R-QA-19. Tests: `CustomPredicateJoinConditionTest`, `NestedExistsSamePathTest`, `*ReadsAgreeTest`.
 
 **M52.29** `jpa/WriteAssignments.java` (the conversion of M52.15), `hib/HibernateInsertSupport.java`, `core/ModelUpdate.java`.
 Spec: `api/14` R-WRT-14, D-122, D-420. Reuse the conversion rather than add a second one; a filter bind on such a column is
