@@ -1360,6 +1360,7 @@ A finding keeps the id given here, with its meaning in brackets.
 | M52.32 `RIGHT` join to a treat on `JOINED` (`opus` / `high`) | Defect 2 of D-419: rows whose target is of another subtype are kept | The rows equal those on `SINGLE_TABLE` where both lines can render them, else `MQ4016`; `keepsOthers` is gone from the enumeration |
 | M52.33 Rows a `RIGHT` join adds (`opus` / `high`) | Defects 4 and 5 of D-419: a step joined twice beside a lift, and an added row dropped by the semi-join of an `or` beside a to-many column | Added rows are listed with the right values, or the shape is refused by a code; both rules are gone from the enumeration |
 | M52.37 A type variable's to-one in a `doUpdate` (`opus` / `high`) | On Hibernate 6.6, `setFromRow` or `setExpression` of a to-one typed by a type variable, with a composite-id target and no `@JoinColumn`, seems to write the first key column into each | The assignment is `MQ1804` before any statement, or stores the right key, alike on both lines |
+| M52.38 `lockKeys()` over an outer join (`opus` / `high`) | A key select with a `LEFT` or `RIGHT` join sends no lock clause on PostgreSQL (both lines) and on H2 with 7.4, so `lockKeys()` locks nothing, against R-WRT-11 | Where the database can lock the root's rows the statement does, proven by a concurrent change that waits; elsewhere the write is refused before any statement |
 | M52.16 Annotation pairs and model shape | 4-M3 (`@Discriminator` outside a source model), 13-M2 (annotation pairs silently ignored), 13-L2 (generated class name unchecked), 13-L3 (model type kinds only javac refuses), 4-L3 (two models generate one name) | One matrix row per pair and per shape, class and record; no uncoded processor failure |
 | M52.17 GraphQL and Jackson | 3-M1 (connection `nodes` returns key-only rows), 3-M2 (error handler drops internal failures), 3-M3 (`graphql` uses engine members unlisted), 3-L1 (enum check compares names only), 6-L4 (null selection on a join-scoped model) | `nodes` is `MQ1323` with no SQL; an internal failure is logged once with its cause; the ArchUnit allowlist has a bad fixture |
 | M52.18 Test and portability modules | 12-M3 (six filter operators without a matcher), 6-M2 (replay lacks the "first statement only" mark), 12-L3 (child assertions reach the root plan only), 3-L7 (assertions pass with no arguments) | Every `Filters` operator has a matcher, checked by a test; a replayed `persist` line carries the mark |
@@ -1389,6 +1390,7 @@ One commit per slice, in table order (R-REL-04).
   stays a documented refusal, and a treated root's count keeps leaving out rows without a root (R-AGG-19, D-407).
 - M52.36 was found while building M52.34 and M52.35, and accepted on 2026-12-25 (`HibernateForeignKeys`, `InsertMetamodel`).
 - M52.37 was found while building M52.36, and accepted on 2026-12-26. It follows M52.33.
+- M52.38 was found while building M52.30, and accepted on 2026-12-26. It follows M52.37.
 - Processor: M52.3, M52.10, M52.16, M52.21 in that order. M52.10 also needs M52.9's rule text (D-373).
 - M52.15 follows M52.9 (`InsertMetamodel`) and M52.7 (executor). M52.19 follows every slice that adds or removes a
   throw (M52.1 to M52.18).
@@ -1574,6 +1576,9 @@ R-WRT-34. Work where the provider allows it, else a code; the two Hibernate line
 **M52.37** `core/ModelInsert.java` and `core/InsertMetamodel.java` (`checkVariableToOne`, `checkConflictCopy`, `severalColumns`: `grep -n` them).
 Spec: `api/14` R-WRT-34, D-423. `severalColumns` sees no id for such a to-one; reproduce the wrong key first, at the root and below an
 embeddable. A to-one with a declared target type keeps working.
+
+**M52.38** `core/WriteRendering.java` (`keySelect`), `jpa/KeysetWrite.java`, `jpa/DefaultModelQueryExecutor.java` (`lockKeys`: `grep -n` it).
+Spec: `api/14` R-WRT-11, AC-WRT-18. Tests: `ChunkedWriteTest`, `RightPathWriteTest` (snapshot `wrt-17-right-lock`).
 
 **M52.29** `jpa/WriteAssignments.java` (the conversion of M52.15), `hib/HibernateInsertSupport.java`, `core/ModelUpdate.java`.
 Spec: `api/14` R-WRT-14, D-122, D-420. Reuse the conversion rather than add a second one; a filter bind on such a column is
