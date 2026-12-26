@@ -256,6 +256,9 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Fixed
 
+- Updates and deletes, including entity mode, now skip rows added by a `RIGHT` or `FULL` join without a root.
+  A chunked delete could fail with `MQ2201` after removing the last matching row. A chunked insert-select
+  still raises `MQ2201` for a missing source key because the joined row may supply a target row.
 - A plain `java.util.Date` now writes and filters by the same local day or time of day. When the JVM's offset
   differed from 1970-01-01, Hibernate 6.6 and 7.4 could both store a `TIME` an hour off in bulk updates,
   `throughEntities()` and a `doUpdate`'s `set`. Insert-values rows and constants could do the same on 6.6, as

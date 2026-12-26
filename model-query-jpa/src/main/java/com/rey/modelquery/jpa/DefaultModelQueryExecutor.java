@@ -2419,7 +2419,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     () -> direct(u.distinctKeys(), whole, byKeys, repeated, run(returning)));
         }
         var keyed = new KeysetWrite.Keyed<>(rootEntity.getSimpleName(), u.primaryKey(), u.distinctKeys(),
-                run -> run == null ? u.buildKeySelect(cb, renderOptions) : u.buildKeySelect(cb, renderOptions, run),
+                run -> writeKeySelect(u.primaryKey(), cb, run == null ? u.buildKeySelect(cb, renderOptions)
+                        : u.buildKeySelect(cb, renderOptions, run), vendor.providerSupport()),
                 (on, keys) -> execute(updateStatement(on, u.buildWrite(cb, renderOptions, on::getReference, keys,
                         rootTermsOnly), added), repeated, returning),
                 u.startAfter(), u::modelKey);
@@ -2542,7 +2543,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         PersistenceContextMode mode = context.orElse(persistenceContextMode);
         logWrite(operation + " throughEntities()", write, Optional.of(chunk.orElse(ChunkOptions.defaultSize())),
                 false);
-        var keyed = new KeysetWrite.Keyed<>(rootEntity.getSimpleName(), key, distinctKeys, keySelect,
+        var keyed = new KeysetWrite.Keyed<>(rootEntity.getSimpleName(), key, distinctKeys,
+                run -> writeKeySelect(key, cb, keySelect.apply(run), vendor.providerSupport()),
                 (on, keys) -> throughEntities(on, load.apply(keys), repeated, mode,
                         entities -> perRound.accept(on, entities)),
                 startAfter, modelKey);
@@ -2699,7 +2701,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     () -> direct(d.distinctKeys(), whole, byKeys, repeated, run(returning)));
         }
         var keyed = new KeysetWrite.Keyed<>(rootEntity.getSimpleName(), d.primaryKey(), d.distinctKeys(),
-                run -> run == null ? d.buildKeySelect(cb, renderOptions) : d.buildKeySelect(cb, renderOptions, run),
+                run -> writeKeySelect(d.primaryKey(), cb, run == null ? d.buildKeySelect(cb, renderOptions)
+                        : d.buildKeySelect(cb, renderOptions, run), vendor.providerSupport()),
                 (on, keys) -> execute(deleteStatement(on, d.buildWrite(cb, renderOptions, keys, rootTermsOnly)),
                         repeated, returning),
                 d.startAfter(), d::modelKey);
@@ -4248,6 +4251,21 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     private <M> Keyset<M> keyset(ModelQuery<?, ?, M> q, PrimaryKey<M, ?> key, BuiltQuery<?> built) {
         return Keyset.of(q, key, vendor.profile().defaultAscendingNullOrdering(), providerNulls, keysetNullKeys,
                 q.source().isPresent() ? Set.of() : provenNonNullKeys(key, built, vendor.providerSupport()));
+    }
+
+    /**
+     * A RIGHT or FULL join can add rows without a root to update or delete. Exclude them before the limit so they
+     * cannot take a chunk slot. Keep partly null keys for MQ2201. An insert-select can project an added row, so
+     * its source key select skips this guard (D-425). Hibernate's entity joins can be hidden from {@code getJoins()},
+     * so the check also consults the provider.
+     */
+    static <M> BuiltQuery<M> writeKeySelect(PrimaryKey<M, ?> key, CriteriaBuilder cb, BuiltQuery<M> built,
+            Optional<ProviderSupport> provider) {
+        if (nullsRoot(built, provider)) {
+            restrictToKeys(built, cb, cb.or(key.columns().stream()
+                    .map(column -> cb.isNotNull(column.expression(built.joins()))).toArray(Predicate[]::new)));
+        }
+        return built;
     }
 
     /** A sibling RIGHT or FULL join can null even an INNER entity join whose path ends before the root (D-306). */
@@ -6163,7 +6181,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         }
         if (q.primaryKey().isEmpty() || nonUniqueSource(q) || built.query().getRoots().size() > 1
                 || built.selection().fields().stream().anyMatch(field -> field instanceof WindowField<?, ?>)
-                || readsThroughToMany(built) || nullsRoot(built)) {
+                || readsThroughToMany(built) || nullsRoot(built, vendor.providerSupport())) {
             return true;
         }
         List<Selection<?>> selected = selected(built.query());
@@ -6178,10 +6196,10 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     }
 
     /** Whether a RIGHT or FULL join of {@code built} can give a row whose root, and so its key, is NULL (D-306). */
-    private boolean nullsRoot(BuiltQuery<?> built) {
+    private static boolean nullsRoot(BuiltQuery<?> built, Optional<ProviderSupport> provider) {
         Set<FetchParent<?, ?>> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         return built.query().getRoots().stream().anyMatch(root -> hasRightOrFullJoin(root, seen)
-                || vendor.providerSupport().flatMap(support -> support.hasRightOrFullJoin(root)).orElse(false));
+                || provider.flatMap(support -> support.hasRightOrFullJoin(root)).orElse(false));
     }
 
     /**

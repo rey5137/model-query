@@ -565,9 +565,8 @@ class LiftedRightPathTest {
                         : lift.apply(read.apply(f));
                 var update = ModelUpdate.builder(items).primaryKey(PrimaryKey.of(itemId)).set(quantity, 7777)
                         .where(where).chunked(ChunkOptions.size(2)).build();
-                // One round: with the customer's last item gone, the RIGHT join of a next one adds a row without a key.
                 var delete = ModelDelete.builder(items).primaryKey(PrimaryKey.of(itemId)).where(where)
-                        .chunked(ChunkOptions.size(expected.size() + 1)).build();
+                        .chunked(ChunkOptions.size(2)).build();
                 String shape = (some ? "some rows" : "no row") + (liftFirst ? ", lift first, " : ", read first, ");
                 assertWrites(db, soft, shape + "update", x -> x.update(update),
                         "select i.id from OrderItemEntity i where i.quantity = 7777", expected.size(), expected);

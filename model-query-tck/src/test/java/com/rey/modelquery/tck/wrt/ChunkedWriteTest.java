@@ -127,7 +127,7 @@ class ChunkedWriteTest {
             f -> f.gt(CUSTOMER_REF, "#" + TEMPORARY);
 
     /** The plain-JPA callback of R-WRT-19: a resource-local {@code EntityManager} per chunk, begin, commit, close. */
-    private static class ResourceLocal implements ChunkTransactions {
+    static class ResourceLocal implements ChunkTransactions {
 
         int chunks;
 
@@ -669,7 +669,7 @@ class ChunkedWriteTest {
     }
 
     /** The built-in profile of {@code db}'s vendor. */
-    private static VendorProfile builtIn(TckDatabase db) {
+    static VendorProfile builtIn(TckDatabase db) {
         try (SessionFactory sf = JoinTestSupport.sessionFactory(db)) {
             return VendorResolver.resolve(sf, Optional.empty(), MysqlStreamingMode.ROW_BY_ROW).profile();
         }

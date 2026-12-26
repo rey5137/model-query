@@ -5752,6 +5752,23 @@ instant as a `TIME` can shift the hour when the JVM's offset on that day differs
 
 → `api/12` R-FLT-08, `api/14` R-WRT-14, R-WRT-30, R-WRT-49, AC-WRT-59.
 
+**D-425 — Updates and deletes require a root (M52.30, 2026-12-26).** A `RIGHT` or `FULL` join can add a row for a
+target that has no root, including one whose last root the preceding chunk just deleted. The filter can still
+match the target. With four items of one order, a delete in twos deleted all four and then threw `MQ2201` on
+the third select on every Tier-1 database.
+
+- Keep the join R-FLT-10 calls for. For updates and deletes with a `RIGHT` or `FULL` join in the key select, require
+  `k1 IS NOT NULL OR … OR kn IS NOT NULL` in its `WHERE`. In the join's `ON` the target would still survive.
+  With all components null there is no root to write. A partly null key reaches D-298 and fails with `MQ2201`.
+- This applies to updates and deletes, including key-first and entity writes. D-63 still counts the selected
+  rows. Rejected: discarding rows in Java after the limit. An added row could take the first slot, leaving a
+  short chunk or no cursor while matching roots remain.
+- An insert-select can project the joined order even when it has no items. R-WRT-28 requires that row too.
+  Keep it in the source key select so a missing source id raises `MQ2201` in chunked mode. Excluding it
+  would silently insert fewer rows than the unchunked statement.
+
+→ `api/14` R-WRT-11, R-WRT-17, R-WRT-28, AC-WRT-60.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.
