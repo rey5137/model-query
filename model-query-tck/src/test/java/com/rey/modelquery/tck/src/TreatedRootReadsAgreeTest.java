@@ -11,8 +11,8 @@ import com.rey.modelquery.tck.src.AgreeEntities.Depot;
 import com.rey.modelquery.tck.src.AgreeEntities.Place;
 import com.rey.modelquery.tck.src.AgreeEntities.Post;
 import com.rey.modelquery.tck.src.PathReads.Case;
-import com.rey.modelquery.tck.src.PathReads.Defect;
 import com.rey.modelquery.tck.src.PathReads.Kind;
+import com.rey.modelquery.tck.src.PathReads.Rule;
 import com.rey.modelquery.tck.src.PathReads.Site;
 import com.rey.modelquery.tck.src.PathReads.Step;
 import jakarta.persistence.InheritanceType;
@@ -39,15 +39,15 @@ class TreatedRootReadsAgreeTest {
 
     @Test
     void ac_qa_13_every_read_of_a_path_from_a_joined_treat_of_the_root_agrees() {
-        agree(InheritanceType.JOINED, 1890, 5000, Map.of(Defect.BRANCH_REFUSED, 390));
+        agree(InheritanceType.JOINED, 1890, 5000, Map.of(Rule.BRANCH_REFUSED, 390));
     }
 
     private static void agree(InheritanceType strategy, int floor, int refused,
-            Map<Defect, Integer> defects) {
+            Map<Rule, Integer> rules) {
         try (var factory = AgreeEntities.posts(TckDatabases.get(TckTarget.h2()), strategy)) {
             PathReads.run(factory, kind(strategy, false), AgreeEntities.IDS)
                     .plus(PathReads.run(factory, kind(strategy, true), AgreeEntities.IDS))
-                    .assertAgreed(floor, Map.of(MqCode.MQ4016, refused), defects);
+                    .assertAgreed(floor, Map.of(MqCode.MQ4016, refused), rules);
         }
     }
 
@@ -61,7 +61,7 @@ class TreatedRootReadsAgreeTest {
         return new Kind<>(strategy + " treat of the root" + (conditioned ? " on" : ""), AgreeEntities.POST,
                 PathReads.types(true).stream().filter(types -> types.get(0) == LEFT).toList(),
                 types -> path(types, conditioned), TreatedRootReadsAgreeTest::refusal, c -> true, c -> false,
-                c -> strategy == InheritanceType.JOINED, c -> Optional.empty());
+                c -> strategy == InheritanceType.JOINED, c -> false);
     }
 
     /**

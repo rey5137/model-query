@@ -287,6 +287,159 @@ to-one path below a `joinEntity` join: that is a `LEFT` join on the outer query,
 `inner` must sit on the given path or below it.
 See [Sub-queries and expressions](subqueries-expressions.md#exists-and-notexists).
 
+### When a RIGHT join is refused
+
+A `RIGHT` join from orders to customers keeps Cam even though Cam has no order.
+The order id in that row is null. Switching to `LEFT` keeps order 2 instead.
+Check which rows you want before changing the join. To keep every customer, you can
+start from `Customer` and join orders with `LEFT`.
+
+| Order | Reference | Customer | Sponsor | Line quantity | Member points |
+|---|---|---|---|---:|---:|
+| 1 | A1 | Ana | Bo | 6 | — |
+| 2 | A2 | — | — | 6 | — |
+| 3 | A3 | Bo | — | — | 7 |
+| — | — | Cam | — | — | — |
+
+These examples use `Order.customer`, `Customer.sponsor`, an element collection `Order.lines`
+and `Member extends Customer` with `JOINED` inheritance. The helper prints each pair as a string.
+Use the standard `JoinType` constants. Each example runs separately. Calling either API with
+`failing` instead of `query` throws before SQL, even for a count that skips the selected value.
+
+```java
+static final TableField<Order, Order> orders = TableField.root(Order.class);
+static final ColumnField<Object, Order, Long> id = ColumnField.of(Object.class, orders, "id", Long.class);
+static final TableField<Order, Line> lines = TableField.join(orders, "lines", LEFT);
+static final ColumnField<Object, Line, Integer> quantity =
+        ColumnField.of(Object.class, lines, "quantity", Integer.class);
+
+static ModelQuery<Order, Long, Object> rows(ColumnField<Object, ?, ?> column,
+        UnaryOperator<Filters<Object>> filter) {
+    return ModelQuery.<Order, Object>builder(orders, r -> Arrays.asList(r.get(id), r.get(column)).toString())
+            .select(SelectSet.of(id, column)).primaryKey(PrimaryKey.of(id)).where(filter).build();
+}
+```
+
+#### I got `MQ1326` about a collection filter
+
+Find Cam or a customer with an order for at least five units on a line. Looking up the
+whole alternative by order id would lose Cam. Ask about the line inside `exists` so the
+name alone can still qualify.
+
+```java
+var customer = TableField.<Order, Customer>join(orders, "customer", RIGHT);
+var name = ColumnField.of(Object.class, customer, "name", String.class);
+var failing = rows(name, f -> f.or(a -> a.eq(name, "Cam"), b -> b.gte(quantity, 5)));
+var query = rows(name, f -> f.or(a -> a.eq(name, "Cam"),
+        b -> b.exists(lines, i -> i.gte(quantity, 5))));
+```
+
+=== "Plain JPA"
+
+    ```java
+    List<Object> rows = executor.list(query, Limit.unlimited());
+    ```
+
+=== "Spring repository"
+
+    ```java
+    List<Object> rows = repository.findAll(query, Limit.unlimited());
+    ```
+
+The rows are `[1, Ana]` and `[null, Cam]`. In tests this change recovered the missing rows in
+800 of 826 queries. In the other 26 a subquery also read the same step as an alternative.
+Those queries still fail for the [second reason](#i-got-mq1326-about-a-second-read).
+
+For a `LEFT` join, `isNull(quantity)` can mean no lines **or** a line with a null quantity.
+Use `f.or(a -> a.not(i -> i.exists(lines)), b -> b.exists(lines, i -> i.isNull(quantity)))`.
+When a separate `notExists` already rules out every line (for example by testing a
+non-null line id on an entity collection), only absence matters. Write
+`f.not(i -> i.exists(lines))`. This includes customers without an order and orders
+without lines. An empty filter like `i -> i` in `notExists` skips the test.
+
+You may get this message even if every customer currently has an order. A custom predicate
+or operator can also hide a guarantee from the library. Write `f.isNotNull(id)` for a required
+order or `f.gte(quantity, 5)` for a required line when that is the intended test. These typed
+tests can establish that no customer without an order should match.
+
+#### I got `MQ1326` about a second read
+
+Find orders sponsored by Bo or numbered 3, and check that the sponsor's name appears in
+the customer table. The `or` and the subquery can see different values for a sponsor
+without a matching order. The subquery can then miss a match or count zero. This can go
+unnoticed when no unmatched sponsor qualifies.
+
+```java
+static ModelQuery<Order, Long, Object> sponsor(JoinType type) {
+    var customer = TableField.<Order, Customer>join(orders, "customer", INNER);
+    var sponsor = TableField.<Customer, Customer>join(customer, "sponsor", type);
+    var name = ColumnField.of(Object.class, sponsor, "name", String.class);
+    var other = ColumnField.of(String.class, TableField.root(Customer.class), "name", String.class);
+    var reference = ColumnField.of(Object.class, orders, "reference", String.class);
+    return rows(reference, f -> f.or(a -> a.eq(name, "Bo"), b -> b.eq(id, 3L))
+            .exists(SubSelect.of(other), (i, outer) -> i.compare(other, Op.EQ, outer.column(name))));
+}
+```
+
+Here we want orders, so use `LEFT` for `sponsor`. Both reads now see Bo for order 1.
+Order 3 has no sponsor. The only row is `[1, A1]`.
+
+```java
+var failing = sponsor(RIGHT);
+var query = sponsor(LEFT);
+```
+
+=== "Plain JPA"
+
+    ```java
+    List<Object> rows = executor.list(query, Limit.unlimited());
+    ```
+
+=== "Spring repository"
+
+    ```java
+    List<Object> rows = repository.findAll(query, Limit.unlimited());
+    ```
+
+#### I got `MQ4016` about other subtypes
+
+Only Bo is a member. Treating a `RIGHT` customer join as `Member` can still include
+customers of other types. A filter on an earlier step can hide this in today's data.
+To list all orders with points where available, use `LEFT`.
+
+```java
+static ModelQuery<Order, Long, Object> members(JoinType type) {
+    var member = TableField.<Order, Customer>join(orders, "customer", type).treat(Member.class);
+    var points = ColumnField.of(Object.class, member, "points", Integer.class);
+    return rows(points, f -> f);
+}
+```
+
+```java
+var failing = members(RIGHT);
+var query = members(LEFT);
+```
+
+=== "Plain JPA"
+
+    ```java
+    List<Object> rows = executor.list(query, Limit.unlimited());
+    ```
+
+=== "Spring repository"
+
+    ```java
+    List<Object> rows = repository.findAll(query, Limit.unlimited());
+    ```
+
+The rows are `[1, null]`, `[2, null]` and `[3, 7]`. Cam drops out. To keep members without orders,
+start from `Member`. If you only want positive points, a required `f.gt(points, 0)` on the treated
+path excludes other subtypes because `Member` declares `points`. A field declared by an intermediate
+entity may still have a value for another subtype. A null-safe comparison or a function such as
+`coalesce` can also match a row without a member.
+See [other subtype refusals](inheritance-roots.md#capability-refusal-mq4016).
+
+
 ### Custom predicates in `exists`
 
 If you see `MQ1325` or `MQ1108`, start with the path and alias in the exception. Hibernate can

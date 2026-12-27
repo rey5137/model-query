@@ -761,7 +761,7 @@ public final class ModelQuery<E, K, M> {
         Expression<?> key = parentKey.path(parent);
         Function<JoinContext, List<Predicate>> render = joins -> joins.childCorrelation(owner, parent, correlation);
         return assembleCorrelatedChild(query, child, childRoot, key,
-                (joins, toMany) -> toMany ? List.of(semiJoin(query, joins, render)) : render.apply(joins),
+                correlation, (joins, toMany) -> toMany ? List.of(semiJoin(query, joins, render)) : render.apply(joins),
                 (scratch, joins) -> {
                     JoinContext probeParent = joins.correlationParent(scratch.from(parentEntity), scratch,
                             scope, parentFilters);
@@ -790,7 +790,7 @@ public final class ModelQuery<E, K, M> {
                     }
                     return parent.renderReferenceCorrelation(owner, correlation);
                 }));
-        return assembleCorrelatedChild(query, child, childRoot, null, reference,
+        return assembleCorrelatedChild(query, child, childRoot, null, correlation, reference,
                 (scratch, joins) -> reference.apply(joins, false));
     }
 
@@ -800,7 +800,8 @@ public final class ModelQuery<E, K, M> {
      * told whether {@code probe}, the correlation rendered over a throwaway root, joins a collection of the child.
      */
     private BuiltQuery<M> assembleCorrelatedChild(CriteriaQuery<Tuple> query, JoinContext child, Root<E> childRoot,
-            Expression<?> key, BiFunction<JoinContext, Boolean, List<Predicate>> render,
+            Expression<?> key, List<Filter> correlation,
+            BiFunction<JoinContext, Boolean, List<Predicate>> render,
             BiConsumer<Subquery<Integer>, JoinContext> probe) {
         Walk walk = joinSources(query, child, childRoot, childRoot);
         BuiltQuery<M> built = assemble(query, child, Phase.MODEL, key, List.of(), walk, true);
@@ -816,6 +817,7 @@ public final class ModelQuery<E, K, M> {
         restrictions.addAll(render.apply(child, toMany));
         query.where(restrictions.toArray(Predicate[]::new));
         child.checkJoinFilters();
+        child.checkRightJoins(conditions.where(), ConditionGroup.conditions(correlation));
         child.finish();
         return built;
     }
@@ -1337,6 +1339,7 @@ public final class ModelQuery<E, K, M> {
         }
         if (!correlatedChild) {
             joins.checkJoinFilters();
+            joins.checkRightJoins(conditions.where(), List.of());
         }
         return built(query, joins, selection, parentKey, walk);
     }
@@ -1434,6 +1437,7 @@ public final class ModelQuery<E, K, M> {
         restrictions.add(cb.equal(inner, joins.root()));
         restrictions.addAll(render.apply(innerJoins));
         sub.select(cb.literal(1)).where(restrictions.toArray(Predicate[]::new));
+        joins.semiJoined(innerJoins);
         joins.adoptForeignKeyReads(innerJoins);
         joins.adoptJoinFilters(innerJoins);
         joins.addSubqueryBinds(innerJoins);
@@ -2346,6 +2350,9 @@ public final class ModelQuery<E, K, M> {
          * The {@code WHERE} predicate: {@code filters} receives an empty {@link Filters}, and every filter it adds is
          * ANDed. It runs once, here, so a {@code null} value fails now with {@code MQ1301}; the query keeps only what
          * it recorded. Replaces any predicate set before. Without it the query has no predicate (api/11 §5).
+         * A collection filter that can keep rows without a root can lose them beside a RIGHT join
+         * ({@code MQ1326} at execution). Use {@code exists} for a positive collection test. A typed term
+         * requiring the root also suffices where those rows should go.
          */
         public Builder<E, K, M> where(UnaryOperator<Filters<M>> filters) {
             return new Builder<>(root, mapper, columns, primaryKey, orderBy, keyset, primaryKeyFirst, afterMap,

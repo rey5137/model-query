@@ -136,24 +136,28 @@ one to three and pair of reading sites, less what D-419 leaves out by rule. Ever
 satisfies relations between queries and is sorted as asked, since all reads can be wrong alike. The rows a `RIGHT` join
 adds are worked out from the fixture. State each refusal by shape, code and rule, and hold every read to it. Give the
 cases that agree a floor and the refusals an exact count. A few shapes also match SQL written by hand on every vendor.
-Set a known defect's cases apart only by a named rule that D-419 lists, and there hold the wrong rows to what the defect
-says. Defect 2 lists every right row and some it should not. Defects 3 to 5 are pinned as expected results inside
-cases that agree. Each remaining defect has an exact count. The cases of defect 1 must agree (D-426).
+D-419 defect 1 must agree (D-426). Defect 3 retains 390 refused alternatives on a treated JOINED root.
+For defects 2, 4 and 5 require refusals by shape (D-431). Do not accept extra or missing rows. If removing
+a term for a comparison would leave an unsafe collection test, use an explicit path `exists` for that arm.
 
 D-429 adds a thirteenth site, a custom `isNull` beside the existing `isNotNull` in a to-many `exists`.
 Derive the missing targets from the fixture, including rejected conditions and required steps. A required
 step with no target cannot match even a null test. An empty answer here must match that reference. Keep
 the existing empty-result limit for the original sites. Compare 25 shapes with hand-written SQL on each
-vendor. Both Hibernate lines have the following floors (49,496 agreeing in all) and exact refusals.
+vendor. Both Hibernate lines have these floors (48,044 agreeing in all) and exact list refusals.
+The two `MQ1326` columns count conflicting reads first, then unproven collection filters (R-FLT-27, R-EXE-16).
 
-| Kind | Agree | Refused |
-|---|---:|---|
-| To-one | 11,232 | 0 |
-| Embeddable | 11,232 | 0 |
-| Entity join | 19,120 | `MQ1302` 294, `MQ1304` 3,294, `MQ1311` 2,412, `MQ1911` 698 |
-| Treat of the root, for each strategy | 1,890 | `MQ4016` 5,000 |
-| Treat of a path, `SINGLE_TABLE` | 2,139 | `MQ4016` 23,445 |
-| Treat of a path, `JOINED` | 1,993 | `MQ4016` 23,445 |
+| Kind | Agree | Two reads | Collection | Other refusals |
+|---|---:|---:|---:|---|
+| To-one | 10,846 | 18 | 368 | 0 |
+| Embeddable | 10,846 | 18 | 368 | 0 |
+| Entity join | 18,456 | 8 | 656 | `MQ1302` 294, `MQ1304` 3,294, `MQ1311` 2,412, `MQ1911` 698 |
+| Treat of the root, each strategy | 1,890 | 0 | 0 | `MQ4016` 5,000 |
+| Treat of a path, `SINGLE_TABLE` | 2,139 | 0 | 0 | `MQ4016` 23,445 |
+| Treat of a path, `JOINED` | 1,977 | 0 | 0 | `MQ4016` 23,607 |
+
+Of the last row, 162 lists now refuse under R-VND-26. Exactly 117 previously refused lists now also
+refuse their formerly admitted count. Count those separately without adding them to the list total.
 
 **R-QA-17** Apply RFC 0029 Part C to every optimisation. Its adoption decision records the reference switch, the
 catalogue with path assertions and fault tests, the benchmark result, and the supported reference path (R-REL-16).
@@ -214,3 +218,4 @@ R-ERR-06. Never add one. Check processor messages under `processor/32` R-DIAG-05
 | AC-QA-12 | Startup rejects unresolved paths and cold/warm violations before timing and reports paired P and s2/s1. |
 | AC-QA-13 | Every read of an enumerated path returns `list`'s rows, `list` holds the relations of D-419, refusals are the stated ones, and the written shapes match native SQL on every Tier-1 vendor, on both Hibernate lines (R-QA-19). |
 | AC-QA-14 | Every `MqCode` has both rows and every code outside the frozen older set has a guide action (R-QA-20). |
+| AC-QA-15 | Pin each D-431 refusal by shape and code, including the count-only cases, on both lines (R-QA-19). |

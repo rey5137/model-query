@@ -110,6 +110,10 @@ public final class TableField<P, T> {
 
     /**
      * This node read as a strict entity subtype, sharing its treated Criteria node per statement (R-COL-34).
+     * On JOINED, a RIGHT step can include other subtypes ({@code MQ4016} at execution). Require the subtype
+     * with a test such as {@code isNotNull} on a column of the requested subtype or the step's own entity.
+     * A column of an intermediate entity, a null-safe comparison or a function does not establish the subtype.
+     * Alternatively use LEFT if unmatched targets can go, or start the query at the target.
      *
      * @throws ModelQueryDefinitionException {@code MQ1106} for an improper subtype, a source, another treat or the
      *     root of an entity join, which is no association to treat (D-379)
@@ -158,6 +162,9 @@ public final class TableField<P, T> {
 
     /**
      * A join from {@code parent} along {@code attribute}.
+     * A RIGHT step read differently by a sub-query and an outer branch, or beside a collection filter
+     * that can match without the root, can fail with {@code MQ1326}. Try {@code exists} for the collection
+     * or use LEFT if the result should include unmatched parents instead of unmatched targets.
      *
      * @throws ModelQueryDefinitionException {@code MQ1905} when {@code parent} is a source root, which has no
      *     associations to join (R-SRC-10)

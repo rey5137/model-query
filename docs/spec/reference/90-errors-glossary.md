@@ -45,6 +45,7 @@ R-QA-20 covers the checks.
 | Id | Acceptance criterion |
 |---|---|
 | AC-ERR-02 | Each reason for `MQ1108` and `MQ1325` has an exact code and full message test. The rewrites in the guide return the stated rows against native SQL (R-ERR-06). |
+| AC-ERR-03 | Both `MQ1326` reasons and the new `MQ4016` reason give exact messages and tested fixes (R-ERR-06). |
 
 ## 2. `MQ1xxx` — query definition
 
@@ -100,6 +101,7 @@ aggregates, `MQ15xx` expressions (D-115), `MQ16xx` bulk writes, `MQ17xx` fetch p
 | `MQ1323` | GraphQL selection cannot be mapped. | `integration/51` R-GQL-02, D-329 |
 | `MQ1324` | A filter on a binder's allow-list has a reserved name (`page`, `size`, `sort` or the `reserving` keys); raised by `bind` on every call. An application error, not a request error. | `api/12` R-FLT-30, D-374 |
 | `MQ1325` | A join in `exists` could lose or repeat rows or test another link. Declare the path and [test the element or link directly](../../site/docs/filters.md#custom-predicates-in-exists). | `api/12` R-FLT-11, D-429 |
+| `MQ1326` | Two reads of a RIGHT step disagree or a collection test risks lost rows. | R-FLT-27, R-EXE-16, D-431 |
 | `MQ1401` | A selected non-aggregate column or expression does not fit the group-by | `api/13` R-AGG-08, R-AGG-14 |
 | `MQ1402` | Keyset paging or primary-key-first on a grouped query | `api/13` R-AGG-10 |
 | `MQ1403` | `Agg.sum` or `Agg.sumAsLong` over a column whose SQL sum type differs from the declared result type | `api/13` R-AGG-03 |
@@ -303,7 +305,7 @@ The runtime check shares one processor code.
 
 | `MQ4014` | Ranked child preflight requires a provider padding bound even without an `IN` filter (`api/15` R-FCH-27, D-348). The persistence provider lacks a renderer the query needs: a source, an ordered sub-query, a source feature or a treated path. `ProviderSupport#sources()`, `subqueries()` or `treats(emf)` is empty — `treats(emf)` on a Hibernate minor outside 6.6.x and 7.4.x included — there is no `ProviderSupport`, Hibernate's `hibernate.jpa.compliance.query=true` refuses `first` or a treated path, a `typeOf` or a non-empty `ofType`/`notOfType` (no `TreatRenderer`; for `ofType`/`notOfType` also no metamodel from the executor), a `SourceRenderer` default refuses recursive CTEs, joined sources (`join`), windows or set operations, or a tree renderer returns no duplicate-key check (`RecursiveCte.duplicateKey` is `null`), or an operator that `requires` an `OperatorFeature` is rendered with no operator gate or with a gate whose provider fact (`ProviderSupport#operators(emf, feature)`, false by default and with no `ProviderSupport`) answers false, or an `Agg.avgExact` has no `AggregateRenderer#exactAverage`, or an `Agg.firstBy` has no `AggregateRenderer#firstBy` (or no native `FILTER` form when filtered), after the vendor check (`MQ4015`) passed. At build time, before any statement; `PortabilityCheck` reports the reason per declared target with no database; also a missing `ProviderSupport#entityJoins()` hook or one unable to attach to the root, after vendor `MQ4015` and the SourceRenderer `MQ4014` (R-SRC-24, R-VND-32, D-193); also an `EntityJoinRenderer` that does not call `on` exactly once, returns a join other than the one it passed to `on`, or returns one with no `ON` (read through `Join#getOn` or a public `getOn()` on a public type the returned object implements; none means unverified), or whose `getOn` throws or cannot be invoked, naming the renderer class (R-VND-32, AC-VND-22, D-196) | `api/10` R-COL-32, `api/17` R-SRC-11, R-SRC-14, R-SRC-22, `vendor/40` R-VND-21, R-VND-25, R-VND-26, R-VND-23, R-COL-36, R-FLT-28, R-FLT-20, R-AGG-16, R-AGG-18, R-VND-30, D-143, D-147, D-150, D-154, D-167 |
 | `MQ4015` | A vendor fact only: the target's vendor lacks a source, operator or aggregate feature. `VendorProfile#sources(SourceFeature)` answers false for a source feature the query uses (a joined source's included: `CTE` on `OTHER`, `RECURSIVE_COMPOSITE_KEY` for a joined walk on H2; an entity join anchored on a joined source needs `CTE`, one anchored on the root's columns needs none, R-SRC-25), `VendorProfile#operators(OperatorFeature)` answers false for the feature an `op` requires (checked before the provider's `MQ4014`), `VendorProfile#aggregates(AggregateFeature)` answers false for `FIRST_BY` under an `Agg.firstBy` (checked before the provider's `MQ4014`), or a recursive source's `maxDepth + 2`, a joined walk's included, exceeds `VendorProfile#maxRecursionDepth()`. The message names the feature or the depth, the vendor and the query (for an `op`, the operator and the column); before any statement. Missing provider renderers, including `SourceRenderer` defaults, are MQ4014 | `api/17` R-SRC-08, R-SRC-11, R-SRC-21, R-SRC-25, `vendor/40` R-VND-21, R-VND-22, R-VND-23, D-143, D-150, D-167, D-197 |
-| `MQ4016` | The provider's `TreatRenderer` refuses a treated site, a joined source's body included, for its shape, anchoring and uses on this line and strategy, or the engine refuses it whatever the renderer says: a `CHILD` statement, a treated bulk write `where` (including a detected Criteria treat in a wrapped update or delete filter, D-326) or returning model, a treated group key, aggregate argument or window argument, a `typeOf` read (select, order or group key) over a LEFT-joined node; a `typeOf` order on a `JOINED` root without a discriminator (Hibernate's table); a mapping variant or a composite id gates it; a `distinct()` query or a non-ALL set operation, nested ones included, would need the hidden id anchor, or a set operation needs it with a grouped, recursive or source-over-source branch, which can't select it, or with branches whose root ids differ in type; or the preflight finds the statement's translation narrowed or unrecognised. A wrapped filter refusal names the label and the type of the node being treated. Other site refusals name the model, attribute, shape, uses, root strategy and reason. Before any statement | `api/10` R-COL-35, R-COL-36, `engine/20` R-EXE-05, `vendor/40` R-VND-26, `api/14` R-WRT-11, `api/17` R-SRC-20, R-SRC-21, D-154, D-326, D-399 |
+| `MQ4016` | Unsafe subtype read or write, including extra subtypes on RIGHT. | R-COL-35–36, R-VND-26, R-WRT-11 |
 | `MQ4018` | Profile supports `RECURSIVE` but lacks `RECURSIVE_DERIVED_READ` at this version. | R-SRC-11, D-269 |
 | `MQ4019` | Profile supports `RECURSIVE` but lacks `CHECKED_TREE_READ` at this version. | R-SRC-11, D-303 |
 | `MQ4020` | GraphQL schema does not match the model mapping. | `integration/51` R-GQL-03, D-328 |
@@ -320,6 +322,17 @@ When a key join needs a statement check, `MQ4014` means the provider has no stat
 cannot join the check to the payload. `MQ4015` means the vendor cannot join the check to its payload
 (`VendorProfile#statementKeyChecks()` is false). Preflight raises these refusals before SQL and `PortabilityCheck`
 reports them per target (`api/17` R-SRC-27, `vendor/40` R-VND-34).
+
+For `MQ4016` the provider checks shape, anchoring and uses for its line and inheritance strategy,
+including joined source bodies. The engine also checks child statements, treated bulk filters and
+returning models, group keys, aggregate and window arguments, `typeOf` on LEFT joins and `typeOf`
+ordering on JOINED roots without a discriminator. Mapping variants and composite ids can restrict
+support. A required hidden id anchor rules out `distinct()` and non-ALL set operations, including
+nested ones, and branches with incompatible id types or grouped, recursive or source-over-source
+branches that cannot project the anchor. Preflight rejects narrowed or unrecognised translations
+and treated RIGHT steps that could keep other subtypes. All checks precede SQL. A wrapped write
+filter names the label and treated type. Site refusals identify model, attribute, shape, uses,
+strategy and reason (R-EXE-05, R-SRC-20, R-SRC-21, D-154, D-326, D-399, D-431).
 
 ## 6. Glossary
 

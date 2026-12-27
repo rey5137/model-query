@@ -31,6 +31,14 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Changed
 
+- **Breaking change** Some reads with `RIGHT` now fail before SQL, including counts. Look for
+  `MQ1326` when a collection filter can match without the root or a subquery and an `or` or `not`
+  read the same `RIGHT` step below `INNER`. Try `exists` for a positive collection test. Express
+  a required root with a typed filter if a custom predicate hides it. On `JOINED`, `MQ4016` also
+  covers a treated `RIGHT` step that could include other subtypes. Use `LEFT` if you can drop
+  unmatched targets or start from the other entity to keep them. See the
+  [examples and resulting rows](docs/site/docs/filters.md#when-a-right-join-is-refused).
+
 - **Breaking:** A custom predicate or operator in `exists` or `notExists` can now return orders
   that were lost when a related row was missing. Recheck saved results and bulk write filters.
   MySQL may now select matching keys into memory before updating or deleting.

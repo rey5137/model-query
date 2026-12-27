@@ -121,42 +121,24 @@ final class PathReads<E> {
      * @param treated the cases that read a treat, whose count is of the root's ids, not of rows (R-AGG-19)
      * @param unwalked the cases whose keyset reads are {@code MQ4016}, though {@code list} runs
      * @param lone the cases whose {@code exists} is {@code MQ4016} as a branch of an {@code or}, though not alone
-     * @param stray the target that a known defect wrongly finds in a case, which must so list too many rows
+     * @param unsafeTreat a RIGHT treat that could admit other subtypes (R-VND-26)
      */
     record Kind<E>(String name, Root<E> root, List<List<JoinType>> types,
             Function<List<JoinType>, List<Step>> path, Function<Case, Optional<MqCode>> refusal,
             Predicate<Case> treated, Predicate<Case> unwalked, Predicate<Case> lone,
-            Function<Case, Optional<Stray>> stray) {
+            Predicate<Case> unsafeTreat) {
 
         /** A kind whose paths have no treat. */
         Kind(String name, Root<E> root, List<List<JoinType>> types, Function<List<JoinType>, List<Step>> path,
                 Function<Case, Optional<MqCode>> refusal) {
-            this(name, root, types, path, refusal, c -> false, c -> false, c -> false, c -> Optional.empty());
+            this(name, root, types, path, refusal, c -> false, c -> false, c -> false, c -> false);
         }
     }
 
-    /** The known defects of D-419, open and not fixed here, each with an exact number of cases. */
-    enum Defect {
-        /** A case lists rows whose target is of another subtype than the treat's. */
-        OTHERS_KEPT,
-        /** A count includes those rows, where {@code list} is refused. */
-        OTHERS_COUNTED,
-        /** An {@code exists} that runs alone is refused as a branch of an {@code or}. */
-        BRANCH_REFUSED,
-        /** An {@code or} and a lift of the same path join a step twice. */
-        JOINED_TWICE,
-        /** The lift is so null in a row a {@code RIGHT} join adds, and the rows listed are wrong. */
-        LIFTED_NULL,
-        /** An {@code or} beside a to-many column drops a row a {@code RIGHT} join adds, though a branch is true. */
-        ADDED_DROPPED
+    /** Additional refusals by rule, including those affecting only a count or a branch. */
+    enum Rule {
+        RIGHT_TREAT, COUNT_ONLY, SECOND_READ, COLLECTION, BRANCH_REFUSED
     }
-
-    /**
-     * What a known defect finds at {@code step}, counted from one, where the step itself has no target.
-     *
-     * @param target the row found from one of the step before
-     */
-    record Stray(int step, UnaryOperator<Place> target) {}
 
     /** A path's join types and the sites that read it, {@code second} null for a site alone. */
     record Case(List<JoinType> types, Read first, Read second) {
@@ -205,7 +187,7 @@ final class PathReads<E> {
         final List<String> failures = new ArrayList<>();
         final Map<String, Integer> failuresByRelation = new TreeMap<>();
         final Map<MqCode, Integer> refused = new EnumMap<>(MqCode.class);
-        final Map<Defect, Integer> defects = new EnumMap<>(Defect.class);
+        final Map<Rule, Integer> rules = new EnumMap<>(Rule.class);
         int run;
         /** Cases that list no row, which only their relations compare with anything. */
         int empty;
@@ -216,8 +198,8 @@ final class PathReads<E> {
             failures.add(relation + ": " + shape + ": " + detail);
         }
 
-        private void pin(Defect defect) {
-            defects.merge(defect, 1, Integer::sum);
+        private void pin(Rule rule) {
+            rules.merge(rule, 1, Integer::sum);
         }
 
         Result plus(Result other) {
@@ -225,7 +207,7 @@ final class PathReads<E> {
             other.failuresByRelation.forEach((name, count) -> failuresByRelation.merge(name, count, Integer::sum));
             other.refused.forEach((code, count) -> refused.merge(code, count, Integer::sum));
             run += other.run;
-            other.defects.forEach((defect, count) -> defects.merge(defect, count, Integer::sum));
+            other.rules.forEach((rule, count) -> rules.merge(rule, count, Integer::sum));
             empty += other.empty;
             nullCases += other.nullCases;
             return this;
@@ -233,13 +215,13 @@ final class PathReads<E> {
 
         /**
          * No case failed, at least {@code floor} ran, so that no new refusal or exclusion passes unseen,
-         * {@code codes} refused as many as it says, and each known defect shows in as many as {@code known} says.
+         * {@code codes} refused as many as it says, and each rule shows in as many as {@code known} says.
          */
-        void assertAgreed(int floor, Map<MqCode, Integer> codes, Map<Defect, Integer> known) {
+        void assertAgreed(int floor, Map<MqCode, Integer> codes, Map<Rule, Integer> known) {
             // One defect fails every case of its shape, so the first few say what it is.
             assertThat(failures).as("%s failures %s%n%s", failures.size(), failuresByRelation,
                     failures.stream().limit(40).collect(Collectors.joining(System.lineSeparator()))).isEmpty();
-            assertThat(defects).as("cases of each known defect").isEqualTo(known);
+            assertThat(rules).as("cases of each rule").isEqualTo(known);
             assertThat(run).as("cases run").isGreaterThanOrEqualTo(floor);
             assertThat(empty).as("cases that list no row").isLessThanOrEqualTo((run - nullCases) / 20);
             assertThat(refused).isEqualTo(codes);
@@ -346,18 +328,26 @@ final class PathReads<E> {
                 treated = kind.treated().test(c);
                 String shape = kind.name() + " " + c;
                 Optional<MqCode> refusal = kind.refusal().apply(c);
-                Optional<Stray> stray = kind.stray().apply(c);
                 if (refusal.isPresent()) {
-                    result.refused.merge(refusal.get(), 1, Integer::sum);
-                    // Any other code comes when the query is built, before a count can run.
                     var counted = refusal.filter(MqCode.MQ4016::equals).flatMap(code -> counted(c, left));
-                    if (counted.isPresent() && stray.isPresent()) {
-                        result.pin(Defect.OTHERS_COUNTED);
+                    if (counted.isPresent() && kind.unsafeTreat().test(c)) {
+                        result.pin(Rule.COUNT_ONLY);
+                        reject(shape, c, refusal.get(), Optional.empty());
+                    } else {
+                        reject(shape, c, refusal.get(), counted);
                     }
-                    failing(shape, () -> refused(shape, () -> terms(c), refusal.get(), counted, stray));
+                } else if (kind.unsafeTreat().test(c)) {
+                    result.pin(Rule.RIGHT_TREAT);
+                    reject(shape, c, MqCode.MQ4016, Optional.empty());
+                } else if (!treated && secondRead(c)) {
+                    result.pin(Rule.SECOND_READ);
+                    reject(shape, c, MqCode.MQ1326, Optional.empty());
+                } else if (!treated && splitCollection(c)) {
+                    result.pin(Rule.COLLECTION);
+                    reject(shape, c, MqCode.MQ1326, Optional.empty());
                 } else {
-                    failing(shape, () -> relate(shape, c, left, agree(shape, c), stray));
-                    stray.ifPresentOrElse(ignored -> result.pin(Defect.OTHERS_KEPT), () -> result.run++);
+                    failing(shape, () -> relate(shape, c, left, agree(shape, c)));
+                    result.run++;
                 }
             }
         }
@@ -393,12 +383,14 @@ final class PathReads<E> {
         });
     }
 
-    /**
-     * Every read of {@code terms}' query is refused with {@code code}, but for a count that is {@code counted}, or that
-     * and some of the roots with a {@code stray}.
-     */
+    private void reject(String shape, Case c, MqCode code, Optional<Supplier<Integer>> counted) {
+        result.refused.merge(code, 1, Integer::sum);
+        String reason = code != MqCode.MQ1326 ? "" : secondRead(c) ? "a second read" : "the collection filter";
+        failing(shape, () -> refused(shape, () -> terms(c), code, counted, reason));
+    }
+
     private void refused(String shape, Supplier<List<Term>> terms, MqCode code, Optional<Supplier<Integer>> counted,
-            Optional<Stray> stray) {
+            String reason) {
         Supplier<ModelQuery.Builder<E, Long, Object>> builder = () -> query(terms.get());
         try {
             builder.get().build();
@@ -417,14 +409,15 @@ final class PathReads<E> {
                     result.fail("not refused", shape, name + ": expected " + code + " but " + returned);
                     return;
                 }
-                long least = counted.get().get() + (stray.isPresent() ? 1 : 0);
-                long most = counted.get().get() + stray.map(this::strays).orElse(0L);
-                long count = Long.parseLong(returned.toString());
-                if (count < least || count > most) {
-                    result.fail("counted wrong", shape, name + ": expected " + least + " to " + most + " but " + count);
+                int expected = counted.get().get();
+                if (Long.parseLong(returned.toString()) != expected) {
+                    result.fail("counted wrong", shape, name + ": expected " + expected + " but " + returned);
                 }
             } catch (ModelQueryException e) {
                 refusedAs(name, shape, code, e);
+                if (name.equals("list") && !e.getMessage().contains(reason)) {
+                    result.fail("wrong refusal reason", shape, e.getMessage());
+                }
                 if (counted.isPresent() && name.contains("ount only")) {
                     result.fail("count refused", shape, name + ": " + e.getMessage());
                 }
@@ -452,13 +445,7 @@ final class PathReads<E> {
                 .doesNotHaveDuplicates();
         // Only a treated root is counted so, and it joins the to-many that list reads in a semi-join.
         if (treated || c.depth(EnumSet.of(Site.OR_TO_MANY)) == 0) {
-            if (joinedTwice(c, Site.LIFT)) {
-                soft.assertThatThrownBy(() -> CountJoins.assertAsListed(factory, query))
-                        .as("a step joined twice").isInstanceOf(AssertionError.class)
-                        .hasMessageContaining("row-changing joins of the count");
-            } else {
-                soft.check(() -> CountJoins.assertAsListed(factory, query));
-            }
+            soft.check(() -> CountJoins.assertAsListed(factory, query));
         }
         // A RIGHT join adds rows without a root, which have no key to page or export by (R-PAG-03).
         var paged = new ArrayList<>(terms);
@@ -478,24 +465,36 @@ final class PathReads<E> {
         return all;
     }
 
-    /**
-     * Beside a lift of the same path, {@code list} joins an {@code or}'s {@code RIGHT} step below an {@code INNER} one
-     * twice, and the lift reads neither, but a {@code LEFT} join of its own. In a row that the {@code RIGHT} join adds
-     * it so finds no target, where it should share the join (R-FLT-27). A {@code notExists} does share it. A
-     * root-id count leaves one of the two out.
-     */
-    // Open, not fixed here (D-419); drop this rule with its fix.
-    private boolean joinedTwice(Case c, Site lift) {
-        if (lift != Site.LIFT && lift != Site.LIFT_EXISTS) {
+    /** R-FLT-27: a branch and a lift share a RIGHT step below an INNER on the same entity. */
+    private boolean secondRead(Case c) {
+        int lift = c.depth(EnumSet.of(Site.LIFT, Site.LIFT_EXISTS));
+        int branch = c.depth(EnumSet.of(Site.OR, Site.OR_TO_MANY));
+        // A selected count stays outside the collection sub-query. Only a bound entity join still
+        // provides the same base there. A lifted exists moves into that sub-query with the branch.
+        if (bound() == 0 && c.depth(EnumSet.of(Site.OR_TO_MANY)) > 0 && c.depth(EnumSet.of(Site.LIFT)) > 0) {
             return false;
         }
-        int both = Math.min(c.depth(EnumSet.of(lift)), c.depth(EnumSet.of(Site.OR)));
-        var steps = c.types().subList(Math.min(bound(), both), both);
+        int shared = Math.min(lift, branch);
+        var steps = c.types().subList(Math.min(bound(), shared), shared);
         return steps.contains(INNER) && steps.lastIndexOf(RIGHT) > steps.indexOf(INNER);
     }
 
-    private boolean joinedTwice(Case c) {
-        return joinedTwice(c, Site.LIFT) || joinedTwice(c, Site.LIFT_EXISTS);
+    /** R-EXE-16: a collection arm can match without the root unless some term needs that root. */
+    private boolean splitCollection(Case c) {
+        int direct = Math.max(bound(), c.depth(Site.RIGHT_JOINED));
+        return c.depth(EnumSet.of(Site.OR_TO_MANY)) > 0 && c.types().subList(0, direct).contains(RIGHT)
+                && c.reads().stream().noneMatch(read -> needsRoot(c, read));
+    }
+
+    private boolean needsRoot(Case c, Read read) {
+        // Beyond the first entity join a read can refer to another root.
+        boolean own = path.subList(0, read.depth()).stream().noneMatch(step -> step.bound() != null);
+        return switch (read.site()) {
+            case IN_TO_MANY, NULL_IN_TO_MANY -> true;
+            case EXISTS, NESTED, NESTED_OR -> own;
+            case OR_TO_MANY, OR, FILTER -> own && !c.types().subList(0, read.depth()).contains(RIGHT);
+            default -> false;
+        };
     }
 
     /** The steps of the path that every query of it joins, up to its last entity join. */
@@ -505,43 +504,28 @@ final class PathReads<E> {
 
     // ---- list's rows are right
 
-    private void relate(String shape, Case c, List<Step> left, List<String> rows, Optional<Stray> stray) {
+    private void relate(String shape, Case c, List<Step> left, List<String> rows) {
         List<Term> terms = terms(c);
         List<String> keys = rows.stream().map(PathReads::key).toList();
         int bound = bound();
         ordered(shape, c, keys);
-        List<List<Place>> added = added(c, stray);
-        List<String> pinned = added(c, added, true);
-        same(ADDED, shape, pinned, rows.stream().filter(row -> key(row).equals("null")).toList());
-        if (joinedTwice(c)) {
-            result.pin(Defect.JOINED_TWICE);
-        }
-        if (!pinned.equals(added(c, added, false))) {
-            result.pin(joinedTwice(c) ? Defect.LIFTED_NULL : Defect.ADDED_DROPPED);
-        }
+        same(ADDED, shape, addedValues(c, added(c)), rows.stream().filter(row -> key(row).equals("null")).toList());
         if (kind.lone().test(c) && c.depth(EnumSet.of(Site.EXISTS)) > 0) {
-            result.pin(Defect.BRANCH_REFUSED);
+            result.pin(Rule.BRANCH_REFUSED);
         }
         if (terms.size() > 1) {
             same("term order", shape, rows, rows(query(path, List.of(terms.get(1), terms.get(0)), terms).build()));
         }
         for (int at = 0; at < terms.size(); at++) {
             Read read = c.reads().get(at);
-            List<Term> rest = terms.size() == 1 ? List.of() : List.of(terms.get(1 - at));
+            List<Term> rest = referenceTerms(c, terms, at);
             String name = terms.size() == 1 ? "" : c.reads().get(1 - at).toString();
             var steps = c.types().subList(Math.min(bound, read.depth()), read.depth());
             if (Site.SUB_QUERIES.contains(read.site())) {
                 List<String> not = keys("no " + c + at, and(term(read, path, true), rest));
                 List<String> all = keys(name, rest);
                 List<String> split = concat(keys, not);
-                boolean twice = read.site() == Site.LIFT_EXISTS && joinedTwice(c, Site.LIFT_EXISTS);
-                same("exists or notExists", shape, twice ? rooted(all) : all, twice ? rooted(split) : split);
-                if (twice) {
-                    // The added rows with a match that exists drops: notExists joins once, and rightly has none.
-                    same("added rows of notExists", shape, added.stream().filter(row -> c.reads().stream()
-                                    .allMatch(each -> holds(c, each, row, false) != each.equals(read)))
-                            .map(row -> "null").toList(), not.stream().filter("null"::equals).toList());
-                }
+                same("exists or notExists", shape, all, split);
             }
             if (Site.SELECTED_ONLY.contains(read.site()) && steps.stream().allMatch(type -> type == LEFT
                     || type == RIGHT && read.site() == Site.LIFT)) {
@@ -552,10 +536,8 @@ final class PathReads<E> {
                         rest);
                 var branch = and(Term.where(f -> f.or(this::low, b -> exists(b, read, path, 1, 2))), rest);
                 if (kind.lone().test(c)) {
-                    refused(shape + " in two branches", () -> split, MqCode.MQ4016, Optional.empty(),
-                            Optional.empty());
-                    refused(shape + " in one branch", () -> branch, MqCode.MQ4016, Optional.empty(),
-                            Optional.empty());
+                    refused(shape + " in two branches", () -> split, MqCode.MQ4016, Optional.empty(), "");
+                    refused(shape + " in one branch", () -> branch, MqCode.MQ4016, Optional.empty(), "");
                 } else {
                     same("exists of an or", shape, keys, keys("split " + c + at, split));
                     same("or with an exists", shape, union(keys, keys("low " + name, and(Term.where(this::low),
@@ -574,35 +556,21 @@ final class PathReads<E> {
             List<Term> present = present(c, left);
             c.reads().forEach(read -> present.add(leftTerm(read, left)));
             List<String> expected = rows(query(left, present, present).build());
-            if (stray.isPresent()) {
-                strayed(shape, stray.get(), expected, rooted(rows));
-            } else {
-                same(PRESENT, shape, expected, rooted(rows));
-            }
+            same(PRESENT, shape, expected, rooted(rows));
         }
     }
 
-    /** {@code rows} are those {@code expected} and at least one more, each of a root whose path has a {@code stray}. */
-    private void strayed(String shape, Stray stray, List<String> expected, List<String> rows) {
-        var more = new ArrayList<>(rows);
-        boolean every = expected.stream().allMatch(more::remove);
-        if (!every || more.isEmpty() || !more.stream().allMatch(row ->
-                strays(stray, kind.root().places().get().get(Long.valueOf(key(row)))))) {
-            result.fail("not as " + Defect.OTHERS_KEPT + " says", shape,
-                    "expected " + expected + " and more but " + rows);
+    /** Removing or negating the other term can leave a collection arm without its proof (R-EXE-16). */
+    private List<Term> referenceTerms(Case c, List<Term> terms, int at) {
+        if (terms.size() == 1) {
+            return List.of();
         }
-    }
-
-    private boolean strays(Stray stray, Place root) {
-        Place from = root;
-        for (Step step : path.subList(0, stray.step() - 1)) {
-            from = target(step, from);
+        Read other = c.reads().get(1 - at);
+        if (other.site() == Site.OR_TO_MANY && c.has(RIGHT)) {
+            return List.of(Term.where(f -> f.or(a -> a.eq(column(other, path), 2),
+                    b -> b.exists(kind.root().many(), i -> i.gte(kind.root().quantity(), 5)))));
         }
-        return from != null && target(path.get(stray.step() - 1), from) == null && stray.target().apply(from) != null;
-    }
-
-    private long strays(Stray stray) {
-        return kind.root().places().get().values().stream().filter(root -> strays(stray, root)).count();
+        return List.of(terms.get(1 - at));
     }
 
     /** How {@code c}'s query joins each step of the path, {@code LEFT} where none of its sites needs another type. */
@@ -664,21 +632,20 @@ final class PathReads<E> {
     /**
      * The rows that {@code c}'s {@code RIGHT} joins add, worked out from the fixture's rows without a query: one for
      * each target of the step that no row before it has, one its {@code on(...)} refuses included, and what the steps
-     * after it find from there. A step with a {@code stray} finds that one too.
+     * after it find from there.
      */
-    private List<List<Place>> added(Case c, Optional<Stray> stray) {
+    private List<List<Place>> added(Case c) {
         var places = kind.root().places().get().values();
         List<List<Place>> rows = places.stream().map(List::of).toList();
         List<JoinType> joined = joined(c);
         for (int at = 0; at < path.size(); at++) {
             Step step = path.get(at);
             JoinType type = joined.get(at);
-            Optional<Stray> found = stray.filter(known -> known.step() == path.indexOf(step) + 1);
             var next = new ArrayList<List<Place>>();
             var targets = new HashSet<Place>();
             for (List<Place> row : rows) {
                 Place from = row.get(at);
-                Place target = from == null ? null : found.map(Stray::target).orElse(step.target()).apply(from);
+                Place target = from == null ? null : step.target().apply(from);
                 targets.add(target);
                 if (target != null || type == LEFT) {
                     next.add(append(row, target));
@@ -686,7 +653,7 @@ final class PathReads<E> {
             }
             if (type == RIGHT) {
                 List<Place> none = Collections.nCopies(at + 1, null);
-                places.stream().filter(place -> (found.isPresent() || step.value().apply(place) != null)
+                places.stream().filter(place -> step.value().apply(place) != null
                         && !targets.contains(place)).forEach(place -> next.add(append(none, place)));
             }
             rows = next;
@@ -694,10 +661,10 @@ final class PathReads<E> {
         return rows.stream().filter(row -> row.get(0) == null).toList();
     }
 
-    /** Those of {@code added} that {@code c} lists, as today's defects have it when {@code known}. */
-    private List<String> added(Case c, List<List<Place>> added, boolean known) {
-        return added.stream().filter(row -> c.reads().stream().allMatch(read -> holds(c, read, row, known)))
-                .map(row -> "null" + c.reads().stream().map(read -> selected(c, read, row, known))
+    /** The added rows that satisfy every term, with their selected values. */
+    private List<String> addedValues(Case c, List<List<Place>> added) {
+        return added.stream().filter(row -> c.reads().stream().allMatch(read -> holds(read, row)))
+                .map(row -> "null" + c.reads().stream().map(read -> selected(read, row))
                         .collect(Collectors.joining())).toList();
     }
 
@@ -712,15 +679,13 @@ final class PathReads<E> {
     }
 
     /** Whether {@code read}'s term is true in {@code row}, which has no root, so that no branch on the root is. */
-    private boolean holds(Case c, Read read, List<Place> row, boolean known) {
+    private boolean holds(Read read, List<Place> row) {
         Integer joined = value(read.depth(), row.get(read.depth()));
         Integer below = value(read.depth(), below(row, read.depth()));
         return switch (read.site()) {
             case SELECT, CASE, ORDER, LIFT -> true;
             case FILTER -> isOneOrTwo(joined);
-            case OR -> Objects.equals(joined, 2);
-            // The semi-join finds a row by its root's id, so it keeps none without. Open, not fixed here (D-419).
-            case OR_TO_MANY -> (treated || !known) && Objects.equals(joined, 2);
+            case OR, OR_TO_MANY -> Objects.equals(joined, 2);
             case EXISTS, NESTED -> isOneOrTwo(below);
             case NESTED_OR -> {
                 Step last = path.get(read.depth() - 1);
@@ -730,7 +695,7 @@ final class PathReads<E> {
                         && (below != null || last.type() != RIGHT || last.embedded());
             }
             case IN_TO_MANY, NULL_IN_TO_MANY -> false;
-            case LIFT_EXISTS -> isOneOrTwo(known && joinedTwice(c, read.site()) ? below : joined);
+            case LIFT_EXISTS -> isOneOrTwo(joined);
         };
     }
 
@@ -739,15 +704,13 @@ final class PathReads<E> {
     }
 
     /** What {@code read} selects in {@code row}, which has no root, as a row's text continues with it. */
-    private String selected(Case c, Read read, List<Place> row, boolean known) {
+    private String selected(Read read, List<Place> row) {
         Integer joined = value(read.depth(), row.get(read.depth()));
         return switch (read.site()) {
             case SELECT -> "|" + joined;
             case CASE -> treated ? "|0" : Objects.equals(joined, 2) ? "|yes" : "|no";
             case LIFT -> {
-                Integer lifted = known && joinedTwice(c, read.site()) ? value(read.depth(), below(row, read.depth()))
-                        : joined;
-                yield "|" + kind.root().places().get().values().stream().filter(place -> place.code().equals(lifted))
+                yield "|" + kind.root().places().get().values().stream().filter(place -> place.code().equals(joined))
                         .count();
             }
             default -> "";

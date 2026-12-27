@@ -5446,6 +5446,7 @@ with hand-written SQL. The deeper nested reads are covered separately by AC-FLT-
      another subtype, since Hibernate joins the subtype's table `LEFT` after it. A filter on the treat, or a later
      `INNER` or `RIGHT` step, drops them. 146 cases list them, some also as rows without a root, and the count that runs
      where `list` is refused includes them in 109.
+     *Amended by D-431:* Refuse these lists and counts with `MQ4016`.
   3. **A refusal without a rule** (the `lone` cases). On `JOINED`, an `exists` of a to-one below a treated root is
      `MQ4016` as a branch of an `or`, though it runs alone, and `SINGLE_TABLE` runs both. 390 cases have one.
   4. **A step joined twice** (`joinedTwice`). Where an `or` and a lift read a `RIGHT` step below an `INNER` one, `list`
@@ -5453,9 +5454,11 @@ with hand-written SQL. The deeper nested reads are covered separately by AC-FLT-
      R-FLT-27 has it share. Rows with a root are right. In a row that the `RIGHT` join adds the lifted column is null: a
      selected count of its matches is 0, and `exists` drops the row. 28 cases, in 26 of which an added row is wrong. A
      `notExists` in place of the `exists` is right: it shares the join, and lists only the added rows without a match.
+     *Amended by D-431:* Refuse two different reads of the step with `MQ1326`.
   5. **An added row dropped.** An `or` beside a to-many column is a semi-join (R-EXE-16), which finds a row by its
      root's id. A row that a `RIGHT` join adds has none, so it is dropped even where the branch on the path is true: 826
      cases without a treat. Rows with a root are right.
+     *Amended by D-431:* Require proof that the filter needs the root or refuse with `MQ1326`.
 
 → `delivery/60` R-QA-19, AC-QA-13, `reference/91`.
 
@@ -6027,6 +6030,40 @@ action check by name. Remove each as it meets the rule. A test can require both 
 in the guide. Review checks the meaning against the tests of the message and example.
 
 → `reference/90` R-ERR-06, AC-ERR-02, `delivery/60` R-QA-20, AC-QA-14, CC-ERR-05.
+
+**D-431 — Refuse RIGHT joins that can add, misread or lose rows (M52.32, 2026-12-27).**
+A RIGHT join can supply a target without a root. Counting by the root or reading the target through
+a second join can then change the answer. With JOINED inheritance the subtype table can be optional
+even when the target is required. Apply three checks before SQL, preserving earlier errors.
+
+- On JOINED, a later INNER or RIGHT step below the treat removes other subtypes. Otherwise require
+  a filter that needs a non-null value through the treat (R-VND-26). A bare column must start with
+  an attribute of the step's entity or the requested subtype. An intermediate entity can have a value
+  even when the subtype is missing. A null-safe comparison or a function can also match that row.
+  Without proof refuse with `MQ4016`, including a count that selects no treated column.
+- A branch and a sub-query must read a shared target. If `or` or `not` reads a RIGHT step below INNER
+  and a lifted read takes a separate LEFT join, refuse with `MQ1326` (R-FLT-10, R-FLT-27).
+- A collection semi-join can find a row only by its root. Beside RIGHT require proof that the whole
+  filter needs a root, including the terms moved into the semi-join (R-EXE-16). Otherwise refuse with
+  `MQ1326`. A custom predicate or operator proves nothing. Ask the existing `hasRightOrFullJoin` on
+  both roots for hidden joins. Without an answer check what core sees. An update or delete, including
+  its chunk key selection, writes only existing roots (R-WRT-10). It needs no such check.
+
+The subtype check catches 146 wrong lists and 109 wrong counts with refused lists. It also refuses
+16 lists and eight such counts that happened to agree. A nested alternative or a null test inside
+a collection on the first step hid other subtypes at the second step. Of 28 conflicting reads,
+26 changed the answer and two embeddable paths happened to agree. Of 826 lost-row cases, 15 first
+hit the conflicting read. Another 582 collection alternatives could lose a row absent from these data
+(40 to-one, 248 embeddable, 294 entity, including one conflicting read). Nine custom root-id presence
+tests beside a nullable collection column and one custom collection comparison returned correct rows.
+Their typed equivalents retain the proof.
+
+We rejected a new rendering because changing join order or which rows survive would change callers'
+results. Refusing every RIGHT beside a collection would also reject typed comparisons that require
+a root. A new provider hook would duplicate the existing one. Keep the SQL of admitted queries.
+
+→ `api/12` R-FLT-10, R-FLT-27, `engine/20` R-EXE-16, `vendor/40` R-VND-26, `delivery/60` R-QA-19,
+`reference/90` R-ERR-06, AC-FLT-63, AC-COL-79, AC-QA-15, AC-ERR-03.
 
 ## 2. Open questions
 

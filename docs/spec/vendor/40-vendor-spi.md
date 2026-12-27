@@ -590,6 +590,23 @@ The preflight runs at execution only: on R-VND-20's offline factory the renderer
 `PortabilityCheck` reports each target's treat sites from the table alone, `MQ4014` without a renderer and `MQ4016`
 outside the table, with no database (AC-VND-17, D-163).
 
+*(D-431)* On `JOINED` a treat of a step itself declared `RIGHT` needs proof that the statement drops
+other subtypes. A later `INNER` or `RIGHT` step below the treat suffices. Otherwise prove that the
+filter requires a non-null value through the treat.
+
+- Use a bare column. Its first attribute at the treat, including an association followed by `LEFT`,
+  must belong to the step's entity or the requested subtype. A mapped superclass contributes to the
+  next entity down. A column of an intermediate entity can still have a value for another subtype.
+- Accept either operand of `=`, `<>`, `<`, `<=`, `>` or `>=`, the tested value of `between` or a
+  nonempty `in` list, or the text of `like`. With a null value these tests are neither true nor false.
+  A null test proves the subtype only when it requires a non-null value. Neither form of
+  `is distinct from`, a function over the column nor any other predicate supplies proof.
+- For a true `and` or a false `or` one required term suffices. For a true `or` or a false `and`
+  require proof in every arm. A `not` reverses the required truth value. Earlier site checks still apply.
+
+Otherwise preflight refuses with `MQ4016` even for a count without a treated projection. Earlier refusals
+take precedence. A root treat and `SINGLE_TABLE` are unchanged.
+
 *Engine-declared narrowings (D-157).* Each statement comes with the `ExpectedNarrowing`s its own build rendered on
 purpose, in build order, compared as a multiset: an `EXISTS_ROOT` for the correlated root of a path `exists` read
 through a treat, naming every subtype it was treated as, unless an `or` in that `exists` reads a column of the treated

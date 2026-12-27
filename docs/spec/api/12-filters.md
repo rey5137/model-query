@@ -234,6 +234,8 @@ branch would remove rows another branch should match. If the same path is alread
 query, that join is reused, because those rows are already required. *(D-419)* A path declared `RIGHT` that a
 term of the `or`/`not` reads itself keeps its type, so a row without a target is not listed, whichever branch it
 matches: declare the path `LEFT` to keep it. A lifted one is `LEFT` (R-FLT-27).
+If these reads would use different joins for the same step below an `INNER` step, refuse before execution
+with `MQ1326` (R-FLT-27, D-431).
 Use this resolved type for R-COL-04 and R-FLT-11 too. An `INNER` declaration alone cannot make a target
 required under `or` or `not`. Move a read that requires the target outside the group. Put a condition on an
 embeddable in the filter unless R-FLT-11 puts it in the sub-query's `WHERE`.
@@ -419,6 +421,11 @@ on the same path declared `LEFT`, a lifted `RIGHT` path is `MQ1912` (D-194). Joi
 sub-select `notExists` are LEFT (R-FLT-10), including when the lift is inside nested path-exists scopes. The
 sub-query calls `Subquery#correlate(outerJoin)` and reads the column from the correlated join. It never joins off a
 correlated root or reads a bare outer join path: either can lose the outer `ON` (D-112, D-150).
+
+*(D-431)* A lifted column must see the same value as a direct read of the step. Refuse with `MQ1326` when
+an `or` or `not` reads a `RIGHT` step below an `INNER` step and the lift resolves that same step as `LEFT`,
+in either order. A shared join remains valid. This applies to selected counts and sub-query filters, also
+inside a sub-select or insert-select source. A direct read can separately require the root proof of R-EXE-16.
 
 Equality with a NULL lifted value matches no row: correlated count is zero and exists is false.
 `isNull(outer.column(...))` matches as written. An outer root that is a source is allowed and renders
@@ -700,6 +707,7 @@ collection means "none"; negation includes NULLs; `like` input is escaped; long 
 | AC-FLT-60 | Updates, deletes and insert-selects with a custom `exists` affect the keys SQL finds (R-WRT-11). |
 | AC-FLT-61 | The whole route, including a `through` link, distinguishes plain from indexed many-to-many lists and preserves each parent or refuses an unsafe join with `MQ1325`. |
 | AC-FLT-62 | A root treat preserves the correlation in statements and sub-selects. |
+| AC-FLT-63 | Refuse conflicting reads and unsafe collection filters before SQL. Proven cases keep their rows. |
 | AC-FLT-43 | `RequestFilters` with `ValueConverter.standard()` and with a lambda converter, no Spring on the class path (INV-8). |
 
 AC-FLT-52 compares reads and writes with native SQL on every Tier-1 vendor and both Hibernate lines. In a to-many

@@ -16,7 +16,11 @@ public final class Correlated {
 
     private Correlated() {}
 
-    /** The non-null selected values in the matching rows, or zero when none match (R-COL-31). */
+    /**
+     * The non-null selected values in the matching rows, or zero when none match (R-COL-31).
+     * A RIGHT step below INNER that this count and an outer branch would read differently fails with
+     * {@code MQ1326}. Use LEFT if unmatched targets need not survive.
+     */
     @Incubating
     public static <M, S, C> ExpressionField<M, Long> count(Class<M> model, SubSelect<S, C> rows,
             BiFunction<Filters<S>, Outer<M, S>, Filters<S>> correlation) {

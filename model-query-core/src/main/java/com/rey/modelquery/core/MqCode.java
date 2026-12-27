@@ -194,6 +194,13 @@ public enum MqCode {
     @Incubating
     MQ1325("A join in exists could lose or repeat rows or read another link. Test the path directly"),
 
+    /**
+     * A collection filter can lose rows without a root, or two reads of a RIGHT step can disagree.
+     * Try {@code exists} for a positive collection test or declare the step LEFT if the changed rows suit.
+     */
+    @Incubating
+    MQ1326("A RIGHT join could lose rows or read a missing value. Declare the step LEFT"),
+
     /** A selected non-aggregate column or expression does not fit the group-by (R-AGG-08, R-AGG-14). */
     MQ1401("A selected non-aggregate column or expression does not fit the group-by"),
 
@@ -786,7 +793,10 @@ public enum MqCode {
     MQ4015("The target's vendor lacks a source, operator or aggregate feature the query uses, or the recursion is "
             + "deeper than it allows"),
 
-    /** A treated statement cannot preserve R-COL-35 for its shape, anchoring or uses (R-VND-26). */
+    /**
+     * A treated statement cannot preserve R-COL-35 (R-VND-26). A RIGHT step treated under JOINED can include
+     * other subtypes. Use LEFT if unmatched rows are unnecessary or start at the other entity.
+     */
     @Incubating
     MQ4016("The provider refuses a treated statement's shape, anchoring or uses"),
 

@@ -970,6 +970,7 @@ the planner must see as a literal (a partial index's predicate, a selective enum
 | AC-COL-76 | `only` keeps named correlated children with nested indexes. `correlatedNames()` preserves order (D-367). |
 | AC-COL-77 | A `treat` of an entity join's root is `MQ1106` naming the join, for either join kind, under a `named(...)` copy, and when `withParent` or `under` moves a treated node onto it; a treated to-one below the root is allowed and is the site of an association join (R-COL-34, D-379, D-399). Tests: `ac_col_77_*`. |
 | AC-COL-78 | An embeddable's `on(...)` outside `WHERE` is `MQ1108`, even for `INNER`, in either order (R-COL-04). |
+| AC-COL-79 | A treated RIGHT step on JOINED needs proof that other subtypes drop, even for counts (R-VND-26). |
 
 AC-COL-36..39, 41 and 42 run on every Tier-1 vendor and both Hibernate lines. Each scalar terminal selects,
 filters and orders. AC-COL-41 covers all R-COL-33 refusals, including generated annotations and

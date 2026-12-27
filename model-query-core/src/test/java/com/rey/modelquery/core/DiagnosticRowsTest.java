@@ -27,7 +27,7 @@ class DiagnosticRowsTest {
             MQ2210 MQ2211 MQ2212 MQ2213 MQ2214 MQ2215 MQ2216 MQ2301 MQ2501 MQ2502 MQ2503 MQ2601
             MQ2602 MQ2603 MQ2604 MQ2605 MQ2606 MQ2607 MQ2608 MQ2609 MQ2701 MQ2702 MQ2703 MQ3032
             MQ4001 MQ4002 MQ4003 MQ4004 MQ4005 MQ4006 MQ4007 MQ4008 MQ4009 MQ4010 MQ4011 MQ4012
-            MQ4013 MQ4014 MQ4015 MQ4016 MQ4018 MQ4019 MQ4020 MQ4022
+            MQ4013 MQ4014 MQ4015 MQ4018 MQ4019 MQ4020 MQ4022
             """.strip().split("\\s+"));
     private static final Pattern FIX = Pattern.compile(".*\\*\\*Fix\\*\\* [A-Z][a-z]+ .+\\|");
 
@@ -42,6 +42,9 @@ class DiagnosticRowsTest {
             assertThat(glossary).as("glossary for %s", code).filteredOn(row -> row.startsWith(prefix)).hasSize(1);
             var rows = guide.stream().filter(row -> row.startsWith(prefix)).toList();
             assertThat(rows).as("diagnostics for %s", code).hasSize(1);
+            if (code == MqCode.MQ1326 || code == MqCode.MQ4016) {
+                assertThat(rows.get(0)).contains("filters.md#when-a-right-join-is-refused");
+            }
             assertThat(FIX.matcher(rows.get(0)).matches()).as("Add **Fix** and an action for %s, then remove it "
                     + "from OLDER", code).isEqualTo(!OLDER.contains(code.code()));
         }

@@ -13,11 +13,10 @@ import com.rey.modelquery.tck.src.AgreeEntities.Depot;
 import com.rey.modelquery.tck.src.AgreeEntities.Place;
 import com.rey.modelquery.tck.src.AgreeEntities.Post;
 import com.rey.modelquery.tck.src.PathReads.Case;
-import com.rey.modelquery.tck.src.PathReads.Defect;
 import com.rey.modelquery.tck.src.PathReads.Kind;
+import com.rey.modelquery.tck.src.PathReads.Rule;
 import com.rey.modelquery.tck.src.PathReads.Site;
 import com.rey.modelquery.tck.src.PathReads.Step;
-import com.rey.modelquery.tck.src.PathReads.Stray;
 import jakarta.persistence.InheritanceType;
 import jakarta.persistence.criteria.JoinType;
 import java.sql.SQLException;
@@ -42,8 +41,8 @@ class TreatedPathReadsAgreeTest {
     }
 
     @Test
-    void ac_qa_13_every_read_of_a_path_with_a_joined_treat_agrees() {
-        agree(InheritanceType.JOINED, 1993, 23445, Map.of(Defect.OTHERS_KEPT, 146, Defect.OTHERS_COUNTED, 109));
+    void ac_qa_15_every_read_of_a_path_with_a_joined_treat_agrees() {
+        agree(InheritanceType.JOINED, 1977, 23607, Map.of(Rule.RIGHT_TREAT, 162, Rule.COUNT_ONLY, 117));
     }
 
     /** Without which a wrong join could change no row. */
@@ -65,12 +64,12 @@ class TreatedPathReadsAgreeTest {
     }
 
     private static void agree(InheritanceType strategy, int floor, int refused,
-            Map<Defect, Integer> defects) {
+            Map<Rule, Integer> rules) {
         try (var factory = AgreeEntities.posts(TckDatabases.get(TckTarget.h2()), strategy)) {
             PathReads.run(factory, kind(strategy, 1, false), AgreeEntities.IDS)
                     .plus(PathReads.run(factory, kind(strategy, 1, true), AgreeEntities.IDS))
                     .plus(PathReads.run(factory, kind(strategy, 2, false), AgreeEntities.IDS))
-                    .assertAgreed(floor, Map.of(MqCode.MQ4016, refused), defects);
+                    .assertAgreed(floor, Map.of(MqCode.MQ4016, refused), rules);
         }
     }
 
@@ -80,10 +79,7 @@ class TreatedPathReadsAgreeTest {
                 PathReads.types(true).stream().filter(types -> types.size() >= treated).toList(),
                 types -> path(types, treated, conditioned), c -> refusal(c, treated),
                 c -> c.depth(EnumSet.allOf(Site.class)) >= treated, c -> c.depth(EnumSet.of(Site.ORDER)) >= treated,
-                c -> false, c -> strategy == InheritanceType.JOINED && keepsOthers(c, treated)
-                        ? Optional.of(new Stray(treated,
-                                place -> AgreeEntities.target(AgreeEntities.POST, place.next(), conditioned)))
-                        : Optional.empty());
+                c -> false, c -> strategy == InheritanceType.JOINED && unsafeTreat(c, treated));
     }
 
     /**
@@ -94,18 +90,11 @@ class TreatedPathReadsAgreeTest {
         return c.depth(REFUSED) >= treated ? Optional.of(MqCode.MQ4016) : Optional.empty();
     }
 
-    /**
-     * On {@code JOINED}, Hibernate joins the subtype's table {@code LEFT} after a treat's {@code RIGHT} join, which so
-     * keeps a row whose target is no depot, unless a filter or a later {@code INNER} or {@code RIGHT} step drops it. A
-     * count that runs keeps it too. No post with such a target has the code that {@code NESTED_OR} asks of it.
-     */
-    // Open, not fixed here (D-419); drop this rule with its fix.
-    private static boolean keepsOthers(Case c, int treated) {
+    /** R-VND-26: only a filter on the treat or a required step below it excludes every other subtype. */
+    private static boolean unsafeTreat(Case c, int treated) {
         int depth = c.depth(EnumSet.allOf(Site.class));
         return depth >= treated && c.types().get(treated - 1) == RIGHT
-                && c.depth(EnumSet.of(Site.FILTER)) < treated && c.depth(EnumSet.of(Site.NESTED_OR)) == 0
-                // A missing prefix has no target of any subtype at the treated step.
-                && c.depth(EnumSet.of(Site.NULL_IN_TO_MANY)) == 0
+                && c.depth(EnumSet.of(Site.FILTER)) < treated
                 && c.types().subList(treated, depth).stream().allMatch(type -> type == LEFT);
     }
 

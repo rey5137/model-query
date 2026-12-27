@@ -89,6 +89,7 @@ For `MQ1325` or `MQ1108`, [match the message to a working query](filters.md#cust
 | `MQ1323` | The GraphQL selection cannot be mapped. |
 | `MQ1324` | A filter name is reserved for paging, sorting or another request key. |
 | `MQ1325` | A join in `exists` could lose or repeat rows or test another link. **Fix** Declare the path and [test the element or link directly](filters.md#custom-predicates-in-exists). |
+| `MQ1326` | A collection test can lose rows without a root, or two reads of a `RIGHT` join can disagree. **Fix** Try [`exists` for the collection or a `LEFT` join](filters.md#when-a-right-join-is-refused). |
 | `MQ1401` | Grouped query: selected non-aggregate column is not in the group-by. |
 | `MQ1402` | Grouped query: keyset paging or primary-key-first not allowed. |
 | `MQ1403` | Grouped query: Agg.sum or Agg.sumAsLong over a column whose SQL sum type differs from the result type. |
@@ -415,7 +416,7 @@ See [Models and QModels](models.md).
 | `MQ4013` | The [portability check](portability.md) cannot boot your unit offline for a target: no provider support for its vendor, a vendor with no offline boot (Oracle, SQL Server, `OTHER`), or a version that is not numeric. |
 | `MQ4014` | Missing provider renderer, source check or custom operator feature support; see below. |
 | `MQ4015` | The vendor lacks a source, operator or aggregate feature, an entity join anchored on a joined source lacks `CTE`, or a recursive source exceeds its depth limit. |
-| `MQ4016` | A read of a subtype's column, in the query or in a source it reads or joins, that Hibernate can't be trusted to render without losing rows; see [Inheritance roots](inheritance-roots.md#capability-refusal-mq4016). |
+| `MQ4016` | A subtype read in the query or a source can add or lose rows. **Fix** Change a [treated `RIGHT` step](filters.md#when-a-right-join-is-refused) to `LEFT` if appropriate. For other refusals, [check the supported shapes](inheritance-roots.md#capability-refusal-mq4016). |
 | `MQ4018` | The profile supports recursion but lacks `RECURSIVE_DERIVED_READ` at this version. |
 | `MQ4019` | The profile supports recursion but lacks `CHECKED_TREE_READ` at this version. |
 | `MQ4020` | The GraphQL schema does not match the model mapping. |

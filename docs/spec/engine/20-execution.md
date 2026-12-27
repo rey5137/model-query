@@ -148,6 +148,19 @@ select o.id, o.number from orders o
                 where o2.id = o.id and i.product_code = ?)
 ```
 
+*(D-431)* The second root cannot match a missing first root. If either part reads a `RIGHT` join, admit
+this split only when the whole `where` requires a root. Otherwise refuse with `MQ1326` before any statement.
+Consider all clauses, including selection, ordering, grouping and `having`. Apply this to each actual split,
+including a source or child. A direct sub-select or insert-select clause without the split needs no such proof.
+R-WRT-10's updates, deletes and their chunk keys need none either. Only existing roots can be written.
+
+Prove that at least one top-level term cannot be true without a root. For `and` one such arm suffices,
+for `or` every arm must qualify, and `not` asks whether its argument can be false. Respect SQL UNKNOWN
+and operators that include NULL. A typed comparison requiring a root column or its collection, a non-null
+root id test or a positive path `exists` suffices. A column supplied by a `RIGHT` join or another root,
+a custom predicate or an operator extension gives no such guarantee. For custom Criteria also check
+`hasRightOrFullJoin` on both roots. Treat FULL like RIGHT. Without an answer use the joins visible to core.
+
 - **When.** The statement reads an entity root, not a source (sources have no to-many join) and not a fetch plan's
   `through` child load, and has no treated node anywhere (`api/10` R-COL-35): a treat moved into a second-root
   sub-query is a site no `TreatRenderer` has been measured for. No selected column, order term, group key or fetch-plan

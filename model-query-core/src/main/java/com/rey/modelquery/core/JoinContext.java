@@ -101,9 +101,16 @@ public final class JoinContext {
         boolean probingFilters;
         int filterDepth;
         String unsafeCorrelation;
+        String unsafeRight;
+        final List<CollectionCheck> collectionChecks = new ArrayList<>();
     }
 
     private final StatementState statementState;
+    private RightJoins rightJoins;
+    private record CollectionCheck(From<?, ?> outer, From<?, ?> inner, String message) {}
+
+    private From<?, ?> collectionRoot;
+    private String collectionPath;
     /**
      * The statement parameters this build's {@code Expr.value} expressions render, and the value each binds, which the
      * executor sets on the {@code TypedQuery} it creates (R-COL-26). Shared with the build's nested contexts, since a
@@ -184,6 +191,8 @@ public final class JoinContext {
      * since it would drop and add rows of this statement (R-FLT-27, D-406).
      */
     private boolean lifting;
+    /** A lift through a treat already fails its site check, including when the last step is itself treated. */
+    private boolean liftingTreat;
     /**
      * Renders this statement's own reads, for {@link #resolveOwnReads} to learn their {@code RIGHT} joins before a
      * lift makes one of them {@code LEFT}; {@code null} once asked, or for a context no lift shares joins with.
@@ -1075,6 +1084,12 @@ public final class JoinContext {
      * as a source's CTE body, to bind on this statement (R-COL-26, R-FLT-08).
      */
     void addBodyParameters(JoinContext rendered) {
+        if (statementState.unsafeRight == null) {
+            statementState.unsafeRight = rendered.statementState.unsafeRight;
+        }
+        if (statementState != rendered.statementState) {
+            statementState.collectionChecks.addAll(rendered.statementState.collectionChecks);
+        }
         statementState.customCriteria |= rendered.hasCustomCriteria();
         for (ParameterExpression<?> parameter : rendered.parameters.keySet()) {
             if (parameters.containsKey(parameter)) {
@@ -1587,6 +1602,105 @@ public final class JoinContext {
         return alias == null || alias.isEmpty() ? "" : ", alias '" + alias + "'";
     }
 
+    void semiJoined(JoinContext inner) {
+        collectionRoot = inner.root();
+        if (inner.toManyJoins.size() == 1) {
+            collectionPath = joinPath(inner.keys.get(inner.toManyJoins.get(0)));
+        }
+        if (inner.rightJoins != null && inner.rightJoins.first != null) {
+            if (rightJoins == null) {
+                rightJoins = new RightJoins();
+            }
+            rightJoins.first = inner.rightJoins.first;
+        }
+    }
+
+    void checkRightJoins(List<Condition> where, List<Condition> correlation) {
+        if (collectionRoot == null || RightJoins.requiresRoot(where) || RightJoins.requiresRoot(correlation)) {
+            return;
+        }
+        String rootName = rootType.getSimpleName();
+        String reason = "the collection filter could drop matching rows that have no " + rootName
+                + ". For a positive collection test, try exists("
+                + (collectionPath == null ? "collection" : collectionPath)
+                + ", ...) in place of the column test unless a subquery also reads this step from the outer row";
+        if (rightJoins != null && rightJoins.first != null) {
+            unsafeRight(rightJoins.first, reason);
+        } else if (hasCustomCriteria()) {
+            Set<From<?, ?>> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+            Join<?, ?> step = rightStep(collectionRoot, seen);
+            if (step == null) {
+                step = rightStep(root(), seen);
+            }
+            if (step != null && step.getAttribute() != null) {
+                String name = step.getAttribute().getName();
+                unsafeRight(name, name, reason);
+            } else {
+                // An entity join made by custom Criteria may be invisible to From.getJoins().
+                String message = rootName + " custom RIGHT or FULL join: " + reason
+                        + ". Otherwise declare the custom join LEFT, which can change the rows." + unmatched();
+                if (step == null) {
+                    statementState.collectionChecks.add(new CollectionCheck(root(), collectionRoot, message));
+                } else if (statementState.unsafeRight == null) {
+                    statementState.unsafeRight = message;
+                }
+            }
+        }
+    }
+
+    /** Checks both roots of each split WHERE for joins visible only to the executor's provider (R-FLT-27). */
+    @Incubating
+    public void checkCollectionJoins(java.util.function.Predicate<From<?, ?>> hasRightOrFullJoin) {
+        for (CollectionCheck check : statementState.collectionChecks) {
+            if (hasRightOrFullJoin.test(check.outer()) || hasRightOrFullJoin.test(check.inner())) {
+                throw new ModelQueryDefinitionException(MqCode.MQ1326, check.message());
+            }
+        }
+    }
+
+    private Join<?, ?> rightStep(From<?, ?> node, Set<From<?, ?>> seen) {
+        if (!seen.add(node)) {
+            return null;
+        }
+        if (node instanceof Join<?, ?> join && rightJoin(join)) {
+            return join;
+        }
+        List<From<?, ?>> branches = new ArrayList<>(node.getJoins());
+        renderOptions.treatRenderer().ifPresent(renderer -> branches.addAll(renderer.treatedBranches(node)));
+        for (From<?, ?> branch : branches) {
+            Join<?, ?> step = rightStep(branch, seen);
+            if (step != null) {
+                return step;
+            }
+        }
+        return null;
+    }
+
+    private static boolean rightJoin(Join<?, ?> join) {
+        try {
+            return join.getJoinType() == JoinType.RIGHT;
+        } catch (IllegalArgumentException unsupported) {
+            // FULL has no JPA JoinType. Leave provider-only directions to the executor.
+            return false;
+        }
+    }
+
+    private void unsafeRight(JoinKey step, String reason) {
+        unsafeRight(joinPath(step) + aliasText(step.alias()), step.attribute(), reason);
+    }
+
+    private void unsafeRight(String path, String step, String reason) {
+        if (statementState.unsafeRight == null) {
+            statementState.unsafeRight = rootType.getSimpleName() + "." + path + " declared RIGHT: " + reason
+                    + ". Declare '" + step + "' LEFT, which can change the rows." + unmatched();
+        }
+    }
+
+    private String unmatched() {
+        return " To keep rows without a matching " + rootType.getSimpleName()
+                + ", start the query from the other entity.";
+    }
+
     private static String joinPath(JoinKey key) {
         var path = new ArrayList<String>();
         for (JoinKey step = key; step != null; step = step.parent()) {
@@ -1804,11 +1918,14 @@ public final class JoinContext {
             (joined == null ? this : joined.statement()).resolveOwnReads();
         }
         boolean enclosing = lifting;
+        boolean enclosingTreat = liftingTreat;
         lifting = true;
+        liftingTreat = table.isTreated();
         try {
             return table.resolve(this);
         } finally {
             lifting = enclosing;
+            liftingTreat = enclosingTreat;
         }
     }
 
@@ -1819,6 +1936,9 @@ public final class JoinContext {
      * learn whether the statement reads a column at all, ask {@link #builtNode}.
      */
     void finish() {
+        if (statementState.unsafeRight != null && !statementState.probingFilters) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1326, statementState.unsafeRight);
+        }
         finished = true;
     }
 
@@ -2159,6 +2279,15 @@ public final class JoinContext {
         // The parent's own cache key, so a join below a join whose type changed is keyed under it.
         JoinKey parentKey = keys.getOrDefault(parent, key.parent());
         JoinType resolvedType = resolvedType(key, parentKey, type);
+        if (type == JoinType.RIGHT && readsToOneLeft && !liftingTreat) {
+            if (rightJoins == null) {
+                rightJoins = new RightJoins();
+            }
+            if (rightJoins.readTwice(key, resolvedType, lifting, leftJoining > 0)) {
+                unsafeRight(key, "a second read of this step could see a missing value in rows without a "
+                        + "matching " + rootType.getSimpleName() + ", changing counts and which rows match");
+            }
+        }
         // A lifted path's ON belongs to its declared join, even if its SQL join type changes.
         JoinKey cacheKey = leftJoinsOnly ? key : new JoinKey(parentKey, attribute, resolvedType, key.alias());
         if (!key.equals(cacheKey) && joinFilters.containsKey(cacheKey)) {

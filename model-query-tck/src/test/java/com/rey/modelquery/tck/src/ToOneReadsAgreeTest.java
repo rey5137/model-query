@@ -3,13 +3,14 @@ package com.rey.modelquery.tck.src;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.rey.modelquery.core.ColumnField;
+import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.tck.harness.TckDatabases;
 import com.rey.modelquery.tck.harness.TckTarget;
 import com.rey.modelquery.tck.src.AgreeEntities.Place;
 import com.rey.modelquery.tck.src.AgreeEntities.Stop;
-import com.rey.modelquery.tck.src.PathReads.Defect;
 import com.rey.modelquery.tck.src.PathReads.Kind;
+import com.rey.modelquery.tck.src.PathReads.Rule;
 import com.rey.modelquery.tck.src.PathReads.Step;
 import jakarta.persistence.criteria.JoinType;
 import java.sql.SQLException;
@@ -23,12 +24,12 @@ import org.junit.jupiter.api.Test;
 class ToOneReadsAgreeTest {
 
     @Test
-    void ac_qa_13_every_read_of_a_to_one_path_agrees() {
+    void ac_qa_15_every_read_of_a_to_one_path_agrees() {
         try (var factory = AgreeEntities.stops(TckDatabases.get(TckTarget.h2()))) {
             var result = PathReads.run(factory, kind(false), AgreeEntities.IDS)
                     .plus(PathReads.run(factory, kind(true), AgreeEntities.IDS));
-            result.assertAgreed(11232, Map.of(),
-                    Map.of(Defect.JOINED_TWICE, 12, Defect.LIFTED_NULL, 12, Defect.ADDED_DROPPED, 334));
+            result.assertAgreed(10846, Map.of(MqCode.MQ1326, 386),
+                    Map.of(Rule.SECOND_READ, 18, Rule.COLLECTION, 368));
         }
     }
 

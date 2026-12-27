@@ -248,6 +248,8 @@ public sealed interface Filters<M> permits FilterGroup {
      * (R-FLT-17). {@code correlation} reads the sub-select's columns and, through {@link Outer#column}, columns of the
      * outer query's root, so it goes wherever a column of the sub-select does. The sub-select's own column is not
      * rendered. The correlation must lift at least one outer column, else {@code MQ1309}.
+     * If a branch reads the same RIGHT step below INNER through a different join, execution fails with
+     * {@code MQ1326}. Declare the step LEFT if the unmatched targets are unnecessary.
      *
      * @throws ModelQueryDefinitionException {@code MQ1309} when the correlation lifts no outer column
      * @throws ModelQueryDefinitionException {@code MQ1310} for a lifted column resolved outside its correlation

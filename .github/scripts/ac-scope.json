@@ -46,6 +46,7 @@
     "M52": { "ids": ["AC-GQL-20", "AC-GQL-21", "AC-GQL-22", "AC-JSN-09", "AC-INS-36", "AC-INS-37", "AC-INS-38",
                     "AC-INS-39", "AC-INS-40", "AC-INS-41", "AC-INS-42", "AC-QA-13", "AC-QA-14", "AC-ERR-02",
                     "AC-WRT-60", "AC-FLT-52",
+                    "AC-FLT-63", "AC-COL-79", "AC-ERR-03", "AC-QA-15",
                     "AC-WRT-61", "AC-WRT-62"] }
   },
   "build_proven": {

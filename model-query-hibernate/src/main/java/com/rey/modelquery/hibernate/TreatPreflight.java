@@ -1,6 +1,11 @@
 package com.rey.modelquery.hibernate;
 
 import com.rey.modelquery.core.ExpectedNarrowing;
+import jakarta.persistence.criteria.Predicate.BooleanOperator;
+import jakarta.persistence.metamodel.Attribute;
+import jakarta.persistence.metamodel.EntityType;
+import jakarta.persistence.metamodel.IdentifiableType;
+import jakarta.persistence.metamodel.MappedSuperclassType;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -34,12 +39,22 @@ import org.hibernate.query.sqm.ComparisonOperator;
 import org.hibernate.query.sqm.spi.BaseSemanticQueryWalker;
 import org.hibernate.query.sqm.tree.SqmJoinType;
 import org.hibernate.query.sqm.tree.SqmVisitableNode;
+import org.hibernate.query.sqm.tree.domain.SqmBasicValuedSimplePath;
 import org.hibernate.query.sqm.tree.domain.SqmDerivedRoot;
 import org.hibernate.query.sqm.tree.domain.SqmPath;
 import org.hibernate.query.sqm.tree.domain.SqmTreatedPath;
 import org.hibernate.query.sqm.tree.from.SqmDerivedJoin;
 import org.hibernate.query.sqm.tree.from.SqmFrom;
 import org.hibernate.query.sqm.tree.from.SqmJoin;
+import org.hibernate.query.sqm.tree.predicate.SqmBetweenPredicate;
+import org.hibernate.query.sqm.tree.predicate.SqmComparisonPredicate;
+import org.hibernate.query.sqm.tree.predicate.SqmGroupedPredicate;
+import org.hibernate.query.sqm.tree.predicate.SqmInListPredicate;
+import org.hibernate.query.sqm.tree.predicate.SqmJunctionPredicate;
+import org.hibernate.query.sqm.tree.predicate.SqmLikePredicate;
+import org.hibernate.query.sqm.tree.predicate.SqmNegatedPredicate;
+import org.hibernate.query.sqm.tree.predicate.SqmNullnessPredicate;
+import org.hibernate.query.sqm.tree.predicate.SqmPredicate;
 import org.hibernate.query.sqm.tree.select.SqmQuerySpec;
 import org.hibernate.query.sqm.tree.select.SqmSelectStatement;
 import org.hibernate.sql.Template;
@@ -166,6 +181,7 @@ final class TreatPreflight extends AbstractSqlAstWalker {
     private final Map<QuerySpec, Candidate> candidates = new IdentityHashMap<>();
 
     private String refusal;
+    private String rightTreat;
 
     private TreatPreflight(List<ExpectedNarrowing> expected) {
         this.unused = new ArrayList<>(expected.stream()
@@ -192,7 +208,8 @@ final class TreatPreflight extends AbstractSqlAstWalker {
                 @Override
                 public Object visitQuerySpec(SqmQuerySpec<?> spec) {
                     Set<SqmFrom<?, ?>> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-                    spec.getFromClause().getRoots().forEach(root -> walk.treatedJoins(root, factory, seen, this));
+                    spec.getFromClause().getRoots().forEach(root ->
+                            walk.treatedJoins(root, factory, seen, this, spec));
                     return super.visitQuerySpec(spec);
                 }
             });
@@ -218,13 +235,32 @@ final class TreatPreflight extends AbstractSqlAstWalker {
         if (walk.refusal == null && !walk.checkedJoins.containsAll(walk.treatedJoins.keySet())) {
             walk.refuse("a treated TABLE_PER_CLASS join has no recognised SQL table group");
         }
-        return Optional.ofNullable(walk.refusal);
+        return Optional.ofNullable(walk.refusal == null ? walk.rightTreat : walk.refusal);
     }
 
     private void treatedJoins(SqmFrom<?, ?> from, SessionFactoryImplementor factory, Set<SqmFrom<?, ?>> seen,
-            BaseSemanticQueryWalker walker) {
+            BaseSemanticQueryWalker walker, SqmQuerySpec<?> spec) {
         if (!seen.add(from)) {
             return;
+        }
+        if (from instanceof SqmTreatedPath<?, ?> path && path.getWrappedPath() instanceof SqmJoin<?, ?> step
+                && step.getSqmJoinType() == SqmJoinType.RIGHT
+                && factory.getMappingMetamodel().getEntityDescriptor(step.getJavaType())
+                        instanceof JoinedSubclassEntityPersister
+                && !requiresJoin(from) && (spec.getWhereClause() == null
+                        || !new RightTreat(from, step.getJavaType(),
+                                factory.getJpaMetamodel().entity(from.getJavaType()))
+                                .requiresTreat(spec.getWhereClause().getPredicate(), true))) {
+            String name = step.getNavigablePath().getLocalName();
+            String label = name;
+            for (SqmPath<?> parent = step.getLhs(); parent != null; parent = parent.getLhs()) {
+                label = (parent.getLhs() == null ? parent.getJavaType().getSimpleName()
+                        : parent.getNavigablePath().getLocalName()) + "." + label;
+            }
+            rightTreat = label + " declared RIGHT and treated as " + from.getJavaType().getSimpleName()
+                    + " could include rows of other subtypes. Declare '" + name
+                    + "' LEFT, which can change the rows. To keep unmatched rows, start the query from the other "
+                    + "entity.";
         }
         treatedPaths(from, Collections.newSetFromMap(new IdentityHashMap<>()));
         if (from instanceof SqmTreatedPath<?, ?> treated && treated.getWrappedPath() instanceof SqmJoin<?, ?> join
@@ -255,8 +291,73 @@ final class TreatPreflight extends AbstractSqlAstWalker {
                 refuse("a FROM function has no accessible semantic query part");
             }
         }
-        from.getSqmJoins().forEach(join -> treatedJoins(join, factory, seen, walker));
-        from.getSqmTreats().forEach(treat -> treatedJoins(treat, factory, seen, walker));
+        from.getSqmJoins().forEach(join -> treatedJoins(join, factory, seen, walker, spec));
+        from.getSqmTreats().forEach(treat -> treatedJoins(treat, factory, seen, walker, spec));
+    }
+
+    private static boolean requiresJoin(SqmFrom<?, ?> from) {
+        return from.getSqmJoins().stream().anyMatch(join -> join.getSqmJoinType() == SqmJoinType.INNER
+                || join.getSqmJoinType() == SqmJoinType.RIGHT || requiresJoin(join));
+    }
+
+    private record RightTreat(SqmFrom<?, ?> path, Class<?> stepType, EntityType<?> subtype) {
+        /** Can the predicate have the required truth value only for a row of the subtype? */
+        boolean requiresTreat(SqmPredicate predicate, boolean truth) {
+            if (predicate instanceof SqmNegatedPredicate not) {
+                return requiresTreat(not.getWrappedPredicate(), !truth);
+            }
+            if (predicate instanceof SqmGroupedPredicate group) {
+                return requiresTreat(group.getSubPredicate(), truth);
+            }
+            if (predicate instanceof SqmJunctionPredicate junction) {
+                boolean and = junction.getOperator() == BooleanOperator.AND;
+                var parts = junction.getPredicates();
+                return !parts.isEmpty() && (and == truth
+                        ? parts.stream().anyMatch(part -> requiresTreat(part, truth))
+                        : parts.stream().allMatch(part -> requiresTreat(part, truth)));
+            }
+            if (predicate instanceof SqmNullnessPredicate test) {
+                return test.isNegated() == truth && requiresValue(test.getExpression());
+            }
+            // Ordinary comparisons with NULL are neither true nor false. DISTINCT FROM can return either.
+            if (predicate instanceof SqmComparisonPredicate comparison) {
+                return switch (comparison.getSqmOperator()) {
+                    case EQUAL, NOT_EQUAL, GREATER_THAN, GREATER_THAN_OR_EQUAL, LESS_THAN, LESS_THAN_OR_EQUAL ->
+                        requiresValue(comparison.getLeftHandExpression())
+                                || requiresValue(comparison.getRightHandExpression());
+                    default -> false;
+                };
+            }
+            return predicate instanceof SqmInListPredicate<?> in && !in.getListExpressions().isEmpty()
+                            && requiresValue(in.getTestExpression())
+                    || predicate instanceof SqmBetweenPredicate range && requiresValue(range.getExpression())
+                    || predicate instanceof SqmLikePredicate like && requiresValue(like.getMatchExpression());
+        }
+
+        /** Only a bare column proves anything. Check the first attribute below the treat, including a LEFT hop. */
+        private boolean requiresValue(Object expression) {
+            if (!(expression instanceof SqmBasicValuedSimplePath<?> column)) {
+                return false;
+            }
+            for (SqmPath<?> part = column; part != null; part = part.getLhs()) {
+                if (part.getLhs() == path && part.getModel() instanceof Attribute<?, ?> attribute) {
+                    Class<?> owner = attribute.getDeclaringType().getJavaType();
+                    if (owner == stepType || owner == subtype.getJavaType()) {
+                        return true;
+                    }
+                    // A mapped superclass contributes its columns to the next entity down the hierarchy.
+                    IdentifiableType<?> parent = subtype.getSupertype();
+                    while (parent instanceof MappedSuperclassType<?>) {
+                        if (owner == parent.getJavaType()) {
+                            return true;
+                        }
+                        parent = parent.getSupertype();
+                    }
+                    return false;
+                }
+            }
+            return false;
+        }
     }
 
     /** Records {@code path} and the paths read through it that are treats, by the path each one treats. */

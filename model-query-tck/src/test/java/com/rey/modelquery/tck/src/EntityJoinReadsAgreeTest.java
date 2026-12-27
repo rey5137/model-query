@@ -14,9 +14,9 @@ import com.rey.modelquery.tck.harness.TckTarget;
 import com.rey.modelquery.tck.src.AgreeEntities.Place;
 import com.rey.modelquery.tck.src.AgreeEntities.Stop;
 import com.rey.modelquery.tck.src.PathReads.Case;
-import com.rey.modelquery.tck.src.PathReads.Defect;
 import com.rey.modelquery.tck.src.PathReads.Kind;
 import com.rey.modelquery.tck.src.PathReads.Read;
+import com.rey.modelquery.tck.src.PathReads.Rule;
 import com.rey.modelquery.tck.src.PathReads.Site;
 import com.rey.modelquery.tck.src.PathReads.Step;
 import jakarta.persistence.criteria.JoinType;
@@ -32,15 +32,15 @@ import org.junit.jupiter.api.Test;
 class EntityJoinReadsAgreeTest {
 
     @Test
-    void ac_qa_13_every_read_of_a_path_through_an_entity_join_agrees() {
+    void ac_qa_15_every_read_of_a_path_through_an_entity_join_agrees() {
         try (var factory = AgreeEntities.stops(TckDatabases.get(TckTarget.h2()))) {
             var result = PathReads.run(factory, kind(1, 1, false), AgreeEntities.IDS)
                     .plus(PathReads.run(factory, kind(1, 1, true), AgreeEntities.IDS))
                     .plus(PathReads.run(factory, kind(1, 2, false), AgreeEntities.IDS))
                     .plus(PathReads.run(factory, kind(2, 2, false), AgreeEntities.IDS));
-            result.assertAgreed(19120, Map.of(MqCode.MQ1302, 294, MqCode.MQ1304, 3294, MqCode.MQ1311, 2412,
-                    MqCode.MQ1911, 698),
-                    Map.of(Defect.JOINED_TWICE, 4, Defect.LIFTED_NULL, 4, Defect.ADDED_DROPPED, 366));
+            result.assertAgreed(18456, Map.of(MqCode.MQ1302, 294, MqCode.MQ1304, 3294, MqCode.MQ1311, 2412,
+                    MqCode.MQ1911, 698, MqCode.MQ1326, 664),
+                    Map.of(Rule.SECOND_READ, 8, Rule.COLLECTION, 656));
         }
     }
 

@@ -649,7 +649,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         if (zeroLimit(limit) && q.lock().isEmpty() && !preflights(q)) {
             return List.of(); // no statement runs for a zero limit (R-EXE-06)
         }
-        BuiltQuery<M> built = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions);
+        BuiltQuery<M> built = checkedJoins(q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions));
         Optional<LockSupport> lock = lockChecks(q, built, "list(query, limit)");
         var validation = limitedKeyCheck(q, built, limit);
         preflightRead(q, "list", built, validation);
@@ -685,7 +685,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     + "use first(query) with SKIP_LOCKED to claim the next unlocked row");
         });
         warnOfIgnoredOrder(q, "one(query)");
-        BuiltQuery<M> built = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions);
+        BuiltQuery<M> built = checkedJoins(q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions));
         built.query().orderBy(List.<Order>of()); // at most one row is read, so no order (R-EXE-12)
         selectKeyJoinGuards(q, built);
         return atMostOne(q, built, "one(query)", null);
@@ -710,7 +710,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     + "primary key to choose the same row on every database");
         }
         CriteriaBuilder cb = em.getCriteriaBuilder();
-        BuiltQuery<M> built = q.buildQuery(cb, Phase.MODEL, renderOptions);
+        BuiltQuery<M> built = checkedJoins(q.buildQuery(cb, Phase.MODEL, renderOptions));
         if (needsEveryColumn(q) && !(q.isGrouped() && tieBreakers.isEmpty())) {
             // No key tells these rows apart: the order closes as an offset page's does, so both choose one row.
             appendStableOrder(q, built, true, "first(query)");
@@ -789,7 +789,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      */
     private <K, M> BuiltQuery<M> byKey(ModelQuery<E, K, M> q, PrimaryKey<M, K> primaryKey, CriteriaBuilder cb, K key,
             Map<QueryParam<?>, Object> values) {
-        BuiltQuery<M> built = q.buildQuery(cb, Phase.MODEL, renderOptions, values);
+        BuiltQuery<M> built = checkedJoins(q.buildQuery(cb, Phase.MODEL, renderOptions, values));
         built.query().orderBy(List.<Order>of());
         Predicate byKey = primaryKey.equal(key, built.joins(), cb);
         Predicate own = built.query().getRestriction();
@@ -935,7 +935,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                         ? "a grouped query has none" : "primaryKey(...) was not set")));
         CriteriaBuilder cb = em.getCriteriaBuilder();
         // The statement's own binds, before any key is added; primaryKeyFirstBatchSize does not apply (R-EXE-13).
-        BuiltQuery<M> counted = q.buildQuery(cb, Phase.MODEL, renderOptions);
+        BuiltQuery<M> counted = checkedJoins(q.buildQuery(cb, Phase.MODEL, renderOptions));
         // The lock refusals run before the no-keys short cut, so they fail the same way for any keys (R-EXE-14).
         Optional<LockSupport> lock = lockChecks(q, counted, "byKeys(query, keys)");
         // Each caller key to the attribute value it matches by (R-COL-11); keys converting to one value share a row.
@@ -1033,7 +1033,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
      */
     private <M> BuiltQuery<M> byKeysChunk(ModelQuery<E, ?, M> q, PrimaryKey<M, ?> primaryKey, CriteriaBuilder cb,
             Optional<LockSupport> lock, List<Object> chunkKeys, Map<QueryParam<?>, Object> values) {
-        BuiltQuery<M> built = q.buildQuery(cb, Phase.MODEL, renderOptions, values);
+        BuiltQuery<M> built = checkedJoins(q.buildQuery(cb, Phase.MODEL, renderOptions, values));
         if (lock.isPresent()) {
             // The customizer runs again for each chunk and may join only then (R-EXE-14).
             refuseJoin(q, built, lock, "byKeys(query, keys)");
@@ -1402,7 +1402,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 return body.apply(none);
             }
         }
-        BuiltQuery<M> built = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions);
+        BuiltQuery<M> built = checkedJoins(q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions));
         var validation = limitedKeyCheck(q, built, limit);
         preflightRead(q, "stream", built, validation);
         if (zeroLimit(limit)) {
@@ -2028,7 +2028,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 + (mode != CountMode.ONLY_COUNT && twoStep(q, offset) ? ", primary-key-first" : ""));
         BuiltQuery<M> byKeys = null;
         if (mode != CountMode.ONLY_COUNT && primaryKeyFirst(q, offset)) {
-            byKeys = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL_BY_KEYS, renderOptions);
+            byKeys = checkedJoins(q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL_BY_KEYS, renderOptions));
             refuseToManySelection(q, byKeys, "primary-key-first paging");
         }
         if (mode != CountMode.ONLY_COUNT) {
@@ -2163,7 +2163,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     + "query; add keyset() or page by PageSpec");
         }
         CriteriaBuilder cb = em.getCriteriaBuilder();
-        BuiltQuery<M> built = q.buildQuery(cb, Phase.MODEL, renderOptions);
+        BuiltQuery<M> built = checkedJoins(q.buildQuery(cb, Phase.MODEL, renderOptions));
         // Before any query, in R-PAG-16/R-PAG-23's order: the to-many selection, then the first-run phase check
         // (R-PAG-15) and the fetch plan's own check, so MQ2207 and MQ2204 precede MQ2206 as the design orders them.
         refuseToManySelection(q, built, "keyset paging");
@@ -2312,7 +2312,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             // which a grouped query never has; keyset() and primaryKeyFirst(...) were refused at build (MQ1402), so
             // the export is offset-only (R-PAG-11, R-PAG-12, R-AGG-09). A group-key tuple is unique per result row
             // even through a to-many join, so a grouped export skips the MQ2204 refusal (R-PAG-13).
-            BuiltQuery<M> built = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions);
+            BuiltQuery<M> built = checkedJoins(q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions));
             checkFetchBuilds(q);
             appendStableOrder(q, built);
             return exportByOffset(q, built, null, null, row -> groupKeyOf(q, row), pageSize, limit, pageTransformer,
@@ -2322,7 +2322,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         PrimaryKey<M, ?> key = q.primaryKey().orElseThrow(() -> new ModelQueryExecutionException(MqCode.MQ2203,
                 q + ": offset export needs a primary key to order and dedupe its pages, and primaryKey(...) was "
                         + "not set"));
-        BuiltQuery<M> built = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions);
+        BuiltQuery<M> built = checkedJoins(q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions));
         refuseToManySelection(q, built, q.isKeyset() ? "keyset paging" : "offset export");
         if (q.isKeyset()) {
             checkFetchBuilds(q);
@@ -2330,7 +2330,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         }
         BuiltQuery<M> byKeys = null;
         if (q.primaryKeyFirst().map(pkFirst -> limit > pkFirst.offsetThreshold()).orElse(false)) {
-            byKeys = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL_BY_KEYS, renderOptions);
+            byKeys = checkedJoins(q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL_BY_KEYS, renderOptions));
             refuseToManySelection(q, byKeys, "primary-key-first paging");
         }
         checkFetchBuilds(q);
@@ -2946,7 +2946,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         }
         List<String> inserted = attributes;
         Metamodel metamodel = em.getMetamodel();
-        BuiltQuery<?> select = i.buildSelect(cb, renderOptions, metamodel);
+        BuiltQuery<?> select = checkedJoins(i.buildSelect(cb, renderOptions, metamodel));
         Map<String, Object> bound = asParameterTypes(constants, select.query());
         int repeated = select.joins().repeatedExpressionBinds();
         // The select's Expr.value parameters bind on the statement too (R-COL-26).
@@ -2963,7 +2963,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         }
         PrimaryKey<Object, ?> key = i.sourceKey(metamodel);
         BiFunction<EntityManager, List<Object>, Query> byKeys = (on, keys) -> {
-            BuiltQuery<?> chunk = i.buildSelect(cb, renderOptions, metamodel, key, keys);
+            BuiltQuery<?> chunk = checkedJoins(i.buildSelect(cb, renderOptions, metamodel, key, keys));
             return statement.apply(on, chunk, selecting(chunk.query(), cb, added));
         };
         // The source keys are attribute values of plain id columns, which is what the exception reports (R-WRT-32).
@@ -3940,6 +3940,13 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         });
     }
 
+    /** Check while the build still has both roots, before a count, key read or insert can run. */
+    private <M> BuiltQuery<M> checkedJoins(BuiltQuery<M> built) {
+        built.joins().checkCollectionJoins(root -> vendor.providerSupport()
+                .flatMap(provider -> provider.hasRightOrFullJoin(root)).orElse(false));
+        return built;
+    }
+
     private enum Seek { AFTER, BEFORE, EXPORT }
 
     /**
@@ -3953,7 +3960,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         boolean treat = preflights(q);
         for (var cursors = first.laterPageCursors(cb).iterator(); cursors.hasNext();) {
             Object[] cursor = cursors.next();
-            BuiltQuery<M> built = q.buildQuery(cb, Phase.MODEL, renderOptions);
+            BuiltQuery<M> built = checkedJoins(q.buildQuery(cb, Phase.MODEL, renderOptions));
             Keyset<M> keyset = keyset(q, q.primaryKey().orElseThrow(), built);
             if (seek == Seek.BEFORE) {
                 keyset = keyset.reversed();
@@ -4058,7 +4065,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     private <C> BuiltQuery<C> checkedChild(ChildLoad<?, C> load) {
         CriteriaBuilder cb = em.getCriteriaBuilder();
         if (load.firstPerParent() == 0) {
-            return load.build(cb, renderOptions);
+            return checkedJoins(load.build(cb, renderOptions));
         }
         var child = load.query();
         if (!load.field().isToMany()) {
@@ -4074,7 +4081,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         }
         TreatChecks.check(load); // Includes the correlation even for a direct ChildStatements.run.
 
-        BuiltQuery<C> built = load.build(cb, renderOptions);
+        BuiltQuery<C> built = checkedJoins(load.build(cb, renderOptions));
         Set<Join<?, ?>> keyPath = Collections.newSetFromMap(new IdentityHashMap<>());
         var foreignKey = load.field().foreignKey();
         Path<?> key = foreignKey.isPresent()
@@ -4306,7 +4313,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
 
     /** An offset page's one-step statement, in the stable order (R-PAG-01, R-SRC-09). */
     private <M> BuiltQuery<M> offsetPage(ModelQuery<E, ?, M> q, boolean everyColumn) {
-        BuiltQuery<M> built = q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions);
+        BuiltQuery<M> built = checkedJoins(q.buildQuery(em.getCriteriaBuilder(), Phase.MODEL, renderOptions));
         appendStableOrder(q, built, everyColumn, "an offset page");
         return built;
     }
@@ -4553,7 +4560,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
 
     /** The {@code PRIMARY_KEY} statement, in the stable order the one-step read uses (R-PAG-01). */
     private <M> BuiltQuery<M> keyQuery(ModelQuery<E, ?, M> q) {
-        BuiltQuery<M> built = q.buildQuery(em.getCriteriaBuilder(), Phase.PRIMARY_KEY, renderOptions);
+        BuiltQuery<M> built = checkedJoins(q.buildQuery(em.getCriteriaBuilder(), Phase.PRIMARY_KEY, renderOptions));
         appendStableOrder(q, built);
         return built;
     }
@@ -4604,7 +4611,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         Map<Object, Found<M>> found = new HashMap<>();
         for (int from = 0; from < distinct.size(); from += batch) {
             List<Object> batchKeys = distinct.subList(from, Math.min(distinct.size(), from + batch));
-            BuiltQuery<M> built = q.buildQuery(cb, Phase.MODEL_BY_KEYS, renderOptions);
+            BuiltQuery<M> built = checkedJoins(q.buildQuery(cb, Phase.MODEL_BY_KEYS, renderOptions));
             boolean filterOnly = filterOnlyToManyJoin(built).isPresent();
             restrictRowsByKeys(q, key, built, cb, batchKeys);
             if (bounded) {
@@ -4948,7 +4955,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         String statement = "primary-key-first export page's rows";
         preflightExport(q, statement, single, validation);
         for (int count = Math.min(batch, pageSize); count > 1; count--) {
-            BuiltQuery<M> rows = q.buildQuery(cb, Phase.MODEL_BY_KEYS, renderOptions);
+            BuiltQuery<M> rows = checkedJoins(q.buildQuery(cb, Phase.MODEL_BY_KEYS, renderOptions));
             restrictRowsByKeys(q, key, rows, cb, Collections.nCopies(count, value));
             preflightExport(q, statement, rows, keyCheck(q, rows, true, OptionalInt.empty(), Integer.MAX_VALUE));
         }
@@ -5002,7 +5009,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         while (passed < limit) {
             Keyset.Beyond after = null;
             if (cursor != null) {
-                built = q.buildQuery(cb, Phase.MODEL, renderOptions);
+                built = checkedJoins(q.buildQuery(cb, Phase.MODEL, renderOptions));
                 // A predicate or customizer may introduce a join only on this page (D-306).
                 keyset = keyset(q, key, built);
                 after = keyset.after(cursor, built.joins(), cb);
@@ -6041,7 +6048,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
 
     private <C> BuiltQuery<C> buildChildStatement(ChildLoad<?, C> load, CriteriaBuilder cb,
             List<Object> keys, Map<QueryParam<?>, Object> values, boolean reference) {
-        return reference ? load.buildReference(cb, renderOptions, keys.get(0)) : load.build(cb, renderOptions, values);
+        return checkedJoins(reference ? load.buildReference(cb, renderOptions, keys.get(0))
+                : load.build(cb, renderOptions, values));
     }
 
     /** An empty key list is shape preflight, which charges both occurrences of one key separately (D-138). */
@@ -6281,14 +6289,14 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         CriteriaBuilder cb = em.getCriteriaBuilder();
         if (!q.isGrouped() && q.source().isEmpty() && TreatChecks.treated(q)) {
             // The content statement decides what DISTINCT returns, and refuses what list refuses (MQ4016, R-COL-35).
-            BuiltQuery<M> content = q.buildQuery(cb, Phase.MODEL, renderOptions);
+            BuiltQuery<M> content = checkedJoins(q.buildQuery(cb, Phase.MODEL, renderOptions));
             if (countsDistinctRows(q, content)) {
                 return distinctCounting(q, content);
             }
             // Built fresh and counting the root id: the content statement with its selection replaced would lose the
             // rows a select-only or order-only treat narrows away, and count(root) those a null-accepting predicate
             // keeps (R-COL-35, R-EXE-05). A grouped query keeps its count of groups below.
-            return new Counting<>(q.buildRootIdCount(cb, renderOptions), null, CountRoute.DATABASE,
+            return new Counting<>(checkedJoins(q.buildRootIdCount(cb, renderOptions)), null, CountRoute.DATABASE,
                     Optional.empty(),
                     Optional.of("COUNT counts a treated, ungrouped root on a freshly built statement"), -1, null);
         }
@@ -6300,7 +6308,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 && options.sourceRenderer().orElse(null) instanceof GatedSources sources) {
             options = options.withSourceRenderer(sources.observingChains(chains::add));
         }
-        BuiltQuery<M> built = q.buildQuery(cb, Phase.MODEL, options);
+        BuiltQuery<M> built = checkedJoins(q.buildQuery(cb, Phase.MODEL, options));
         CriteriaQuery<Tuple> query = built.query();
         query.orderBy(List.<Order>of()); // the count needs no order (R-EXE-05)
         if (q.isGrouped()) {
