@@ -2,17 +2,31 @@ package com.rey.modelquery.hibernate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import jakarta.persistence.AttributeConverter;
 import jakarta.persistence.Column;
+import jakarta.persistence.Convert;
+import jakarta.persistence.Embeddable;
+import jakarta.persistence.Embedded;
+import jakarta.persistence.EmbeddedId;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Inheritance;
 import jakarta.persistence.InheritanceType;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.SecondaryTable;
 import jakarta.persistence.Table;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.Locale;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import org.hibernate.SessionFactory;
+import org.hibernate.annotations.ColumnTransformer;
+import org.hibernate.annotations.Formula;
 import org.hibernate.boot.model.naming.Identifier;
 import org.hibernate.boot.registry.StandardServiceRegistryBuilder;
 import org.hibernate.cfg.AvailableSettings;
@@ -31,12 +45,14 @@ class TablesOfTest {
     static class Party {
         @Id
         Long id;
+        Integer rankNumber;
     }
 
     @Entity
     @Table(name = "people")
     static class Person extends Party {
         String name;
+        @Formula("length(name)") Integer nameLength;
     }
 
     /** On the joined supertable alone, as a second entity over the root's table. */
@@ -45,6 +61,25 @@ class TablesOfTest {
     static class PartyView {
         @Id
         Long id;
+    }
+
+    enum Status { OPEN, DONE }
+
+    @Embeddable
+    static class Details {
+        String description;
+    }
+
+    public static class StatusCode implements AttributeConverter<Status, String> {
+        @Override
+        public String convertToDatabaseColumn(Status value) {
+            return value == null ? null : value.name();
+        }
+
+        @Override
+        public Status convertToEntityAttribute(String value) {
+            return value == null ? null : Status.valueOf(value);
+        }
     }
 
     @Entity
@@ -56,6 +91,18 @@ class TablesOfTest {
 
         @Column(table = "`account_notes`")
         String note;
+        boolean active;
+        @Enumerated(EnumType.ORDINAL) Status ordinalStatus;
+        @Enumerated(EnumType.STRING) Status namedStatus;
+        LocalDate opened;
+        LocalTime cutoff;
+        BigDecimal balance;
+        UUID referenceId;
+        byte[] payload;
+        @Convert(converter = StatusCode.class) Status converted;
+        @Embedded Details details;
+        @ManyToOne Party party;
+        @Column(name = "`order`") String quoted;
     }
 
     @Entity
@@ -78,7 +125,45 @@ class TablesOfTest {
         double side;
     }
 
+    @Embeddable
+    static class Code implements java.io.Serializable {
+        @ColumnTransformer(read = "upper(code)") String code;
+    }
+
+    @Embeddable
+    static class Key implements java.io.Serializable {
+        @Embedded Code part;
+        int sequenceNumber;
+    }
+
+    @Entity
+    static class Composite {
+        @EmbeddedId Key id;
+    }
+
     private final HibernateProviderSupport support = new HibernateProviderSupport();
+
+    @Test
+    void ac_wrt_61_plain_columns_on_multiple_tables_have_no_opaque_reads() {
+        try (SessionFactory sf = factory()) {
+            assertThat(support.opaqueReadPaths(sf, Account.class)).contains(Set.of());
+        }
+    }
+
+    @Test
+    void ac_wrt_61_delete_tables_cover_the_whole_hierarchy_and_formulas_are_root_relative() {
+        try (SessionFactory sf = factory()) {
+            for (Class<?> type : Set.of(Party.class, Person.class, Account.class, Shape.class, Circle.class)) {
+                assertThat(support.multiTableDelete(sf, type)).as(type.getSimpleName()).contains(true);
+            }
+            assertThat(support.multiTableDelete(sf, PartyView.class)).contains(false);
+            var party = support.opaqueReadPaths(sf, Party.class).orElseThrow();
+            assertThat(party).containsExactly("nameLength");
+            assertThat(support.opaqueReadPaths(sf, Composite.class)).contains(Set.of("id.part.code"));
+            assertThat(support.opaqueReadPaths(sf, Person.class)).contains(party);
+            assertThat(support.opaqueReadPaths(sf, PartyView.class)).contains(Set.of());
+        }
+    }
 
     @Test
     void ac_vnd_10_a_joined_subclass_reads_its_supertable_which_a_second_entity_on_it_shares() {
@@ -142,6 +227,7 @@ class TablesOfTest {
                 .applySetting(AvailableSettings.DEFAULT_SCHEMA, "app");
         return new Configuration().addAnnotatedClass(Party.class).addAnnotatedClass(Person.class)
                 .addAnnotatedClass(PartyView.class).addAnnotatedClass(Account.class).addAnnotatedClass(Shape.class)
+                .addAnnotatedClass(Composite.class)
                 .addAnnotatedClass(Circle.class).addAnnotatedClass(Square.class)
                 .buildSessionFactory(registry.build());
     }

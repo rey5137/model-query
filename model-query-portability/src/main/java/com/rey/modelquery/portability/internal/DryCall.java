@@ -1,5 +1,6 @@
 package com.rey.modelquery.portability.internal;
 
+import com.rey.modelquery.core.ModelDelete;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
 import com.rey.modelquery.jpa.spi.VendorProfile;
@@ -7,6 +8,7 @@ import jakarta.persistence.EntityManagerFactory;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Function;
 
 /**
@@ -73,6 +75,11 @@ public final class DryCall {
 
     boolean outsideTransaction() {
         return outsideTransaction;
+    }
+
+    Optional<ModelDelete<?, ?>> bulkDelete() {
+        return firstStatementOnly instanceof Sweep.DeleteMark mark && !mark.delete().entityMode()
+                ? Optional.of(mark.delete()) : Optional.empty();
     }
 
     boolean firstStatementOnly(EntityManagerFactory emf, VendorProfile profile, ModelQueryConfig config) {

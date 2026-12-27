@@ -5,6 +5,7 @@ import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.JoinPlan;
 import com.rey.modelquery.core.KeyGroups;
+import com.rey.modelquery.core.ModelDelete;
 import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.ModelQueryException;
 import com.rey.modelquery.core.MapLoad;
@@ -132,6 +133,13 @@ public final class DryRun {
         if (result.outcome() != Outcome.REACHED) {
             return List.of(result);
         }
+        Optional<CallResult> write = call.bulkDelete()
+                .flatMap(delete -> deleteByKeys(emf, target, config, call, delete));
+        if (write.isPresent()) {
+            var keys = new CallResult(result.label(), target, Outcome.REACHED, true, result.detail(),
+                    CallResult.Statement.KEYS);
+            return List.of(keys, write.get().withStatement(CallResult.Statement.DELETE_BY_KEYS));
+        }
         List<CallResult> results = new ArrayList<>();
         // A page's count is a whole statement: nothing follows it that the mark would warn of (D-418).
         CallResult head = first.page().countedPage() != 0 ? result.unmarked() : result;
@@ -147,6 +155,35 @@ public final class DryRun {
         first.parent().query().flatMap(ModelQuery::fetch)
                 .ifPresent(plan -> children(emf, target, config, call, plan, "", results));
         return results;
+    }
+
+    /** Check the write on its own stub transaction, including when production commits each chunk (D-427). */
+    private static Optional<CallResult> deleteByKeys(EntityManagerFactory emf, Target target, ModelQueryConfig config,
+            DryCall call, ModelDelete<?, ?> delete) {
+        Throwable thrown = null;
+        try (JdbcRecording recording = JdbcRecording.call()) {
+            EntityManager em = emf.createEntityManager();
+            try {
+                var statement = ModelQueryExecutor.multiTableDeleteStatement(em, config, delete);
+                if (statement.isEmpty()) {
+                    return Optional.empty();
+                }
+                var keys = Placeholders.keys(delete.primaryKey());
+                if (keys.isEmpty()) {
+                    return Optional.of(new CallResult(call.label(), target, Outcome.HARNESS_ERROR, false,
+                            "the checker cannot build placeholder keys for " + delete.rootEntity().getName()));
+                }
+                em.getTransaction().begin();
+                statement.get().apply(keys).executeUpdate();
+            } catch (VirtualMachineError fatal) {
+                throw fatal;
+            } catch (Throwable t) {
+                thrown = t;
+            } finally {
+                thrown = end(em, null, thrown);
+            }
+            return Optional.of(classify(call.label(), target, true, recording, thrown, providerPackage(emf)));
+        }
     }
 
     private record Pass(CallResult result, PagePass page, ParentQuery parent) {}

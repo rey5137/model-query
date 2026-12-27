@@ -97,6 +97,7 @@ import jakarta.persistence.OptimisticLockException;
 import jakarta.persistence.Parameter;
 import jakarta.persistence.PersistenceException;
 import jakarta.persistence.PersistenceUnitUtil;
+import jakarta.persistence.SecondaryTable;
 import jakarta.persistence.Query;
 import jakarta.persistence.QueryTimeoutException;
 import jakarta.persistence.Tuple;
@@ -120,6 +121,7 @@ import jakarta.persistence.criteria.Selection;
 import jakarta.persistence.metamodel.Attribute;
 import jakarta.persistence.metamodel.EntityType;
 import jakarta.persistence.metamodel.IdentifiableType;
+import jakarta.persistence.metamodel.ManagedType;
 import jakarta.persistence.metamodel.Metamodel;
 import jakarta.persistence.metamodel.PluralAttribute;
 import jakarta.persistence.metamodel.SingularAttribute;
@@ -300,6 +302,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     private final boolean conflictUpdateWhereOnAssignedColumns;
     /** The root's insert target, which the provider reads reflectively: read on first use, then kept. */
     private volatile InsertTarget insertTarget;
+    /** Provider mapping facts for this root, computed on the first bulk delete (D-427). */
+    private volatile DeleteMapping deleteMapping;
     /**
      * Whether the provider renders a window over the page statement: its {@code inlineCounts} answer, asked once,
      * and only where it also serves {@code sources()} (R-EXE-15 fallback 1, R-VND-27).
@@ -2689,12 +2693,27 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         return d.entityMode() ? deleteEntities(d) : deleteRows(d, returning);
     }
 
+    /** The same decision and bound statement for the keyset loop and the offline check (D-427). */
+    Optional<Function<List<?>, Query>> multiTableDeleteStatement(ModelDelete<?, ?> d) {
+        CriteriaBuilder cb = em.getCriteriaBuilder();
+        return d.entityMode() ? Optional.empty() : multiTableRead(d, cb).map(mapping ->
+                keys -> deleteStatement(em, d.buildMultiTableWrite(cb, renderOptions, keys, mapping.opaquePaths())));
+    }
+
+    private Optional<DeleteMapping> multiTableRead(ModelDelete<?, ?> d, CriteriaBuilder cb) {
+        DeleteMapping mapping = deleteMapping();
+        return mapping.multipleTables() && (d.hasOpaqueFilter(mapping.opaquePaths())
+                || !d.entitiesReadInSubquery(cb, renderOptions).isEmpty()) ? Optional.of(mapping) : Optional.empty();
+    }
+
     private <M> long deleteRows(ModelDelete<E, M> d, Returning<?> returning) {
         CriteriaBuilder cb = em.getCriteriaBuilder();
         int repeated = d.repeatedExpressionBinds(cb, renderOptions);
         Supplier<Query> whole = () -> deleteStatement(em, d.buildWrite(cb, renderOptions));
         Function<List<Object>, Query> byKeys = chunk -> deleteStatement(em, d.buildWrite(cb, renderOptions, chunk));
-        boolean rootTermsOnly = keyFirst(() -> d.entitiesReadInSubquery(cb, renderOptions));
+        // A later delete can see the rows removed by an earlier one (D-427).
+        var multiTable = multiTableRead(d, cb);
+        boolean rootTermsOnly = multiTable.isPresent() || keyFirst(() -> d.entitiesReadInSubquery(cb, renderOptions));
         logWrite("delete", d, d.chunkOptions(), rootTermsOnly);
         if (!rootTermsOnly && d.chunkOptions().isEmpty()) {
             return write(d.persistenceContext(),
@@ -2703,8 +2722,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         var keyed = new KeysetWrite.Keyed<>(rootEntity.getSimpleName(), d.primaryKey(), d.distinctKeys(),
                 run -> writeKeySelect(d.primaryKey(), cb, run == null ? d.buildKeySelect(cb, renderOptions)
                         : d.buildKeySelect(cb, renderOptions, run), vendor.providerSupport()),
-                (on, keys) -> execute(deleteStatement(on, d.buildWrite(cb, renderOptions, keys, rootTermsOnly)),
-                        repeated, returning),
+                (on, keys) -> execute(deleteStatement(on, multiTable.isPresent()
+                        ? d.buildMultiTableWrite(cb, renderOptions, keys, multiTable.get().opaquePaths())
+                        : d.buildWrite(cb, renderOptions, keys, rootTermsOnly)), repeated, returning),
                 d.startAfter(), d::modelKey);
         return write(d.persistenceContext(), () -> keyset(keyed, whole, byKeys, d.chunkOptions(), cb, repeated));
     }
@@ -3284,7 +3304,130 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         };
     }
 
-    /** Whether annotations show the one-to-many {@code attribute} to be a foreign key on its target's table. */
+    private record DeleteMapping(boolean multipleTables, Set<String> opaquePaths) {}
+
+    private DeleteMapping deleteMapping() {
+        DeleteMapping cached = deleteMapping;
+        if (cached == null) {
+            var support = vendor.providerSupport();
+            var emf = em.getEntityManagerFactory();
+            boolean multiple = support.flatMap(provider -> provider.multiTableDelete(emf, rootEntity))
+                    .orElseGet(() -> inHierarchy() || hasSecondaryTable(rootEntity)
+                            || hasCollectionTables(em.getMetamodel().entity(rootEntity), new HashSet<>()));
+            Set<String> opaquePaths = multiple ? support.flatMap(provider -> provider.opaqueReadPaths(emf, rootEntity))
+                    .orElseGet(() -> annotatedOpaqueReads(em.getMetamodel().entity(rootEntity))) : Set.of();
+            cached = new DeleteMapping(multiple, Set.copyOf(opaquePaths));
+            deleteMapping = cached;
+        }
+        return cached;
+    }
+
+    private static boolean hasSecondaryTable(Class<?> type) {
+        try {
+            return type.getAnnotationsByType(SecondaryTable.class).length > 0;
+        } catch (RuntimeException | LinkageError unreadable) {
+            return true;
+        }
+    }
+
+    private static boolean hasJoinTable(Attribute<?, ?> attribute) {
+        try {
+            return !(attribute.getJavaMember() instanceof AnnotatedElement member)
+                    || member.isAnnotationPresent(JoinTable.class);
+        } catch (RuntimeException | LinkageError unreadable) {
+            return true;
+        }
+    }
+
+    private static boolean hasCollectionTables(ManagedType<?> type, Set<ManagedType<?>> seen) {
+        if (!seen.add(type)) {
+            return false;
+        }
+        for (Attribute<?, ?> attribute : type.getAttributes()) {
+            var kind = attribute.getPersistentAttributeType();
+            if ((kind == Attribute.PersistentAttributeType.ONE_TO_ONE
+                    || kind == Attribute.PersistentAttributeType.MANY_TO_ONE) && hasJoinTable(attribute)) {
+                return true;
+            }
+            if (readsCollectionTable(attribute) || childJoinTable(attribute)) {
+                return true;
+            }
+            if (attribute.getPersistentAttributeType() == Attribute.PersistentAttributeType.EMBEDDED) {
+                // A superclass type variable can expose only Object, hiding every collection in the component.
+                if (!(attribute instanceof SingularAttribute<?, ?> embedded)
+                        || !(embedded.getType() instanceof ManagedType<?> nested) || nested.getAttributes().isEmpty()
+                        || hasCollectionTables(nested, seen)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean childJoinTable(Attribute<?, ?> attribute) {
+        if (attribute.getPersistentAttributeType() != Attribute.PersistentAttributeType.ONE_TO_MANY
+                || !(attribute.getJavaMember() instanceof AnnotatedElement member)) {
+            return false;
+        }
+        OneToMany collection = member.getAnnotation(OneToMany.class);
+        if (collection == null || collection.mappedBy().isEmpty()) {
+            return false;
+        }
+        if (!(attribute instanceof PluralAttribute<?, ?, ?> plural)
+                || !(plural.getElementType() instanceof ManagedType<?> child)) {
+            return true;
+        }
+        return child.getAttributes().stream().filter(a -> a.getName().equals(collection.mappedBy()))
+                .noneMatch(a -> !hasJoinTable(a));
+    }
+
+    private static Set<String> annotatedOpaqueReads(ManagedType<?> root) {
+        var paths = new HashSet<String>();
+        annotatedOpaqueReads(root, "", paths, new HashSet<>());
+        return paths;
+    }
+
+    private static void annotatedOpaqueReads(ManagedType<?> type, String prefix, Set<String> paths,
+            Set<ManagedType<?>> visiting) {
+        if (!visiting.add(type)) {
+            return;
+        }
+        for (Attribute<?, ?> attribute : type.getAttributes()) {
+            String path = prefix + attribute.getName();
+            if (opaqueMember(attribute)) {
+                paths.add(path);
+            }
+            if (attribute.getPersistentAttributeType() == Attribute.PersistentAttributeType.EMBEDDED) {
+                if (attribute instanceof SingularAttribute<?, ?> embedded
+                        && embedded.getType() instanceof ManagedType<?> nested && !nested.getAttributes().isEmpty()) {
+                    annotatedOpaqueReads(nested, path + ".", paths, visiting);
+                } else {
+                    paths.add(path);
+                }
+            }
+        }
+        visiting.remove(type);
+    }
+
+    private static boolean opaqueMember(Attribute<?, ?> attribute) {
+        try {
+            if (!(attribute.getJavaMember() instanceof AnnotatedElement member)) {
+                return true;
+            }
+            return Arrays.stream(member.getAnnotations()).anyMatch(annotation -> switch (
+                    annotation.annotationType().getName()) {
+                case "org.hibernate.annotations.Formula", "org.hibernate.annotations.JoinFormula",
+                        "org.hibernate.annotations.JoinColumnsOrFormulas",
+                        "org.hibernate.annotations.JoinColumnOrFormula",
+                        "org.hibernate.annotations.ColumnTransformer", "org.hibernate.annotations.ColumnTransformers"
+                        -> true;
+                default -> false;
+            });
+        } catch (RuntimeException | LinkageError unreadable) {
+            return true;
+        }
+    }
+
     private static boolean isForeignKeyOnTarget(Attribute<?, ?> attribute) {
         if (!(attribute.getJavaMember() instanceof AnnotatedElement member)
                 || member.isAnnotationPresent(JoinTable.class)) {
@@ -3514,9 +3657,12 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 .orElseGet(() -> keyLimits.clamp(whole.get().getParameters().size() + repeated,
                         keyed.key().columns().size(), size));
         boolean perChunk = chunk.map(ChunkOptions::commitsEachChunk).orElse(false);
-        return new KeysetWrite(cb, (on, built, keyset, cursor) -> create(rootEntity.getSimpleName(), on, built.query(),
-                keyset, cursor, built.joins()), this::timeoutCancellation, em, perChunk ? chunkTransactions : null,
-                vendor.providerSupport()).run(keyed, n, chunk.map(ChunkOptions::locksKeys).orElse(false));
+        var loop = new KeysetWrite(cb, (on, built, keyset, cursor) ->
+                create(rootEntity.getSimpleName(), on, built.query(), keyset, cursor, built.joins()),
+                this::timeoutCancellation, em, perChunk ? chunkTransactions : null, vendor.providerSupport());
+        // Entity mode always supplies a size, even without explicit chunk options (R-WRT-42).
+        return size.isEmpty() ? loop.runKeyFirst(keyed, n)
+                : loop.run(keyed, n, chunk.map(ChunkOptions::locksKeys).orElse(false));
     }
 
     /**

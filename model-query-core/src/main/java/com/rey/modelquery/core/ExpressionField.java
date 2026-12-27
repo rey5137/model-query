@@ -347,6 +347,11 @@ public final class ExpressionField<M, C> implements ScalarField<M, C> {
         });
     }
 
+    /** An arbitrary database function can read rows hidden from the join tree (D-427). */
+    static boolean containsFunction(Condition condition) {
+        return containsNode(condition, node -> node instanceof Fn);
+    }
+
     static boolean containsCorrelated(Object operand) {
         return containsNode(operand, node -> node instanceof CorrelatedValue);
     }

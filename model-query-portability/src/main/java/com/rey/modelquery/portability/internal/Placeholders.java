@@ -1,5 +1,6 @@
 package com.rey.modelquery.portability.internal;
 
+import com.rey.modelquery.core.PrimaryKey;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.time.Instant;
@@ -46,6 +47,20 @@ final class Placeholders {
             Map.entry(Instant.class, List.of(Instant.EPOCH, Instant.EPOCH.plusSeconds(1))));
 
     private Placeholders() {
+    }
+
+    /** A composite id binds a list of attribute values for each key (R-WRT-08). */
+    static List<Object> keys(PrimaryKey<?, ?> key) {
+        var parts = key.columns().stream().map(column -> of(column.attributeType()).orElse(List.of())).toList();
+        if (parts.size() == 1) {
+            return parts.get(0);
+        }
+        if (parts.stream().anyMatch(List::isEmpty)) {
+            return List.of();
+        }
+        var first = parts.stream().map(values -> values.get(0)).toList();
+        var last = parts.stream().map(values -> values.get(values.size() - 1)).toList();
+        return first.equals(last) ? List.of(first) : List.of(first, last);
     }
 
     /** The placeholder keys of {@code type}, boxed first: two, one for a one-constant enum, or empty for none. */

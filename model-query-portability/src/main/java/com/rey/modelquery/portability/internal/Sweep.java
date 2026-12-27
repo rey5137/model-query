@@ -108,10 +108,7 @@ public final class Sweep {
                             keys.size())).orElse(false);
         }
         if (definition instanceof ModelDelete<?, ?> d) {
-            return (emf, profile, config) -> d.chunkOptions().isPresent() || d.entityMode()
-                    || !profile.targetTableInSubquery()
-                    || d.distinctKeys().map(keys -> mayTakeMoreStatements(profile, d.primaryKey().columns().size(),
-                            keys.size())).orElse(false);
+            return new DeleteMark(d);
         }
         if (definition instanceof ValuesInsert<?, ?, ?> v) {
             return (emf, profile, config) -> v.chunkOptions().isPresent() || idDrawn(emf, v.rootEntity())
@@ -123,6 +120,16 @@ public final class Sweep {
         ModelPersist<?, ?, ?> p = (ModelPersist<?, ?, ?>) definition;
         // Every library refusal precedes em.persist, but an id drawn from a sequence or table is the first statement.
         return (emf, profile, config) -> idDrawn(emf, p.rootEntity()) && !p.writesId(emf.getMetamodel());
+    }
+
+    /** Keep the definition for the dry run's target-specific delete plan check after the first pass (D-427). */
+    record DeleteMark(ModelDelete<?, ?> delete) implements StatementMark {
+        @Override
+        public boolean test(EntityManagerFactory emf, VendorProfile profile, ModelQueryConfig config) {
+            return delete.chunkOptions().isPresent() || delete.entityMode() || !profile.targetTableInSubquery()
+                    || delete.distinctKeys().map(keys -> mayTakeMoreStatements(profile,
+                            delete.primaryKey().columns().size(), keys.size())).orElse(false);
+        }
     }
 
     /**

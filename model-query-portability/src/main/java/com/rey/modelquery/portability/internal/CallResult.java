@@ -13,7 +13,7 @@ import java.util.Objects;
  * @param firstStatementOnly whether a statement after the first could still be refused, so {@code REACHED} certifies
  *     the first statement only
  * @param detail the SQL reached, or the refusal or error, on one line
- * @param statement the page statement represented, or {@code NONE}
+ * @param statement the page or delete statement represented, or {@code NONE}
  * @param child the path of the fetch plan's child load the line reports, {@code orders.lines}, or empty for the call's
  *     own statement (D-224)
  * @implSpec R-INS-11, R-INS-12, R-INS-17
@@ -21,9 +21,10 @@ import java.util.Objects;
 public record CallResult(String label, Target target, Outcome outcome, boolean firstStatementOnly, String detail,
         Statement statement, String child) {
 
-    /** Page statement labels (D-222). */
+    /** Page and multi-table delete statement labels (D-222, D-427). */
     public enum Statement {
-        NONE(""), COUNT("count"), CONTENT("content"), KEYS("keys"), CONTENT_AND_COUNT("content+count");
+        NONE(""), COUNT("count"), CONTENT("content"), KEYS("keys"), CONTENT_AND_COUNT("content+count"),
+        DELETE_BY_KEYS("delete by keys");
 
         private final String label;
 

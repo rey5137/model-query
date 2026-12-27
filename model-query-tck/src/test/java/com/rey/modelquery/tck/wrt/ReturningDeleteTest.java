@@ -25,6 +25,7 @@ import com.rey.modelquery.tck.col.JoinTestSupport;
 import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckTest;
 import jakarta.persistence.CollectionTable;
+import jakarta.persistence.Column;
 import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Embeddable;
 import jakarta.persistence.Embedded;
@@ -312,7 +313,8 @@ class ReturningDeleteTest {
 
     @Embeddable
     static class Credits {
-        @ElementCollection @CollectionTable(name = "mq_artist") Set<String> artists;
+        @ElementCollection @CollectionTable(name = "mq_artist", joinColumns = @JoinColumn(name = "album_id"))
+        Set<String> artists;
     }
 
     @Entity @Table(name = "mq_box")
@@ -327,12 +329,14 @@ class ReturningDeleteTest {
 
     @Embeddable
     static class Liner {
-        @ElementCollection @CollectionTable(name = "mq_liner_line") Set<String> lines;
+        @ElementCollection @CollectionTable(name = "mq_liner_line", joinColumns = @JoinColumn(name = "box_id"))
+        @Column(name = "label") Set<String> lines;
     }
 
     @Entity @Table(name = "mq_store")
     static class Store extends Scored {
-        @OneToMany @JoinTable(name = "mq_store_shelf") Set<Shelf> shelves;
+        @OneToMany @JoinTable(name = "mq_store_shelf", joinColumns = @JoinColumn(name = "store_id"),
+                inverseJoinColumns = @JoinColumn(name = "shelf_id")) Set<Shelf> shelves;
     }
 
     @Entity @Table(name = "mq_room")

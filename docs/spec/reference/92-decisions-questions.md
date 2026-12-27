@@ -5806,6 +5806,60 @@ for visits with quantity at least 5.
 
 → `api/12` R-FLT-10, R-FLT-11, R-FLT-12, AC-FLT-52, `delivery/60` R-QA-19.
 
+**D-427 — Select keys before a multi-table delete (M52.40, 2026-12-27).** Hibernate can first delete the
+collection rows of owners chosen by a sub-query, then evaluate the same condition again to delete the owners.
+An `exists` can then match nothing. The delete returns zero and the owners remain with their collections emptied.
+On Hibernate 6.6 and 7.4 this lost rows on H2 and PostgreSQL. For a `JOINED` parent only H2 lost rows. MySQL
+also failed with error 1093 on 6.6 and lost rows on 7.4. Selecting keys first fixes both failures.
+
+A delete can also remove a subclass or secondary row and leave its base row. A `JOINED` instance can silently
+become a plain instance of its base type. A typed filter on a formula can read a collection already emptied.
+
+- On every vendor select keys first for a multi-table bulk delete with any sub-query or opaque term (R-WRT-11).
+  Cache both provider answers per executor. Ask `multiTableDelete` about the hierarchy, secondary tables,
+  collection cleanup and soft-delete plans. Reuse Hibernate's mapping checks for returning writes and its query
+  spaces. A metamodel-only check missed a child-side join table behind `mappedBy` and collections hidden by a
+  generic embedded member. Without a provider answer count every entity hierarchy, annotated secondary tables,
+  separate collections and unresolved embedded types conservatively. Include a to-one with a join table or
+  an unreadable member.
+- Ask `opaqueReadPaths` separately because the delete needs to remove individual terms, even when another
+  term already requires a key select. Checking individual formula kinds missed join formulas and transformed
+  columns. Require each selectable to be a plain column. Accept a null read or Hibernate's exact alias token,
+  dot and selection expression, including any quoting (R-VND-13). Requiring null alone drops ordinary root
+  checks from deletes on both lines. Recognize both tokens because compiling against one Hibernate line
+  inlines its constant. Report unknown mappings and match equal paths, ancestors and descendants by segment.
+  This covers whole components.
+- Without a provider answer, treat unreadable members as opaque and inspect annotations by name for
+  `@Formula`, `@JoinFormula`, `@JoinColumnOrFormula`, `@JoinColumnsOrFormulas` and `@ColumnTransformer`.
+  The fallback cannot see XML-only expressions or members absent from the metamodel.
+- A sub-query can reach the table through the inverse side, a second entity mapped to the table or a nested
+  select. Matching only named paths would miss these cases. An extra key select costs time, while a missed read
+  can lose rows.
+- Keep only independent root terms on the delete. A formula can hide arbitrary SQL. A custom predicate,
+  isolated predicate or filter operator can use `isEmpty`, `size`, `isMember` or its own sub-query. A database
+  function can count the owner's collection rows. Treat `Expr.function(...)` anywhere in either operand as
+  opaque, including inside built-in expressions, `or` and `not`. Built-in operations alone add no hidden read.
+  The key select tests the term. After cleanup the delete cannot safely re-check it. Drop the enclosing top-level
+  term, including an `or`, to avoid narrowing the chosen set. Use `lockKeys()` to guard against a concurrent
+  change to a selected owner.
+- Finish all key selects before the first unchunked key-first update or delete, including every `whereKeys` run.
+  Interleaving each select with its write can lose matches across runs. For example, if two owners have the
+  same score, removing one or changing its score can make the other lose its only peer. Retain all selected
+  keys in their clamped runs and discard the tuples. Deduplicate the returned keys across runs. Distinct Java
+  inputs can name one row on a case-insensitive database. Separate selects can return distinct byte arrays
+  for the same key. Compare binary ids and binary key components by content and bind the original values.
+  Writing a row twice would double a relative assignment and increment its version twice. Only a chunked
+  write lets each select see earlier writes from the same call, bounding memory and allowing a commit after
+  each chunk.
+- Rejected re-applying the full tree in a chunk, which repeats the defect, and selecting keys for every delete.
+  A filter on plain root columns needs no extra select under this rule. A single table with only foreign-key
+  collections needs none either. An update does no collection cleanup.
+- Hibernate adds the root's `@SQLRestriction` and `@DiscriminatorFormula` to every applicable statement, even a
+  delete by key. A sub-query there can still lose rows. M52.42 will refuse a multi-table delete before any SQL
+  when either contains a sub-query.
+
+→ `api/14` R-WRT-11, R-WRT-17, AC-WRT-61, `api/16` R-INS-12, `vendor/40` R-VND-13.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

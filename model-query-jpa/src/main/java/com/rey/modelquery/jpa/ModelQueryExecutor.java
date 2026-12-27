@@ -2,6 +2,7 @@ package com.rey.modelquery.jpa;
 
 import com.rey.modelquery.annotations.Incubating;
 import com.rey.modelquery.core.CountMode;
+import com.rey.modelquery.core.EngineFacing;
 import com.rey.modelquery.core.ExportOptions;
 import com.rey.modelquery.core.KeysetSlice;
 import com.rey.modelquery.core.KeysetSpec;
@@ -15,6 +16,7 @@ import com.rey.modelquery.core.PageSpec;
 import com.rey.modelquery.core.Slice;
 import com.rey.modelquery.core.ValuesInsert;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.Query;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -59,6 +61,21 @@ public interface ModelQueryExecutor<E> {
      */
     static <E> ModelQueryExecutor<E> create(EntityManager em, Class<E> rootEntity, ModelQueryConfig config) {
         return new DefaultModelQueryExecutor<>(em, rootEntity, config);
+    }
+
+    /**
+     * The portability check's second pass for a multi-table delete (D-427). Present only when its filter
+     * requires key selection. The function builds the same statement on placeholder attribute keys.
+     *
+     * @param em the check's offline entity manager
+     * @param config the same configuration as the key select
+     * @param delete the definition whose key select the first pass reached
+     * @return the statement builder, if the delete needs a separate key select
+     */
+    @EngineFacing
+    static Optional<Function<List<?>, Query>> multiTableDeleteStatement(EntityManager em, ModelQueryConfig config,
+            ModelDelete<?, ?> delete) {
+        return new DefaultModelQueryExecutor<>(em, delete.rootEntity(), config).multiTableDeleteStatement(delete);
     }
 
     /**
@@ -251,6 +268,9 @@ public interface ModelQueryExecutor<E> {
      * concurrent change to a selected row waits for the write, and on MySQL the select reads current rows rather than
      * the transaction's snapshot (R-WRT-11).
      *
+     * <p>Without {@code chunked(...)}, a key-first update holds all matching keys in memory, including every
+     * run of {@code whereKeys}, before writing the first run. An update cannot change its own later selections.
+     *
      * <p>With {@code chunked(...)} it runs in rounds on every vendor: each selects the next keys in key order, after
      * the last round's or the {@code startAfter} key, and writes them, re-applying the whole {@code where} tree, or
      * only its root predicates where it would run key-first. A round takes the options' size, else
@@ -283,8 +303,8 @@ public interface ModelQueryExecutor<E> {
      *     both assigned (R-WRT-13)
      * @throws com.rey.modelquery.core.ModelQueryExecutionException {@code MQ2501}, before any statement, when the
      *     {@code EntityManager} is not joined to a transaction and the write is not {@code commitEachChunk()}
-     *     (R-WRT-18); key-first or chunked, {@code MQ2205} when a key select returns a key the round before already
-     *     wrote (R-WRT-17); {@code throughEntities()}, {@code MQ2503} before a round changes any entity, when its load
+     *     (R-WRT-18); key-first or chunked, {@code MQ2205} when a key select repeats a key of the preceding
+     *     select (R-WRT-17); {@code throughEntities()}, {@code MQ2503} before a round changes any entity, when its load
      *     returns a proxy the persistence context held and the provider has no {@code EntityWriteSupport} to unwrap it
      *     (R-WRT-42)
      * @throws com.rey.modelquery.core.ChunkedWriteException {@code MQ2502} when a round of a
@@ -311,6 +331,15 @@ public interface ModelQueryExecutor<E> {
      * chunked (R-WRT-17, R-WRT-19); a row a foreign key protects surfaces the provider's constraint exception
      * (R-WRT-18), as the cause of {@code MQ2502} with {@code commitEachChunk()}.
      *
+     * <p>On every vendor, a bulk delete also selects keys first when deleting can touch multiple tables
+     * and the filter renders any sub-query or contains an opaque term (D-427). Hibernate can remove collection,
+     * subclass or secondary rows before testing the owners again. Each delete re-checks only independent root
+     * predicates. Custom and isolated predicates, filter operators, non-plain reads and terms containing
+     * {@code Expr.function(...)} at any depth run only on the key select. Use
+     * {@link com.rey.modelquery.core.ChunkOptions#lockKeys()} to guard against a concurrent
+     * change to a selected owner. Without {@code chunked(...)}, a key-first delete holds all matching keys
+     * in memory, including every run of {@code whereKeys}, before deleting the first run.
+     *
      * <p>A delete {@code throughEntities()} runs those rounds, then loads each round's entities with one query, removes
      * each through the {@code EntityManager} and flushes, so callbacks, listeners, cascades ({@code REMOVE},
      * {@code orphanRemoval}) and the mapping's {@code @SQLDelete} run. It returns the entities matched, so it may
@@ -323,8 +352,8 @@ public interface ModelQueryExecutor<E> {
      *     definition's primary key is not the root entity's id
      * @throws com.rey.modelquery.core.ModelQueryExecutionException {@code MQ2501}, before any statement, when the
      *     {@code EntityManager} is not joined to a transaction and the delete is not {@code commitEachChunk()}
-     *     (R-WRT-18); key-first or chunked, {@code MQ2205} when a key select returns a key the round before already
-     *     wrote (R-WRT-17)
+     *     (R-WRT-18); key-first or chunked, {@code MQ2205} when a key select repeats a key of the preceding
+     *     select (R-WRT-17)
      * @throws com.rey.modelquery.core.ChunkedWriteException {@code MQ2502} when a round of a
      *     {@code commitEachChunk()} delete fails (R-WRT-20), a {@code throughEntities()} flush's
      *     {@code OptimisticLockException} included (R-WRT-46)
@@ -428,7 +457,8 @@ public interface ModelQueryExecutor<E> {
      *     {@code MQ1802} for an id the model names against the root's generator, {@code MQ1805} for a generator or a
      *     mapping of the root that the insert cannot write, {@code MQ1806} for a chunked insert-select whose target
      *     is of one entity hierarchy with, or shares a table with, the source root or an entity the select joins, or
-     *     whose tables the provider does not name, or whose source joins through a link or collection table, {@code MQ1804} for conflict columns that are not exactly a unique
+     *     whose tables the provider does not name, or whose source joins through a link or collection table,
+     *     {@code MQ1804} for conflict columns that are not exactly a unique
      *     key the mapping declares, a conflict update assigning an id or the {@code @Version}, or assigning one
      *     foreign key, or a key column's, by a to-one and by its target's id, a vendor detecting a
      *     conflict on any unique key without {@code anyUniqueKey()}, a {@code doNothing()} the provider does not

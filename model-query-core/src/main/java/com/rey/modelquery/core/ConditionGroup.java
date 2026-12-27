@@ -14,6 +14,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.UnaryOperator;
 
@@ -135,6 +136,29 @@ abstract class ConditionGroup<M, G> {
     /** The conditions {@code filters} recorded, in order (R-INS-01). */
     static List<Condition> conditions(List<Filter> filters) {
         return filters.stream().map(filter -> ((Recorded) filter).condition()).toList();
+    }
+
+    /** A renderer or mapped column that can hide a sub-query from the join tree (D-427). */
+    static boolean opaque(Filter filter, Set<String> opaquePaths) {
+        Condition condition = ((Recorded) filter).condition();
+        if (opaque(condition) || ExpressionField.containsFunction(condition)) {
+            return true;
+        }
+        if (opaquePaths.isEmpty()) {
+            return false;
+        }
+        var columns = new ArrayList<ColumnField<?, ?, ?>>();
+        Expr.conditions(condition, columns);
+        return columns.stream().anyMatch(column -> opaquePaths.stream().anyMatch(path ->
+                path.equals(column.path()) || path.startsWith(column.path() + ".")
+                        || column.path().startsWith(path + ".")));
+    }
+
+    private static boolean opaque(Condition condition) {
+        return switch (condition.kind()) {
+            case CUSTOM, OPERATOR -> true;
+            default -> condition.children().stream().anyMatch(ConditionGroup::opaque);
+        };
     }
 
     private static boolean leftJoining(Filter filter) {

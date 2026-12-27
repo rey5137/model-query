@@ -15,7 +15,9 @@ import jakarta.persistence.Tuple;
 import jakarta.persistence.TypedQuery;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Predicate;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
@@ -25,9 +27,10 @@ import java.util.function.Function;
 import java.util.function.UnaryOperator;
 
 /**
- * The keyset loop that key-first and chunked bulk writes share (D-63). Each round selects the keys the write chooses,
- * then writes exactly those keys: over the definition's own keys a run at a time, else the next {@code n} keys in key
- * order after the last round's, or after the write's {@code startAfter} key. It stops on the number of rows a select
+ * The keyset loop that key-first and chunked bulk writes share (D-63). Each round selects over a run of the
+ * definition's keys, or the next {@code n} keys in key order after the last round's or the write's {@code startAfter}
+ * key. A chunk writes its keys immediately. An unchunked write first collects every round's keys so its own changes
+ * cannot affect a later select (D-427). The loop stops on the number of rows a select
  * returned, never on the rows a write affected, so an update that leaves its rows matching cannot loop, and a delete
  * never re-reads what it removed; the cursor only moves forward because a write never assigns a key column
  * ({@code MQ1605}). A round's write is a bulk statement, or for an entity-mode write the load, assignment and flush of
@@ -96,16 +99,47 @@ final class KeysetWrite {
         this.emf = caller.getEntityManagerFactory();
     }
 
+    /** Selects all matching keys before the first write, keeping the clamped runs but no tuples (R-WRT-11). */
+    <M> long runKeyFirst(Keyed<M> write, int n) {
+        List<List<Object>> runs = new ArrayList<>();
+        // Different whereKeys inputs can name the same row under the database's collation.
+        Set<Object> selected = new HashSet<>();
+        run(write, n, false, (on, keys) -> {
+            var fresh = keys.stream().filter(key -> selected.add(comparableKey(key))).toList();
+            if (!fresh.isEmpty()) {
+                runs.add(fresh);
+            }
+            return 0;
+        });
+        long written = 0;
+        for (List<Object> keys : runs) {
+            written += write.write().write(caller, keys);
+        }
+        return written;
+    }
+
+    /** Compare binary ids by contents across selects, keeping the original values for binding. */
+    private static Object comparableKey(Object key) {
+        if (key instanceof List<?> parts) {
+            return parts.stream().map(KeysetWrite::comparableKey).toList();
+        }
+        return key instanceof byte[] bytes ? ByteBuffer.wrap(bytes) : key;
+    }
+
     /**
      * Runs {@code write} in rounds of at most {@code n} keys and returns what the rounds wrote, summed. With
      * {@code lockKeys} each key select takes {@code LockModeType.PESSIMISTIC_WRITE}, so a concurrent change to a
      * selected row waits for the write (R-WRT-11).
      *
-     * @throws ModelQueryExecutionException {@code MQ2205} when a key select returns a key the round before it wrote
+     * @throws ModelQueryExecutionException {@code MQ2205} when a key select returns a key the previous round selected
      * @throws ChunkedWriteException {@code MQ2502} when a round fails with {@code commitEachChunk()}: the rounds
      *     before it stay committed (R-WRT-20)
      */
     <M> long run(Keyed<M> write, int n, boolean lockKeys) {
+        return run(write, n, lockKeys, write.write());
+    }
+
+    private <M> long run(Keyed<M> write, int n, boolean lockKeys, ChunkWrite onKeys) {
         var rounds = new Rounds<>(write);
         if (write.distinctKeys().isPresent()) {
             List<Object> all = write.distinctKeys().get();
@@ -117,7 +151,7 @@ final class KeysetWrite {
                     List<Tuple> rows = rows(write.label(), on, built, 0, lockKeys, null, null, null);
                     Set<Object> distinct = keysOf(write, built, rows, Set.of());
                     List<Object> keys = new ArrayList<>(distinct);
-                    return new Round(keys, distinct, rows.size(), null, writeKeys(on, write, keys));
+                    return new Round(keys, distinct, rows.size(), null, writeKeys(on, onKeys, keys));
                 }, run.get(run.size() - 1));
             }
             return rounds.written;
@@ -150,7 +184,7 @@ final class KeysetWrite {
                 Set<Object> distinct = keysOf(write, built, rows, before);
                 List<Object> keys = new ArrayList<>(distinct);
                 Object[] next = keyset.cursor(built.selection().row(rows.get(rows.size() - 1)));
-                return new Round(keys, distinct, rows.size(), next, writeKeys(on, write, keys));
+                return new Round(keys, distinct, rows.size(), next, writeKeys(on, onKeys, keys));
             });
             if (round.selected() < n) {
                 return rounds.written;
@@ -202,7 +236,7 @@ final class KeysetWrite {
             Object key = Keys.keyOf(write.label(), write.key(), row);
             if (previous.contains(key)) {
                 throw new ModelQueryExecutionException(MqCode.MQ2205, write.label() + ": a bulk write's key select "
-                        + "returned key " + key + ", which the round before already wrote: a key value did not "
+                        + "returned key " + key + ", which the previous round selected: a key value did not "
                         + "survive being bound");
             }
             keys.add(key);
@@ -210,8 +244,8 @@ final class KeysetWrite {
         return keys;
     }
 
-    private <M> long writeKeys(EntityManager on, Keyed<M> write, List<Object> keys) {
-        return keys.isEmpty() ? 0 : write.write().write(on, keys);
+    private static long writeKeys(EntityManager on, ChunkWrite write, List<Object> keys) {
+        return keys.isEmpty() ? 0 : write.write(on, keys);
     }
 
     /** A cursor of the key values of {@code attributeKey}, as {@link Keys#keyOf} returns a key. */

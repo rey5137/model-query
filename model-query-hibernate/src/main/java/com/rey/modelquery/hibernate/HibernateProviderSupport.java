@@ -275,6 +275,26 @@ public final class HibernateProviderSupport implements ProviderSupport {
                 .orElse(Set.of());
     }
 
+    @Override
+    @Incubating
+    public Optional<Boolean> multiTableDelete(EntityManagerFactory emf, Class<?> entity) {
+        try {
+            return sessionFactory(emf).map(sf -> HibernateMutations.multiTableDelete(sf, entity));
+        } catch (LinkageError moved) {
+            return Optional.empty();
+        }
+    }
+
+    @Override
+    @Incubating
+    public Optional<Set<String>> opaqueReadPaths(EntityManagerFactory emf, Class<?> entity) {
+        try {
+            return sessionFactory(emf).map(sf -> HibernateMutations.opaqueReadPaths(sf, entity));
+        } catch (LinkageError moved) {
+            return Optional.empty();
+        }
+    }
+
     /**
      * {@link ForeignKeyColumn#LOCAL_COLUMN} when {@code toOne} of {@code entity} is a to-one whose foreign key is on
      * the entity's own table, in columns and not a formula, references its target's primary key, has no not-found

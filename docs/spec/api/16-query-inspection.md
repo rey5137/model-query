@@ -253,7 +253,7 @@ and a call in a transaction is flushed, all as part of the call; the transaction
   that statement's rendering only; a COUNT page certifies both passes, with later statements still outside the check
   (R-INS-12's limits list).
 
-**R-INS-12** *(D-133, D-138, D-222, D-223, D-224, D-418, `@Incubating`)* **The sweep, the skip and the report.**
+**R-INS-12** *(D-133, D-138, D-222, D-223, D-224, D-418, D-427, `@Incubating`)* **The sweep, the skip and the report.**
 `sweep(Class<?>... holders)` reads each holder's `static final` fields that hold a definition, in field-name order,
 and runs one default operation per definition, labelled `Holder.FIELD operation`: `list(query, Limit.unlimited())`
 for a `ModelQuery`, `update` or `delete` for a `ModelUpdate` or `ModelDelete`, `insert` for a `ModelInsert` or
@@ -262,15 +262,16 @@ Paging, export, stream, returning writes and argument-dependent calls need `call
 package scan (P-7). `skip(holder, "FIELD", reason)` leaves one definition out; the reason is required.
 
 - **Limits list: first statement only.** The check sees the first statement of each pass, the refusals before it,
-  and a fetch plan's child statements, one round each on placeholder keys (R-INS-17). What follows is not checked:
+  a fetch plan's child statements (R-INS-17) and the write of a multi-table delete (D-427), one round each on
+  placeholder keys. What follows is not checked:
   a `byKeys` round after the first and the re-read of `one(q, key)`; each further statement of a keyed `update` or
   `delete` or of a values insert split by size (R-EXE-13, R-WRT-29); each further key-group round and `verifyMissing` re-read of a child, and the group, value and rule calls on real
   keys (`api/15` R-FCH-18); a child whose key type has no placeholder; the second step of primary-key-first paging;
   fallback 5 of `INLINE_COUNT` (a page past the end, which needs the result to decide to count); each round of a
-  chunked, key-first or `throughEntities()` write, and their returning or conflict-arbiter translation; a values
-  insert or persist whose id is drawn from a sequence or table (the reached statement is the draw); export pages
-  after the first. The library's own refusals that depend on the vendor run before the first statement (D-138); what
-  still follows one depends on data (`MQ2201`, `MQ2202`, `MQ2003`, `MQ2005`, `MQ2205`, `MQ2210`, `MQ2601`, `MQ2603`,
+  chunked, key-first or `throughEntities()` write on real keys, and their returning or conflict-arbiter translation;
+  a values insert or persist whose id is drawn from a sequence or table (the reached statement is the draw);
+  export pages after the first. Vendor-dependent library refusals precede the first statement (D-138). What
+  follows one depends on data (`MQ2201`, `MQ2202`, `MQ2003`, `MQ2005`, `MQ2205`, `MQ2210`, `MQ2601`, `MQ2603`,
   `MQ2604`, `MQ2002`, `MQ2503`, and a key group's `MQ1502` and `MQ2607` on a key the placeholders' group doesn't
   reach) or on the provider translating a later statement.
 - **Limits list: replay fidelity** (R-INS-15). Replay reruns the call, not the request, so it does not reproduce: a
@@ -280,9 +281,11 @@ package scan (P-7). `skip(holder, "FIELD", reason)` leaves one definition out; t
 - **Marks.** The sweep marks a `REACHED` definition "first statement only" from its public facts, per target, erring
   towards marking: a query with a `primaryKeyFirst(...)`; an update or delete with chunk options,
   `throughEntities()`, or on a profile without `targetTableInSubquery()` (key-first, R-WRT-11), or with more distinct
-  keys than may fit one statement; an insert with chunk options; a values insert of more rows than one statement
-  takes, the profile's `maxValuesRows()` or its bind limit at the value columns, the configured write assignments, the
-  version seed and a drawn id per row, the conflict clause's binds once; a values insert, or a persist not writing its id, whose root's id has a `@GeneratedValue` of `SEQUENCE`,
+  keys than may fit one statement. A bulk delete that selects keys before multi-table cleanup (R-WRT-11, D-427)
+  is marked on every profile. The sweep also marks an insert with chunk options; a values insert of more rows than
+  one statement takes, the profile's `maxValuesRows()` or its bind limit at the value columns, the configured write
+  assignments, the version seed and a drawn id per row, the conflict clause's binds once; a values insert, or a
+  persist not writing its id, whose root's id has a `@GeneratedValue` of `SEQUENCE`,
   `TABLE` or `AUTO` (one declared in `orm.xml` is missed). A query loading children is not marked: its child
   statements get lines of their own (R-INS-17). A `call` prints its reached SQL with no mark: the caller chose the
   operation. A replayed write is marked by the same facts, one rule per definition, and a replayed read by what its
@@ -302,6 +305,11 @@ package scan (P-7). `skip(holder, "FIELD", reason)` leaves one definition out; t
   message (`... after SQL` for `REFUSED_AFTER_STATEMENT`), or the throwable. A COUNT page adds `[count]` and
   `[content]` (or `[keys]`) after the label; an `INLINE_COUNT` keeping its window adds `[content+count]`, and one
   falling back before any statement adds `[count]` and `[content]` (or `[keys]`). `ONLY_COUNT` has no such label.
+  For a swept or replayed bulk delete that selects keys before multi-table cleanup, a reached `[keys]` pass is
+  followed by `[delete by keys]` in a separate stub transaction. Use placeholder attribute values as for a child
+  load (R-INS-17), by column for a composite id. A missing placeholder is a `HARNESS_ERROR`. Mark both reached
+  lines "first statement only": the second pass can reach a collection, subclass or secondary table before the owner
+  delete, and later chunks are not checked. A direct `call` still reports only the statement it reaches.
   A fetch plan's child statements follow the call's on that target, each on a line of its own,
   `label child PATH on TARGET VERSION: OUTCOME detail` (R-INS-17), with no mark.
   An unlabelled call is

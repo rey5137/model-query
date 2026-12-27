@@ -43,6 +43,7 @@ final class ReplayMarks {
                     Map.entry("one(ModelQuery,Object)", ReplayMarks::oneByKey),
                     Map.entry("byKeys(ModelQuery,Collection)", ReplayMarks::byKeys),
                     Map.entry("update(ModelUpdate)", ReplayMarks::swept),
+                    // Keep Sweep's DeleteMark so replay also checks the write over placeholder keys (D-427).
                     Map.entry("delete(ModelDelete)", ReplayMarks::swept),
                     Map.entry("insert(ModelInsert)", ReplayMarks::swept),
                     Map.entry("insertReturningKeys(ValuesInsert)", ReplayMarks::swept),

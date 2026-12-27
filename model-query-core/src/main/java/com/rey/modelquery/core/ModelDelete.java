@@ -21,6 +21,15 @@ import java.util.function.UnaryOperator;
  * <p>A delete loads no entity and runs no lifecycle callback, cascade, Bean Validation or Envers audit: those stay
  * with JPA entity writes (R-WRT-01).
  *
+ * <p>When deleting can touch multiple tables, a sub-query or an opaque term makes a bulk delete select
+ * keys before Hibernate changes collection, subclass or secondary rows (R-WRT-11). The delete re-checks only
+ * independent root terms. Custom and isolated predicates, filter operators, non-plain reads and terms
+ * containing {@code Expr.function(...)} at any depth run only on the key select. Use
+ * {@link ChunkOptions#lockKeys()} to guard against a concurrent change to a selected owner.
+ *
+ * <p>Without {@code chunked(...)}, a key-first delete selects and holds all matching keys in memory before
+ * writing them in runs within the vendor's limits (R-WRT-11).
+ *
  * @param <E> the root entity
  * @param <M> the model whose key and filter columns the delete uses
  * @implSpec R-WRT-08, R-WRT-09, R-WRT-10, R-WRT-11, R-WRT-12, R-WRT-15, R-WRT-41, D-60, D-61, D-62, D-63
@@ -53,6 +62,12 @@ public final class ModelDelete<E, M> {
                     "builder(...) takes a TableField.root(...), not the " + root.describe());
         }
         return new Start<>(root);
+    }
+
+    /** Whether a predicate can hide a read from the sub-query probe (R-WRT-11, D-427). */
+    @EngineFacing
+    public boolean hasOpaqueFilter(Set<String> opaquePaths) {
+        return definition.rows().where().stream().anyMatch(term -> ConditionGroup.opaque(term, opaquePaths));
     }
 
     /** The entity the delete removes rows of. */
@@ -303,12 +318,29 @@ public final class ModelDelete<E, M> {
 
     private Rendered<E> render(CriteriaBuilder cb, RenderOptions options, List<Object> keys,
             boolean rootTermsOnly) {
+        return render(cb, options, keys, rootTermsOnly, definition.rows().where());
+    }
+
+    /**
+     * Deletes selected owners, rechecking only independent root terms (R-WRT-11, D-427).
+     * An opaque branch rules out its entire disjunction or negation.
+     */
+    @EngineFacing
+    public Rendered<E> buildMultiTableWrite(CriteriaBuilder cb, RenderOptions options, List<?> keys,
+            Set<String> opaquePaths) {
+        var known = definition.rows().where().stream()
+                .filter(term -> !ConditionGroup.opaque(term, opaquePaths)).toList();
+        return render(cb, options, WriteRendering.selectedKeys(Objects.requireNonNull(keys, "keys")), true, known);
+    }
+
+    private Rendered<E> render(CriteriaBuilder cb, RenderOptions options, List<Object> keys,
+            boolean rootTermsOnly, List<Filter> terms) {
         Objects.requireNonNull(cb, "cb");
         Objects.requireNonNull(options, "options");
         CriteriaDelete<E> delete = cb.createCriteriaDelete(rootEntity());
         Root<E> from = delete.from(rootEntity());
         JoinContext ctx = JoinContext.of(from, cb, delete, options);
-        List<Predicate> where = WriteRendering.rows(keys, definition.rows().where(), definition.primaryKey(), delete,
+        List<Predicate> where = WriteRendering.rows(keys, terms, definition.primaryKey(), delete,
                 from, ctx, cb, options, rootTermsOnly);
         if (!where.isEmpty()) {
             delete.where(where.toArray(Predicate[]::new));

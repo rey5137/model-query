@@ -44,7 +44,8 @@
                      "AC-JSN-05", "AC-JSN-06", "AC-JSN-07", "AC-JSN-08"] },
     "M51": { "ids": ["AC-PROC-76", "AC-PROC-77", "AC-PROC-78", "AC-COL-76"] },
     "M52": { "ids": ["AC-GQL-20", "AC-GQL-21", "AC-GQL-22", "AC-JSN-09", "AC-INS-36", "AC-INS-37", "AC-INS-38",
-                    "AC-INS-39", "AC-INS-40", "AC-INS-41", "AC-INS-42", "AC-QA-13", "AC-WRT-60", "AC-FLT-52"] }
+                    "AC-INS-39", "AC-INS-40", "AC-INS-41", "AC-INS-42", "AC-QA-13", "AC-WRT-60", "AC-FLT-52",
+                    "AC-WRT-61"] }
   },
   "build_proven": {
     "AC-REL-01": "The build produces exactly the modules in delivery/61 section 1 and 'mvnw verify' is green: proven by the CI build job, which fails otherwise.",

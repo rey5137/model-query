@@ -149,7 +149,7 @@ columns, since a read need not declare a primary key, and leaves the tree's top-
 root: a top-level `and` is split, never an `or` or `not`, so no meaning changes. The two agree on the rows a tree
 chooses (AC-WRT-07).
 
-**R-WRT-11** **Bulk writes work where the database cannot read the target table in a sub-query.** The rendering reads
+**R-WRT-11** **Key-first bulk writes.** The rendering reads
 the target table in a sub-query when R-WRT-10 builds one, when an `exists(...)` path or a sub-select (`api/12`
 R-FLT-15) leads back to the root entity type, or when the root uses `SINGLE_TABLE` or `JOINED` inheritance. If it does and
 `VendorProfile.targetTableInSubquery()` is false (MySQL, error 1093; `vendor/40` R-VND-11), the engine runs key-first:
@@ -167,6 +167,38 @@ A wrapped term's sub-query reads its root entity and every entity its join tree 
 An implicit association path in the opaque predicate can also read the target without a visible join. Count the
 target as a possible read whenever the write's `where` renders a wrapped term, even inside a `SubSelect`. Where
 `targetTableInSubquery()` is false the write therefore runs key-first.
+
+Without `chunked(...)`, a key-first update or delete completes every key select before its first write, including
+all runs of `whereKeys`. It holds all selected keys in memory, discards each round's tuples and writes the keys
+in the same runs within the R-WRT-08 clamp. Deduplicate by the keys returned from the database across all runs.
+Two inputs can name the same row under the database collation. Compare binary keys and binary components
+of composite keys by content, binding the original values. Apply relative assignments and the version increment
+once per selected key. Skip empty runs. The result is the sum of the rows written. An earlier write cannot
+change which rows a later select sees. Concurrent changes still depend on transaction isolation (D-427).
+
+**Multi-table deletes (D-427).** On every vendor a bulk delete also selects keys first when both hold:
+
+- The provider can evaluate the filter again after changing rows. Count hierarchy and secondary tables,
+  separate collection and join tables, and a soft-delete plan that may repeat the filter. Ask
+  `ProviderSupport.multiTableDelete` (R-VND-13). Include inherited and embedded collections, either side of a
+  many-to-many and a one-to-many whose child maps its `mappedBy` association through a join table. A foreign
+  key on the child alone needs no cleanup. Without an answer, count every entity hierarchy, annotated secondary
+  tables, collection tables found through the metamodel and unresolved embedded types. Count a to-one whose
+  member declares a join table or cannot be read.
+- The filter renders any sub-query or contains an opaque term. A custom or isolated predicate, a filter operator,
+  an `Expr.function(...)` call or a path reported by `ProviderSupport.opaqueReadPaths` (R-VND-13) can read a table
+  without a visible join. Check both operands, nested expressions and groups. Built-in arithmetic and `coalesce`
+  remain typed when their operands are typed. Only a mapping whose every selectable is a plain column is safe.
+  Hibernate's exact alias-and-column templates count as plain (R-VND-13). A formula, any other custom read
+  expression or an unknown mapping makes the path opaque. Match a reported path, its ancestors and descendants
+  by whole segments.
+
+The key select applies the whole filter before any cleanup. The delete re-applies only independent top-level root
+predicates. Omit the entire term containing an opaque read, including an enclosing `or` or `not`. Use `lockKeys()`
+to guard against a concurrent change to an owner. Updates keep their existing rule and entity mode loads the
+matching entities (R-WRT-17). A provider restriction that reads a table being cleared is unsafe even with selected
+keys because the provider adds the restriction again (D-427).
+
 *(D-154)* A treated node in an update's or delete's `where`, or in a returning write's returning model, is `MQ4016`
 before this path choice and before any statement, so a key-first and a single-statement write are refused alike on
 every vendor (`vendor/40` R-VND-26, AC-VND-20).
@@ -259,13 +291,19 @@ version, and `keepVersion()` and `expectVersion(v)` are `MQ1610` at `build()` (R
 
 **R-WRT-17** **Chunked writes write no row twice and terminate.** Keyset over the root id: select the next `n` matching
 keys `WHERE <tree> AND pk > :last ORDER BY pk` (a composite id uses the OR-expansion of `vendor/41` §5), write
-`WHERE pk IN (…) AND <tree>` (the root predicates only where R-WRT-11 applies), and repeat until a key select returns fewer than `n` keys, counted from the select, never from the rows the write
-affected. A key select that returns a key the round before it wrote throws, as R-PAG-14 does (`MQ2205`). The
-cursor only moves forward, so an update that leaves rows matching cannot loop, and a delete never re-reads what it
-removed. A row that matches for the whole call is written exactly once; a row whose match changes during the call, by
-another transaction, may or may not be written. The chunk size is clamped to the vendor's limits as in R-WRT-08. A key-first write without `chunked` (R-WRT-11) runs the
-same loop with `n` at that clamp (D-63). An entity-mode write (R-WRT-42) runs the same key select, then loads the
+`WHERE pk IN (…) AND <tree>`, and repeat until a key select returns fewer than `n` keys, counted from the select,
+never from the rows the write affected. A key select that repeats a key of the preceding select throws, as
+R-PAG-14 does (`MQ2205`). The cursor only moves forward, so an update that leaves rows matching cannot loop.
+A delete never re-reads what it removed. A row that matches for the whole call is written exactly once.
+An earlier chunk or another transaction can change whether a later row matches. The chunk size is clamped to
+the vendor's limits as in R-WRT-08. An unchunked key-first write uses the same selection and cursor checks at
+that clamp, but finishes all selects before writing the first run of keys (R-WRT-11, D-427).
+An entity-mode write (R-WRT-42) runs the same key select, then loads the
 chunk's entities over `pk IN (…) AND <tree>` instead of writing with it; it is always chunked.
+
+Where R-WRT-11 applies, each bulk write re-applies only the root predicates, including with `lockKeys()`,
+`commitEachChunk()` or `startAfter`. For multi-table deletes this excludes opaque terms even when they report no
+join or sub-query. The key select in each round still tests the whole tree.
 
 For updates and deletes, including key-first and entity mode, a key select with a `RIGHT` or `FULL` join
 requires at least one root key column to be non-null in its `WHERE` (D-425). This excludes rows the join adds
@@ -421,10 +459,31 @@ public interface ModelQueryExecutor<E> {
 | AC-WRT-58 | On both Hibernate lines and every Tier-1 vendor, before any statement: a filter of a bulk update or delete, `throughEntities()` or not, or of a `doUpdate`, on a to-one whose target the provider always joins (`@SoftDelete`, on 7.x `@SQLRestriction`), by its id or by its entity, at the root or in an embeddable, is `MQ1004`, whatever the key references (`referencedColumnName`), whichever table holds it (a `@JoinTable`) and inside `or`, `not`, a custom predicate or an `exists` over another entity too, while a basic attribute of the key's column finds the rows whose key is `null` or of a hidden target, and one on a `@NotFound` to-one by its entity runs and finds those; an assignment of such a to-one never writes the root's id: a bulk `set` or `setNull` is `MQ1004` and `throughEntities()` stores the key, a `doUpdate`'s `set`, `setNull` or `setFromRow` is `MQ1804`; `setFromRow` of a to-one in an embeddable by its entity, under a `where`, stores the incoming key where the foreign key holds the target's id and is `MQ1804` elsewhere; a write of a column that the root does not declare, one through a collection of its subclass included, is `MQ1002` on every write and changes no row, while an insert and a `doUpdate` write a basic column of an embeddable that a type variable declares; a `doUpdate` below one, through any to-one or collection, of a to-one by another type than its entity, or of one whose target the provider always joins (one typed by a type variable itself too), changes no row, the primary key included, and is `MQ1002` or `MQ1804`, as is every path below a variable that no superclass settles, while such a to-one by its entity, or its target's id by its path, stores the right key. An insert-select copies every row, a `null` key included, from a to-one that a `JOINED` parent declares, at its root or in an embeddable, and from one that is part of an `@EmbeddedId` or an `@IdClass` id; a `map` of a whole embeddable, a whole `@EmbeddedId` included, is `MQ1801` where a to-one in it, at any depth, is not proven to have one reference on both sides, as with an `@AssociationOverride` on either side, on the attribute, an outer embeddable or the entity's class, as is one between an `@EmbeddedId` and a to-one by that id, from the id to the to-one or, past a join of the to-one, from its target's id to the `@EmbeddedId`, and otherwise copies every row, those of a `@NotFound`, `@SoftDelete` or `@SQLRestriction` to-one included; the filter of a write on a to-one of such an id renders no join (`api/10` R-COL-29, R-WRT-14, R-WRT-27, R-WRT-34, `vendor/40` R-VND-13, D-423). |
 | AC-WRT-59 | On both Hibernate lines and each Tier-1 vendor, in a zone whose offset differs from 1970-01-01, a `java.util.Date` column writes the same `DATE`, `TIME` or `TIMESTAMP` in insert-values rows, insert constants, a `doUpdate`'s `set`, bulk updates, `throughEntities()` and `persist`, including in embeddables and across chunks. A matching entity stays clean. The same value compares as stored for `DATE` and `TIME` in queries, bulk updates and deletes and a `doUpdate`'s `where`, under default and inline handling. Keys, column-valued aggregates and operators without a value type follow R-FLT-08. Callbacks can call `toInstant()` on a member declared as `java.util.Date`. |
 | AC-WRT-60 | Updates and deletes (entity mode too) skip rootless `RIGHT` and `FULL` rows. See below. |
+| AC-WRT-61 | A multi-table delete removes exactly the chosen owners and their rows (D-427). |
 
 For AC-WRT-60, plain and chunked updates and deletes affect the same roots. A partial key raises `MQ2201`.
 A plain insert-select writes the rootless row when the joined columns supply its values. A chunked insert-select
 raises `MQ2201` for the missing source id to prevent silent loss of that row (R-WRT-17, R-WRT-28).
+
+For AC-WRT-61, on both Hibernate lines and all Tier-1 vendors, compare the count, surviving owners and rows of
+every collection with native SQL run before the delete. Cover element and join tables, both many-to-many sides,
+a child-side join table, embedded collections (including a generic component), inheritance and composite keys.
+Check subclass and secondary rows, including a `TABLE_PER_CLASS` hierarchy. Exercise mixed, nested and opaque
+predicates, keyed and chunked deletes, locks, separate commits and resume. Cover inherited and embedded formulas,
+join formulas, transformed reads, whole components, operators, either comparison operand, expressions,
+groups and sub-selects. On H2 exercise an `Expr.function(...)` that counts the owner's collection rows.
+A plain non-id predicate keeps the direct delete SQL and remains on a chunked or key-first delete.
+Entity mode and updates still work.
+Returning a delete on an unsupported root fails with `MQ4011` before SQL. Without another key-first rule, a plain
+root column on a joined or secondary-table root, a sub-query on a single-table root and foreign-key collections
+alone keep their SQL. Sweep and replay show the key select and the write on placeholder keys (R-INS-12).
+
+On H2 with a four-key clamp, pair owners across runs by equal scores. An unchunked key-first delete or update,
+with or without `whereKeys`, affects every owner with a peer in the initial native SQL result. With `chunked`,
+a subsequent select sees the first chunk's changes (R-WRT-11, R-WRT-17). Split case variants of one key across
+runs on a case-insensitive column. Check the count, a relative assignment and the version increment with native
+SQL. Repeat the count and relative assignment check with a binary id and a composite id with a binary part.
+Check `expectVersion` separately with `whereKey` (R-WRT-16).
 
 ## 10. Inserts
 

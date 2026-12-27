@@ -256,6 +256,12 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Fixed
 
+- A bulk delete could lose collection, subclass or secondary-table rows while leaving the owners in place and
+  reporting zero deletions. It now selects matching keys before Hibernate removes rows a sub-query, custom
+  predicate, database function, formula or custom column read may access.
+- An unchunked key-first update or delete could skip rows when an earlier write changed which rows matched a
+  later key select. It now holds all matching keys in memory before writing and writes each once, even when
+  distinct `whereKeys` inputs match the same row under the database collation.
 - A custom predicate in a to-many `exists` could match extra rows when it read an `INNER` to-one of the enclosing
   row. Reads, updates and deletes now apply that join's `on(...)` condition.
 - Updates and deletes, including entity mode, now skip rows added by a `RIGHT` or `FULL` join without a root.

@@ -16,6 +16,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -35,6 +36,8 @@ import org.hibernate.metamodel.mapping.EntityMappingType;
 import org.hibernate.metamodel.mapping.JdbcMapping;
 import org.hibernate.metamodel.mapping.ManagedMappingType;
 import org.hibernate.metamodel.mapping.MappingModelExpressible;
+import org.hibernate.metamodel.mapping.ModelPart;
+import org.hibernate.metamodel.mapping.NonAggregatedIdentifierMapping;
 import org.hibernate.metamodel.mapping.PluralAttributeMapping;
 import org.hibernate.metamodel.mapping.SelectableMapping;
 import org.hibernate.metamodel.mapping.SqlTypedMapping;
@@ -164,13 +167,79 @@ final class HibernateMutations implements ReturningSupport {
      */
     private static boolean singleDelete(SessionFactoryImplementor sf, Class<?> entity) {
         try {
-            EntityMappingType root = sf.getMappingMetamodel().getEntityDescriptor(entity);
-            while (root.getSuperMappingType() != null) {
-                root = root.getSuperMappingType();
-            }
-            return !needsDeletePlan(root) && root.getSubMappingTypes().stream()
-                    .noneMatch(HibernateMutations::needsDeletePlan);
+            return !needsHierarchyPlan(hierarchyRoot(sf, entity));
         } catch (LinkageError moved) {
+            return false;
+        }
+    }
+
+    /** The same cleanup as for returning, plus every table of the hierarchy (R-WRT-11). */
+    static boolean multiTableDelete(SessionFactoryImplementor sf, Class<?> entity) {
+        EntityMappingType root = hierarchyRoot(sf, entity);
+        return needsHierarchyPlan(root)
+                || HibernateProviderSupport.tablesOf(sf, root.getMappedJavaType().getJavaTypeClass()).size() > 1;
+    }
+
+    private static EntityMappingType hierarchyRoot(SessionFactoryImplementor sf, Class<?> entity) {
+        EntityMappingType root = sf.getMappingMetamodel().getEntityDescriptor(entity);
+        while (root.getSuperMappingType() != null) {
+            root = root.getSuperMappingType();
+        }
+        return root;
+    }
+
+    private static boolean needsHierarchyPlan(EntityMappingType root) {
+        return needsDeletePlan(root) || root.getSubMappingTypes().stream()
+                .anyMatch(HibernateMutations::needsDeletePlan);
+    }
+
+    static Set<String> opaqueReadPaths(SessionFactoryImplementor sf, Class<?> entity) {
+        var paths = new LinkedHashSet<String>();
+        EntityMappingType mapping = sf.getMappingMetamodel().getEntityDescriptor(entity);
+        opaqueReads(mapping, "", paths);
+        mapping.getSubMappingTypes().forEach(sub -> opaqueReads(sub, "", paths));
+        var id = mapping.getIdentifierMapping();
+        if (id instanceof NonAggregatedIdentifierMapping composite) {
+            opaqueReads(composite.getPartMappingType(), "", paths);
+        } else {
+            inspectRead(id, id.getAttributeName(), paths);
+        }
+        return Set.copyOf(paths);
+    }
+
+    private static void opaqueReads(ManagedMappingType owner, String prefix, Set<String> paths) {
+        for (int i = 0; i < owner.getNumberOfAttributeMappings(); i++) {
+            AttributeMapping attribute = owner.getAttributeMapping(i);
+            inspectRead(attribute, prefix + attribute.getAttributeName(), paths);
+        }
+    }
+
+    private static void inspectRead(ModelPart part, String path, Set<String> paths) {
+        // Keep a plain sibling usable. Reading the whole component matches every path below it (D-427).
+        if (part instanceof EmbeddableValuedModelPart embedded) {
+            var type = embedded.getEmbeddableTypeDescriptor();
+            if (type.getNumberOfAttributeMappings() > 0) {
+                opaqueReads(type, path + ".", paths);
+                return;
+            }
+        }
+        if (!plainColumns(part)) {
+            paths.add(path);
+        }
+    }
+
+    private static boolean plainColumns(ModelPart part) {
+        boolean[] plain = {true};
+        try {
+            int count = part.forEachSelectable((index, column) -> {
+                String read = column.getCustomReadExpression();
+                // Hibernate's template token is inlined at compile time and differs between 6.6 and 7.4.
+                plain[0] &= !column.isFormula() && (read == null
+                        || read.equals("$PlaceHolder$." + column.getSelectionExpression())
+                        || read.equals("{@}." + column.getSelectionExpression()));
+            });
+            return count > 0 && count == part.getJdbcTypeCount() && plain[0];
+        } catch (UnsupportedOperationException unknown) {
             return false;
         }
     }

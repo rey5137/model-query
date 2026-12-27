@@ -274,7 +274,7 @@ class BulkWriteTest {
      * An {@code OTHER} profile taking 7 values per IN list: it cannot read the target table in a sub-query, so a
      * joined write runs key-first, in rounds of {@link #ROUND} keys (R-WRT-11, D-63).
      */
-    private static final ModelQueryConfig SEVEN_KEYS = OTHER.vendorProfiles(List.of(new VendorProfile() {
+    static final ModelQueryConfig SEVEN_KEYS = OTHER.vendorProfiles(List.of(new VendorProfile() {
         @Override
         public DatabaseVendor vendor() {
             return DatabaseVendor.OTHER;
@@ -683,8 +683,10 @@ class BulkWriteTest {
         assertThat(written[0]).isEqualTo(expected.size());
         assertThat(marked).containsExactlyInAnyOrderElementsOf(expected);
         // Rounds stop on a select returning fewer than 4 keys; each write takes one round's keys, root terms only.
-        assertThat(keySelects(sql)).hasSize(expected.size() / ROUND + 1);
+        List<String> selects = keySelects(sql);
+        assertThat(selects).hasSize(expected.size() / ROUND + 1);
         List<String> updates = writes(sql, "update");
+        assertThat(sql.lastIndexOf(selects.get(selects.size() - 1))).isLessThan(sql.indexOf(updates.get(0)));
         assertThat(updates).hasSize((expected.size() + ROUND - 1) / ROUND).allSatisfy(statement -> assertThat(statement)
                 .doesNotContain("exists").doesNotContain("customers"));
         assertThat(updates).extracting(BulkWriteTest::binds).first().isEqualTo(ROUND + 3L);
@@ -709,8 +711,11 @@ class BulkWriteTest {
         assertThat(written[0]).isEqualTo(expected.size());
         assertThat(marked).containsExactlyInAnyOrderElementsOf(expected);
         // 60 distinct keys in runs of 4: one key select per run, one write per run that selected a key.
-        assertThat(keySelects(sql)).hasSize(15);
-        assertThat(writes(sql, "update")).hasSizeLessThanOrEqualTo(15)
+        List<String> selects = keySelects(sql);
+        assertThat(selects).hasSize(15);
+        List<String> updates = writes(sql, "update");
+        assertThat(sql.lastIndexOf(selects.get(selects.size() - 1))).isLessThan(sql.indexOf(updates.get(0)));
+        assertThat(updates).hasSizeLessThanOrEqualTo(15)
                 .allSatisfy(statement -> assertThat(statement).doesNotContain("customers"));
     }
 

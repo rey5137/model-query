@@ -45,6 +45,14 @@ public interface ProviderSupport {                             // what a persist
 
     default Set<String> tablesOf(EntityManagerFactory emf, Class<?> entity) { return Set.of(); }
 
+    @Incubating
+    default Optional<Boolean> multiTableDelete(EntityManagerFactory emf, Class<?> entity) { return Optional.empty(); }
+
+    @Incubating
+    default Optional<Set<String>> opaqueReadPaths(EntityManagerFactory emf, Class<?> entity) {
+        return Optional.empty();
+    }
+
     default ForeignKeyColumn foreignKeyColumn(EntityManagerFactory emf, Class<?> entity, String toOne) {
         return ForeignKeyColumn.UNKNOWN;                       // R-VND-13, D-136
     }
@@ -109,7 +117,20 @@ catalog and schema when it names none, to be compared ignoring case; empty when 
 `model-query-hibernate` reads them from the query spaces of the entity's persister and its subclasses'. The engine uses
 them in `jpa` only, to tell that a bulk write's sub-query reads a second entity sharing one of the root's tables
 (`api/14` R-WRT-11); `core` never sees a table name (INV-7).
-`@Incubating ProviderSupport.foreignKeyColumn(emf, entity, toOne)` is a second mapping fact of the same kind (D-136). It
+
+Two `@Incubating` defaults describe delete mappings (`api/14` R-WRT-11, D-427). Both return `Optional.empty()`
+when unknown. `multiTableDelete(emf, entity)` reports whether the provider can change rows before evaluating its
+filter again, including hierarchy, secondary, collection and join tables. Hibernate checks the whole hierarchy's
+query spaces and the collection and soft-delete plans it also checks for returning writes.
+`opaqueReadPaths(emf, entity)` reports every attribute path whose read the provider cannot establish uses only
+plain columns. Include inherited and subtype attributes and descend through embedded components and ids. A
+present empty set means all paths are plain. Hibernate walks every selectable of each leaf. Require at least
+one selectable and a complete walk. For each selectable require `isFormula() == false` and a null
+`getCustomReadExpression()` or one exactly equal to `$PlaceHolder$.` (6.6) or `{@}.` (7.4) followed by
+`getSelectionExpression()`, including any quoting. Both templates read the column itself.
+Report unwalkable mappings too. An opaque leaf makes a comparison of its enclosing component opaque (D-427).
+
+`@Incubating ProviderSupport.foreignKeyColumn(emf, entity, toOne)` is another mapping fact of the same kind (D-136). It
 returns the `@Incubating` enum `ForeignKeyColumn`: `LOCAL_COLUMN` when `toOne.id` renders as a column of the entity's
 own table, with no join and no formula, referencing the target's primary key; `JOINS` when it renders a join (a key on
 another table, a formula, a reference to another column); `UNKNOWN` when the provider cannot tell, the default. Two more

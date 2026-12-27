@@ -36,6 +36,9 @@ import java.util.function.UnaryOperator;
  * <p>An update loads no entity and runs no lifecycle callback, cascade, Bean Validation or Envers audit: those stay
  * with JPA entity writes (R-WRT-01).
  *
+ * <p>Without {@code chunked(...)}, a key-first update selects and holds all matching keys in memory before
+ * writing them in runs within the vendor's limits (R-WRT-11).
+ *
  * @param <E> the root entity
  * @param <M> the update model
  * @implSpec R-WRT-05, R-WRT-07, R-WRT-08, R-WRT-10, R-WRT-11, R-WRT-13, R-WRT-14, R-WRT-15, R-WRT-16, R-WRT-41,

@@ -95,6 +95,25 @@ public interface ProviderSupport {
     }
 
     /**
+     * Whether deleting {@code entity} can evaluate its filter again after changing rows, including hierarchy,
+     * secondary and collection tables or a soft-delete plan. Empty when unknown (R-VND-13, D-427).
+     */
+    @Incubating
+    default Optional<Boolean> multiTableDelete(EntityManagerFactory emf, Class<?> entity) {
+        return Optional.empty();
+    }
+
+    /**
+     * Paths whose reads cannot be proven to use plain columns, dotted through components and embedded ids.
+     * Include formulas, custom read expressions and unknown selectable mappings. An empty set means none,
+     * an empty optional means the mapping is unknown (R-VND-13, D-427).
+     */
+    @Incubating
+    default Optional<Set<String>> opaqueReadPaths(EntityManagerFactory emf, Class<?> entity) {
+        return Optional.empty();
+    }
+
+    /**
      * The provider's bulk-insert support, or empty, the default, when it has none: a bulk insert then throws
      * {@code MQ4009} before the flush, while {@code persist} needs none (R-VND-14, D-117).
      */

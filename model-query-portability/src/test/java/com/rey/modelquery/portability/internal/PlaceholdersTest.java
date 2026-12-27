@@ -2,6 +2,9 @@ package com.rey.modelquery.portability.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.rey.modelquery.core.ColumnField;
+import com.rey.modelquery.core.PrimaryKey;
+import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.jpa.spi.DatabaseVendor;
 import com.rey.modelquery.portability.Target;
 import java.math.BigDecimal;
@@ -24,6 +27,21 @@ class PlaceholdersTest {
     enum None {}
 
     record Code(String value) {}
+
+    @Test
+    void ac_wrt_61_a_delete_binds_distinct_composite_placeholders_in_column_order() {
+        var root = TableField.root(Code.class);
+        var id = ColumnField.of(Code.class, root, "id", Long.class);
+        var kind = ColumnField.of(Code.class, root, "kind", One.class);
+        var other = ColumnField.of(Code.class, root, "other", One.class);
+        var unknown = ColumnField.of(Code.class, root, "unknown", Code.class);
+
+        assertThat(Placeholders.keys(PrimaryKey.of(id))).containsExactly(0L, 1L);
+        assertThat(Placeholders.keys(PrimaryKey.composite(kind, id)))
+                .containsExactly(List.of(One.ONLY, 0L), List.of(One.ONLY, 1L));
+        assertThat(Placeholders.keys(PrimaryKey.composite(kind, other))).containsExactly(List.of(One.ONLY, One.ONLY));
+        assertThat(Placeholders.keys(PrimaryKey.composite(id, unknown))).isEmpty();
+    }
 
     @Test
     void ac_ins_17_each_tabled_type_has_two_distinct_placeholders_of_that_type() {
