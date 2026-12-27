@@ -90,6 +90,14 @@ list is declared.
   `MQ4001`. An empty `Collection` or name list is `MQ4003`: leave the list undeclared to check nothing.
 - The list is a fact about your application, not about the database, so it is not part of a `VendorProfile`.
 
+## Hibernate bulk deletes
+
+On any vendor, a multi-table bulk delete fails with `MQ4022` before any SQL if the installed Hibernate
+version repeats a mapping sub-query during cleanup. Normally the same check covers enabled filters.
+With `commitEachChunk()`, the caller's session flushes first if it has joined a transaction. Each chunk
+then checks its own filters before issuing SQL. Earlier chunks stay committed if a filter prevents the
+next chunk from running. See [Deletes](bulk-writes.md#deletes).
+
 ## H2
 
 H2 before 2.3 cannot reliably read a recursive source through another source. Those queries, including a joined

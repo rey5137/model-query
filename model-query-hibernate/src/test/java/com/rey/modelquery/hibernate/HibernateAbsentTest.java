@@ -8,6 +8,7 @@ import com.rey.modelquery.jpa.spi.ProviderSupport;
 import com.rey.modelquery.jpa.vendor.ResolvedVendor;
 import com.rey.modelquery.jpa.vendor.VendorResolver;
 import com.rey.modelquery.jpa.MysqlStreamingMode;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.PersistenceException;
 import java.io.IOException;
@@ -79,6 +80,18 @@ class HibernateAbsentTest {
 
         assertThat(resolved.providerSupport()).isEmpty();
         assertThat(resolved.detectedVendor()).isEqualTo(DatabaseVendor.OTHER);
+    }
+
+    @Test
+    void ac_wrt_62_delete_restrictions_are_unknown_without_a_hibernate_factory_or_classes() {
+        var em = (EntityManager) Proxy.newProxyInstance(HibernateAbsentTest.class.getClassLoader(),
+                new Class<?>[] {EntityManager.class}, (proxy, method, args) -> plainFactory());
+        var absent = ServiceLoader.load(ProviderSupport.class, new WithoutHibernate()).iterator().next();
+        assertThat(absent.deleteRestrictions(plainFactory(), Object.class)).isEmpty();
+        assertThat(absent.deleteFilters(em, Object.class)).isEmpty();
+        var present = new HibernateProviderSupport();
+        assertThat(present.deleteRestrictions(plainFactory(), Object.class)).isEmpty();
+        assertThat(present.deleteFilters(em, Object.class)).isEmpty();
     }
 
     @Test

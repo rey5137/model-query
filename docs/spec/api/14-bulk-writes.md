@@ -196,8 +196,26 @@ change which rows a later select sees. Concurrent changes still depend on transa
 The key select applies the whole filter before any cleanup. The delete re-applies only independent top-level root
 predicates. Omit the entire term containing an opaque read, including an enclosing `or` or `not`. Use `lockKeys()`
 to guard against a concurrent change to an owner. Updates keep their existing rule and entity mode loads the
-matching entities (R-WRT-17). A provider restriction that reads a table being cleared is unsafe even with selected
-keys because the provider adds the restriction again (D-427).
+matching entities (R-WRT-17).
+
+For a multi-table bulk delete, a sub-query in a predicate the provider adds again can change its result
+during cleanup, even on a delete by key (D-428). After the empty-write shortcut, check class restrictions,
+discriminator formulas rendered for this root and id reads (including composite parts) before any flush or SQL.
+Normally check enabled filters on the caller's manager at the same time. With `commitEachChunk()`, flush
+the caller's manager if it is joined to a transaction, then check filters only on each chunk's own manager
+before that chunk issues any SQL.
+Refuse with `MQ4022`. A filter refusal inside a chunk is the cause of `ChunkedWriteException` (`MQ2502`) with
+the usual committed count and resume key (R-WRT-20). Earlier chunks stay committed.
+
+Refuse unreadable SQL or filter state. Remove the exact Hibernate prefixes `$PlaceHolder$.` and `{@}.`.
+A fragment without the word `select` or `table` in any case is safe. If either word occurs anywhere, refuse
+when the text contains a backslash, `$`, `#`, `--`, `/*` or `[`, or a single quote opens a literal immediately
+after a letter, digit, `_` or `&`. Otherwise skip only single, double and backtick quotes, allowing doubled
+delimiters. Refuse a word outside quotes or an unterminated quote.
+The message names the root and source (including the filter name) and suggests `throughEntities()` or a mapping
+without the sub-query. The rule includes chunking, locked keys and per-chunk commits. It leaves single-table
+deletes, entity mode and the existing `deleteReturning` refusals unchanged. A function can hide a table read
+that this check cannot detect.
 
 *(D-154)* A treated node in an update's or delete's `where`, or in a returning write's returning model, is `MQ4016`
 before this path choice and before any statement, so a key-first and a single-statement write are refused alike on
@@ -460,10 +478,19 @@ public interface ModelQueryExecutor<E> {
 | AC-WRT-59 | On both Hibernate lines and each Tier-1 vendor, in a zone whose offset differs from 1970-01-01, a `java.util.Date` column writes the same `DATE`, `TIME` or `TIMESTAMP` in insert-values rows, insert constants, a `doUpdate`'s `set`, bulk updates, `throughEntities()` and `persist`, including in embeddables and across chunks. A matching entity stays clean. The same value compares as stored for `DATE` and `TIME` in queries, bulk updates and deletes and a `doUpdate`'s `where`, under default and inline handling. Keys, column-valued aggregates and operators without a value type follow R-FLT-08. Callbacks can call `toInstant()` on a member declared as `java.util.Date`. |
 | AC-WRT-60 | Updates and deletes (entity mode too) skip rootless `RIGHT` and `FULL` rows. See below. |
 | AC-WRT-61 | A multi-table delete removes exactly the chosen owners and their rows (D-427). |
+| AC-WRT-62 | Refuse a repeated mapping sub-query before a multi-table bulk delete (D-428). |
 
 For AC-WRT-60, plain and chunked updates and deletes affect the same roots. A partial key raises `MQ2201`.
 A plain insert-select writes the rootless row when the joined columns supply its values. A chunked insert-select
 raises `MQ2201` for the missing source id to prevent silent loss of that row (R-WRT-17, R-WRT-28).
+
+For AC-WRT-62, on both Hibernate lines and all Tier-1 vendors, verify that a mapping refusal means
+`MQ4022`, no statement or flush and unchanged owner and collection rows. Exercise inherited restrictions,
+discriminator formulas, session filters, id reads and chunk options on H2. Compare entity mode with the
+listed owners and check the SQL of unaffected deletes against the provider. For per-chunk commits,
+vary the filters on the caller and on successive chunk managers. Check the cause and resume information,
+and that the refused round issued no SQL. The dry run reports `REFUSED` with `MQ4022` for both a mapping
+refusal and an auto-enabled filter on a chunk's manager.
 
 For AC-WRT-61, on both Hibernate lines and all Tier-1 vendors, compare the count, surviving owners and rows of
 every collection with native SQL run before the delete. Cover element and join tables, both many-to-many sides,

@@ -145,7 +145,14 @@ public interface ModelQueryRepository<E> {
     @Incubating
     long update(ModelUpdate<E, ?> u);
 
-    /** {@link ModelQueryExecutor#delete(ModelDelete)}, in a transaction as {@link #update} runs (R-SPR-10). */
+    /**
+     * {@link ModelQueryExecutor#delete(ModelDelete)}, in a transaction as {@link #update} runs (R-SPR-10).
+     * A multi-table bulk delete that repeats a mapping sub-query fails before SQL ({@code MQ4022}).
+     * With {@code commitEachChunk()}, the caller's manager flushes first if joined to a transaction. Each
+     * chunk checks its own filters before issuing SQL. A filter refusal ({@code MQ4022}) appears as the
+     * cause of {@code MQ2502}. Earlier chunks stay committed.
+     * Use {@code throughEntities()} or a mapping without the sub-query.
+     */
     @Incubating
     long delete(ModelDelete<E, ?> d);
 

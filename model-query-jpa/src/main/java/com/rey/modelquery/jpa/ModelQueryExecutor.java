@@ -340,6 +340,9 @@ public interface ModelQueryExecutor<E> {
      * change to a selected owner. Without {@code chunked(...)}, a key-first delete holds all matching keys
      * in memory, including every run of {@code whereKeys}, before deleting the first run.
      *
+     * <p>Use {@code throughEntities()} when a multi-table delete would repeat a mapping sub-query after
+     * clearing related rows. Selecting keys first cannot prevent the provider from repeating the predicate.
+     *
      * <p>A delete {@code throughEntities()} runs those rounds, then loads each round's entities with one query, removes
      * each through the {@code EntityManager} and flushes, so callbacks, listeners, cascades ({@code REMOVE},
      * {@code orphanRemoval}) and the mapping's {@code @SQLDelete} run. It returns the entities matched, so it may
@@ -353,10 +356,13 @@ public interface ModelQueryExecutor<E> {
      * @throws com.rey.modelquery.core.ModelQueryExecutionException {@code MQ2501}, before any statement, when the
      *     {@code EntityManager} is not joined to a transaction and the delete is not {@code commitEachChunk()}
      *     (R-WRT-18); key-first or chunked, {@code MQ2205} when a key select repeats a key of the preceding
-     *     select (R-WRT-17)
+     *     select (R-WRT-17), or {@code MQ4022} before any flush or SQL when a multi-table bulk delete repeats a
+     *     mapping sub-query or a restriction whose SQL is unavailable (R-WRT-11)
      * @throws com.rey.modelquery.core.ChunkedWriteException {@code MQ2502} when a round of a
-     *     {@code commitEachChunk()} delete fails (R-WRT-20), a {@code throughEntities()} flush's
-     *     {@code OptimisticLockException} included (R-WRT-46)
+     *     {@code commitEachChunk()} delete fails (R-WRT-20), with the committed count and last key.
+     *     Causes include {@code MQ4022} for a filter on the chunk's own manager and a {@code throughEntities()}
+     *     flush's {@code OptimisticLockException} (R-WRT-46). Each chunk checks its filters after any caller
+     *     flush and before its own SQL. Earlier chunks stay committed.
      * @throws jakarta.persistence.OptimisticLockException {@code throughEntities()} and not {@code commitEachChunk()},
      *     when a flush finds a loaded entity's version moved (R-WRT-46)
      * @throws com.rey.modelquery.core.ModelQueryConfigurationException {@code MQ4004}, before any statement, as

@@ -171,5 +171,6 @@ RFC 0004 (rey5137/model-query#29) is mapped the same way, by its own sections, a
 | M52.30 (D-425) | `RIGHT` and `FULL` in write key selects, AC-WRT-60 (TCK `RightPathWriteTest`) | `api/14` R-WRT-17 |
 | M52.31 (D-426) | `on(...)` in `exists`, AC-FLT-52 (TCK `CustomPredicateJoinConditionTest`) | `api/12` R-FLT-11 |
 | M52.40 (D-427) | Multi-table deletes, AC-WRT-61 (TCK `OwnCollectionDeleteTest`) | `api/14` R-WRT-11, R-WRT-17 |
+| M52.42 (D-428) | Restrictions, AC-WRT-62 (TCK `RestrictedDeleteTest`) | `api/14` R-WRT-11, `vendor/40` R-VND-13 |
 | M52.28 (D-419) | Every read of a path agrees, by enumeration, AC-QA-13 (TCK `ToOneReadsAgreeTest`, `EmbeddableReadsAgreeTest`, `EntityJoinReadsAgreeTest`, `TreatedRootReadsAgreeTest`, `TreatedPathReadsAgreeTest` on H2; `WrittenReadsAgreeTest`, Tier 1; both Hibernate lines) | `delivery/60` R-QA-19 |
 | M52.18 (D-418) | Matchers for every `Filters` operator, nested and join-plan child assertions, empty assertions and the replay mark, AC-INS-36 to AC-INS-42 (`model-query-test` `FilterMatchers*Test`, `NestedQueryAssertTest`, `QueryAssertTest`, `ChildQueryAssertTest`; `portability` `ReplayMarksTest`; TCK `RecordedCallPortabilityTest`) | `api/16` R-INS-06, R-INS-07, R-INS-12, R-INS-15 |

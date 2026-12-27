@@ -672,8 +672,9 @@ class KeysetTest {
             CriteriaBuilder cb = em.getCriteriaBuilder();
             var loop = new KeysetWrite(cb, (on, built, keys, cursor) -> on.createQuery(built.query()),
                     failure -> failure, em, null, Optional.empty());
-            var write = new KeysetWrite.Keyed<>(q, key, Optional.empty(), run -> q.buildQuery(cb, Phase.MODEL,
-                    portable()), (on, keys) -> { throw new AssertionError("a NULL key reached the write"); },
+            var write = new KeysetWrite.Keyed<>(q, key, Optional.empty(),
+                    (on, run) -> q.buildQuery(cb, Phase.MODEL, portable()),
+                    (on, keys) -> { throw new AssertionError("a NULL key reached the write"); },
                     Optional.of(2), value -> value);
             assertThatThrownBy(() -> loop.run(write, 1, false))
                     .isInstanceOfSatisfying(ModelQueryExecutionException.class,

@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 
@@ -47,7 +48,7 @@ final class KeysetWrite {
      * @param label what the write belongs to, for messages
      * @param key the root's primary key, whose columns the key select reads
      * @param distinctKeys the definition's distinct keys, or empty when it chose its rows without keys
-     * @param keySelect the key select over a run of {@code distinctKeys}, or over every row the definition chooses
+     * @param keySelect builds the select on the round's manager for a run of {@code distinctKeys}, or all matches
      *     for {@code null}
      * @param write the write, on the given {@code EntityManager}, over a non-empty run of the keys a key select
      *     chose, returning the rows it wrote, or for an entity-mode write the entities it loaded
@@ -56,8 +57,8 @@ final class KeysetWrite {
      * @param <M> the model whose key columns the key select reads
      */
     record Keyed<M>(Object label, PrimaryKey<M, ?> key, Optional<List<Object>> distinctKeys,
-            Function<List<Object>, BuiltQuery<M>> keySelect, ChunkWrite write, Optional<Object> startAfter,
-            UnaryOperator<Object> modelKey) {}
+            BiFunction<EntityManager, List<Object>, BuiltQuery<M>> keySelect, ChunkWrite write,
+            Optional<Object> startAfter, UnaryOperator<Object> modelKey) {}
 
     /** A round's write over the keys its key select chose, on the round's {@code EntityManager}. */
     @FunctionalInterface
@@ -147,7 +148,7 @@ final class KeysetWrite {
                 List<Object> run = all.subList(from, Math.min(all.size(), from + n));
                 rounds.run(on -> {
                     // The run bounds the keys, so the select needs no limit and no cursor.
-                    BuiltQuery<M> built = write.keySelect().apply(run);
+                    BuiltQuery<M> built = write.keySelect().apply(on, run);
                     List<Tuple> rows = rows(write.label(), on, built, 0, lockKeys, null, null, null);
                     Set<Object> distinct = keysOf(write, built, rows, Set.of());
                     List<Object> keys = new ArrayList<>(distinct);
@@ -163,7 +164,7 @@ final class KeysetWrite {
             Object[] after = cursor;
             Set<Object> before = previous;
             Round round = rounds.run(on -> {
-                BuiltQuery<M> built = write.keySelect().apply(null);
+                BuiltQuery<M> built = write.keySelect().apply(on, null);
                 Keyset<M> keyset = Keyset.ofKey(write.key(),
                         DefaultModelQueryExecutor.provenNonNullKeys(write.key(), built, provider));
                 Keyset.Beyond past = null;

@@ -114,6 +114,25 @@ public interface ProviderSupport {
     }
 
     /**
+     * Mapping fragments the provider can repeat on a bulk delete of this root, excluding session filters.
+     * Keys describe the source for diagnostics. A blank value means an existing fragment could not be read.
+     * An empty map means none, an empty optional means the mapping is unknown (R-VND-13, D-428).
+     */
+    @Incubating
+    default Optional<Map<String, String>> deleteRestrictions(EntityManagerFactory emf, Class<?> entity) {
+        return Optional.empty();
+    }
+
+    /**
+     * Filters applied to this root on the manager running the delete, read anew for each transaction.
+     * Keys name the filters. A blank value means unreadable state or SQL, an empty map means none known.
+     */
+    @Incubating
+    default Map<String, String> deleteFilters(EntityManager em, Class<?> entity) {
+        return Map.of();
+    }
+
+    /**
      * The provider's bulk-insert support, or empty, the default, when it has none: a bulk insert then throws
      * {@code MQ4009} before the flush, while {@code persist} needs none (R-VND-14, D-117).
      */

@@ -4,6 +4,7 @@ import java.lang.reflect.Method;
 import org.hibernate.action.internal.BulkOperationCleanupAction;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.engine.spi.SharedSessionContractImplementor;
+import org.hibernate.persister.internal.SqlFragmentPredicate;
 import org.hibernate.query.spi.DomainQueryExecutionContext;
 import org.hibernate.query.spi.QueryOptions;
 import org.hibernate.query.sqm.internal.DomainParameterXref;
@@ -13,6 +14,7 @@ import org.hibernate.query.sqm.sql.SqmTranslation;
 import org.hibernate.query.sqm.tree.SqmDmlStatement;
 import org.hibernate.sql.ast.spi.SqlAstCreationContext;
 import org.hibernate.sql.ast.tree.MutationStatement;
+import org.hibernate.sql.ast.tree.predicate.Predicate;
 import org.hibernate.sql.exec.spi.ExecutionContext;
 import org.hibernate.sql.exec.spi.JdbcParameterBindings;
 
@@ -48,6 +50,11 @@ final class Hibernate6Mutations implements Mutations {
     @Override
     public String tested() {
         return TESTED;
+    }
+
+    @Override
+    public String restriction(Predicate predicate) {
+        return predicate instanceof SqlFragmentPredicate sql ? sql.getSqlFragment() : "";
     }
 
     @Override

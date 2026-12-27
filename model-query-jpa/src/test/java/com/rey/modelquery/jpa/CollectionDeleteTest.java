@@ -2,10 +2,13 @@ package com.rey.modelquery.jpa;
 
 import static jakarta.persistence.criteria.JoinType.INNER;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.Filters;
 import com.rey.modelquery.core.ModelDelete;
+import com.rey.modelquery.core.ModelQueryExecutionException;
+import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.RenderOptions;
 import com.rey.modelquery.core.SubSelect;
@@ -16,26 +19,111 @@ import jakarta.persistence.Column;
 import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Embeddable;
 import jakarta.persistence.Embedded;
+import jakarta.persistence.EmbeddedId;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.JoinTable;
 import jakarta.persistence.ManyToOne;
+import jakarta.persistence.MappedSuperclass;
 import jakarta.persistence.OneToMany;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.function.UnaryOperator;
 import org.hibernate.annotations.ColumnTransformer;
+import org.hibernate.annotations.DiscriminatorFormula;
 import org.hibernate.annotations.Formula;
 import org.hibernate.annotations.JoinFormula;
+import org.hibernate.annotations.SQLRestriction;
 import org.hibernate.cfg.AvailableSettings;
 import org.hibernate.cfg.Configuration;
 import org.hibernate.resource.jdbc.spi.StatementInspector;
 import org.junit.jupiter.api.Test;
 
 class CollectionDeleteTest {
+    @Entity(name = "AnnotatedRoot")
+    @SQLRestriction("exists(select 1 from hidden_table)")
+    static class AnnotatedRoot {
+        @Id Long id;
+        @ElementCollection Set<String> tags;
+    }
+
+    @Entity(name = "AnnotatedId")
+    static class AnnotatedId {
+        @Id @ColumnTransformer(read = "id + (select count(*) from hidden_table)") Long id;
+        @ElementCollection Set<String> tags;
+    }
+
+    @MappedSuperclass
+    @SQLRestriction("exists(select 1 from hidden_table)")
+    static class AnnotatedBase {
+        @Id Long id;
+    }
+
+    @Entity(name = "AnnotatedChild")
+    static class AnnotatedChild extends AnnotatedBase {
+        @ElementCollection Set<String> tags;
+    }
+
+    @MappedSuperclass
+    static class AnnotatedParent {
+        @Id Long id;
+        @ElementCollection Set<String> tags;
+    }
+
+    @Entity(name = "AnnotatedSubtype")
+    @SQLRestriction("exists(select 1 from hidden_table)")
+    static class AnnotatedSubtype extends AnnotatedParent {}
+
+    @Entity(name = "AnnotatedFormula")
+    @DiscriminatorFormula("(select kind from hidden_table)")
+    static class AnnotatedFormula {
+        @Id Long id;
+        @ElementCollection Set<String> tags;
+    }
+
+    @Embeddable
+    static class AnnotatedKey implements java.io.Serializable {
+        @ColumnTransformer(read = "part + (select count(*) from hidden_table)") Long part;
+        int tenant;
+    }
+
+    @Entity(name = "AnnotatedComposite")
+    static class AnnotatedComposite {
+        @EmbeddedId AnnotatedKey id;
+    }
+
+    @Test
+    void ac_wrt_62_without_provider_support_annotations_still_guard_the_bulk_delete() {
+        var cfg = new Configuration().addAnnotatedClass(AnnotatedRoot.class).addAnnotatedClass(AnnotatedId.class)
+                .addAnnotatedClass(AnnotatedSubtype.class)
+                .addAnnotatedClass(AnnotatedChild.class).addAnnotatedClass(AnnotatedFormula.class)
+                .addAnnotatedClass(AnnotatedComposite.class)
+                .setProperty(AvailableSettings.JAKARTA_JDBC_URL, "jdbc:h2:mem:annotated-delete");
+        try (var sf = cfg.buildSessionFactory()) {
+            sf.inTransaction(em -> {
+                refused(em, AnnotatedRoot.class, "restriction");
+                refused(em, AnnotatedId.class, "id read");
+                refused(em, AnnotatedChild.class, "restriction");
+                var subtypes = DeleteRestrictions.annotated(em.getMetamodel(), AnnotatedParent.class);
+                assertThat(subtypes.values()).anyMatch(sql -> sql.contains("hidden_table"));
+                refused(em, AnnotatedFormula.class, "discriminator formula");
+                var parts = DeleteRestrictions.annotated(em.getMetamodel(), AnnotatedComposite.class);
+                assertThat(parts.values()).anyMatch(sql -> sql.contains("hidden_table"));
+            });
+        }
+    }
+
+    private static <E> void refused(EntityManager em, Class<E> type, String reason) {
+        var root = TableField.root(type);
+        var delete = ModelDelete.builder(root).primaryKey(PrimaryKey.of(id(root))).all().build();
+        var executor = ModelQueryExecutor.create(em, type, ModelQueryConfig.defaults());
+        assertThatThrownBy(() -> executor.delete(delete)).isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                e -> assertThat(e.code()).isEqualTo(MqCode.MQ4022)).hasMessageContaining(reason);
+    }
+
     @Entity(name = "TaggedOwner")
     static class Tagged {
         @Id Long id = 1L;

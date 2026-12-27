@@ -313,6 +313,11 @@ class ReturningSafeguardsTest {
             }
 
             @Override
+            public String restriction(org.hibernate.sql.ast.tree.predicate.Predicate predicate) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
             public Translation translate(SessionFactoryImplementor sf, SqmDmlStatement<?> dml, QueryOptions options,
                     DomainQueryExecutionContext context) {
                 throw new UnsupportedOperationException();

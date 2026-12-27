@@ -5857,8 +5857,48 @@ become a plain instance of its base type. A typed filter on a formula can read a
 - Hibernate adds the root's `@SQLRestriction` and `@DiscriminatorFormula` to every applicable statement, even a
   delete by key. A sub-query there can still lose rows. M52.42 will refuse a multi-table delete before any SQL
   when either contains a sub-query.
+  *Amended by D-428:* The refusal also covers enabled filters and id reads, according to the SQL for this root.
 
 → `api/14` R-WRT-11, R-WRT-17, AC-WRT-61, `api/16` R-INS-12, `vendor/40` R-VND-13.
+
+**D-428 — Refuse a repeated mapping sub-query on a multi-table bulk delete (M52.42, 2026-12-27).**
+Hibernate can clear related rows, then test the same restriction on the owner. If it no longer matches,
+the count is zero and the owner survives without its rows. Even a delete by key repeats the predicate.
+A read expression on an id part can do the same in the write's `IN` test.
+
+- After the empty-write shortcut, reject unsafe mappings before any flush or SQL, including chunked forms
+  and portability checks. Name the root and source and suggest `throughEntities()` or a different mapping.
+  Use `MQ4022` because `MQ4011` covers returning rows and `MQ4016` covers treats. Keep the earlier returning
+  refusal. Single-table deletes and entity mode keep their SQL.
+- Inspect the class restriction, discriminator formula, enabled filters and id reads Hibernate renders
+  for this root. Cache the mapping per factory and check it up front. A mapped-superclass
+  restriction can apply on 7.4 and be absent on 6.6. A hierarchy root can omit its discriminator formula.
+  Both lines ignore the tested simple id transformer even on key writes. Annotations alone cannot tell.
+- Normally check filters on the caller's manager before the flush. With `commitEachChunk()` the caller can
+  be an unbound proxy or have different filters. Flush the caller's manager if joined to a transaction,
+  then check filters only on each chunk's own manager before that chunk issues any SQL. Unreadable filter
+  state refuses too. Earlier chunks stay committed. The round fails as usual with
+  `ChunkedWriteException` (`MQ2502`), `MQ4022` as its cause and the committed count and last key for resuming.
+  The portability check uses its own manager for the separate write by key.
+- Refuse any sub-query, even one naming a different table. Views, cascades and other mappings can hide the
+  dependency. Refuse a known restriction or id member that cannot be read.
+- Strip exactly `$PlaceHolder$.` and `{@}.` from Hibernate templates. With no word `select` or `table`
+  anywhere (case insensitive), allow the fragment, even `flags[1] = 2`. Otherwise refuse any backslash,
+  `$`, `#`, `--`, `/*` or `[`. Also refuse a single quote opening a literal immediately after a letter,
+  digit, `_` or `&`. An apostrophe inside `q'{it's}'` can otherwise hide a later sub-query. Dialects also
+  disagree on escapes, comments and arrays. Skip only single, double and backtick quotes with doubled
+  delimiters. Refuse an unquoted word or an unterminated quote. This permits `kind = 'select'`.
+- Allow function calls because their bodies are
+  unavailable and rejecting ordinary scalar calls would also rule out `lower(status)` and `upper(id)`.
+  A function that reads a table being cleared remains unsafe.
+- Do not rely on selecting keys first (D-427) or on the provider materialising them. The latter protected
+  joined and secondary tables, a table-per-class parent, soft delete on 7.4 and an unchunked composite id
+  in tests. The application can change the mutation strategy and the filter can change the plan.
+- Without a provider answer, inspect restrictions, discriminator formulas and id reads on the root, its
+  superclasses and entity subtypes by annotation name. This can refuse an ignored annotation and cannot
+  see enabled filters or XML-only SQL. Collection-only restrictions do not constrain the owner here.
+
+→ `api/14` R-WRT-11, AC-WRT-62, `vendor/40` R-VND-13.
 
 ## 2. Open questions
 

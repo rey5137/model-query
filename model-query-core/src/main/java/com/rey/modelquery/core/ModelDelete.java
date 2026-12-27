@@ -27,6 +27,10 @@ import java.util.function.UnaryOperator;
  * containing {@code Expr.function(...)} at any depth run only on the key select. Use
  * {@link ChunkOptions#lockKeys()} to guard against a concurrent change to a selected owner.
  *
+ * <p>Use {@link Options#throughEntities()} if the provider repeats a mapping sub-query on a multi-table
+ * delete. The bulk form checks the mapping up front ({@code MQ4022}, D-428). With {@code commitEachChunk()},
+ * a filter refusal on a chunk's manager is the cause of {@link ChunkedWriteException} ({@code MQ2502}).
+ *
  * <p>Without {@code chunked(...)}, a key-first delete selects and holds all matching keys in memory before
  * writing them in runs within the vendor's limits (R-WRT-11).
  *
@@ -502,6 +506,9 @@ public final class ModelDelete<E, M> {
          * as is, or with {@code commitEachChunk()} as a {@link ChunkedWriteException} to resume after. The configured
          * query timeout applies to the key select and the load, not to the flush's statements. A delete has no option
          * this refuses (R-WRT-41 to R-WRT-47).
+         *
+         * <p>Use this mode if a multi-table bulk delete would repeat a mapping sub-query after clearing
+         * related rows ({@code MQ4022}).
          */
         @Incubating
         public Options<E, K, M> throughEntities() {

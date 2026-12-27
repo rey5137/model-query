@@ -9,6 +9,7 @@ import jakarta.persistence.Embeddable;
 import jakarta.persistence.Embedded;
 import jakarta.persistence.EmbeddedId;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
@@ -17,6 +18,7 @@ import jakarta.persistence.InheritanceType;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.SecondaryTable;
 import jakarta.persistence.Table;
+import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -26,7 +28,10 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import org.hibernate.SessionFactory;
 import org.hibernate.annotations.ColumnTransformer;
+import org.hibernate.annotations.Filter;
+import org.hibernate.annotations.FilterDef;
 import org.hibernate.annotations.Formula;
+import org.hibernate.annotations.SQLRestriction;
 import org.hibernate.boot.model.naming.Identifier;
 import org.hibernate.boot.registry.StandardServiceRegistryBuilder;
 import org.hibernate.cfg.AvailableSettings;
@@ -141,6 +146,57 @@ class TablesOfTest {
         @EmbeddedId Key id;
     }
 
+    @Entity(name = "RestrictedParty")
+    @SQLRestriction("exists(select 1 from other_party p where p.party_id = id)")
+    @FilterDef(name = "partyNames")
+    @Filter(name = "partyNames", condition = "name in (select n.name from allowed_names n)")
+    static class RestrictedParty {
+        @Id Long id;
+        String name;
+    }
+
+    @Test
+    void ac_wrt_62_an_unavailable_adapter_cannot_clear_a_known_restriction() {
+        try (var sf = factory()) {
+            HibernateMutations.unserved(sf.unwrap(org.hibernate.engine.spi.SessionFactoryImplementor.class));
+            var restrictions = support.deleteRestrictions(sf, RestrictedParty.class).orElseThrow();
+            assertThat(restrictions).containsEntry("restriction", "");
+        }
+    }
+
+    @Test
+    void ac_wrt_62_unreadable_session_filters_are_unsafe() {
+        try (var sf = factory()) {
+            var em = (EntityManager) Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[] {EntityManager.class}, (proxy, method, args) -> {
+                        if (method.getName().equals("getEntityManagerFactory")) {
+                            return sf;
+                        }
+                        throw new IllegalStateException("no session");
+                    });
+            assertThat(support.deleteFilters(em, RestrictedParty.class)).containsEntry("enabled filter", "");
+        }
+    }
+
+    @Test
+    void ac_wrt_62_mapping_fragments_are_root_specific_and_filters_follow_the_session() {
+        try (var sf = factory(); var em = sf.openSession()) {
+            var root = RestrictedParty.class;
+            var mapping = support.deleteRestrictions(sf, root).orElseThrow();
+            assertThat(mapping).hasSize(1);
+            assertThat(mapping.get("restriction")).contains("other_party");
+            em.enableFilter("partyNames");
+            var enabled = support.deleteFilters(em, root);
+            assertThat(enabled).hasSize(1);
+            assertThat(enabled.values()).anyMatch(sql -> sql.contains("allowed_names"));
+            assertThat(support.deleteFilters(em, Account.class).values())
+                    .noneMatch(sql -> sql.contains("allowed_names"));
+            em.disableFilter("partyNames");
+            assertThat(support.deleteFilters(em, root)).isEmpty();
+            assertThat(support.deleteRestrictions(sf, root)).contains(mapping);
+        }
+    }
+
     private final HibernateProviderSupport support = new HibernateProviderSupport();
 
     @Test
@@ -227,7 +283,7 @@ class TablesOfTest {
                 .applySetting(AvailableSettings.DEFAULT_SCHEMA, "app");
         return new Configuration().addAnnotatedClass(Party.class).addAnnotatedClass(Person.class)
                 .addAnnotatedClass(PartyView.class).addAnnotatedClass(Account.class).addAnnotatedClass(Shape.class)
-                .addAnnotatedClass(Composite.class)
+                .addAnnotatedClass(Composite.class).addAnnotatedClass(RestrictedParty.class)
                 .addAnnotatedClass(Circle.class).addAnnotatedClass(Square.class)
                 .buildSessionFactory(registry.build());
     }

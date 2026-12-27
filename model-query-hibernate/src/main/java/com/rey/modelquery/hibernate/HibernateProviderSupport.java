@@ -295,6 +295,31 @@ public final class HibernateProviderSupport implements ProviderSupport {
         }
     }
 
+    @Override
+    @Incubating
+    public Optional<Map<String, String>> deleteRestrictions(EntityManagerFactory emf, Class<?> entity) {
+        try {
+            return emf == null ? Optional.empty() : sessionFactory(emf)
+                    .flatMap(sf -> HibernateDeleteRestrictions.read(sf, entity));
+        } catch (PersistenceException | LinkageError unavailable) {
+            return Optional.empty();
+        }
+    }
+
+    @Override
+    @Incubating
+    public Map<String, String> deleteFilters(EntityManager em, Class<?> entity) {
+        try {
+            var emf = em == null ? null : em.getEntityManagerFactory();
+            return emf == null ? Map.of() : sessionFactory(emf)
+                    .map(sf -> HibernateDeleteRestrictions.filters(sf, em, entity)).orElseGet(Map::of);
+        } catch (LinkageError unavailable) {
+            return Map.of();
+        } catch (RuntimeException unreadable) {
+            return Map.of("enabled filter", "");
+        }
+    }
+
     /**
      * {@link ForeignKeyColumn#LOCAL_COLUMN} when {@code toOne} of {@code entity} is a to-one whose foreign key is on
      * the entity's own table, in columns and not a formula, references its target's primary key, has no not-found
@@ -911,7 +936,7 @@ public final class HibernateProviderSupport implements ProviderSupport {
     /** {@code emf} as Hibernate's factory, or empty when it is not Hibernate's (R-VND-14, R-WRT-50). */
     static Optional<SessionFactoryImplementor> sessionFactory(EntityManagerFactory emf) {
         try {
-            return Optional.of(emf.unwrap(SessionFactoryImplementor.class));
+            return Optional.ofNullable(emf.unwrap(SessionFactoryImplementor.class));
         } catch (PersistenceException notHibernate) {
             return Optional.empty();
         }

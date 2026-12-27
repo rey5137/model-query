@@ -242,6 +242,18 @@ var drafts = QOrderView.delete()
 `ModelDelete` has the same `where`, `whereKey(s)`, `all()` and `chunked(...)` options. A soft delete is an update
 (`set(DELETED, true)`).
 
+Suppose a restriction accepts only owners with a matching tag. Hibernate can remove the tags first, then
+find no owners to delete. Even deleting by key repeats the restriction. For a multi-table bulk delete,
+`MQ4022` stops the operation before any flush or SQL if a class restriction, discriminator formula or id
+read includes a sub-query or its SQL is unavailable. Use `throughEntities()` or remove the sub-query.
+
+Normally the same check covers enabled filters. With `commitEachChunk()`, the caller's manager flushes
+first if it has joined a transaction. Each chunk checks its own filters before issuing SQL. A filter
+refusal appears as the cause of `MQ2502` with the committed count and last key. Earlier chunks stay committed.
+
+The check cannot see inside database functions. Without provider support it checks annotations, so it can
+miss enabled filters and XML-only restrictions.
+
 ## Returning the changed rows
 
 `updateReturning(update, returning)` and `deleteReturning(delete, returning)` run the write and hand back the rows it

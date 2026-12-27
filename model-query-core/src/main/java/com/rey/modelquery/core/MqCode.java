@@ -786,7 +786,11 @@ public enum MqCode {
 
     /** The GraphQL schema does not match the model mapping (R-GQL-03). */
     @Incubating
-    MQ4020("The GraphQL schema does not match the model mapping");
+    MQ4020("The GraphQL schema does not match the model mapping"),
+
+    /** A repeated mapping predicate can lose rows during a multi-table delete (R-WRT-11, D-428). */
+    @Incubating
+    MQ4022("A multi-table delete can change the result of a mapping sub-query");
 
     private final String defaultMessage;
 

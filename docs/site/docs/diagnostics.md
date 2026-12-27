@@ -381,6 +381,10 @@ See [Models and QModels](models.md).
 | `MQ4014` | Missing provider renderer, source check or custom operator feature support; see below. |
 | `MQ4015` | The vendor lacks a source, operator or aggregate feature, an entity join anchored on a joined source lacks `CTE`, or a recursive source exceeds its depth limit. |
 | `MQ4016` | A read of a subtype's column, in the query or in a source it reads or joins, that Hibernate can't be trusted to render without losing rows; see [Inheritance roots](inheritance-roots.md#capability-refusal-mq4016). |
+| `MQ4018` | The profile supports recursion but lacks `RECURSIVE_DERIVED_READ` at this version. |
+| `MQ4019` | The profile supports recursion but lacks `CHECKED_TREE_READ` at this version. |
+| `MQ4020` | The GraphQL schema does not match the model mapping. |
+| `MQ4022` | A multi-table delete risks losing rows to a repeated sub-query. Use `throughEntities()`. |
 
 For `firstPerParent`, `MQ4014` means the source renderer is missing. Add `model-query-hibernate`.
 `MQ4015` means the database profile lacks window functions. Both checks precede the parent statement.

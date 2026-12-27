@@ -15,7 +15,7 @@ public final class KeysetWriteHooks {
         var loop = new KeysetWrite(cb, (on, built, keyset, cursor) -> on.createQuery(built.query()),
                 failure -> failure, em, null, Optional.empty());
         var write = new KeysetWrite.Keyed<>(update, update.primaryKey(), update.distinctKeys(),
-                run -> DefaultModelQueryExecutor.writeKeySelect(update.primaryKey(), cb,
+                (on, run) -> DefaultModelQueryExecutor.writeKeySelect(update.primaryKey(), cb,
                         update.buildKeySelect(cb, RenderOptions.portable()), Optional.empty()),
                 (on, keys) -> { throw new AssertionError("unexpected write after the last key: " + keys); },
                 update.startAfter(), update::modelKey);

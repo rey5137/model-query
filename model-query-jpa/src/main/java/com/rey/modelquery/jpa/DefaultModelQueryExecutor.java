@@ -2423,7 +2423,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     () -> direct(u.distinctKeys(), whole, byKeys, repeated, run(returning)));
         }
         var keyed = new KeysetWrite.Keyed<>(rootEntity.getSimpleName(), u.primaryKey(), u.distinctKeys(),
-                run -> writeKeySelect(u.primaryKey(), cb, run == null ? u.buildKeySelect(cb, renderOptions)
+                (on, run) -> writeKeySelect(u.primaryKey(), cb, run == null ? u.buildKeySelect(cb, renderOptions)
                         : u.buildKeySelect(cb, renderOptions, run), vendor.providerSupport()),
                 (on, keys) -> execute(updateStatement(on, u.buildWrite(cb, renderOptions, on::getReference, keys,
                         rootTermsOnly), added), repeated, returning),
@@ -2548,7 +2548,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         logWrite(operation + " throughEntities()", write, Optional.of(chunk.orElse(ChunkOptions.defaultSize())),
                 false);
         var keyed = new KeysetWrite.Keyed<>(rootEntity.getSimpleName(), key, distinctKeys,
-                run -> writeKeySelect(key, cb, keySelect.apply(run), vendor.providerSupport()),
+                (on, run) -> writeKeySelect(key, cb, keySelect.apply(run), vendor.providerSupport()),
                 (on, keys) -> throughEntities(on, load.apply(keys), repeated, mode,
                         entities -> perRound.accept(on, entities)),
                 startAfter, modelKey);
@@ -2696,14 +2696,30 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     /** The same decision and bound statement for the keyset loop and the offline check (D-427). */
     Optional<Function<List<?>, Query>> multiTableDeleteStatement(ModelDelete<?, ?> d) {
         CriteriaBuilder cb = em.getCriteriaBuilder();
-        return d.entityMode() ? Optional.empty() : multiTableRead(d, cb).map(mapping ->
+        // The portability harness runs this statement on its own manager even for commitEachChunk().
+        return d.entityMode() || d.writesNothing() ? Optional.empty() : multiTableRead(d, cb, false).map(mapping ->
                 keys -> deleteStatement(em, d.buildMultiTableWrite(cb, renderOptions, keys, mapping.opaquePaths())));
     }
 
-    private Optional<DeleteMapping> multiTableRead(ModelDelete<?, ?> d, CriteriaBuilder cb) {
+    private Optional<DeleteMapping> multiTableRead(ModelDelete<?, ?> d, CriteriaBuilder cb, boolean deferFilters) {
         DeleteMapping mapping = deleteMapping();
-        return mapping.multipleTables() && (d.hasOpaqueFilter(mapping.opaquePaths())
-                || !d.entitiesReadInSubquery(cb, renderOptions).isEmpty()) ? Optional.of(mapping) : Optional.empty();
+        if (!mapping.multipleTables()) {
+            return Optional.empty();
+        }
+        var restrictions = vendor.providerSupport()
+                .flatMap(provider -> provider.deleteRestrictions(em.getEntityManagerFactory(), rootEntity))
+                .orElseGet(() -> DeleteRestrictions.annotated(em.getMetamodel(), rootEntity));
+        DeleteRestrictions.check(rootEntity, restrictions);
+        if (!deferFilters) {
+            checkDeleteFilters(em);
+        }
+        return d.hasOpaqueFilter(mapping.opaquePaths()) || !d.entitiesReadInSubquery(cb, renderOptions).isEmpty()
+                ? Optional.of(mapping) : Optional.empty();
+    }
+
+    private void checkDeleteFilters(EntityManager on) {
+        vendor.providerSupport().ifPresent(provider ->
+                DeleteRestrictions.check(rootEntity, provider.deleteFilters(on, rootEntity)));
     }
 
     private <M> long deleteRows(ModelDelete<E, M> d, Returning<?> returning) {
@@ -2712,7 +2728,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         Supplier<Query> whole = () -> deleteStatement(em, d.buildWrite(cb, renderOptions));
         Function<List<Object>, Query> byKeys = chunk -> deleteStatement(em, d.buildWrite(cb, renderOptions, chunk));
         // A later delete can see the rows removed by an earlier one (D-427).
-        var multiTable = multiTableRead(d, cb);
+        boolean perChunk = d.chunkOptions().map(ChunkOptions::commitsEachChunk).orElse(false);
+        var multiTable = multiTableRead(d, cb, perChunk);
         boolean rootTermsOnly = multiTable.isPresent() || keyFirst(() -> d.entitiesReadInSubquery(cb, renderOptions));
         logWrite("delete", d, d.chunkOptions(), rootTermsOnly);
         if (!rootTermsOnly && d.chunkOptions().isEmpty()) {
@@ -2720,8 +2737,13 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     () -> direct(d.distinctKeys(), whole, byKeys, repeated, run(returning)));
         }
         var keyed = new KeysetWrite.Keyed<>(rootEntity.getSimpleName(), d.primaryKey(), d.distinctKeys(),
-                run -> writeKeySelect(d.primaryKey(), cb, run == null ? d.buildKeySelect(cb, renderOptions)
-                        : d.buildKeySelect(cb, renderOptions, run), vendor.providerSupport()),
+                (on, run) -> {
+                    if (perChunk && deleteMapping().multipleTables()) {
+                        checkDeleteFilters(on);
+                    }
+                    return writeKeySelect(d.primaryKey(), cb, run == null ? d.buildKeySelect(cb, renderOptions)
+                            : d.buildKeySelect(cb, renderOptions, run), vendor.providerSupport());
+                },
                 (on, keys) -> execute(deleteStatement(on, multiTable.isPresent()
                         ? d.buildMultiTableWrite(cb, renderOptions, keys, multiTable.get().opaquePaths())
                         : d.buildWrite(cb, renderOptions, keys, rootTermsOnly)), repeated, returning),
@@ -2946,7 +2968,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         };
         // The source keys are attribute values of plain id columns, which is what the exception reports (R-WRT-32).
         var keyed = new KeysetWrite.Keyed<>(rootEntity.getSimpleName(), key, Optional.empty(),
-                run -> i.buildKeySelect(cb, renderOptions, key),
+                (on, run) -> i.buildKeySelect(cb, renderOptions, key),
                 (on, keys) -> execute(byKeys.apply(on, keys), repeated, returning), Optional.empty(),
                 sourceKey -> sourceKey);
         return write(i.persistenceContext(), () -> keyset(keyed, whole, keys -> byKeys.apply(em, keys),

@@ -118,7 +118,7 @@ catalog and schema when it names none, to be compared ignoring case; empty when 
 them in `jpa` only, to tell that a bulk write's sub-query reads a second entity sharing one of the root's tables
 (`api/14` R-WRT-11); `core` never sees a table name (INV-7).
 
-Two `@Incubating` defaults describe delete mappings (`api/14` R-WRT-11, D-427). Both return `Optional.empty()`
+Three `@Incubating` defaults describe delete mappings (`api/14` R-WRT-11, D-427, D-428). All return `Optional.empty()`
 when unknown. `multiTableDelete(emf, entity)` reports whether the provider can change rows before evaluating its
 filter again, including hierarchy, secondary, collection and join tables. Hibernate checks the whole hierarchy's
 query spaces and the collection and soft-delete plans it also checks for returning writes.
@@ -129,6 +129,14 @@ one selectable and a complete walk. For each selectable require `isFormula() == 
 `getCustomReadExpression()` or one exactly equal to `$PlaceHolder$.` (6.6) or `{@}.` (7.4) followed by
 `getSelectionExpression()`, including any quoting. Both templates read the column itself.
 Report unwalkable mappings too. An opaque leaf makes a comparison of its enclosing component opaque (D-427).
+- `deleteRestrictions(EntityManagerFactory, Class<?>)` returns class restrictions, applicable discriminator
+  formulas and id reads repeated on a bulk delete of this root, keyed by diagnostic source. An empty map
+  means none. Use blank text for an unreadable restriction. Cache by factory and root. Without an answer
+  the executor inspects annotations, missing XML-only mappings (D-428).
+
+A fourth `@Incubating` default, `deleteFilters(EntityManager, Class<?>)`, returns enabled filter SQL by name
+on the manager running the statements. Read it anew for each transaction, including each per-chunk commit.
+Use blank text for unreadable state or SQL. The default empty map cannot detect enabled filters.
 
 `@Incubating ProviderSupport.foreignKeyColumn(emf, entity, toOne)` is another mapping fact of the same kind (D-136). It
 returns the `@Incubating` enum `ForeignKeyColumn`: `LOCAL_COLUMN` when `toOne.id` renders as a column of the entity's

@@ -279,6 +279,7 @@ models and `generateInserts` (D-116, D-117, D-123). Codes are not repeated here 
 | `MQ4018` | Profile supports `RECURSIVE` but lacks `RECURSIVE_DERIVED_READ` at this version. | R-SRC-11, D-269 |
 | `MQ4019` | Profile supports `RECURSIVE` but lacks `CHECKED_TREE_READ` at this version. | R-SRC-11, D-303 |
 | `MQ4020` | GraphQL schema does not match the model mapping. | `integration/51` R-GQL-03, D-328 |
+| `MQ4022` | A repeated mapping sub-query can lose rows in a multi-table delete. | `api/14` R-WRT-11, D-428 |
 
 For a recursive source read through another source, `MQ4018` precedes the root or joined tree check (`MQ4019`).
 Both precede `MQ4015` for a composite node key. A direct plain walk skips both version checks. These refusals

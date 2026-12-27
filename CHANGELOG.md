@@ -256,6 +256,11 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Fixed
 
+- A bulk delete could remove collection rows and leave their owners behind. Multi-table deletes now stop
+  before any SQL when the mapping repeats a sub-query. With `commitEachChunk()`, each chunk checks its own
+  filters after any caller flush and before its own SQL. Earlier chunks stay committed. Use `throughEntities()`
+  to delete those owners.
+
 - A bulk delete could lose collection, subclass or secondary-table rows while leaving the owners in place and
   reporting zero deletions. It now selects matching keys before Hibernate removes rows a sub-query, custom
   predicate, database function, formula or custom column read may access.
