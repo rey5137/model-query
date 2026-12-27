@@ -151,7 +151,9 @@ chooses (AC-WRT-07).
 
 **R-WRT-11** **Key-first bulk writes.** The rendering reads
 the target table in a sub-query when R-WRT-10 builds one, when an `exists(...)` path or a sub-select (`api/12`
-R-FLT-15) leads back to the root entity type, or when the root uses `SINGLE_TABLE` or `JOINED` inheritance. If it does and
+R-FLT-15) leads back to the root entity type, or when the root uses `SINGLE_TABLE` or `JOINED` inheritance.
+This includes finding the enclosing row again for a custom predicate or operator in a path `exists`, even
+when the path only goes away from the root (R-FLT-11, D-429). If the rendering reads the target and
 `VendorProfile.targetTableInSubquery()` is false (MySQL, error 1093; `vendor/40` R-VND-11), the engine runs key-first:
 select the matching keys with the query engine, then write `WHERE pk IN (…) AND <root predicates>` in chunks sized by
 R-WRT-08. The root predicates are the top-level `AND` terms that need no join and no sub-query; re-applying them means

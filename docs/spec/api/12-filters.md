@@ -234,6 +234,9 @@ branch would remove rows another branch should match. If the same path is alread
 query, that join is reused, because those rows are already required. *(D-419)* A path declared `RIGHT` that a
 term of the `or`/`not` reads itself keeps its type, so a row without a target is not listed, whichever branch it
 matches: declare the path `LEFT` to keep it. A lifted one is `LEFT` (R-FLT-27).
+Use this resolved type for R-COL-04 and R-FLT-11 too. An `INNER` declaration alone cannot make a target
+required under `or` or `not`. Move a read that requires the target outside the group. Put a condition on an
+embeddable in the filter unless R-FLT-11 puts it in the sub-query's `WHERE`.
 
 `notExists(subSelect, correlation)` is a negation like `not(g -> g.exists(subSelect, correlation))`: its lifted
 outer joins follow this LEFT rule, including through nested path-exists scopes (R-FLT-27).
@@ -243,9 +246,45 @@ outer joins follow this LEFT rule, including through nested path-exists scopes (
 **R-FLT-11** `exists(ITEMS_TABLE, inner)` renders `EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = o.id AND
 <inner>)`. Columns inside `inner` must sit on `path` or below it and are re-rooted to the sub-query; any other column
 throws `MQ1302` naming the column. Aliased paths and `on(...)` conditions are carried into the sub-query. `path` must
-be a join, else `MQ1304`. When a custom predicate in `inner` reads a join off the enclosing row, directly or through
-an embeddable or a treat, a join resolved as `INNER` carries its `on(...)` condition in the sub-query's `WHERE`.
-The resolved type follows R-FLT-10. D-426 lists two open cases for `LEFT`.
+be a join, else `MQ1304`. An `INNER` join directly off the correlated row, including through an
+embeddable or a treat, keeps its condition in the sub-query's `WHERE` (R-FLT-10, D-426).
+
+For each path `exists`, look for a custom predicate or operator through `and`, `or` and `not`, stopping
+at the next sub-query. On a **proven route**, a custom scope finds the correlated row again before
+any join (D-429). The route runs from the statement root through every enclosing path to that row.
+Include the link from a parent to its `through` child. Every step must be a to-one, an embeddable,
+a one-to-many, or a many-to-many mapped as `SetAttribute`, `CollectionAttribute` or a plain
+`ListAttribute`. A list qualifies only if `Attribute.getJavaMember()` returns a readable
+`AnnotatedElement` without `@OrderColumn`. A many-to-many map, an indexed list, a list with an
+unreadable member, an element collection or a treat breaks the proof. D-429 describes the limit
+for ordering supplied only by XML or a provider setting.
+
+Equate another root to the enclosing root, follow the same path and match the reached row and every
+entity reached by a to-many step. A callback reading a join's parent must see that same parent.
+This keeps optional joins and their conditions, including below an embeddable or beside an entity
+join. If the statement treats its root in a filter, selection or order, keep the original correlation
+regardless of term order. A sub-select inherits this flag and checks its own filters, including
+the correlation. The preflight needs that root. Also keep the original correlation when
+the route is unproven. D-406's lazy lookup still serves outer reads of a repeated entity. Match the
+intermediate entities there only for a conditioned join on a proven route. An unconditioned typed
+read keeps its SQL.
+
+Refuse the following with `MQ1325` before SQL, after earlier errors have had precedence. Name the path or
+column and what to change.
+
+- In a custom scope on an unproven route, refuse a non-`INNER` side join left on the correlated row
+  itself. On an element allow only a path step, an `INNER` to-one or an embeddable subject to R-COL-04.
+  Require the target with `INNER` if it must exist, or test the element's own column. If `or` or `not`
+  made an `INNER` join `LEFT`, advise moving the read outside that group.
+- On an unproven route, refuse a conditioned join anywhere under the lazy lookup. Even in a typed
+  test, `on(...)` can read a different link through a parent. Put the condition in the filter that
+  reads the key or position. Keep unconditioned reads on the lookup.
+- In any repeated test of the same element, a to-many read below it would join the collection on the
+  enclosing statement. Drop the repeated test and name the path directly in the first element test,
+  for example `exists(marks.pin.tagged, ...)`.
+- After rendering the filters, reject a Criteria join the library did not make when its parent is
+  the correlated row, an embeddable or a treat of it. This includes joins inside `on(...)` with
+  only typed filters. Declare the path instead. A join below the path's own table is local and allowed.
 
 A nested `exists` correlates to the enclosing `exists` path: on a path below it, to rows of
 that child; on exactly the same path, to the **same child row**, so its filters narrow the row the enclosing `exists`
@@ -652,6 +691,15 @@ collection means "none"; negation includes NULLs; `like` input is escaped; long 
 | AC-FLT-50 | On every Tier-1 vendor and both Hibernate lines, a lift restricts no row of the enclosing query and a nested `exists` reads the enclosing row, compared with native SQL. An entity join's own column is `MQ1311` where it is lifted, by `column` and `reference`; a to-one and an embeddable below it lift. A lifted `RIGHT` path keeps every row and adds none, from the root, below an entity join, in either step of a two-level path, with an `on(...)`, in a `through` child, a correlated child and a correlated column, and shares the `RIGHT` join the statement, a source body or a correlated sub-select reads itself, in either order; a `joinFilter` beside it is `MQ1912`. An `exists` nested on the enclosing path, to-one, to-many, embeddable or element, at two and three levels, returns the rows of its terms on that row: an embeddable's attribute, a nested one, a custom predicate, `or`, `not`, no terms, an `on(...)`, a `LEFT`, `INNER` or `RIGHT` path below, a treat and a `LEFT` path below the treat, in a `through` child and with an enabled `@Filter`. `list`, `first`, `one`, `byKeys`, `stream`, `count`, offset, keyset and primary-key-first pages and exports agree, the count over a treated root included, also when the selection reads as `LEFT` a path that a lift or an `or` inside a selected value declares `RIGHT` or `INNER`, of one, two or three steps, whose first steps a filter or another selected column reads `INNER`, and `count`, offset and keyset pages and exports when it is a treat or below one, and a write changes the rows the read returns (R-FLT-11, R-FLT-17, R-FLT-27, D-406). |
 | AC-FLT-51 | On every Tier-1 vendor and both Hibernate lines, a lift and a filter reading one `RIGHT` path return the rows native SQL with one `RIGHT` join returns, in either order, in an `in(...)` sub-select under `or` and a plain `not`, in an insert-select's source, written unchunked and by keys, in the keys of an update and a delete, and in an `exists` and `notExists` on a path, from the root and below an entity join (R-FLT-27, D-407). |
 | AC-FLT-52 | A custom predicate in `exists` keeps the enclosing row's `INNER` join conditions (R-FLT-11, D-426). |
+| AC-FLT-53 | Custom predicates and operators keep the enclosing row and optional aliases (R-FLT-11). |
+| AC-FLT-54 | A custom side read on an element obeys R-FLT-11 or fails with `MQ1325`. |
+| AC-FLT-55 | A repeated element over a collection fails with `MQ1325`. The direct path works. |
+| AC-FLT-56 | Raw joins on the correlation fail with `MQ1325`. Those below a path table work even in `on(...)`. |
+| AC-FLT-58 | Typed repeated tests retain the rows and refusals of R-FLT-11, including rows through a plain many-to-many list. |
+| AC-FLT-59 | Rejoining preserves association visibility and both parts of a composite key. |
+| AC-FLT-60 | Updates, deletes and insert-selects with a custom `exists` affect the keys SQL finds (R-WRT-11). |
+| AC-FLT-61 | The whole route, including a `through` link, distinguishes plain from indexed many-to-many lists and preserves each parent or refuses an unsafe join with `MQ1325`. |
+| AC-FLT-62 | A root treat preserves the correlation in statements and sub-selects. |
 | AC-FLT-43 | `RequestFilters` with `ValueConverter.standard()` and with a lambda converter, no Spring on the class path (INV-8). |
 
 AC-FLT-52 compares reads and writes with native SQL on every Tier-1 vendor and both Hibernate lines. In a to-many
@@ -659,6 +707,30 @@ AC-FLT-52 compares reads and writes with native SQL on every Tier-1 vendor and b
 steps (`INNER` then `INNER` or `LEFT`), an embeddable, a nested `exists`, a correlated sub-select, the same path in a
 root filter, an `exists` under `or` and a custom predicate under `or` or `not`. The keys returned by `list`, both keyset
 walks and exports, the count, and the rows updated and deleted agree with SQL (`CustomPredicateJoinConditionTest`).
+
+AC-FLT-53 compares `isNull` and `isNotNull` with native SQL, including aliased and conditioned joins, nested
+tests, an entity join, a sub-select, an embeddable, a `through` child, a fetch round, a correlated child's
+correlation and an active `joinFilter`. AC-FLT-54 to 56, 61 and AC-COL-78 check `list` and
+`count` before SQL and keep earlier errors. AC-FLT-58 crosses two and three levels, `INNER` and `LEFT`,
+plain and conditioned targets, and `or`, `not` and `notExists` on H2. Of 144 cases, 96 compare rows with
+native SQL (entity, embeddable, element and `through`) and 48 keep `MQ4016` (two tests of a treat).
+AC-FLT-59 compares typed and custom filters with an enabled `@Filter`, an `@SQLRestriction`, an `IdClass`
+and an `EmbeddedId`. AC-FLT-61 covers `exists` and `notExists` on indexed and plain links.
+Compare nested custom null and presence tests with SQL for one-to-many maps, plain and indexed lists.
+Check keys and parent columns, deep conditions and both null tests with a custom predicate inside,
+outside or in both scopes. Include a to-one below a collection and the parent's link to a fetched
+child. Link the same target twice on both plain and indexed many-to-many lists, directly and
+through a child. On H2 the 768 combinations give 660 SQL matches, 60 `MQ1325` and 48 `MQ4016`.
+Keep the 96 typed comparisons with rows, including the ten conditioned lookups through the
+plain many-to-many list.
+AC-FLT-55 checks typed and custom refusals and compares the direct collection path with SQL.
+AC-FLT-56 compares raw joins below a path table with SQL for `LEFT` and `INNER`, null and presence
+tests, `exists` and `notExists`, including a join made inside a path condition.
+AC-FLT-62 covers both orders on `SINGLE_TABLE` and `JOINED`, including the preflight's existing
+`MQ4016` for a disjunction on `JOINED` with the untreated path first, and either order on 7.4.
+With the treated path first, check correlated `exists` and `notExists` over a sub-select and a treat
+in both scopes. Keep the existing `MQ4016` for this disjunction on `JOINED` on 7.4.
+AC-FLT-53 to 56 and 59 to 62 run on both Hibernate lines and all Tier-1 vendors.
 
 AC-FLT-15 includes compile-failure cases for a mismatched `C` and another model's lifted column, and cases for
 `MQ1309`, `MQ1310`, `MQ1311` (a path crossing a to-many join, checked at first resolution), `MQ1312` and `MQ1001`

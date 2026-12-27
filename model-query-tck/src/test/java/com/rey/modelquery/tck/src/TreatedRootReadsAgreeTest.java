@@ -30,16 +30,16 @@ import org.junit.jupiter.api.Test;
 class TreatedRootReadsAgreeTest {
 
     private static final Set<Site> REFUSED = EnumSet.of(Site.LIFT, Site.LIFT_EXISTS, Site.NESTED,
-            Site.NESTED_OR, Site.IN_TO_MANY);
+            Site.NESTED_OR, Site.IN_TO_MANY, Site.NULL_IN_TO_MANY);
 
     @Test
     void ac_qa_13_every_read_of_a_path_from_a_single_table_treat_of_the_root_agrees() {
-        agree(InheritanceType.SINGLE_TABLE, 1890, 3990, Map.of());
+        agree(InheritanceType.SINGLE_TABLE, 1890, 5000, Map.of());
     }
 
     @Test
     void ac_qa_13_every_read_of_a_path_from_a_joined_treat_of_the_root_agrees() {
-        agree(InheritanceType.JOINED, 1890, 3990, Map.of(Defect.BRANCH_REFUSED, 390));
+        agree(InheritanceType.JOINED, 1890, 5000, Map.of(Defect.BRANCH_REFUSED, 390));
     }
 
     private static void agree(InheritanceType strategy, int floor, int refused,

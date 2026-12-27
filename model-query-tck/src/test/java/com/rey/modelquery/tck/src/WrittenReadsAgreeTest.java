@@ -6,6 +6,7 @@ import static com.rey.modelquery.tck.src.PathReads.Site.FILTER;
 import static com.rey.modelquery.tck.src.PathReads.Site.IN_TO_MANY;
 import static com.rey.modelquery.tck.src.PathReads.Site.LIFT;
 import static com.rey.modelquery.tck.src.PathReads.Site.NESTED_OR;
+import static com.rey.modelquery.tck.src.PathReads.Site.NULL_IN_TO_MANY;
 import static com.rey.modelquery.tck.src.PathReads.Site.OR;
 import static com.rey.modelquery.tck.src.PathReads.Site.ORDER;
 import static com.rey.modelquery.tck.src.PathReads.Site.OR_TO_MANY;
@@ -67,6 +68,9 @@ class WrittenReadsAgreeTest {
                     new Written<>(embedded, of(List.of(LEFT, INNER), ORDER, 2, FILTER, 1), "select r.id"
                             + " from agree_stops r join agree_stops n on n.id = r.near_id where r.link_mark in (1, 2)"
                             + " order by n.code, r.id"),
+                    new Written<>(opened, of(List.of(LEFT), SELECT, 1, NULL_IN_TO_MANY, 1),
+                            "select r.id, a.code from agree_stops r left" + next + " and a.opened = true"
+                                    + " where " + visited + ") and a.code is null"),
                     new Written<>(first, of(List.of(LEFT, INNER), CASE, 2, IN_TO_MANY, 1), "select r.id,"
                             + " case when b.code = 2 then 'yes' else 'no' end from agree_stops r left" + next + after
                             + " where " + visited + " and a.code is not null)"),

@@ -38,12 +38,12 @@ class TreatedPathReadsAgreeTest {
 
     @Test
     void ac_qa_13_every_read_of_a_path_with_a_single_table_treat_agrees() {
-        agree(InheritanceType.SINGLE_TABLE, 2070, 19764, Map.of());
+        agree(InheritanceType.SINGLE_TABLE, 2139, 23445, Map.of());
     }
 
     @Test
     void ac_qa_13_every_read_of_a_path_with_a_joined_treat_agrees() {
-        agree(InheritanceType.JOINED, 1924, 19764, Map.of(Defect.OTHERS_KEPT, 146, Defect.OTHERS_COUNTED, 109));
+        agree(InheritanceType.JOINED, 1993, 23445, Map.of(Defect.OTHERS_KEPT, 146, Defect.OTHERS_COUNTED, 109));
     }
 
     /** Without which a wrong join could change no row. */
@@ -104,6 +104,8 @@ class TreatedPathReadsAgreeTest {
         int depth = c.depth(EnumSet.allOf(Site.class));
         return depth >= treated && c.types().get(treated - 1) == RIGHT
                 && c.depth(EnumSet.of(Site.FILTER)) < treated && c.depth(EnumSet.of(Site.NESTED_OR)) == 0
+                // A missing prefix has no target of any subtype at the treated step.
+                && c.depth(EnumSet.of(Site.NULL_IN_TO_MANY)) == 0
                 && c.types().subList(treated, depth).stream().allMatch(type -> type == LEFT);
     }
 

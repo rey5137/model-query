@@ -393,17 +393,26 @@ public sealed interface Filters<M> permits FilterGroup {
      * {@link #exists(TableField)} for "has at least one". A nested {@code exists} on
      * exactly the enclosing path tests the same child row, not another row of that path, whatever its filters read.
      *
+     * <p>{@code MQ1325} rejects joins that could lose rows or read a different collection entry.
+     * Test an element's attribute directly, and test its collections on their own paths without repeating the element.
+     *
      * @throws ModelQueryDefinitionException {@code MQ1302} for a column of {@code inner} outside {@code path}
      * @throws ModelQueryDefinitionException {@code MQ1304} when {@code path} is a root rather than a join
      */
     Filters<M> exists(TableField<?, ?> path, UnaryOperator<Filters<M>> inner);
 
-    /** {@code EXISTS} a row of {@code path}, correlated to the query's root: "has at least one" (R-FLT-11). */
+    /**
+     * Tests whether the root has at least one row of {@code path} (R-FLT-11).
+     * A Criteria join on the parent inside {@code on(...)} can lose rows and cause {@code MQ1325}.
+     * Declare that join with {@link TableField#join} and filter the parent directly.
+     */
     Filters<M> exists(TableField<?, ?> path);
 
     /**
      * {@code NOT EXISTS} a row of {@code path} for which every filter of {@code inner} holds; the rules of
      * {@link #exists(TableField, UnaryOperator)} apply, including the skip when every inner filter was skipped.
+     * Repeating an element to read its collection can remove outer rows and cause {@code MQ1325}.
+     * Use {@code notExists} on the collection path inside the first element test.
      */
     Filters<M> notExists(TableField<?, ?> path, UnaryOperator<Filters<M>> inner);
 
@@ -414,6 +423,9 @@ public sealed interface Filters<M> permits FilterGroup {
      * {@link #or} or {@link #not} they resolve as there (R-FLT-10), and inside {@link #exists} the context is the
      * sub-query's. Values should be bind parameters, never concatenated into SQL (R-FLT-08).
      *
+     * <p>Inside {@code exists}, {@code MQ1325} rejects an optional join when Hibernate could lose rows
+     * without a match. Test the element's own attribute or use an {@code INNER} to-one for a required match.
+     *
      * <p>{@code custom} must return a predicate: returning {@code null} throws {@code MQ1305} when the query is built,
      * because by then a skip could no longer promise to create no join (R-FLT-03). Skip explicitly with
      * {@link #when}.
@@ -423,6 +435,8 @@ public sealed interface Filters<M> permits FilterGroup {
     /**
      * {@link #add(BiFunction)}, recorded under {@code label} so a test or a log can name it (R-INS-03). The label is
      * printed in logs and failure messages: make it a constant, never a value.
+     * Inside {@code exists}, a Criteria join on the parent can lose rows and cause {@code MQ1325}.
+     * Declare the path with {@link TableField#join} and filter it on the parent.
      *
      * @throws ModelQueryDefinitionException {@code MQ1301} when {@code label} is null or blank
      * @implSpec R-INS-03

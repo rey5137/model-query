@@ -26,6 +26,26 @@ is R-ERR-04's `OptimisticLockException`. Its constructors are protected; no othe
 *Amended at the M9 gate:* sealed over its three subclasses, which are `non-sealed`, so a foreign exception cannot
 carry an `MqCode`; sealing after 1.0 would break subclasses.
 
+**R-ERR-06** *(D-430)* A library exception tells the reader three things.
+
+1. Identify what was refused. Name the model where applicable, the user's path, column or alias and
+   the declared setting. Never include a filter value or other data (CC-ERR-02).
+2. Explain the consequence for the result, for example that rows without a target would be lost.
+   Avoid implementation classes and fields, rule ids and internal terms such as “correlated” or “route”.
+3. Give a concrete change using the reader's names. If none works, say so and point to an alternative.
+
+A new code or a new reason for an existing code ships with its glossary row, a cause and fix in
+`diagnostics.md` and Javadoc at the method that leads to it. For a plausible query that fails, link
+the guide row to an example with the failing query, reason, rewrite and expected rows. When a formerly
+accepted query can fail, explain how to recognise it and migrate in the changelog. If even a previously
+correct query can fail, identify that shape in both the decision and the guide. Apply the same wording
+to processor messages where javac allows, keeping `processor/32`'s locations and severities.
+R-QA-20 covers the checks.
+
+| Id | Acceptance criterion |
+|---|---|
+| AC-ERR-02 | Each reason for `MQ1108` and `MQ1325` has an exact code and full message test. The rewrites in the guide return the stated rows against native SQL (R-ERR-06). |
+
 ## 2. `MQ1xxx` — query definition
 
 The sub-ranges are `MQ10xx` columns and joins, `MQ11xx` definitions, `MQ12xx` the query builder, `MQ13xx` filters, `MQ14xx`
@@ -45,6 +65,7 @@ aggregates, `MQ15xx` expressions (D-115), `MQ16xx` bulk writes, `MQ17xx` fetch p
 | `MQ1105` | `FieldIndex.only` misses a key or empties a set. Lists all three name groups | `api/10` R-COL-24 |
 | `MQ1106` | `treat` misused: an improper root subtype at definition or join subtype at first resolution; treating a treat or source root; `as`/`on` on a treated join; treating the root of an entity join, directly or by moving a treated node onto it; an unmapped subtype or a sibling target; `typeOf`/`ofType` over a source root; an `ofType`/`notOfType` type the metamodel doesn't map as an entity or outside the node's hierarchy, before any statement and at first resolution | `api/10` R-COL-34, R-COL-36, `api/12` R-FLT-28, D-154, D-158, D-379, D-399 |
 | `MQ1107` | A nested model's join mapped wrongly or not at all under a `@Join`: a `JoinScope` pair of another entity, source or kind, mapped twice, not registered `within` the field's own table (an equal-keyed copy without its `presentBy` key included), or whose pairs or `when` term are not the nested join's re-rooted under it; `EntityJoin`/`SourceJoin.within` on a join already registered or whose anchors are not at or below the field; `EntityJoin.when` on a join registered `within` a field, whose column is not at or below it; a scoped row asked for a column on a joined root its scope does not map, never read as the scope's own column | `api/10` §5, R-COL-15, R-COL-41, D-214, D-216 |
+| `MQ1108` | An embeddable has no table for `on(...)`, so the condition would disappear. [Move it to the filter](../../site/docs/filters.md#custom-predicates-in-exists). | `api/10` R-COL-04, D-429 |
 | `MQ1201` | `keyset()` or `primaryKeyFirst(...)` without a primary key | `api/11` R-QRY-03 |
 | `MQ1202` | `build()` without `select` or `fetch` | `api/11` R-QRY-02 |
 | `MQ1203` | `ModelQuery.builder`, `ModelUpdate.builder` or `ModelDelete.builder` given a join instead of a root `TableField`, a source root to `ModelQuery.builder(root, mapper)` or `ModelUpdate.builder`/`ModelDelete.builder`, an entity root or a join to `ModelQuery.builder(root, mapper, source)`, or `InsertColumns.of`/`ModelInsert.select` a source root | `api/11` R-QRY-02, `api/14` R-WRT-12, `api/17` R-SRC-10 |
@@ -78,6 +99,7 @@ aggregates, `MQ15xx` expressions (D-115), `MQ16xx` bulk writes, `MQ17xx` fetch p
 | `MQ1322` | Invalid GraphQL connection arguments. | `integration/51` R-GQL-04, D-331 |
 | `MQ1323` | GraphQL selection cannot be mapped. | `integration/51` R-GQL-02, D-329 |
 | `MQ1324` | A filter on a binder's allow-list has a reserved name (`page`, `size`, `sort` or the `reserving` keys); raised by `bind` on every call. An application error, not a request error. | `api/12` R-FLT-30, D-374 |
+| `MQ1325` | A join in `exists` could lose or repeat rows or test another link. Declare the path and [test the element or link directly](../../site/docs/filters.md#custom-predicates-in-exists). | `api/12` R-FLT-11, D-429 |
 | `MQ1401` | A selected non-aggregate column or expression does not fit the group-by | `api/13` R-AGG-08, R-AGG-14 |
 | `MQ1402` | Keyset paging or primary-key-first on a grouped query | `api/13` R-AGG-10 |
 | `MQ1403` | `Agg.sum` or `Agg.sumAsLong` over a column whose SQL sum type differs from the declared result type | `api/13` R-AGG-03 |
@@ -253,7 +275,13 @@ The remaining families are
 `MQ3301`–`MQ3308` for update models,
 `MQ3401`–`MQ3409` for `@Child` (`api/15`; `MQ3407` for value children and element-model misuse, `MQ3408` for map
 children, D-248, D-251, `MQ3409` for a correlated child's declaration, R-FCH-25), `MQ3501`–`MQ3506` for insert
-models and `generateInserts` (D-116, D-117, D-123). Codes are not repeated here to keep one owner.
+models and `generateInserts` (D-116, D-117, D-123). The processor catalogue owns the compile-time checks.
+
+The runtime check shares one processor code.
+
+| Code | Cause and action | Rule |
+|---|---|---|
+| `MQ3032` | A window has an invalid result type, argument or order. Match the function's type and supply its required order. | `api/17` R-SRC-04, `processor/32` §1 |
 
 ## 5. `MQ4xxx` — configuration
 

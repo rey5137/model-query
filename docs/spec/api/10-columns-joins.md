@@ -281,6 +281,10 @@ Two `TableField`s with the same join key and different condition instances throw
 also when an expression equal to an earlier one reuses its cached rendering (R-COL-19) or a correlated value renders
 in its own sub-query context, so that its joins never resolve beside the first's.
 
+An embeddable has no SQL join to carry its own `on(...)`. Allow it only where the engine puts the condition
+in the sub-query's `WHERE` (R-FLT-11). In any other position, including an `INNER` join in the main query,
+refuse it before SQL with `MQ1108`. Move the condition into the filter (R-FLT-10, D-429).
+
 **R-COL-05** *(was R13)* **One path, one join.** Selecting, filtering and ordering on the same path uses exactly one
 join. A second join to the same path requires `as(...)`.
 
@@ -965,6 +969,7 @@ the planner must see as a literal (a partial index's predicate, a selective enum
 | AC-COL-75 | Flat roots inherit presence. Conflicting enclosing joins or independent keys still fail (D-338). |
 | AC-COL-76 | `only` keeps named correlated children with nested indexes. `correlatedNames()` preserves order (D-367). |
 | AC-COL-77 | A `treat` of an entity join's root is `MQ1106` naming the join, for either join kind, under a `named(...)` copy, and when `withParent` or `under` moves a treated node onto it; a treated to-one below the root is allowed and is the site of an association join (R-COL-34, D-379, D-399). Tests: `ac_col_77_*`. |
+| AC-COL-78 | An embeddable's `on(...)` outside `WHERE` is `MQ1108`, even for `INNER`, in either order (R-COL-04). |
 
 AC-COL-36..39, 41 and 42 run on every Tier-1 vendor and both Hibernate lines. Each scalar terminal selects,
 filters and orders. AC-COL-41 covers all R-COL-33 refusals, including generated annotations and

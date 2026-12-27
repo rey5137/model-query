@@ -62,6 +62,13 @@ public enum MqCode {
     @Incubating
     MQ1107("A nested model's join is not mapped, or mapped to an outer join it does not stand for"),
 
+    /**
+     * {@code MQ1108} rejects an embeddable's {@code on(...)} when Hibernate would drop the condition
+     * because the embeddable has no separate table. Put the condition in the filter instead.
+     */
+    @Incubating
+    MQ1108("An embeddable has no table for on(...), so the condition would be lost. Put it in the filter"),
+
     /** {@code keyset()} or {@code primaryKeyFirst(...)} without a primary key (R-QRY-03). */
     MQ1201("keyset() and primaryKeyFirst(...) require a primary key"),
 
@@ -179,6 +186,13 @@ public enum MqCode {
     /** An allow-listed request filter has a reserved name (R-FLT-30). */
     @Incubating
     MQ1324("A request filter has a reserved name"),
+
+    /**
+     * {@code MQ1325} rejects a join in {@code exists} or {@code notExists} that can lose or repeat rows
+     * or read another link's key. Test the attribute directly or use a separate test on the collection path.
+     */
+    @Incubating
+    MQ1325("A join in exists could lose or repeat rows or read another link. Test the path directly"),
 
     /** A selected non-aggregate column or expression does not fit the group-by (R-AGG-08, R-AGG-14). */
     MQ1401("A selected non-aggregate column or expression does not fit the group-by"),

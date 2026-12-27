@@ -39,6 +39,8 @@ throws when it affects no rows (see [Bulk writes](bulk-writes.md)).
 
 ## `MQ1xxx`: query and write definitions
 
+For `MQ1325` or `MQ1108`, [match the message to a working query](filters.md#custom-predicates-in-exists).
+
 | Code | What went wrong |
 |---|---|
 | `MQ1001` | A column's declared type does not match the entity attribute; a to-one is written by a type that is not its target's id type; two compared columns are not [stored alike](filters.md#columns-stored-alike); a value or map child field's declared element, key or value type is not the element collection's, at the plan build. |
@@ -52,6 +54,7 @@ throws when it affects no rows (see [Bulk writes](bulk-writes.md)).
 | `MQ1105` | `FieldIndex.only` leaves a kept set empty or names a key absent from `names()`, `filterNames()` and `correlatedNames()`. The last group lists accepted correlated children. |
 | `MQ1106` | `treat(...)` misused: not a strict mapped subtype, a treat of a treat or of a source root, `as(...)` or `on(...)` on a treated join, a treat of the root of an entity join, or an `ofType`/`notOfType` type the entity hierarchy doesn't map. |
 | `MQ1107` | A nested model's join is mapped wrongly, or not at all, to the outer join it stands for under a `@Join`: a `JoinScope` pair of another entity, source or kind, mapped twice or not registered `within` the field's own table, or a scoped row asked for a column on a joined root its scope does not map. |
+| `MQ1108` | An embeddable has no table for `on(...)`, so the condition would disappear. **Fix** Move it to the [filter](filters.md#custom-predicates-in-exists). |
 | `MQ1201` | `keyset()` or `primaryKeyFirst(...)` without a primary key. |
 | `MQ1202` | `build()` without `select(...)` or `fetch(...)`. |
 | `MQ1203` | Builder given a join instead of a root TableField. |
@@ -59,6 +62,7 @@ throws when it affects no rows (see [Bulk writes](bulk-writes.md)).
 | `MQ1205` | QueryCustomizer changed the `ORDER BY` or `GROUP BY` of a phase, or added `distinct` or `having` to a locked query. |
 | `MQ1206` | A primary-key column of array type. |
 | `MQ1207` | `keyset()` with a Float or Double order or primary-key column. |
+| `MQ1208` | A keyset order uses an expression instead of an attribute. |
 | `MQ1209` | A lock on a grouped query, which has no row to lock. |
 | `MQ1301` | A value-form filter received `null`. |
 | `MQ1302` | A column or nested `exists(...)` path inside `exists(...)` is not on or below the given path. |
@@ -71,10 +75,20 @@ throws when it affects no rows (see [Bulk writes](bulk-writes.md)).
 | `MQ1309` | A sub-select `exists` or `notExists` lifts no outer column, or a correlated child lifts no parent column when the plan is built. |
 | `MQ1310` | An `Outer.column` is resolved outside its correlation or lifted through two sub-select levels. |
 | `MQ1311` | A lifted path starts at another root or is an entity join's own column, at definition time, or crosses a to-many join at first resolution. |
+| `MQ1312` | An IN or NOT IN sub-select compares an embeddable on either side. |
 | `MQ1313` | A custom operator renderer or preparation returned null or threw; see below. |
+| `MQ1314` | A grouped query uses a sub-query as a group key or reads an outer column outside the group keys. |
 | `MQ1315` | Invalid full-text configuration identifier at the factory call; see below. |
 | `MQ1316` | A wrapped filter needs the statement's own entity root and a supported render site. |
 | `MQ1317` | A wrapped filter fetched an association in its sub-query. |
+| `MQ1318` | A request names an unknown or excluded filter. |
+| `MQ1319` | A request filter key or value is malformed. |
+| `MQ1320` | A request value cannot be converted, exceeds 1,000 digits or has a scale outside ±1,000. |
+| `MQ1321` | A request operator does not apply to the column type. |
+| `MQ1322` | GraphQL connection arguments are invalid. |
+| `MQ1323` | The GraphQL selection cannot be mapped. |
+| `MQ1324` | A filter name is reserved for paging, sorting or another request key. |
+| `MQ1325` | A join in `exists` could lose or repeat rows or test another link. **Fix** Declare the path and [test the element or link directly](filters.md#custom-predicates-in-exists). |
 | `MQ1401` | Grouped query: selected non-aggregate column is not in the group-by. |
 | `MQ1402` | Grouped query: keyset paging or primary-key-first not allowed. |
 | `MQ1403` | Grouped query: Agg.sum or Agg.sumAsLong over a column whose SQL sum type differs from the result type. |
@@ -87,10 +101,17 @@ throws when it affects no rows (see [Bulk writes](bulk-writes.md)).
 | `MQ1410` | Runtime `groupBy` or group key over a column that selects a whole to-one entity. Group by the id form instead. |
 | `MQ1411` | `Agg.avgExact` over a `Double`, `Float` or another input with no exact rendering, or `Agg.round` / `Expr.round` with a scale below 0 or above 30. Use `Agg.avg` for an approximate average, and a scale from 0 to 30. |
 | `MQ1412` | `filter(...)` on a rounded aggregate (filter the aggregate it rounds), an `Agg.of` field or an already filtered aggregate, with a condition that leaves no filter, reads a correlated value, or is a filtered `count(table)` over an embedded or composite id with no usable first id attribute, or adds a to-many join; or an `Agg.firstBy` whose order key is an aggregate or window field, or whose value or order key is read through a to-many join, or that reads a [source without a unique key](source-models.md#non-unique-sources). |
+| `MQ1501` | An expression reads a converted column whose converter cannot run in SQL. |
 | `MQ1502` | An expression, operator, key, cursor or assignment value cannot bind, or binder failed; see below. |
+| `MQ1503` | Division of two integers can truncate differently across databases. |
+| `MQ1504` | An empty CASE condition would always match. |
 | `MQ1505` | A CASE condition uses `add`, `exists`, a sub-select, a correlated value or `op`. |
+| `MQ1506` | A function name is invalid or names a built-in aggregate. |
+| `MQ1507` | The declared expression type differs from the type the provider reports. |
 | `MQ1508` | An `Expr.constant` cannot be rendered as a literal: its value is not a `String`, `Number` or `Boolean` after the column's converter, the column is not a basic attribute of a root table, the provider has no constant renderer, or it is used other than as a comparison or `in` operand. The message names the cause. Rendering `LAG` or `LEAD` with a fallback also fails if the provider converts the argument or fallback. |
 | `MQ1509` | `Expr.nextval` misused: a name that is not a plain, optionally schema-qualified identifier, use in a filter, `having`, order or group key, or a vendor with no sequences (MySQL). |
+| `MQ1510` | An aggregate reads a value from a sub-query that uses the outer row. |
+| `MQ1511` | A count, sum or first-row sub-query reads across a to-many association. |
 | `MQ1512` | A statement reads a `QueryParam` without a binding. Check the scope named in the message. |
 | `MQ1513` | Two different params read in one scope share a name. Reuse one param or give each a distinct name. |
 | `MQ1514` | A bare `Expr.param` has the wrong boxed attribute type for its operand. The factory rejects the call. |
@@ -99,6 +120,8 @@ throws when it affects no rows (see [Bulk writes](bulk-writes.md)).
 | `MQ1703` | A fetch plan names the same child or join twice. |
 | `MQ1704` | A fetch plan with a child, at any join depth, on a grouped query. |
 | `MQ1705` | A join plan selects an aggregate, which cannot be re-rooted under the join. |
+| `MQ1706` | A batched enrichment reads columns without declaring its key. |
+| `MQ1707` | The enrichment batch size is below one. |
 | `MQ1708` | A key-group definition that does not fit its child or query, at the plan build for a child and at `build()` for a query, before any statement: a key type unequal to the key's attribute type, a group param nothing reads or that the model also binds, `verifyMissing` with no `bind` or on a to-many child, or a group param read in a way the child or query does not allow. See [Child loads over partitioned tables](fetch-plans.md#child-loads-over-partitioned-tables) and [Key groups](reading-keys.md#key-groups-on-a-partitioned-table). |
 | `MQ1711` | A [correlated child](correlated-children.md#limits-checked-before-the-parent-runs) omits a bound (`maxPerParent(n)`, `firstPerParent(n)` or `unbounded()`), uses key groups, lifts through an entity join, source join, treated node or join whose `joinFilter` reads a `QueryParam`, uses a lift in another correlation or the child's own filters, order, selection, join filters or nested plans, reads a `QueryParam` in its correlation, or has a hand-written child query that is grouped or has no primary key. A join whose `joinFilter` reads a `QueryParam` fails when the parent query is built. Embedded steps and lifts in the customizer are detected when building the child statement, still before the parent runs. |
 | `MQ1713` | A value, map or element child's statement joins a collection besides its element collection, which would repeat its values; an element child whose `isElement()` disagrees with its join, or a map child whose `isElementModel()` and `elementQuery()` disagree; at the plan build, before the parent's statement. |
@@ -133,6 +156,9 @@ throws when it affects no rows (see [Bulk writes](bulk-writes.md)).
 | `MQ1904` | Two branches of one set operation fix the same `@Discriminator` value, two combined sources read different shapes or fields in a different order, type or converter, a `discriminator` column is not a key column, or a side of the operation is a recursive source. Also a source whose own `where`, `having` or window reads its discriminator (filter it in the query over the source), and a [hand-built source](source-models.md#keys-of-hand-built-sources) with a wrong key. |
 | `MQ1905` | A hand-written `ColumnField.of` or `TableField.join` over a source root, or `joinSource` on a query rooted at a source; a generated outer column is `ColumnField.over(model, root, sourceConstant)`. |
 | `MQ1906` | A source's `where` predicate whose path crosses a to-many join, which no join inside the CTE can express; use `Filters.exists(path, inner)`. Also a field of an ungrouped source that crosses one; group the source. |
+| `MQ1907` | A nested source lacks a matching inner query or also declares recursion. |
+| `MQ1908` | A source field reads a value from a sub-query that uses the outer row. |
+| `MQ1909` | A sub-select uses a source as its root. |
 | `MQ1910` | A `joinSource` binding refused when the query is built, before any statement: its `SourceJoin` pairs miss a key field of the source, name a field that is not a key field or pair one twice; the source is not unique (a set operation, a plain `recursive(...)` source or an ungrouped source over one; the message names `tree(...)` when it recurses); one join is bound twice, by name; a source of another model is bound through a raw type; the joined chains walk more than one recursive source; a hand-written `on(...)` pair has a converted source key field or differing attribute types, or its columns are not [stored alike](filters.md#columns-stored-alike); an outer column is read through a `treat`; or an outer column reads an entity join the query does not bind, one anchored on a joined source, another joined source's columns, or, for an `INNER` source, a `LEFT` entity join; at first resolution, an outer column read through a to-many path, which would repeat an outer row. See [Joining a source](source-models.md#joining-a-source). |
 | `MQ1911` | Invalid hand-written entity join; see the checks below. |
 | `MQ1912` | Invalid request-bound join filter; see the checks below. |
@@ -221,7 +247,9 @@ See [Running queries](queries.md), [Filters](filters.md), [Grouped queries](grou
 
 | Code | What went wrong |
 |---|---|
-| `MQ2001`, `MQ2002` | A page, export or chunk size is not positive, a limit is negative, or an offset is negative. |
+| `MQ2001` | A page, export, chunk or child size is not positive, or a limit is negative. |
+| `MQ2002` | The offset is negative. |
+| `MQ2003` | A single-row read found multiple rows, or a collection join repeated a requested key. |
 | `MQ2005` | `byKeys` read a row whose key equals none of the requested values: the column's collation is case-insensitive or ignores trailing spaces, or a `BigDecimal` key's scale differs. |
 | `MQ2101` | Streaming needs a transaction on this database (PostgreSQL). |
 | `MQ2102` | A locked read ran without an active transaction. |
@@ -231,9 +259,14 @@ See [Running queries](queries.md), [Filters](filters.md), [Grouped queries](grou
 | `MQ2204` | Key-based paging or offset export over a selection read through a to-many join. |
 | `MQ2205` | A keyset page, keyset export or chunked write repeated a key (see below). |
 | `MQ2206` | A `QueryCustomizer` narrows the phases of a primary-key-first query differently. |
+| `MQ2207` | A keyset page was requested without enabling `keyset()`. |
+| `MQ2208` | A cursor is malformed or has been edited. |
+| `MQ2209` | The cursor belongs to another ordering. |
+| `MQ2210` | A key value cannot be encoded or makes the cursor too long. |
 | `MQ2211` | A lock on a read that refuses one: `page`, `count`, `stream` and `export` refuse any lock, `one(q)` refuses `SKIP_LOCKED`, and a locked query whose statement has a join, such as a to-one id read, is refused. Filter the related rows with `Filters.exists(...)` instead of joining. |
 | `MQ2212` | A read that identifies a row by its key on a query over a non-unique source: `export`, `byKeys`, `one(q, key)`, a fetch plan with a child, a join plan or an enricher, or an offset `page` or a `first(q)` whose selected column cannot be ordered. |
 | `MQ2213` | More than one row has the model's key, or key-join validation found a duplicate target key. |
+| `MQ2214` | An offset page with a treated type disagrees with its total. This is a warning. |
 | `MQ2215` | A query with key groups read by anything but `byKeys` or `one(q, key)`: `list`, `page`, `count`, `one(q)`, `first(q)`, `export`, `stream`, or as the `returning` query of a write; before any statement, naming the call and the params the groups bind. See [Key groups](reading-keys.md#key-groups-on-a-partitioned-table). |
 | `MQ2216` | A row holds `NULL` for a model's primitive field, which can't hold it; use the boxed type. The message names the field and the column. |
 | `MQ2301` | A sort property resolves to no column or to several, asks for `ignoreCase`, or names a sort on a query without a primary key. |
@@ -245,6 +278,7 @@ See [Running queries](queries.md), [Filters](filters.md), [Grouped queries](grou
 | `MQ2603` | A parent has more children than `maxPerParent`, or a round reaches its row cap. Value children count rows before a `Set` collapses equal values. |
 | `MQ2604` | A child row's key equals none of the keys it was matched to: the column's collation is case-insensitive or ignores trailing spaces. |
 | `MQ2605` | `stream` with a fetch plan that loads children, join plans or enrichers; use `export`. |
+| `MQ2606` | An enrichment by key returned `null`. |
 | `MQ2607` | A key-group function returned `null`; the message names the key. After the parent's statement and before the child's first round; for `byKeys` and `one(q, key)`, before any statement. |
 | `MQ2608` | A key's row was found only by the `verifyMissing` re-read of a child load, `byKeys` or `one(q, key)`; logged at `WARNING` once per definition, naming it and a sample key, never a bound value, never thrown. |
 | `MQ2609` | Two entries with the same Java key for one parent in a map child, which a lossy key converter can cause; names the field, the parent key and the map key. |
@@ -373,6 +407,7 @@ See [Models and QModels](models.md).
 | `MQ4005` | `modelquery.vendor` set with more than one `EntityManagerFactory` and no `ModelQueryConfigurer`. |
 | `MQ4006` | A `ModelQueryConfig` bean of your own drops a `VendorProfile`, `WriteAssignment` or `ChunkTransactions` bean, or a set `modelquery.*` property. |
 | `MQ4007` | A repository declares `ModelQueryRepository` of an entity other than its domain type. |
+| `MQ4008` | A repository factory already defines a custom implementation. |
 | `MQ4009` | A bulk insert on a factory whose persistence provider has no insert support, before any statement. `persist` still runs. |
 | `MQ4010` | A locked read whose provider cannot render the lock: no lock support, a strength or wait it does not render, or a root entity mapped to more than one table. |
 | `MQ4011` | A returning write the factory cannot return rows for, such as any returning write on MySQL. |

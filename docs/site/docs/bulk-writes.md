@@ -163,6 +163,7 @@ A bulk write has no joins, so when any filter needs one, the whole filter tree i
 read the target table of an `UPDATE` in a sub-query (error 1093), the engine selects the matching keys first and then
 writes them in chunks; see [Vendor notes](vendors.md). `ChunkOptions.lockKeys()` selects those keys with a pessimistic
 write lock.
+For a custom predicate, see [which joins can change the matching keys](filters.md#custom-predicates-in-exists).
 
 A filter on a to-one whose target is soft-deleted, or on Hibernate 7 has an `@SQLRestriction`, fails with `MQ1004`, by
 its id or its entity, inside an `exists` too, and with `throughEntities()` too: Hibernate joins the target, so `isNull`

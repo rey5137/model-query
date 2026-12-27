@@ -10,6 +10,10 @@ import jakarta.persistence.criteria.Predicate;
  * capture a value of its own ({@code cb.equal(left, someValue)}, {@code cb.literal}), which a provider may render
  * inline (R-FLT-08).
  *
+ * <p>Inside {@code exists} or {@code notExists}, an operator can trigger {@code MQ1325} if
+ * Hibernate would make an optional join required and lose rows. Test the element's attribute
+ * directly or use an {@code INNER} to-one when a match is required.
+ *
  * @param <C> the column's type
  * @param <V> the operand's type
  * @implSpec api/12 R-FLT-20, D-167

@@ -1,6 +1,7 @@
 package com.rey.modelquery.core;
 
 import com.rey.modelquery.annotations.Incubating;
+import jakarta.persistence.OrderColumn;
 import jakarta.persistence.criteria.CommonAbstractCriteria;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
@@ -15,10 +16,14 @@ import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
 import jakarta.persistence.criteria.Subquery;
 import jakarta.persistence.metamodel.Attribute;
+import jakarta.persistence.metamodel.CollectionAttribute;
 import jakarta.persistence.metamodel.EntityType;
+import jakarta.persistence.metamodel.ListAttribute;
 import jakarta.persistence.metamodel.Metamodel;
 import jakarta.persistence.metamodel.PluralAttribute;
+import jakarta.persistence.metamodel.SetAttribute;
 import jakarta.persistence.metamodel.SingularAttribute;
+import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -59,7 +64,8 @@ public final class JoinContext {
      */
     private record ExpressionKey(ExpressionField<?, ?> field, boolean leftJoining) {}
 
-    private final From<?, ?> root;
+    /** A custom exists can replace its correlation with the same row before resolving the path (D-429). */
+    private From<?, ?> root;
     /**
      * The entity {@link #root} stands for, which a root column must sit on: its Java type, or the child's root entity
      * when the root is a {@code through} join (D-100), whose type a provider may report otherwise for a collection.
@@ -92,6 +98,9 @@ public final class JoinContext {
         boolean customCriteria;
         boolean wrappedFilter;
         boolean writeWhere;
+        boolean probingFilters;
+        int filterDepth;
+        String unsafeCorrelation;
     }
 
     private final StatementState statementState;
@@ -146,7 +155,15 @@ public final class JoinContext {
     private final List<Predicate> requiredConditions = new ArrayList<>();
     /** In an {@code exists}, its path and the join it resolved to, for a nested {@code exists} to correlate with. */
     private TableField<?, ?> existsPath;
+    private boolean negatedExists;
     private From<?, ?> existsFrom;
+    private boolean treatsRoot;
+    private boolean provenRoute;
+    private boolean parentsEquated;
+    /** A custom filter on a route without a unique link must use the actual correlated row. */
+    private boolean restrictSideJoins;
+    /** Joins below a repeated element are made on the enclosing statement, where two tests could share a join. */
+    private boolean repeatedElement;
     /** In an {@code exists}, the root of the statement or sub-select it is in, a join for a {@code through} child. */
     private From<?, ?> enclosingRoot;
     /** In an {@code exists} whose path joins no table, the enclosing query's node that holds the row it reads. */
@@ -397,7 +414,7 @@ public final class JoinContext {
     Predicate referenceChildExists(ColumnField<?, ?, ?> parentKey, Object key, List<ColumnField<?, ?, ?>> lifts,
             TableField<?, ?> scope, Map<JoinKey, List<Filter>> filters,
             Function<JoinContext, List<Predicate>> correlation) {
-        Subquery<Integer> reference = correlatedSubSelect(SubSelect.of(parentKey), Integer.class,
+        Subquery<Integer> reference = correlatedSubSelect(SubSelect.of(parentKey), List.of(), Integer.class,
                 parent -> cb.literal(1), false, scope == null ? null : scope.key(), parent -> {
                     Root<?> parentRoot = (Root<?>) parent.root;
                     for (ColumnField<?, ?, ?> column : lifts) {
@@ -1102,6 +1119,31 @@ public final class JoinContext {
         return sequencesRefused > 0;
     }
 
+    void treatsRoot(boolean treated) {
+        treatsRoot = treated;
+    }
+
+    /** A term rendered alone cannot establish which error takes precedence in the whole clause. */
+    void probeFilters() {
+        statementState.probingFilters = true;
+    }
+
+    /** Let existing diagnostics in any term of the filter tree take precedence over MQ1325 (D-429). */
+    <R> R renderFilters(Supplier<R> render) {
+        statementState.filterDepth++;
+        try {
+            R result = withoutSequences(render);
+            if (statementState.filterDepth == 1 && statementState.unsafeCorrelation != null) {
+                throw new ModelQueryDefinitionException(MqCode.MQ1325, statementState.unsafeCorrelation);
+            }
+            return result;
+        } finally {
+            if (--statementState.filterDepth == 0) {
+                statementState.unsafeCorrelation = null;
+            }
+        }
+    }
+
     /** Runs {@code render} as a clause that refuses {@code Expr.nextval}: a filter, an order or a group key. */
     <R> R withoutSequences(Supplier<R> render) {
         sequencesRefused++;
@@ -1347,7 +1389,8 @@ public final class JoinContext {
      * (R-FLT-11, R-FLT-12), except a to-one below an entity join, a {@code LEFT} join there (D-405).
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
-    Predicate exists(TableField<?, ?> path, Function<JoinContext, List<Predicate>> inner) {
+    Predicate exists(TableField<?, ?> path, boolean custom, boolean negated,
+            Function<JoinContext, List<Predicate>> inner) {
         if (query == null) {
             throw new IllegalStateException("exists(...) needs the JoinContext of a ModelQuery build");
         }
@@ -1380,6 +1423,7 @@ public final class JoinContext {
         }
         StatementJoin onStatement = this.correlated.get(existsFrom);
         if (onStatement != null) {
+            ctx.repeatedElement = repeatedElement;
             ctx.correlated.put(ctx.root, onStatement); // a path below this exists' own joins on the statement too
         }
         ctx.enclosingLeftJoining = enclosingLeftJoining || leftJoining > 0;
@@ -1387,14 +1431,27 @@ public final class JoinContext {
         ctx.referenceCorrelation = referenceCorrelation;
         ctx.enclosingRoot = existsPath == null ? root : enclosingRoot;
         ctx.existsPath = path;
-        ctx.existsFrom = path.resolve(ctx);
+        ctx.negatedExists = negated;
         From<?, ?> correlatedFrom = existsPath == null ? root : existsFrom;
-        if (path.entityJoin() == null && !path.isTreated() && joinsNoTable(ctx.root)) {
-            From<?, ?> row = correlatedRow != null ? correlatedRow : tableOf(correlatedFrom);
-            if (row instanceof Join<?, ?> join && join.getAttribute() instanceof PluralAttribute<?, ?, ?> elements
-                    && !(elements.getElementType() instanceof EntityType<?>)) {
-                // An element has no id to find its row by again, but only to-ones, which repeat no enclosing row.
+        From<?, ?> row = correlatedRow != null ? correlatedRow : tableOf(correlatedFrom);
+        TableField<?, ?> entityJoin = path.entityJoin();
+        ctx.treatsRoot = treatsRoot || path.treatsRoot();
+        ctx.provenRoute = onStatement == null && (existsPath == null || !existsPath.isTreated())
+                && provenRoute(correlatedFrom);
+        ctx.restrictSideJoins = custom && onStatement == null && !ctx.provenRoute;
+        boolean findAgain = custom && ctx.provenRoute && !ctx.treatsRoot;
+        if (findAgain) {
+            // A callback can read a side join unseen. Start on the real row before even the path's first join.
+            ctx.rootPath = existsPath == null ? List.of() : existsPath.attributes();
+            ctx.root = ctx.findRowAgain(row);
+            ctx.equateParents(ctx.root, row);
+        }
+        ctx.existsFrom = path.resolve(ctx);
+        if (!findAgain && entityJoin == null && !path.isTreated() && joinsNoTable(ctx.root)) {
+            if (elementRow(row)) {
+                // An element has no id to find its row by again. Lifting a to-one repeats no enclosing row.
                 ctx.correlated.put(ctx.root, new StatementJoin(this, correlatedFrom));
+                ctx.repeatedElement = true;
             } else {
                 ctx.correlatedRow = row;
                 ctx.rootPath = existsPath == null ? List.of() : existsPath.attributes();
@@ -1402,9 +1459,9 @@ public final class JoinContext {
         }
         sub.select(cb.literal(1));
         List<Predicate> terms = inner.apply(ctx);
+        ctx.checkCorrelations(sub);
         var where = new ArrayList<>(ctx.requiredConditions);
-        TableField<?, ?> entityJoin = path.entityJoin();
-        if (!terms.isEmpty() && (entityJoin != null
+        if (!findAgain && !terms.isEmpty() && (entityJoin != null
                 || !path.isTreated() && ctx.rowAgain.isEmpty() && joinsNoTable(ctx.root))) {
             // Nothing but correlations is no FROM, which Hibernate renders empty once a term reads an embeddable, as a
             // custom predicate may unseen. The entity join again, or the enclosing root, equal to itself, is one, and
@@ -1422,6 +1479,152 @@ public final class JoinContext {
             sub.where(where.toArray(Predicate[]::new));
         }
         return cb.exists(sub);
+    }
+
+    /** Walk all the way to the statement root, including a through child's own link (D-429). */
+    private static boolean provenRoute(From<?, ?> node) {
+        while (node instanceof Join<?, ?> join) {
+            if (join.isCorrelated()) {
+                node = join.getCorrelationParent();
+                continue;
+            }
+            var step = join.getAttribute();
+            if (step == null || !switch (step.getPersistentAttributeType()) {
+                case MANY_TO_ONE, ONE_TO_ONE, EMBEDDED, ONE_TO_MANY -> true;
+                case MANY_TO_MANY -> step instanceof SetAttribute<?, ?> || step instanceof CollectionAttribute<?, ?>
+                        || step instanceof ListAttribute<?, ?> list && plainList(list);
+                default -> false;
+            }) {
+                return false;
+            }
+            node = join.getParent();
+        }
+        return node instanceof Root<?>;
+    }
+
+    /** Only the mapped member can show an order column here. XML and provider defaults are invisible (D-429). */
+    static boolean plainList(ListAttribute<?, ?> list) {
+        try {
+            return list.getJavaMember() instanceof AnnotatedElement member
+                    && !member.isAnnotationPresent(OrderColumn.class);
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    /** The last table is already equated. A callback can also read the parent of any intervening to-one. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void equateParents(From<?, ?> copy, From<?, ?> original) {
+        if (parentsEquated) {
+            return;
+        }
+        parentsEquated = true;
+        From<?, ?> node = tableOf(copy);
+        while (node instanceof Join<?, ?> joined && original instanceof Join<?, ?> outer) {
+            if (outer.isCorrelated()) {
+                original = outer.getCorrelationParent();
+                continue;
+            }
+            node = joined.getParent();
+            original = outer.getParent();
+            if (node instanceof Join<?, ?> parent && parent.getAttribute() instanceof PluralAttribute<?, ?, ?>
+                    && original instanceof Join<?, ?> link) {
+                requiredConditions.add(cb.equal(parent, ((Subquery<?>) query).correlate((Join) link)));
+            }
+        }
+    }
+
+    private boolean belowLookup(From<?, ?> node) {
+        From<?, ?> lookup = rowAgain.get(root);
+        while (lookup != null && node instanceof Join<?, ?> join) {
+            if (node == lookup) {
+                return true;
+            }
+            node = join.getParent();
+        }
+        return node == lookup;
+    }
+
+    private static boolean elementRow(From<?, ?> row) {
+        return row instanceof Join<?, ?> join && join.getAttribute() instanceof PluralAttribute<?, ?, ?> elements
+                && !(elements.getElementType() instanceof EntityType<?>);
+    }
+
+    /** An on(...) callback can add a Criteria join even when every filter is typed (D-429). */
+    private void checkCorrelations(Subquery<?> sub) {
+        Set<From<?, ?>> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        if (root.isCorrelated()) {
+            checkJoins(root, seen);
+        }
+        sub.getCorrelatedJoins().forEach(node -> checkJoins(node, seen));
+        sub.getRoots().stream().filter(From::isCorrelated).forEach(node -> checkJoins(node, seen));
+    }
+
+    private void checkJoins(From<?, ?> node, Set<From<?, ?>> seen) {
+        if (!seen.add(node)) {
+            return;
+        }
+        for (Join<?, ?> join : node.getJoins()) {
+            if (!join.isCorrelated() && !keys.containsKey(join)) {
+                String name = join.getAttribute() == null ? join.getJavaType().getSimpleName()
+                        : join.getAttribute().getName();
+                String parent = joinPath(keys.getOrDefault(node, rootKey));
+                String path = parent.isEmpty() ? name : parent + "." + name;
+                unsafeCorrelation("Criteria join '" + name + "' (" + join.getJoinType() + aliasText(join.getAlias())
+                        + "). Hibernate can drop its condition or change which rows match. Declare " + path
+                        + " with TableField.join and filter it on the parent.");
+            }
+            // A real table belongs to this sub-query. Only components and treats share their parent's row.
+            if (join.isCorrelated() || isEmbeddable(join)) {
+                checkJoins(join, seen);
+            }
+        }
+        renderOptions.treatRenderer().ifPresent(renderer ->
+                renderer.treatedBranches(node).forEach(branch -> checkJoins(branch, seen)));
+    }
+
+    private static String aliasText(String alias) {
+        return alias == null || alias.isEmpty() ? "" : ", alias '" + alias + "'";
+    }
+
+    private static String joinPath(JoinKey key) {
+        var path = new ArrayList<String>();
+        for (JoinKey step = key; step != null; step = step.parent()) {
+            if (step.type() != null) {
+                path.add(0, step.attribute());
+            } else if (step.parent() == null && step.isJoinedRoot()) {
+                path.add(0, step.alias());
+            }
+        }
+        return String.join(".", path);
+    }
+
+    private String existsOperation() {
+        return negatedExists ? "notExists" : "exists";
+    }
+
+    private String existsPrefix() {
+        if (existsPath == null) {
+            return "";
+        }
+        JoinKey key = existsPath.key();
+        while (key.type() == null && key.parent() != null) {
+            key = key.parent();
+        }
+        String step = key.type() == null ? existsPath.describe()
+                : joinPath(key) + " " + key.type() + aliasText(key.alias());
+        return key.root().simpleName() + "." + existsOperation() + "(" + step + "): ";
+    }
+
+    private static String optionalReason(JoinType declared, JoinType resolved) {
+        return declared == JoinType.INNER && resolved == JoinType.LEFT
+                ? "An or/not group made INNER optional (LEFT). " : "";
+    }
+
+    private void unsafeCorrelation(String reason) {
+        if (!statementState.probingFilters && statementState.unsafeCorrelation == null) {
+            statementState.unsafeCorrelation = existsPrefix() + reason;
+        }
     }
 
     /** A root of this sub-query for the enclosing statement's or sub-select's root entity, and that it is its row. */
@@ -1468,14 +1671,21 @@ public final class JoinContext {
             Join<?, ?> embeddable = (Join<?, ?>) parent;
             return onRowAgain(embeddable.getParent()).join(embeddable.getAttribute().getName());
         }
+        From<?, ?> node = findRowAgain(correlatedRow);
+        rowAgain.put(root, node);
+        return node;
+    }
+
+    /** The same route for a callback's first join and a typed filter's first outer join (D-406, D-429). */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private From<?, ?> findRowAgain(From<?, ?> enclosingRow) {
         RootAgain again = enclosingRootAgain();
         From<?, ?> node = rejoined(enclosingRoot, again.root());
         for (String attribute : rootPath) {
             node = node.join(attribute);
         }
-        rowAgain.put(root, node);
         requiredConditions.add(again.equality());
-        if (correlatedRow instanceof Join<?, ?> row) {
+        if (enclosingRow instanceof Join<?, ?> row) {
             requiredConditions.add(cb.equal(tableOf(node), ((Subquery<?>) query).correlate((Join) row)));
         }
         return node;
@@ -1769,6 +1979,7 @@ public final class JoinContext {
         Root<?> inner = sq.from(sub.rootEntity());
         JoinContext ctx = new JoinContext(inner, sub.rootEntity(), cb, sq, null, Set.of(), renderOptions,
                 existsJoined, null, statementState, parameters, foreignKeyReads, narrowings, joinedSources);
+        ctx.treatsRoot = treatsRoot || TreatChecks.treatsRoot(sub, List.of());
         ctx.readsToOneLeft = readsToOneLeft;
         ctx.customized = customized;
         ctx.ownReads(probe -> {
@@ -1806,8 +2017,8 @@ public final class JoinContext {
      * context's root through which a lifted outer column resolves (R-FLT-17). The sub-select's column is not rendered.
      */
     Predicate existsSubSelect(SubSelect<?, ?> sub, List<Filter> correlation, boolean negated) {
-        Supplier<Subquery<Integer>> render = () -> correlatedSubSelect(sub, Integer.class, ctx -> cb.literal(1),
-                false, null, ctx -> {
+        Supplier<Subquery<Integer>> render = () -> correlatedSubSelect(sub, correlation, Integer.class,
+                ctx -> cb.literal(1), false, null, ctx -> {
                     ctx.existsCorrelation = true;
                     try {
                         return ConditionGroup.toPredicates(correlation, ctx);
@@ -1857,11 +2068,11 @@ public final class JoinContext {
     /** A fresh statement-local sub-query over the inner root and its correlated outer root (R-FLT-17, INV-9). */
     private <C> Subquery<C> correlatedSubSelect(SubSelect<?, ?> sub, List<Filter> correlation, Class<C> type,
             Function<JoinContext, Expression<C>> selection, boolean refuseToMany) {
-        return correlatedSubSelect(sub, type, selection, refuseToMany, null,
+        return correlatedSubSelect(sub, correlation, type, selection, refuseToMany, null,
                 ctx -> ConditionGroup.toPredicates(correlation, ctx));
     }
 
-    private <C> Subquery<C> correlatedSubSelect(SubSelect<?, ?> sub, Class<C> type,
+    private <C> Subquery<C> correlatedSubSelect(SubSelect<?, ?> sub, List<Filter> correlation, Class<C> type,
             Function<JoinContext, Expression<C>> selection, boolean refuseToMany,
             JoinKey innerRootKey, Function<JoinContext, List<Predicate>> restrictions) {
         checkSubSelectRoot(sub);
@@ -1872,6 +2083,7 @@ public final class JoinContext {
         Root<?> inner = sq.from(sub.rootEntity());
         JoinContext ctx = new JoinContext(inner, sub.rootEntity(), cb, sq, innerRootKey, Set.of(), renderOptions,
                 existsJoined, this, statementState, parameters, foreignKeyReads, narrowings, joinedSources);
+        ctx.treatsRoot = treatsRoot || TreatChecks.treatsRoot(sub, correlation);
         ctx.readsToOneLeft = readsToOneLeft;
         ctx.customized = customized;
         ctx.ownReads(probe -> {
@@ -1974,13 +2186,48 @@ public final class JoinContext {
             throw JoinFilterChecks.refused(description + ": a joinFilter(...) column reads a path below the filtered "
                     + "join, which its ON cannot reach");
         }
+        boolean lookup = resolvedType != JoinType.INNER && correlatedRow != null && isOnRoot(parent);
         Join<?, ?> join;
         try {
-            join = (resolvedType != JoinType.INNER && correlatedRow != null && isOnRoot(parent)
-                    ? onRowAgain(parent) : parent).join(attribute, resolvedType);
+            join = (lookup ? onRowAgain(parent) : parent).join(attribute, resolvedType);
         } catch (IllegalArgumentException e) {
             throw new ModelQueryDefinitionException(MqCode.MQ1002, description + ": "
                     + parent.getJavaType().getSimpleName() + " has no attribute '" + attribute + "'", e);
+        }
+        boolean inWhere = existsPath != null && resolvedType == JoinType.INNER
+                && (required.contains(key) || isOnRoot(parent));
+        if (condition != null && !inWhere && isEmbeddable(join)) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1108, existsPrefix() + description + ". "
+                    + optionalReason(type, resolvedType)
+                    + "An embeddable has no table of its own, so Hibernate drops its on(...) condition. "
+                    + "Remove on(...) and filter " + joinPath(key) + " directly.");
+        }
+        if (condition != null && correlatedRow != null && (lookup || belowLookup(parent))) {
+            if (provenRoute) {
+                equateParents(rowAgain.get(root), correlatedRow);
+            } else {
+                unsafeCorrelation(description + ". " + optionalReason(type, resolvedType)
+                        + "The same row can be linked twice. on(...) could read the other link's key or position. "
+                        + "Move the condition into the filter that tests " + joinPath(rootKey) + ".");
+            }
+        }
+        if (restrictSideJoins && !lookup && !required.contains(key) && isOnRoot(parent) && !isEmbeddable(join)
+                && (resolvedType != JoinType.INNER || elementRow(tableOf(root))
+                && !(join.getAttribute() instanceof SingularAttribute<?, ?> step && step.isAssociation()))) {
+            String path = joinPath(key);
+            String parentPath = joinPath(key.parent());
+            String parentName = parentPath.isEmpty() ? key.root().simpleName() : parentPath;
+            String change = optionalReason(type, resolvedType);
+            if (join.getAttribute() instanceof PluralAttribute<?, ?, ?>) {
+                unsafeCorrelation(description + ". " + change + "Joining a collection here could repeat or lose rows. "
+                        + "Test membership with exists(" + path + ", ...) or absence with notExists.");
+            } else {
+                String advice = change.isEmpty()
+                        ? "Hibernate would require a match and lose rows without a target. Use INNER for " + path
+                        : "Hibernate would lose rows without a target. Test " + path + " outside the group";
+                unsafeCorrelation(description + ". " + change + advice + " if required, or test the attribute on "
+                        + parentName + " directly.");
+            }
         }
         // The filter's own columns must resolve this join while its ON is being built (R-COL-39).
         Resolved made = new Resolved(join, condition);
@@ -1995,7 +2242,7 @@ public final class JoinContext {
         predicates.addAll(joinFilter(key));
         if (!predicates.isEmpty()) {
             Predicate on = predicates.size() == 1 ? predicates.get(0) : cb.and(predicates.toArray(Predicate[]::new));
-            if (existsPath != null && resolvedType == JoinType.INNER && (required.contains(key) || isOnRoot(parent))) {
+            if (inWhere) {
                 // Hibernate can render a join off the correlated row as FROM and drop its ON, even for a
                 // custom predicate beside the exists path. For INNER it means the same in WHERE (D-426).
                 requiredConditions.add(on);
@@ -2095,6 +2342,13 @@ public final class JoinContext {
             if (existsPath != null) {
                 existsJoined.add(made.getJavaType());
             }
+        }
+        if (repeatedElement && made instanceof Join<?, ?> joined
+                && joined.getAttribute() instanceof PluralAttribute<?, ?, ?>) {
+            unsafeCorrelation(description + ". " + (leftJoining > 0 ? optionalReason(type, joined.getJoinType()) : "")
+                    + "This would join the collection on the outer query and repeat or "
+                    + "lose rows. Drop the repeated test and use " + existsOperation() + "(" + joinPath(key)
+                    + ", ...) directly.");
         }
         if (restricts && restricting.add(inner)) {
             requireTarget(inner, ((Join<?, ?>) made).getAttribute(), parent.join());

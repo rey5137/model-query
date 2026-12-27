@@ -18,6 +18,8 @@ import com.rey.modelquery.core.SubSelect;
 import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
+import com.rey.modelquery.jpa.MysqlStreamingMode;
+import com.rey.modelquery.jpa.vendor.VendorResolver;
 import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckTest;
 import com.rey.modelquery.tck.src.AgreeEntities.Link;
@@ -26,6 +28,7 @@ import com.rey.modelquery.tck.src.AgreeEntities.Visit;
 import jakarta.persistence.criteria.JoinType;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Optional;
 import java.util.function.UnaryOperator;
 import org.assertj.core.api.SoftAssertions;
 import org.hibernate.SessionFactory;
@@ -165,29 +168,57 @@ class CustomPredicateJoinConditionTest {
     @TckTest
     void ac_flt_52_update_and_delete_only_the_visits_of_matching_stops(TckDatabase db) throws SQLException {
         var visits = TableField.root(Visit.class);
-        var id = ColumnField.of(Object.class, visits, "id", Long.class);
-        var quantity = ColumnField.of(Object.class, visits, "quantity", Integer.class);
         var stop = TableField.<Visit, Stop>join(visits, "stop", INNER);
         var stopId = ColumnField.of(Object.class, stop, "id", Long.class);
-        UnaryOperator<Filters<Object>> where = f -> f.exists(SubSelect.of(STOP.id()), (s, outer) ->
-                s.compare(STOP.id(), Op.EQ, outer.column(stopId)).exists(STOP.many(), visited(CODE)));
+        write(db, visits, f -> f.exists(SubSelect.of(STOP.id()), (s, outer) ->
+                s.compare(STOP.id(), Op.EQ, outer.column(stopId)).exists(STOP.many(), visited(CODE))), VISIT);
+    }
+
+    @TckTest
+    void ac_flt_60_update_and_delete_with_a_custom_path_exists(TckDatabase db) throws SQLException {
+        var visits = TableField.root(Visit.class);
+        var stop = TableField.<Visit, Stop>join(visits, "stop", INNER);
+        write(db, visits, f -> f.exists(stop, i -> i.add((ctx, cb) ->
+                cb.equal(stop.resolve(ctx).get("id"), 1L))), "s.id = 1");
+        var items = TableField.<Stop, Visit>join(stop, "visits", INNER);
+        write(db, visits, f -> f.exists(stop, i -> i.exists(items, k -> k.add((ctx, cb) ->
+                cb.gt(items.resolve(ctx).get("quantity"), 5)))),
+                "exists (select 1 from agree_visits v where v.stop_id = s.id and v.quantity > 5)");
+    }
+
+    private static void write(TckDatabase db, TableField<Visit, Visit> visits, UnaryOperator<Filters<Object>> where,
+            String condition) throws SQLException {
+        var id = ColumnField.of(Object.class, visits, "id", Long.class);
+        var quantity = ColumnField.of(Object.class, visits, "quantity", Integer.class);
         var update = ModelUpdate.builder(visits).primaryKey(PrimaryKey.of(id)).set(quantity, 77).where(where).build();
         var delete = ModelDelete.builder(visits).primaryKey(PrimaryKey.of(id)).where(where).build();
         try (var factory = AgreeEntities.stops(db)) {
             var expected = SourceJoinExecutionTest.rows(db, "select t.id from agree_visits t join agree_stops s"
-                    + " on s.id = t.stop_id where " + VISIT + " order by t.id");
+                    + " on s.id = t.stop_id where " + condition + " order by t.id");
             var kept = SourceJoinExecutionTest.rows(db, "select id from agree_visits order by id");
             assertThat(expected).isNotEmpty().doesNotContain("3");
             kept.removeAll(expected);
-            factory.inTransaction(em -> {
+            boolean direct = VendorResolver.resolve(factory, Optional.empty(), MysqlStreamingMode.ROW_BY_ROW)
+                    .profile().targetTableInSubquery();
+            var sql = new ArrayList<String>();
+            StatementInspector inspector = statement -> {
+                sql.add(statement);
+                return statement;
+            };
+            try (var em = factory.withOptions().statementInspector(inspector).openSession()) {
+                var tx = em.beginTransaction();
                 var x = ModelQueryExecutor.create(em, Visit.class, ModelQueryConfig.defaults());
                 assertThat(x.update(update)).isEqualTo(expected.size());
+                assertThat(sql.get(0).startsWith("select")).isEqualTo(!direct);
                 assertThat(em.createQuery("select id from AgreeVisit where quantity = 77 order by id", Long.class)
                         .getResultList()).extracting(String::valueOf).containsExactlyElementsOf(expected);
+                sql.clear();
                 assertThat(x.delete(delete)).isEqualTo(expected.size());
+                assertThat(sql.get(0).startsWith("select")).isEqualTo(!direct);
                 assertThat(em.createQuery("select id from AgreeVisit order by id", Long.class)
                         .getResultList()).extracting(String::valueOf).containsExactlyElementsOf(kept);
-            });
+                tx.commit();
+            }
         }
     }
 }

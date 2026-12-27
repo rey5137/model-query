@@ -109,6 +109,7 @@ columns use the join the mapping implies. When a join needs an extra `ON` condit
 the case `@Join(on = ...)` would cover — write a hand-written `TableField` and add it with `as(...).on(...)`. The
 condition goes through `Join#on`, so a `LEFT` join still keeps the rows that miss it. See
 [Migration recipes](recipes.md) for both.
+For an embeddable, [put the condition in the filter](filters.md#custom-predicates-in-exists).
 
 For the `LEFT` join on `customer` above, add `@Selected SelectSet<OrderView> selected` to the record.
 Use `CUSTOMER` to select the joined columns and `CUSTOMER_JOIN` to read the result. The `@Incubating`

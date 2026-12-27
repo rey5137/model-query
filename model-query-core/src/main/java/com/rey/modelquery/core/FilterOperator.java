@@ -15,6 +15,10 @@ import java.util.function.UnaryOperator;
  * definitions with one name are two operators, and a recorded condition compares its operator the same way
  * (R-INS-13). The name is for logs, inspection and messages only.
  *
+ * <p>Inside {@code exists} or {@code notExists}, an operator can trigger {@code MQ1325} if
+ * Hibernate would make an optional join required and lose rows. Test the element's attribute
+ * directly or use an {@code INNER} to-one when a match is required.
+ *
  * @param <C> the type of the column it applies to
  * @param <V> the type of its operand: {@code C} for {@link #of(String, OperatorRenderer)}
  * @implSpec api/12 R-FLT-20, R-FLT-21, api/16 R-INS-13, D-167, D-168

@@ -42,6 +42,9 @@ over build time (P-2). A check moved earlier is never a behaviour change to docu
 **CC-ERR-04** Never swallow a vendor exception to fall back to a slower correct path without logging it once at `WARN`
 with the code. Silent degradation is how a correct-looking wrong total gets shipped.
 
+**CC-ERR-05** Follow `reference/90` R-ERR-06 for every new code or reason. Name the offending
+expression, explain the result and give a concrete fix. Ship its docs and tests in the same change.
+
 ## 3. Immutability and thread safety
 
 **CC-IMM-01** Every public type reachable from a `static final` field is immutable: `TableField`, `ColumnField`,

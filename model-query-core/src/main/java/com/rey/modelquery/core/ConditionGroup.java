@@ -106,7 +106,7 @@ abstract class ConditionGroup<M, G> {
      * to reuse (R-FLT-10), where rendering one first would join the path LEFT and the rest would join it again (D-26).
      */
     static List<List<Predicate>> clausePredicates(List<List<Filter>> clauses, JoinContext ctx) {
-        return ctx.withoutSequences(() -> renderClauses(clauses, ctx));
+        return ctx.renderFilters(() -> renderClauses(clauses, ctx));
     }
 
     private static List<List<Predicate>> renderClauses(List<List<Filter>> clauses, JoinContext ctx) {
@@ -141,7 +141,7 @@ abstract class ConditionGroup<M, G> {
     /** A renderer or mapped column that can hide a sub-query from the join tree (D-427). */
     static boolean opaque(Filter filter, Set<String> opaquePaths) {
         Condition condition = ((Recorded) filter).condition();
-        if (opaque(condition) || ExpressionField.containsFunction(condition)) {
+        if (opaque(condition, true) || ExpressionField.containsFunction(condition)) {
             return true;
         }
         if (opaquePaths.isEmpty()) {
@@ -154,10 +154,13 @@ abstract class ConditionGroup<M, G> {
                         || column.path().startsWith(path + ".")));
     }
 
-    private static boolean opaque(Condition condition) {
+    /** Only the current scope decides how to correlate its row. A write checks every scope (D-427, D-429). */
+    static boolean opaque(Condition condition, boolean descendIntoSubqueries) {
         return switch (condition.kind()) {
             case CUSTOM, OPERATOR -> true;
-            default -> condition.children().stream().anyMatch(ConditionGroup::opaque);
+            case EXISTS, NOT_EXISTS, EXISTS_SUBSELECT, NOT_EXISTS_SUBSELECT -> descendIntoSubqueries
+                    && condition.children().stream().anyMatch(child -> opaque(child, true));
+            default -> condition.children().stream().anyMatch(child -> opaque(child, descendIntoSubqueries));
         };
     }
 

@@ -112,12 +112,17 @@ final class AgreeEntities {
             for (Object[] row : STOPS) {
                 stops.get(row[0]).next = stops.get(row[3]);
                 stops.get(row[0]).link.near = stops.get(row[5]);
+                stops.get(row[0]).link.detail.other = stops.get(row[3]);
             }
             for (long[] row : VISITS) {
                 var visit = new Visit();
                 visit.id = row[0];
                 visit.stop = stops.get(row[1]);
                 visit.quantity = (int) row[2];
+                visit.link = new Link();
+                visit.link.mark = visit.quantity;
+                // The two visits of stop 1 differ. Finding a sibling instead changes the answer.
+                visit.link.near = visit.id == 1 ? null : visit.stop;
                 em.persist(visit);
             }
         });
@@ -162,7 +167,7 @@ final class AgreeEntities {
     }
 
     /** {@code strategy}, where not null, is the first entity's, by a mapping file. */
-    private static SessionFactory schema(TckDatabase db, InheritanceType strategy, Class<?>... entities) {
+    static SessionFactory schema(TckDatabase db, InheritanceType strategy, Class<?>... entities) {
         var configuration = new Configuration();
         for (Class<?> entity : entities) {
             configuration.addAnnotatedClass(entity);
@@ -216,6 +221,16 @@ final class AgreeEntities {
         @ManyToOne(fetch = FetchType.LAZY)
         @JoinColumn(name = "near_id")
         Stop near;
+
+        @Embedded
+        Detail detail = new Detail();
+    }
+
+    @Embeddable
+    static class Detail {
+        @ManyToOne(fetch = FetchType.LAZY)
+        @JoinColumn(name = "other_id")
+        Stop other;
     }
 
     @Entity(name = "AgreeVisit")
@@ -230,6 +245,9 @@ final class AgreeEntities {
         @ManyToOne(fetch = FetchType.LAZY)
         @JoinColumn(name = "stop_id")
         Stop stop;
+
+        @Embedded
+        Link link;
     }
 
     @Entity(name = "AgreePost")

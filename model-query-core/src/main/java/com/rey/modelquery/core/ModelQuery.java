@@ -1274,6 +1274,7 @@ public final class ModelQuery<E, K, M> {
     private BuiltQuery<M> assemble(CriteriaQuery<Tuple> query, JoinContext joins, Phase phase,
             Expression<?> parentKey, List<Predicate> guards, Walk walk, boolean correlatedChild) {
         joins.joinFilters(joinFilters);
+        joins.treatsRoot(TreatChecks.treatsRoot(this));
         List<Selection<?>> checks = walk.checks();
         CriteriaBuilder cb = joins.cb();
         joins.customized(customizer != null); // before any count is built (R-AGG-19)
@@ -1389,7 +1390,10 @@ public final class ModelQuery<E, K, M> {
         var semiJoined = new ArrayList<Filter>();
         boolean toMany = false;
         for (Filter term : where) {
-            JoinContext probe = scratch(List.of(term), joins);
+            JoinContext probe = scratch(joins, (query, context) -> {
+                context.probeFilters();
+                ConditionGroup.toPredicates(List.of(term), context);
+            });
             toMany |= hasToManyJoin(probe.root());
             // A root term as a key-first write tells one (R-WRT-11): no join, and no exists(...) sub-query.
             (probe.root().getJoins().isEmpty() && !probe.renderedExists() ? onRoot : semiJoined).add(term);
@@ -1494,6 +1498,7 @@ public final class ModelQuery<E, K, M> {
         Root<E> from = query.from(root.rootEntity());
         JoinContext joins = JoinContext.readOf(from, cb, query, bound(options));
         Walk walk = joinSources(query, joins, from, from);
+        joins.treatsRoot(TreatChecks.treatsRoot(this));
         Path<?> id = from.get(TreatChecks.rootId(from.getModel(), modelName()));
         boolean readsToMany = false;
         var counted = new ArrayList<SelectField<M, ?>>(modelColumns);

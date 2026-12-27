@@ -67,7 +67,7 @@ record JoinKey(JoinKey parent, String attribute, JoinType type, String alias, bo
         return "root " + simpleName();
     }
 
-    private String simpleName() {
+    String simpleName() {
         return attribute.substring(Math.max(attribute.lastIndexOf('.'), attribute.lastIndexOf('$')) + 1);
     }
 

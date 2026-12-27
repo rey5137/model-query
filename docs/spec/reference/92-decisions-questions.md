@@ -5218,6 +5218,9 @@ join that the statement's own reads make.
   their SQL.
 *Amended by D-407:* a built statement resolves no path it never read, by its declared type or otherwise, and an
 `in(...)` sub-select and an insert-select's source share their own `RIGHT` join in either order.
+*Amended by D-429:* In a path `exists` with a custom predicate or operator, find the enclosing row again
+before the first join, including beside an entity join. Keep the correlation for an element, a path
+through a treated root or a row reached through a map or list.
 → `api/12` R-FLT-11, R-FLT-17, R-FLT-27, `engine/20` R-EXE-16, `reference/90`, `reference/91`, AC-FLT-50.
 
 **D-407 — A built statement gains no join, and no result depends on which term came first (M52.27, 2026-12-24, amends
@@ -5398,6 +5401,11 @@ of join type and reading site that no test had, and in most of them `list` was a
 by a known defect. All other counts stand. The enumeration reaches neither open case in D-426. Its custom
 predicate asks only `isNotNull` in a single to-many `exists`, so it misses both a deeper nested path and a
 missing null-extended row.
+
+*Amended by D-429:* Include a custom `isNull` in a to-many `exists` as the thirteenth site. R-QA-19 gives
+the new counts. All 42,893 previously agreeing cases still agree and 6,603 more agree. A missing prefix
+has no target of any subtype at the treated step. No defect gains a case. There are now 25 shapes compared
+with hand-written SQL. The deeper nested reads are covered separately by AC-FLT-53.
 
 - **What is left out, by rule and never by a seed.** Of the 27 lists of three join types, the 14 with at least two
   `INNER` or two `LEFT` run; a to-one and an embeddable path without a condition stop at two steps. A query has at most
@@ -5804,6 +5812,9 @@ for visits with quantity at least 5.
   to-one as an inner table. With `on(opened)` in `WHERE`, `near.code is null` returns no rows instead of
   2 and 4. Without the condition it still returns no rows instead of 2.
 
+*Amended by D-429:* Both open cases are closed. The separate alias keeps its condition and a missing
+target below an embeddable keeps the enclosing row. Both use the enclosing root again.
+
 → `api/12` R-FLT-10, R-FLT-11, R-FLT-12, AC-FLT-52, `delivery/60` R-QA-19.
 
 **D-427 — Select keys before a multi-table delete (M52.40, 2026-12-27).** Hibernate can first delete the
@@ -5899,6 +5910,123 @@ A read expression on an id part can do the same in the write's `IN` test.
   see enabled filters or XML-only SQL. Collection-only restrictions do not constrain the owner here.
 
 → `api/14` R-WRT-11, AC-WRT-62, `vendor/40` R-VND-13.
+
+**D-429 — A sub-query joins off its correlated row only what is proven (M52.39, 2026-12-27).**
+Hibernate 6.6 and 7.4 can render a join off a correlation as another table in `FROM`. A missing target
+then loses its row, and an `on(...)` can disappear. A null test can find no rows and a presence test can
+find too many. A custom predicate or operator can ask for a join after the renderer has chosen the path.
+By then the join cannot be moved without changing what an earlier term reads.
+
+- Inspect the filter of each path `exists` through boolean groups, stopping at the next sub-query.
+  A custom predicate or operator needs D-406's second root before the first join on a proven route.
+  Start at the statement root. Include every enclosing path and a `through` child's link from its
+  parent. Admit a to-one, an embeddable, a one-to-many or a many-to-many mapped as `SetAttribute`
+  or `CollectionAttribute`. Also admit a many-to-many `ListAttribute` when `Attribute.getJavaMember()`
+  returns a readable `AnnotatedElement` without `jakarta.persistence.OrderColumn`. A missing or
+  unreadable member cannot establish that. Any other step makes the route unproven.
+- One child identifies its one-to-many link. Both lines on H2, PostgreSQL and MySQL rejected a second
+  join-table entry for that child with a different key or position. A set, plain collection or plain
+  list has no distinguishable links. With the same target linked twice on H2, both lines rejected
+  `ListJoin.index()` on the plain list and returned positions 0 and 1 with `@OrderColumn`. A many-to-many
+  map or indexed list can reach one entity under two keys or positions. An element has no entity
+  identity. A treated path also keeps its correlation.
+- Limit. An order column supplied only by `orm.xml` or index semantics supplied by a provider setting
+  leave no annotation on the member. The lookup treats that list as plain and equates entities only.
+  When two links reach the same target a callback can see the other position, so a test may match
+  or discard the wrong row without `MQ1325`. Declare `@OrderColumn` on the mapped field or getter.
+- On a proven route equate the new root, the reached row and every intermediate entity reached by
+  a to-many step. Two children can share a to-one target while a callback reads different columns
+  through its parent. Apply the same equalities for a conditioned join on the lazy lookup. Keep the
+  SQL of unconditioned typed reads. Beside an entity join the new root preserves optional joins
+  below embeddables. When a statement treats its root in a filter, selection or order, keep the
+  original correlation in every term. A sub-select inherits that decision and checks its own filters,
+  including its correlation, before rendering. Replacing even an
+  untreated sibling's root can prevent the preflight from matching a declared narrowing (`MQ4016`).
+- Keep the original correlation and lazy lookup on unproven routes. In a custom scope refuse a
+  non-`INNER` side join on the correlation itself. In any scope refuse a conditioned join anywhere
+  below that lookup. An `on(...)` callback can walk back to another link. Put the condition in the
+  filter that reads the key or position. An unconditioned side read on the lookup stays.
+- On an element in a custom scope admit only a path step, an `INNER` to-one or an embeddable subject
+  to R-COL-04. A to-many below a repeated element joins the enclosing query, even with typed filters.
+  A negated test can then accept a different link and two tests can share a join. Test the path
+  directly inside the first element test, for example `exists(marks.pin.tagged, ...)`.
+- Check unmanaged Criteria joins after rendering, including in `on(...)`. Refuse one on the correlated
+  row, an embeddable or a treat of it. Once the path reaches its own table, further joins are local.
+  Defer `MQ1325` until earlier diagnostics have had precedence, including during semi-join probes.
+  Use a declared path, test the element's own column or declare a required target `INNER`. If `or`
+  or `not` made it optional, move the read outside that group.
+- An embeddable has no SQL join to carry its own `on(...)`. Even `INNER` loses the condition unless the
+  sub-query puts it in `WHERE`. Refuse it wherever it would be lost in any statement with `MQ1108`.
+  Put the condition in the filter.
+- A custom `exists` can now read the target table of an update or delete even on a path away from it.
+  R-WRT-11 already selects keys first on MySQL. Updates and deletes changed the expected rows on H2,
+  PostgreSQL and MySQL on both lines. MariaDB was not tested.
+- Reject a ban on every join without a proof. It would also lose ordinary typed reads that agree with SQL.
+  Starting from a root of the reached entity can introduce an enabled `@Filter` absent on that association,
+  losing a to-one, a collection member or a `through` child. The original path keeps its `@SQLRestriction`.
+  Fixing individual aliases misses the next nesting or term order. Refusal alone would lose the 14 wrong
+  shapes that a second root can answer correctly.
+
+Of 399 distinct cases on each line with provider assertions disabled, 91 previously gave wrong answers.
+The new rendering corrects 17 and refuses 74. Another 73 keep their earlier diagnostic. Of the previously
+correct answers, 25 now fail before SQL, leaving 227 correct answers in all. These are the 25 shapes,
+counting each order or alternative separately.
+
+- `MQ1108` (5). Compare a column of a conditioned component and use the same key in an `or`, in either
+  order, at the root or below a collection in an `exists` (4). In a custom predicate follow an `INNER`
+  component, a conditioned `LEFT` component, then test a `LEFT` target for presence (1).
+- `MQ1325` (1). A collection's `on(...)` makes a raw `LEFT` join on its correlated parent.
+- `MQ1325` (1). Follow an element's to-one to its owners and test an optional next row for presence.
+  The element collection earlier on the route breaks the proof even though the owners form a plain list.
+- `MQ1325` (18). On an element let A and B be to-ones, L a to-one inside a component, and a number after
+  “excluding” the id an alias's condition rules out. The optional reads below are `LEFT`.
+    1. Require A and test optional A for absence or presence, or optional B for presence (3).
+    2. Require L and test optional L excluding 1 for presence (1).
+    3. Require A and an inner component with mark 2, then test optional L for presence or absence (2).
+    4. Require A and negate the conjunction of missing B and missing conditioned A (1).
+    5. Test optional B for absence and inner B for presence in either order, or both for presence in that
+       order (3).
+    6. Nest the component and then L, and test optional L for presence (1).
+    7. Ask for no owner 3 of A with B missing, or test owner 2 or missing conditioned A inside the owners
+       test (2).
+    8. Negate existence of A excluding 1 where a second alias excluding 2 is missing (1).
+    9. Require optional A excluding 1 and test plain optional A for presence (1).
+    10. Require inner A excluding 1 and test optional B for absence (1).
+    11. Require A and test the next row for absence through optional A excluding 2, or test an inner next
+        row below optional B for presence (2).
+
+All previously matching comparisons in a separate set of 128 cases still match.
+
+Eight more matching comparisons are refused in a further 147 cases. On an indexed list, a condition two
+joins below the lookup reads the same index as the outer filter (1). On a `through` indexed list or map,
+a repeated test uses a conditioned outer join with a custom or typed outer filter (4). These are
+`MQ1325`. A conditioned component read twice with `or` in either order or once under `not` gives
+`MQ1108` (3).
+
+In another 306 cases, four previously matching typed tests now give `MQ1325`. Each repeats the same
+element and tests a collection below its to-one. A positive inner test worked as a column comparison,
+as a nested path `exists`, inside `or` and below an outer `notExists`. The inner `notExists` and two
+comparisons sharing the join gave wrong rows. In all four cases keep the element's own filter in
+the first test and use `exists(marks.pin.tagged, ...)` there instead of testing `marks` again.
+
+→ `api/10` R-COL-04, AC-COL-78, `api/12` R-FLT-10, R-FLT-11, AC-FLT-53 to 56 and 58 to 62,
+`api/14` R-WRT-11, `delivery/60` R-QA-19, `reference/90` MQ1108, MQ1325.
+
+**D-430 — Explain a refusal and show the next query (M52.39, 2026-12-27).**
+
+A code alone lets a test recognise a failure. It leaves a reader guessing which expression to change
+and whether the change preserves the intended rows. For example, making a join required loses orders
+without a customer. A message must name the expression, the effect on the result and a concrete action.
+Keep data out of it. The guide shows the alternatives on actual rows. If a rule also rejects a shape
+that previously worked, say which shape in the decision and the guide. D-429 records those cases for
+`MQ1108` and `MQ1325`, the first codes covered here.
+
+Apply the rule to new codes and to new reasons for existing codes. Requiring every older message to
+change at once would mix unrelated changes into the release. Pin the older exceptions to the guide's
+action check by name. Remove each as it meets the rule. A test can require both rows and an action
+in the guide. Review checks the meaning against the tests of the message and example.
+
+→ `reference/90` R-ERR-06, AC-ERR-02, `delivery/60` R-QA-20, AC-QA-14, CC-ERR-05.
 
 ## 2. Open questions
 

@@ -165,6 +165,7 @@ access enabled: otherwise Hibernate reports its H2 dialect minimum and may refus
   which on MySQL also reads current rows instead of the transaction's snapshot. Telling two entities on one table apart
   needs `model-query-hibernate`, which reports the tables each entity reads, joined supertables and secondary tables
   included; without it, such a write fails with error 1093.
+  See [custom predicates in `exists`](filters.md#custom-predicates-in-exists) for writes that now read the target table.
 
 ## What the library leaves to the database
 

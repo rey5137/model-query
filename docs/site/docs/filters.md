@@ -287,6 +287,372 @@ to-one path below a `joinEntity` join: that is a `LEFT` join on the outer query,
 `inner` must sit on the given path or below it.
 See [Sub-queries and expressions](subqueries-expressions.md#exists-and-notexists).
 
+### Custom predicates in `exists`
+
+If you see `MQ1325` or `MQ1108`, start with the path and alias in the exception. Hibernate can
+turn an optional match into a required one, use the wrong collection entry or ignore a condition.
+The library throws the exception to your caller while building or running the query, before sending
+any SQL. It does not log the refusal.
+
+#### I got `MQ1325`
+
+| Words in the message | What to change |
+|---|---|
+| `would require a match` | [Optional buyer](#optional-buyer) |
+| `made INNER optional` and `without a target` | [Buyer inside a group](#optional-buyer) |
+| `Joining a collection here` | [Two collections](#two-collections) |
+| `outer query` and `use exists` | [Repeated line, positive test](#repeated-line) |
+| `made INNER optional` and `outer query` | [Repeated line inside a group](#repeated-line) |
+| `outer query` and `use notExists` | [Repeated line, negative test](#repeated-line) |
+| `Criteria join` | [Join made by hand](#join-made-by-hand) |
+| `other link's key or position` | [Map key or list position](#map-key-or-list-position) |
+
+#### I got `MQ1108`
+
+| Words in the message | What to change |
+|---|---|
+| `embeddable has no table` | [Address condition](#address-condition) |
+| `made INNER optional` and `embeddable` | [Address condition inside a group](#address-condition) |
+
+#### Am I affected?
+
+Search inside `exists` and `notExists` for `add((ctx, cb)` and custom operators passed to `op`.
+Check callbacks passed to `.on(` for `getParent()` or a Criteria `join`. Check every `.on(` on
+an embeddable, even outside a filter. Also look for two tests of the same path, particularly
+when the inner test reads a collection or the position of a list entry.
+
+Ordinary typed filters such as `eq` and `isNull`, plain lists without an index and straightforward
+`exists` tests without custom predicates need no change. The repeated tests, hand-written joins and
+conditions described below can fail even with typed filters. Some positive tests, presence checks,
+conditions inside `or` or `not`, and tests that happened to use the right list position worked before.
+Other queries silently returned wrong rows. Recheck saved reports and the keys affected by past writes.
+
+#### Find the query and try the examples
+
+For `Order.exists(lines.seller INNER)`, find the `Order` query that tests the seller on a line.
+The next join name and its alias (the name given to `as`) identify the expression to change.
+`INNER` requires a match. `LEFT` keeps the row even without one. In an `or` or `not` group an
+`INNER` read can become optional so other terms can still match.
+
+These examples use four orders. Each line is an `OrderLine` embeddable in an `@ElementCollection`.
+Its seller and optional buyer are customers. Each order also has an optional customer, an embedded
+address and a many-to-many list of customer reviewers with `@OrderColumn`. Positions start at zero.
+Customer 1 sponsors customer 2, so 2 is a referral of 1. There are no other sponsors or referrals.
+All three customers have names.
+
+| Order | Customer | Line (seller, buyer) | Reviewers in order | Address (city, country) |
+|---|---|---|---|---|
+| 1 | 2 | 1, 2 | 2, 2 | Paris, FR |
+| 2 | none | 3, none | 2 | Paris, US |
+| 3 | 3 | 1, 3 | 3 | Nice, FR |
+| 4 | none | no line | none | Paris, FR |
+
+Start each example with these declarations. Import `INNER` and `LEFT` from `jakarta.persistence.criteria.JoinType`.
+The examples use `java.util.function.UnaryOperator` for filters and return the order id as text in
+an `Object` model. That is why a column in an exception can start with `Object.`.
+
+```java
+var orders = TableField.root(Order.class);
+var lines = TableField.<Order, OrderLine>join(orders, "lines", INNER);
+var seller = TableField.<OrderLine, Customer>join(lines, "seller", INNER);
+```
+
+Choose one example below. After declaring its filters, substitute the name you want to try for
+`absent` in this query. Rebuild the query with each replacement.
+
+```java
+var id = ColumnField.of(Object.class, orders, "id", Long.class);
+var query = ModelQuery.builder(orders, row -> (Object) row.get(id).toString())
+        .select(SelectSet.of(id)).primaryKey(PrimaryKey.of(id)).where(absent).orderBy(id.asc()).build();
+```
+
+=== "Plain JPA"
+
+    ```java
+    List<Object> rows = executor.list(query, Limit.unlimited());
+    ```
+
+=== "Spring repository"
+
+    ```java
+    List<Object> rows = repository.findAll(query, Limit.unlimited());
+    ```
+
+To pin a refusal in a test, use the failing filter (for instance `missing`) and check `e.code()`.
+The following AssertJ test expects `MQ1325`. Use `MQ1108` for the address example.
+
+=== "Plain JPA"
+
+    ```java
+    assertThatThrownBy(() -> executor.list(query, Limit.unlimited()))
+            .isInstanceOfSatisfying(ModelQueryException.class,
+                    e -> assertThat(e.code()).isEqualTo(MqCode.MQ1325));
+    ```
+
+=== "Spring repository"
+
+    ```java
+    assertThatThrownBy(() -> repository.findAll(query, Limit.unlimited()))
+            .isInstanceOfSatisfying(ModelQueryException.class,
+                    e -> assertThat(e.code()).isEqualTo(MqCode.MQ1325));
+    ```
+
+The earlier results below are from H2 with Hibernate 6.6 and 7.4 and Java assertions off.
+With assertions enabled Hibernate can stop before returning rows.
+
+#### Optional buyer
+
+Find a line with a seller but no buyer. Only order **2** qualifies. Hibernate required a buyer
+before checking whether it was missing, so the old query returned **no orders**.
+
+```java
+var buyer = TableField.<OrderLine, Customer>join(lines, "buyer", LEFT).as("purchaser");
+UnaryOperator<Filters<Object>> missing = f -> f.exists(lines, i -> i.exists(seller,
+        j -> j.add((ctx, cb) -> cb.isNull(buyer.resolve(ctx)))));
+```
+
+```text
+MQ1325: Order.exists(lines.seller INNER): join 'buyer' (LEFT, alias 'purchaser'). Hibernate would require a match and lose rows without a target. Use INNER for lines.buyer if required, or test the attribute on lines directly.
+```
+
+If missing buyers count, read the line's own `buyer` attribute. This returns **2**.
+If you need both people, require the buyer with `INNER`. That returns **1, 3**.
+
+```java
+UnaryOperator<Filters<Object>> absent = f -> f.exists(lines, i -> i.exists(seller,
+        j -> j.add((ctx, cb) -> cb.isNull(lines.resolve(ctx).get("buyer")))));
+var required = TableField.<OrderLine, Customer>join(lines, "buyer", INNER);
+UnaryOperator<Filters<Object>> present = f -> f.exists(lines, i -> i.exists(seller,
+        j -> j.add((ctx, cb) -> cb.isNotNull(required.resolve(ctx)))));
+```
+
+Wrapping the presence test in `not` also asks for **2**. Hibernate returned **no orders**.
+The group makes the join optional even though the declaration says `INNER`.
+
+```java
+UnaryOperator<Filters<Object>> negated = f -> f.exists(lines, i -> i.exists(seller,
+        j -> j.not(n -> n.add((ctx, cb) -> cb.isNotNull(required.resolve(ctx))))));
+```
+
+```text
+MQ1325: Order.exists(lines.seller INNER): join 'buyer' (INNER). An or/not group made INNER optional (LEFT). Hibernate would lose rows without a target. Test lines.buyer outside the group if required, or test the attribute on lines directly.
+```
+
+Use `absent` for this negative test. Use `present` outside the group only if a buyer really is
+required. If you need columns of an optional target, testing the line's attribute only tells you
+whether the reference is set. For a condition that must keep an unmatched target and cannot be
+expressed on the line, use an explicit left join in a separate query or native SQL.
+
+#### Two collections
+
+Find a reviewer who has a sponsor but no referrals. Orders **1, 2** qualify. Joining referrals
+beside the sponsor test lost both orders. A reviewer with several referrals could also appear
+more than once.
+
+```java
+var reviewers = TableField.<Order, Customer>join(orders, "reviewers", INNER);
+var sponsor = TableField.<Customer, Customer>join(reviewers, "sponsor", INNER);
+var referrals = TableField.<Customer, Customer>join(reviewers, "referrals", LEFT);
+var referralId = ColumnField.of(Object.class, referrals, "id", Long.class);
+UnaryOperator<Filters<Object>> side = f -> f.exists(reviewers, i -> i.exists(sponsor,
+        j -> j.add((ctx, cb) -> cb.isNull(referrals.resolve(ctx).get("id")))));
+```
+
+```text
+MQ1325: Order.exists(reviewers.sponsor INNER): join 'referrals' (LEFT). Joining a collection here could repeat or lose rows. Test membership with exists(reviewers.referrals, ...) or absence with notExists.
+```
+
+Test the two relationships separately on the same reviewer. This returns **1, 2**.
+
+```java
+UnaryOperator<Filters<Object>> separate = f -> f.exists(reviewers,
+        i -> i.exists(sponsor).notExists(referrals, j -> j.isNotNull(referralId)));
+```
+
+#### Repeated line
+
+Find a line whose seller has at least one referral (`positive`, orders **1, 3**) or none
+(`repeated`, order **2**). Both happened to work here. So did `grouped`, which negates a null test
+and returned **1, 3**. The second test of `lines` means the
+same line. Hibernate can join referrals in the outer query before the inner test runs. A negative
+test can then miss a seller without referrals, and two tests can accidentally share one referral.
+
+```java
+var referrals = TableField.<Customer, Customer>join(seller, "referrals", INNER);
+var referralId = ColumnField.of(Object.class, referrals, "id", Long.class);
+UnaryOperator<Filters<Object>> positive = f -> f.exists(lines,
+        i -> i.exists(lines, j -> j.isNotNull(referralId)));
+UnaryOperator<Filters<Object>> grouped = f -> f.exists(lines,
+        i -> i.exists(lines, j -> j.not(n -> n.isNull(referralId))));
+UnaryOperator<Filters<Object>> repeated = f -> f.exists(lines,
+        i -> i.notExists(lines, j -> j.isNotNull(referralId)));
+```
+
+```text
+MQ1325: Order.exists(lines INNER): Object.id: join 'referrals' (INNER). This would join the collection on the outer query and repeat or lose rows. Drop the repeated test and use exists(lines.seller.referrals, ...) directly.
+MQ1325: Order.exists(lines INNER): Object.id: join 'referrals' (INNER). An or/not group made INNER optional (LEFT). This would join the collection on the outer query and repeat or lose rows. Drop the repeated test and use exists(lines.seller.referrals, ...) directly.
+MQ1325: Order.notExists(lines INNER): Object.id: join 'referrals' (INNER). This would join the collection on the outer query and repeat or lose rows. Drop the repeated test and use notExists(lines.seller.referrals, ...) directly.
+```
+
+Keep any line conditions in the first test. Go straight to `lines.seller.referrals` from there.
+Use `referred` for either positive form (**1, 3**) or `direct` for **2**.
+
+```java
+UnaryOperator<Filters<Object>> referred = f -> f.exists(lines,
+        i -> i.exists(referrals, j -> j.isNotNull(referralId)));
+UnaryOperator<Filters<Object>> direct = f -> f.exists(lines,
+        i -> i.notExists(referrals, j -> j.isNotNull(referralId)));
+```
+
+#### Join made by hand
+
+Find orders with a line but no order customer. Order **2** qualifies. The earlier SQL returned
+**2** here, but a Criteria join on the enclosing order can change which orders survive the test.
+This also applies to a join on an embeddable or a subtype view (`treat`) of that order.
+
+```java
+var manual = lines.as("unassigned").on((line, cb) -> {
+    var client = ((Join<?, ?>) line).getParent().join("customer", LEFT);
+    client.alias("client");
+    return cb.isNull(client.get("id"));
+});
+UnaryOperator<Filters<Object>> raw = f -> f.exists(manual);
+```
+
+```text
+MQ1325: Order.exists(lines INNER, alias 'unassigned'): Criteria join 'customer' (LEFT, alias 'client'). Hibernate can drop its condition or change which rows match. Declare customer with TableField.join and filter it on the parent.
+```
+
+Declare the customer with `TableField.join` and check its id on the order. The separate line test
+excludes order 4, so the result is **2**. A Criteria join below a table already joined by the path
+itself remains available, including inside `on(...)`.
+
+```java
+var customer = TableField.<Order, Customer>join(orders, "customer", LEFT);
+var customerId = ColumnField.of(Object.class, customer, "id", Long.class);
+UnaryOperator<Filters<Object>> declared = f -> f.isNull(customerId).exists(lines);
+```
+
+#### Map key or list position
+
+Find orders whose first reviewer has no sponsor. Only order **3** qualifies. The earlier SQL
+returned **1, 3**. Order 1 lists customer 2 twice. Both entries have the same customer id.
+When the test of `reviewers` runs again, the condition on the sponsor can read position 1
+instead of 0. The sponsor then looks missing. A many-to-many map can have this problem when
+two keys point to the same customer.
+
+```java
+var reviewers = TableField.<Order, Customer>join(orders, "reviewers", INNER)
+        .as("first").on((row, cb) -> cb.equal(((ListJoin<?, ?>) row).index(), 0));
+var selected = TableField.<Customer, Customer>join(reviewers, "sponsor", LEFT)
+        .as("selected").on((row, cb) ->
+                cb.equal(((ListJoin<?, ?>) ((Join<?, ?>) row).getParent()).index(), 0));
+var selectedId = ColumnField.of(Object.class, selected, "id", Long.class);
+UnaryOperator<Filters<Object>> twice = f -> f.exists(reviewers,
+        i -> i.exists(reviewers, j -> j.isNull(selectedId)));
+```
+
+```text
+MQ1325: Order.exists(reviewers INNER, alias 'first'): Object.id: join 'sponsor' (LEFT, alias 'selected'). The same row can be linked twice. on(...) could read the other link's key or position. Move the condition into the filter that tests reviewers.
+```
+
+Keep the position test on the original list entry and check the sponsor there. This returns **3**.
+For a map, test the key of the original `MapJoin` in that first filter. Even a condition farther
+down the path can read the wrong key. This restriction applies to typed filters too, including
+cases where both tests happened to pick the same entry. If the link itself must be joined again
+and has no unique identity, there is no reliable second test inside `exists`. Map the link as an
+entity with its own key or use SQL that compares both the owner and the key or position.
+
+```java
+var sponsor = TableField.<Customer, Customer>join(reviewers, "sponsor", LEFT);
+var sponsorId = ColumnField.of(Object.class, sponsor, "id", Long.class);
+UnaryOperator<Filters<Object>> once = f -> f.exists(reviewers, i -> i.isNull(sponsorId));
+```
+
+#### Address condition
+
+Find orders in Paris, France. Expect **1, 4**. Hibernate had no table on which to put the
+country condition. The earlier SQL checked just the city and returned **1, 2, 4**.
+
+```java
+var address = TableField.<Order, Address>join(orders, "address", INNER);
+var french = address.as("french").on((a, cb) -> cb.equal(a.get("country"), "FR"));
+var place = ColumnField.of(Object.class, french, "city", String.class);
+UnaryOperator<Filters<Object>> conditioned = f -> f.eq(place, "Paris");
+```
+
+```text
+MQ1108: Object.city: join 'address' (INNER, alias 'french'). An embeddable has no table of its own, so Hibernate drops its on(...) condition. Remove on(...) and filter address directly.
+```
+
+A negated null test for a populated French city should return **1, 3, 4**. It returned
+**1, 2, 3, 4**. The same issue can occur inside `or`.
+
+```java
+UnaryOperator<Filters<Object>> widened = f -> f.not(n -> n.isNull(place));
+```
+
+```text
+MQ1108: Object.city: join 'address' (INNER, alias 'french'). An or/not group made INNER optional (LEFT). An embeddable has no table of its own, so Hibernate drops its on(...) condition. Remove on(...) and filter address directly.
+```
+
+Move the country check into the filter. Use `filtered` for Paris in France (**1, 4**) or
+`populated` for any populated French city (**1, 3, 4**). This rule applies in any statement,
+even with `INNER`, unless the library can put the condition in the sub-query's `WHERE`.
+To keep every order and only change the displayed address, filter the displayed value with
+a conditional expression instead of filtering orders.
+
+```java
+var city = ColumnField.of(Object.class, address, "city", String.class);
+var country = ColumnField.of(Object.class, address, "country", String.class);
+UnaryOperator<Filters<Object>> filtered = f -> f.eq(country, "FR").eq(city, "Paris");
+UnaryOperator<Filters<Object>> populated = f -> f.eq(country, "FR").isNotNull(city);
+```
+
+#### What changed without an error?
+
+A custom predicate or operator in a path `exists` may now add a join and a comparison of keys
+to the SQL. This lets Hibernate match the same order, customer or collection member again before
+applying the optional join. Each nested test makes this choice separately.
+
+For example, find orders with a sponsored customer but no sponsor other than customer 1.
+The alias `alternate` excludes customer 1. Its missing name should satisfy `isNull`.
+Previously the optional join required a match, so the query returned **no orders**.
+The same query now returns **1**. Order 3's customer has no sponsor at all.
+
+```java
+var customer = TableField.<Order, Customer>join(orders, "customer", LEFT);
+var sponsor = TableField.<Customer, Customer>join(customer, "sponsor", INNER);
+var alternate = TableField.<Customer, Customer>join(customer, "sponsor", LEFT)
+        .as("alternate").on((row, cb) -> cb.notEqual(row.get("id"), 1L));
+UnaryOperator<Filters<Object>> custom = f -> f.exists(customer, i -> i.exists(sponsor,
+        j -> j.add((ctx, cb) -> cb.isNull(alternate.resolve(ctx).get("name")))));
+```
+
+A bulk update or delete with such a filter can now read the table it changes. MySQL forbids that
+in a sub-query of the write. The library selects the matching keys first, holds them in memory and
+writes them in chunks. Expect extra statements. See [bulk writes](bulk-writes.md#joins-in-the-filter).
+
+#### Which mappings let the library match the same row again?
+
+Check every step from the query root to the row the test starts from. Include the parent link of a
+child loaded with `through`. The library can match the row again when every step is one of these.
+
+- A to-one association (`@OneToOne` or `@ManyToOne`) or an embeddable.
+- A `@OneToMany`, including a map or ordered list. The child identifies the link.
+- A `@ManyToMany` mapped as a `Set`, a plain `Collection` or a plain `List` without an order column.
+
+A many-to-many list qualifies only if the mapped field or getter is readable and has no
+`@OrderColumn`. If only `orm.xml` or a provider setting supplies the index, the library sees a
+plain list. A callback could then read a different position for the same target. Declare
+`@OrderColumn` on the mapped member when positions distinguish links.
+
+A many-to-many map, an element collection, an entity join or a path narrowed with `treat` does
+not qualify. The library also keeps the original row when a statement narrows its root with
+`treat` in a filter, selection or order. A sub-select inherits that choice and checks its own
+filters too, including the filter that connects it to the outer query. A plain list later in the
+path cannot make an earlier element collection identifiable.
+
 ## Sub-selects
 
 `in` and `notIn` also take a `SubSelect` — one column of another root with its own filters — instead of a list:

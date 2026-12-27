@@ -75,11 +75,13 @@ final class PathReads<E> {
         NESTED_OR,
         /** A custom predicate in the {@code exists} of a to-many path, which reads the path from the root. */
         IN_TO_MANY,
+        /** The same read asking for a missing value. */
+        NULL_IN_TO_MANY,
         /** An {@code exists} of a sub-select, whose correlation lifts the path. */
         LIFT_EXISTS;
 
         private static final Set<Site> SUB_QUERIES = EnumSet.of(EXISTS, NESTED, NESTED_OR, IN_TO_MANY,
-                LIFT_EXISTS);
+                NULL_IN_TO_MANY, LIFT_EXISTS);
         /** An {@code INNER} step these read drops the rows without a target (R-FLT-10, R-FLT-27). */
         private static final Set<Site> INNER_JOINED = EnumSet.of(SELECT, CASE, ORDER, LIFT, FILTER);
         /** A {@code RIGHT} step these read drops them too, and adds a row for each target no row has. */
@@ -207,6 +209,7 @@ final class PathReads<E> {
         int run;
         /** Cases that list no row, which only their relations compare with anything. */
         int empty;
+        int nullCases;
 
         private void fail(String relation, Object shape, String detail) {
             failuresByRelation.merge(relation, 1, Integer::sum);
@@ -224,6 +227,7 @@ final class PathReads<E> {
             run += other.run;
             other.defects.forEach((defect, count) -> defects.merge(defect, count, Integer::sum));
             empty += other.empty;
+            nullCases += other.nullCases;
             return this;
         }
 
@@ -237,7 +241,7 @@ final class PathReads<E> {
                     failures.stream().limit(40).collect(Collectors.joining(System.lineSeparator()))).isEmpty();
             assertThat(defects).as("cases of each known defect").isEqualTo(known);
             assertThat(run).as("cases run").isGreaterThanOrEqualTo(floor);
-            assertThat(empty).as("cases that list no row").isLessThanOrEqualTo(run / 20);
+            assertThat(empty).as("cases that list no row").isLessThanOrEqualTo((run - nullCases) / 20);
             assertThat(refused).isEqualTo(codes);
         }
     }
@@ -465,7 +469,10 @@ final class PathReads<E> {
                 !kind.unwalked().test(c), "the query");
         soft.assertionErrorsCollected().forEach(error -> result.fail("read", shape,
                 error.getMessage().replaceAll("\\s+", " ")));
-        if (all.isEmpty()) {
+        // Missing values on required paths give empty lists by construction. Check those against the fixture.
+        if (c.depth(EnumSet.of(Site.NULL_IN_TO_MANY)) > 0) {
+            result.nullCases++;
+        } else if (all.isEmpty()) {
             result.empty++;
         }
         return all;
@@ -563,7 +570,7 @@ final class PathReads<E> {
                         keys((many ? "many " : "low ") + name, and(other, rest))), keys);
             }
         }
-        if (c.has(INNER) || c.has(RIGHT)) {
+        if (c.has(INNER) || c.has(RIGHT) || c.depth(EnumSet.of(Site.NULL_IN_TO_MANY)) > 0) {
             List<Term> present = present(c, left);
             c.reads().forEach(read -> present.add(leftTerm(read, left)));
             List<String> expected = rows(query(left, present, present).build());
@@ -722,7 +729,7 @@ final class PathReads<E> {
                 yield (Objects.equals(before, 3) || before != null && Objects.equals(below, 1))
                         && (below != null || last.type() != RIGHT || last.embedded());
             }
-            case IN_TO_MANY -> false;
+            case IN_TO_MANY, NULL_IN_TO_MANY -> false;
             case LIFT_EXISTS -> isOneOrTwo(known && joinedTwice(c, read.site()) ? below : joined);
         };
     }
@@ -872,12 +879,30 @@ final class PathReads<E> {
         return f.exists(path.get(read.depth() - 1).table(), i -> i.in(column(read, path), List.of(codes)));
     }
 
+    /** A missing target can satisfy isNull only if every step that needs a row has one. */
+    private boolean missing(Place place, int depth) {
+        for (Step step : path.subList(0, depth)) {
+            place = target(step, place);
+            if (place == null && !step.embedded() && step.type() != LEFT) {
+                return false;
+            }
+        }
+        return value(depth, place) == null;
+    }
+
     /**
      * {@code read} over the all-{@code LEFT} path, as {@code path} reads it: a {@code RIGHT} step stays one in an
      * {@code or} within a sub-query too, where it drops the enclosing row without a target.
      */
     private Term leftTerm(Read read, List<Step> left) {
         Step last = path.get(read.depth() - 1);
+        if (read.site() == Site.NULL_IN_TO_MANY) {
+            // Work out the missing values from the fixture, independently of the custom predicate.
+            var keys = kind.root().places().get().values().stream().filter(p -> missing(p, read.depth()))
+                    .map(Place::id).toList();
+            return Term.where(f -> f.in(kind.root().id(), keys.isEmpty() ? List.of(-1L) : keys)
+                    .exists(kind.root().many(), i -> i.gte(kind.root().quantity(), 5)));
+        }
         if (read.site() != Site.NESTED_OR || last.type() != RIGHT || last.embedded()) {
             return term(read, left, false);
         }
@@ -912,6 +937,8 @@ final class PathReads<E> {
                     j -> j.or(a -> a.eq(enclosing.column(), 3), b -> b.eq(column, 1))), not);
             case IN_TO_MANY -> path(kind.root().many(), i -> i.gte(kind.root().quantity(), 5)
                     .add((ctx, cb) -> cb.isNotNull(column.path(ctx))), not);
+            case NULL_IN_TO_MANY -> path(kind.root().many(), i -> i.gte(kind.root().quantity(), 5)
+                    .add((ctx, cb) -> cb.isNull(column.path(ctx))), not);
             case LIFT_EXISTS -> liftExists(kind.root().table(), column, not);
         };
     }

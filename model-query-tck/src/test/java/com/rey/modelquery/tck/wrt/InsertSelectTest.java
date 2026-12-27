@@ -176,6 +176,21 @@ class InsertSelectTest {
     // ---- AC-WRT-21
 
     @TckTest
+    void ac_flt_60_insert_select_uses_the_same_item_in_the_nested_test(TckDatabase db) {
+        var order = TableField.<OrderItemEntity, OrderEntity>join(ITEMS, "order", INNER);
+        UnaryOperator<Filters<Line>> where = f -> f.lt(LINE_ORDER_ID, 101L).exists(ITEMS, i ->
+                i.exists(order, k -> k.add((ctx, cb) -> cb.equal(order.resolve(ctx).get("status"), "PAID"))));
+        SqlSnapshots.capture(db, ds -> inRolledBackTransaction(ds, em -> {
+            var expected = em.createNativeQuery("select i.id from orders o join order_items i on i.order_id = o.id"
+                    + " where o.id < 101 and o.status = 'PAID' order by i.id", Long.class).getResultList();
+            assertThat(expected).isNotEmpty();
+            assertThat(archives(em).insert(archive(where).build())).isEqualTo(expected.size());
+            assertThat(em.createNativeQuery("select id from order_archive order by id", Long.class).getResultList())
+                    .isEqualTo(expected);
+        }));
+    }
+
+    @TckTest
     void ac_wrt_21_an_insert_select_writes_the_rows_the_list_returns_with_joined_and_to_many_columns(TckDatabase db) {
         List<String> expected = read(db, PAID_IN_DE);
         long[] written = new long[1];

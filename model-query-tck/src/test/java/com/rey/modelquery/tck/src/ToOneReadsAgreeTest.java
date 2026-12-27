@@ -27,7 +27,7 @@ class ToOneReadsAgreeTest {
         try (var factory = AgreeEntities.stops(TckDatabases.get(TckTarget.h2()))) {
             var result = PathReads.run(factory, kind(false), AgreeEntities.IDS)
                     .plus(PathReads.run(factory, kind(true), AgreeEntities.IDS));
-            result.assertAgreed(9588, Map.of(),
+            result.assertAgreed(11232, Map.of(),
                     Map.of(Defect.JOINED_TWICE, 12, Defect.LIFTED_NULL, 12, Defect.ADDED_DROPPED, 334));
         }
     }

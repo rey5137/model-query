@@ -31,6 +31,17 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Changed
 
+- **Breaking:** A custom predicate or operator in `exists` or `notExists` can now return orders
+  that were lost when a related row was missing. Recheck saved results and bulk write filters.
+  MySQL may now select matching keys into memory before updating or deleting.
+  `MQ1325` rejects optional or collection joins beside an element's path, reads of a collection
+  through a repeated element test, Criteria joins made by hand on the enclosing row and
+  `on(...)` conditions that could read another map key or list position. `MQ1108` rejects an
+  embeddable's `on(...)` when Hibernate would drop it, even on a declared `INNER` join.
+  Some of these queries previously returned the right rows. Test the element's attribute directly,
+  use `INNER` for a required match, declare the join with `TableField.join`, test the collection
+  in its own `exists` or move the condition into the filter on the original row.
+  See [Custom predicates in `exists`](docs/site/docs/filters.md#custom-predicates-in-exists).
 - **Breaking:** `selectionContains()` and `fetchSelectionContains()` with no field now fail; they asserted nothing.
 - A replayed call's `REACHED` line is now marked "first statement only" where a later statement is not shown, as a
   swept definition's is: for `export`, an offset `page` above the `primaryKeyFirst` threshold, the returning writes,

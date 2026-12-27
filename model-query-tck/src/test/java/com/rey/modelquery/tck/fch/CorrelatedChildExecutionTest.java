@@ -23,6 +23,7 @@ import com.rey.modelquery.jpa.ModelQueryExecutor;
 import com.rey.modelquery.tck.col.CustomerEntity;
 import com.rey.modelquery.tck.col.JoinTestSupport;
 import com.rey.modelquery.tck.col.OrderEntity;
+import com.rey.modelquery.tck.col.OrderItemEntity;
 import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckTest;
 import com.rey.modelquery.tck.sql.SqlSnapshots;
@@ -79,6 +80,30 @@ class CorrelatedChildExecutionTest {
 
     private static ModelQuery.Builder<OrderEntity, Long, OrderPeers> parents() {
         return QOrderPeers.query().where(f -> f.between(QOrderPeers.ID, 995L, 1004L)).orderBy(QOrderPeers.ID.asc());
+    }
+
+    @TckTest
+    void ac_flt_53_a_nested_test_in_the_correlation_and_in_the_fetch_round(TckDatabase db) {
+        var items = TableField.<OrderEntity, OrderItemEntity>join(ROOT, "items", JoinType.INNER);
+        var order = TableField.<OrderItemEntity, OrderEntity>join(items, "order", JoinType.INNER);
+        var plan = FetchPlan.of(QOrderPeers.ALL)
+                .child(QOrderPeers.LATER, REF, (f, outer) -> f
+                        .compare(CHILD_CUSTOMER, Op.EQ, outer.column(PARENT_CUSTOMER))
+                        .compare(QOrderRef.ID, Op.GT, outer.column(QOrderPeers.ID))
+                        .exists(items, i -> i.exists(order, k -> k.add((ctx, cb) ->
+                                cb.equal(order.resolve(ctx).get("status"), "PAID")))),
+                        q -> q.orderBy(QOrderRef.ID.desc()).maxPerParent(4))
+                .child(QOrderPeers.NEXT, REF, (f, outer) -> f.compare(QOrderRef.ID, Op.EQ, outer.column(REFERRER_ID)),
+                        q -> q.where(f -> f.exists(items, i -> i.exists(order, k -> k.add((ctx, cb) ->
+                                cb.isNotNull(order.resolve(ctx).get("status")))))).maxPerParent(1));
+        var query = parents().fetch(plan).build();
+        String itemsOfChild = " and exists (select 1 from order_items i where i.order_id = c.id) ";
+        var later = grouped(db, LATER.replace(" WHERE", itemsOfChild + "and c.status = 'PAID' WHERE"));
+        var next = grouped(db, NEXT.replace(" WHERE", itemsOfChild + "WHERE"));
+        assertThat(later).isNotEmpty();
+        assertThat(next).isNotEmpty();
+        withExecutor(JoinTestSupport.dataSource(db), OrderEntity.class,
+                executor -> assertChildren(executor.list(query, Limit.unlimited()), later, next));
     }
 
     @TckTest

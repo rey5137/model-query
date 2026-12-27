@@ -194,7 +194,10 @@ public final class TableField<P, T> {
     }
 
     /**
-     * Adds an {@code ON} condition, applied through {@code Join#on}; requires {@link #as(String)} (R-COL-04).
+     * Adds an {@code ON} condition through {@code Join#on} and requires {@link #as(String)} (R-COL-04).
+     * An embeddable has no table for the condition ({@code MQ1108}), and repeating a many-to-many map
+     * or ordered list in {@code exists} can read another link's key or position ({@code MQ1325}).
+     * Move the condition into the filter on the original entry.
      *
      * @throws ModelQueryDefinitionException {@code MQ1104} on a root, which is not a join
      */
@@ -400,6 +403,11 @@ public final class TableField<P, T> {
     /** Whether this node, or one above it, is a treat. */
     boolean isTreated() {
         return subtype != null || parent != null && parent.isTreated();
+    }
+
+    /** Only a treat of the root requires the original correlation for the preflight (D-429). */
+    boolean treatsRoot() {
+        return parent != null && (subtype != null && parent.rootEntity != null || parent.treatsRoot());
     }
 
     /** Whether this path has a step of {@code type}. */

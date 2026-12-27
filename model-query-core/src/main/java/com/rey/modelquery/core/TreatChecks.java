@@ -21,6 +21,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 /** Per-call statement sites and provider refusals before any statement (R-COL-35, R-VND-26). */
 @EngineFacing
@@ -55,6 +56,7 @@ public final class TreatChecks {
     private boolean treatedExists;
     /** Only finding whether the statement has a treated node, for {@link #treated(ModelQuery)}. */
     private boolean detecting;
+    private boolean rootOnly;
     private boolean found;
     /** While detecting, also following the source bodies, inner sources and branches, for {@link #reachesTreat}. */
     private boolean throughSources;
@@ -163,6 +165,26 @@ public final class TreatChecks {
         checks.detecting = true;
         checks.childLift = childLift;
         return checks;
+    }
+
+    /** A root treat in any clause needs the original correlated roots for the preflight (D-429). */
+    static boolean treatsRoot(ModelQuery<?, ?, ?> query) {
+        return detectsRoot(query::checkTreats);
+    }
+
+    static boolean treatsRoot(SubSelect<?, ?> sub, List<Filter> correlation) {
+        return detectsRoot(checks -> {
+            sub.conditions().forEach(checks::condition);
+            ConditionGroup.conditions(correlation).forEach(checks::condition);
+        });
+    }
+
+    private static boolean detectsRoot(Consumer<TreatChecks> scan) {
+        var checks = new TreatChecks(null, null, StatementShape.CONTENT, false, false);
+        checks.detecting = true;
+        checks.rootOnly = true;
+        checks.statement(StatementShape.CONTENT, true, () -> scan.accept(checks));
+        return checks.found;
     }
 
     private static boolean detects(ModelQuery<?, ?, ?> query, boolean throughSources) {
@@ -417,6 +439,9 @@ public final class TreatChecks {
                 continue;
             }
             if (detecting) {
+                if (rootOnly && (inSubSelect || node.parent().parent() != null || node.root().isJoinedRoot())) {
+                    continue;
+                }
                 // A lift scan reads on past a treated node: it is not looking for one.
                 found = childLift == null;
                 return;

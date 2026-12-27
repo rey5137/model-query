@@ -38,8 +38,8 @@ class EntityJoinReadsAgreeTest {
                     .plus(PathReads.run(factory, kind(1, 1, true), AgreeEntities.IDS))
                     .plus(PathReads.run(factory, kind(1, 2, false), AgreeEntities.IDS))
                     .plus(PathReads.run(factory, kind(2, 2, false), AgreeEntities.IDS));
-            result.assertAgreed(15943, Map.of(MqCode.MQ1302, 270, MqCode.MQ1304, 3030, MqCode.MQ1311, 2220,
-                    MqCode.MQ1911, 569),
+            result.assertAgreed(19120, Map.of(MqCode.MQ1302, 294, MqCode.MQ1304, 3294, MqCode.MQ1311, 2412,
+                    MqCode.MQ1911, 698),
                     Map.of(Defect.JOINED_TWICE, 4, Defect.LIFTED_NULL, 4, Defect.ADDED_DROPPED, 366));
         }
     }

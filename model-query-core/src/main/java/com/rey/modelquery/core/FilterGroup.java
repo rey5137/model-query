@@ -489,7 +489,7 @@ final class FilterGroup<M> extends ConditionGroup<M, Filters<M>> implements Filt
     public Filters<M> exists(TableField<?, ?> path) {
         checkOpen();
         TableField<?, ?> checked = existsPath(path);
-        return record(Condition.exists(Kind.EXISTS, checked, List.of()), exists(checked, List.of(), false));
+        return recordExists(checked, List.of(), false);
     }
 
     @Override
@@ -503,15 +503,16 @@ final class FilterGroup<M> extends ConditionGroup<M, Filters<M>> implements Filt
         if (group.isEmpty()) {
             return this; // R-FLT-01
         }
-        return record(Condition.exists(negated ? Kind.NOT_EXISTS : Kind.EXISTS, path, conditions(group)),
-                exists(path, group, negated));
+        return recordExists(path, group, negated);
     }
 
-    private static Filter exists(TableField<?, ?> path, List<Filter> inner, boolean negated) {
-        return ctx -> {
-            Predicate exists = ctx.exists(path, sub -> toPredicates(inner, sub));
+    private Filters<M> recordExists(TableField<?, ?> path, List<Filter> inner, boolean negated) {
+        var children = conditions(inner);
+        boolean custom = children.stream().anyMatch(child -> opaque(child, false));
+        return record(Condition.exists(negated ? Kind.NOT_EXISTS : Kind.EXISTS, path, children), ctx -> {
+            Predicate exists = ctx.exists(path, custom, negated, sub -> toPredicates(inner, sub));
             return Optional.of(negated ? ctx.cb().not(exists) : exists);
-        };
+        });
     }
 
     // ---- correlated exists over a sub-select (R-FLT-17)

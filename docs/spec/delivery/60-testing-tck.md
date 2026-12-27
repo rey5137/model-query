@@ -140,6 +140,21 @@ Set a known defect's cases apart only by a named rule that D-419 lists, and ther
 says. Defect 2 lists every right row and some it should not. Defects 3 to 5 are pinned as expected results inside
 cases that agree. Each remaining defect has an exact count. The cases of defect 1 must agree (D-426).
 
+D-429 adds a thirteenth site, a custom `isNull` beside the existing `isNotNull` in a to-many `exists`.
+Derive the missing targets from the fixture, including rejected conditions and required steps. A required
+step with no target cannot match even a null test. An empty answer here must match that reference. Keep
+the existing empty-result limit for the original sites. Compare 25 shapes with hand-written SQL on each
+vendor. Both Hibernate lines have the following floors (49,496 agreeing in all) and exact refusals.
+
+| Kind | Agree | Refused |
+|---|---:|---|
+| To-one | 11,232 | 0 |
+| Embeddable | 11,232 | 0 |
+| Entity join | 19,120 | `MQ1302` 294, `MQ1304` 3,294, `MQ1311` 2,412, `MQ1911` 698 |
+| Treat of the root, for each strategy | 1,890 | `MQ4016` 5,000 |
+| Treat of a path, `SINGLE_TABLE` | 2,139 | `MQ4016` 23,445 |
+| Treat of a path, `JOINED` | 1,993 | `MQ4016` 23,445 |
+
 **R-QA-17** Apply RFC 0029 Part C to every optimisation. Its adoption decision records the reference switch, the
 catalogue with path assertions and fault tests, the benchmark result, and the supported reference path (R-REL-16).
 The catalogue must pass on pinned seeds across the R-QA-08 targets. State thresholds before running the TCK
@@ -175,6 +190,12 @@ s2 = (T(500) − T(100)) / 400. If the bootstrap 95% interval for s2/s1 includes
 with 40 forks. A second inconclusive result counts as a miss. Report every miss of the soft P ≤ 2 ms target.
 Hibernate 6.6 is informational. Optimisations remain subject to R-QA-17.
 
+**R-QA-20** *(D-430)* For each new code or new reason test the exact code (R-QA-06), the whole
+message once per reason and each documented rewrite against its stated rows. Check every `MqCode`
+for a row in both `reference/90` and `diagnostics.md`. The guide row has a **Fix** followed by an
+action. Only the pinned older codes in `DiagnosticRowsTest` may lack it. Remove a code when it meets
+R-ERR-06. Never add one. Check processor messages under `processor/32` R-DIAG-05.
+
 ## 4. Acceptance criteria
 
 | ID | Criterion |
@@ -192,3 +213,4 @@ Hibernate 6.6 is informational. Optimisations remain subject to R-QA-17.
 | AC-QA-11 | Seeded chains of depth 1–3, joins and walks satisfy R-QA-12/16, including eligible count windows. |
 | AC-QA-12 | Startup rejects unresolved paths and cold/warm violations before timing and reports paired P and s2/s1. |
 | AC-QA-13 | Every read of an enumerated path returns `list`'s rows, `list` holds the relations of D-419, refusals are the stated ones, and the written shapes match native SQL on every Tier-1 vendor, on both Hibernate lines (R-QA-19). |
+| AC-QA-14 | Every `MqCode` has both rows and every code outside the frozen older set has a guide action (R-QA-20). |

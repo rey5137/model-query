@@ -131,7 +131,7 @@ class JoinContextWrapTest {
     void ac_spr_28_correlated_root_exists_and_both_child_correlations() {
         var sub = query.subquery(Long.class);
         refused(() -> wrapped(JoinContext.of(sub.correlate(root), cb, sub, options)), MqCode.MQ1316);
-        refused(() -> ctx.exists(PARENT, JoinContextWrapTest::wrapped), MqCode.MQ1316);
+        refused(() -> ctx.exists(PARENT, true, false, JoinContextWrapTest::wrapped), MqCode.MQ1316);
         var owner = new Outer<Account, Account>(Account.class, true);
         var parent = ctx.correlationParent(query.from(Account.class), query, null, Map.of());
         var filters = term((inner, builder) -> builder.conjunction());
