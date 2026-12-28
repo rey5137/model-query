@@ -105,8 +105,8 @@ When a query model reads an attribute of a specific subtype, rows representing o
 - **In ordering**: A treated column is nullable. Nulls sort according to the column's null precedence (`nullsFirst()`
   or `nullsLast()`). Keyset paging over a treated column hits `null` on other subtypes, failing with `MQ2202` unless
   explicit null precedence is configured with `nullsFirst()` or `nullsLast()`.
-- **In counts**: A treated column only influences counts when present in an active filter predicate or an `INNER`
-  treated join.
+- **In counts** the query keeps `LEFT` collection joins needed by selected or ordered paths.
+  Each matching element contributes a row. A parent with no match still contributes one row.
 
 ```java
 var query = QPaymentView.query()
@@ -131,13 +131,14 @@ var query = QPaymentView.query()
 
 ## Counts over the root ID
 
-When counting rows or requesting total page counts (`CountMode.TOTAL` or `executor.count(query)`), only an ungrouped
-statement with a treated node is counted fresh as `count(root.id)`. Grouped totals keep their group count, and plain
-polymorphic queries without treated nodes keep the normal count.
+For an ungrouped statement with a treated node, `executor.count(query)` and page totals with
+`CountMode.COUNT` count the untreated root ID once per result row. Grouped totals keep their group
+count, and plain polymorphic queries without treated nodes keep the normal count.
 
-Counting the untreated root entity's primary key guarantees that every matching root entity is counted exactly once:
-raw JPA queries that count treated columns or reproduce treated joins in a count query can silently drop rows or
-produce incorrect totals when outer joins are pruned.
+For example, take six parents in a JOINED hierarchy. Two have three children each and four have
+none. Select a treated child's width through a `LEFT` collection join, or use that width only to
+order the parents. Both queries return ten rows and count ten. The six children contribute six
+rows even where the width is null, and the four other parents contribute one row each.
 
 ## Entity type: `typeOf`, `ofType`, and `notOfType`
 
@@ -324,6 +325,327 @@ Execution fails with `MQ4014` before any query runs when:
 - The JPA provider does not provide a `TreatRenderer` (via `ProviderSupport#treats(emf)`).
 - The Hibernate version is outside the supported minor lines: only **Hibernate 6.6.x** and **7.4.x** are supported.
 - `hibernate.jpa.compliance.query=true` is enabled, which disables proprietary treat handling.
+
+### When a treated column is refused
+
+A treated column should give you null outside the requested subtype. If the statement cannot guarantee
+the right value, execution fails with `MQ4016` before sending SQL. An offline check cannot see this
+problem. Look for the affected path in the message. The subtype rule applies to the SQL value.
+A converter that maps null to a Java value can still give you that value outside the subtype.
+
+Suppose `Depot` extends `Post`, `Big` extends `Depot`, and `Leaf` extends `Big`. Each post points to
+another post through `next`. Only a depot has a grade. A leaf counts as a big depot.
+
+| Post id | Type | Code | Grade | Next id |
+|---|---|---|---|---|
+| 1 | Post | 1 | — | 6 |
+| 2 | Other | 2 | — | 5 |
+| 3 | Depot | 3 | 4 | 4 |
+| 4 | Big | 4 | 34 | 3 |
+| 5 | Leaf | 5 | 35 | 2 |
+| 6 | Depot | 6 | 36 | 1 |
+
+Start with this two-column query. The first value always identifies the starting post.
+
+```java
+record Row(Long id, Integer value) {}
+
+static final TableField<Post, Post> ROOT = TableField.root(Post.class);
+static final TableField<Post, Big> BIG = ROOT.treat(Big.class);
+static final TableField<Post, Post> NEXT = TableField.join(ROOT, "next", LEFT);
+static final OrderedColumnField<Row, Post, Long> ID = ColumnField.of(Row.class, ROOT, "id", Long.class);
+
+static OrderedColumnField<Row, ?, Integer> column(TableField<?, ?> path, String name) {
+    return ColumnField.of(Row.class, path, name, Integer.class);
+}
+
+static ModelQuery<Post, ?, Row> query(SelectField<Row, Integer> field, UnaryOperator<Filters<Row>> where) {
+    return ModelQuery.<Post, Row>builder(ROOT, r -> new Row(r.get(ID), r.get(field)))
+            .select(SelectSet.of(ID, field)).primaryKey(PrimaryKey.of(ID)).where(where).orderBy(ID.asc()).build();
+}
+```
+
+Hibernate checks the type around a direct column available where the path starts, including an
+inherited one. For instance, if the query starts at `Depot`, reading grade through `Big` works.
+The same applies to a column with a default, a generated value or a custom read. A filter such as
+`treat(Big).startDefault > 0` can therefore restrict a grade read to big depots. A required value
+through `Leaf` works too. The JOINED LEFT exception below applies to all these direct columns.
+
+#### The root reads a grade through Big
+
+A plain depot can supply its grade too. A query already restricted by `ofType` could return exactly
+the right rows before this check. The column check cannot use that filter as proof. On SINGLE_TABLE, read
+the grade through its declaring entity and keep the filter.
+
+```java
+var failing = query(column(BIG, "grade"), f -> f.ofType(ROOT, Big.class));
+var query = query(column(ROOT.treat(Depot.class), "grade"), f -> f.ofType(ROOT, Big.class));
+```
+
+=== "Plain JPA"
+
+    ```java
+    List<Row> rows = executor.list(query, Limit.unlimited());
+    ```
+
+=== "Spring repository"
+
+    ```java
+    List<Row> rows = repository.findAll(query, Limit.unlimited());
+    ```
+
+Both definitions intend the same two rows, `(4, 34)` and `(5, 35)`. Adding this filter to a query that
+didn't have it would remove the other posts. On JOINED without a discriminator an earlier type-filter
+check can itself refuse the query on Hibernate 6.6.
+
+#### The next post supplies a grade through LEFT
+
+On JOINED, post 4 points to a plain depot. Its treated grade should be null. Reading 4 instead would
+even make the grade equal to post 4's code. A `distinctFromColumn` or `notDistinctFromColumn` filter
+may have returned the right rows and count as long as every leaked grade differed from the code.
+Equality reverses the answer, so both comparisons are refused too. Use INNER if you only want posts
+whose next post is a Big or a Leaf.
+
+```java
+var failing = query(column(NEXT.treat(Big.class), "grade"), f -> f);
+var inner = TableField.<Post, Post>join(ROOT, "next", INNER).treat(Big.class);
+var query = query(column(inner, "grade"), f -> f);
+```
+
+=== "Plain JPA"
+
+    ```java
+    List<Row> rows = executor.list(query, Limit.unlimited());
+    ```
+
+=== "Spring repository"
+
+    ```java
+    List<Row> rows = repository.findAll(query, Limit.unlimited());
+    ```
+
+INNER returns `(2, 35)` and `(3, 34)`. It drops posts 1, 4, 5 and 6, which LEFT would keep with null grades.
+
+#### The next post supplies a code through LEFT
+
+On JOINED without a discriminator, selecting only the inherited code through this LEFT step can lose
+the code even for a Big. If you want the next post's code for every type, remove the treat.
+
+```java
+var failing = query(column(NEXT.treat(Big.class), "code"), f -> f);
+var query = query(column(NEXT, "code"), f -> f);
+```
+
+=== "Plain JPA"
+
+    ```java
+    List<Row> rows = executor.list(query, Limit.unlimited());
+    ```
+
+=== "Spring repository"
+
+    ```java
+    List<Row> rows = repository.findAll(query, Limit.unlimited());
+    ```
+
+All six posts remain. Their values are `6, 5, 4, 3, 2, 1` instead of `null, 5, 4, null, null, null`.
+If you need those nulls and also want a plain column from Big's own table, selecting it through
+the same treat keeps the subtype table in the query. This cannot fix the grade example above.
+
+On JOINED, a LEFT association below the same treat can keep the subtype table needed for the code. That preserves
+the original rows and nulls when you already need the association. It cannot limit grade to Big.
+
+#### Two treats share a join
+
+Hibernate combines the types requested on one join. An untreated read of the joined entity's
+id or another attribute can also lift the restriction, even in a filter or order key.
+A plain column can still work if it gives null on other types and absent targets.
+For example, you can read the next post's code alongside the width declared by Big.
+
+Even with INNER, asking for the next depot's code
+alongside the next big depot's grade can show a plain depot's grade. If you want the grades of **all**
+depots, use the wider treat for both columns. Here the extra selection requests code too.
+
+```java
+var next = TableField.<Post, Post>join(ROOT, "next", INNER);
+var depot = next.treat(Depot.class);
+var grade = column(depot, "grade");
+var code = column(depot, "code");
+var query = ModelQuery.<Post, Row>builder(ROOT, r -> new Row(r.get(ID), r.get(grade)))
+        .select(SelectSet.of(ID, grade, code)).primaryKey(PrimaryKey.of(ID)).orderBy(ID.asc()).build();
+```
+
+The same four posts remain. Posts 1 and 4 now get grades 36 and 4 where a Big-only read wanted null.
+For disjoint types on JOINED, a shared INNER join can even keep unrelated posts. Run one INNER query
+per type, for example `query(column(next.treat(Big.class), "width"), f -> f)` for posts 2 and 3
+and `query(column(next.treat(Other.class), "otherNo"), f -> f)` for post 5.
+
+#### When the same join has two jobs
+
+On SINGLE_TABLE and TABLE_PER_CLASS, Hibernate can limit a treated LEFT join to the requested
+types even where you need the original join. A further join or a test on the entity itself
+can then miss other posts. Give the second to-one read an alias unused anywhere in the statement.
+In this SINGLE_TABLE example the treated join already uses `"independent"`, so choose `"fresh"`.
+
+```java
+var next = NEXT.as("independent");
+var width = column(next.treat(Big.class), "width");
+var fresh = NEXT.as("fresh");
+var unsafeCode = column(TableField.join(next, "next", LEFT), "code");
+var code = column(TableField.join(fresh, "next", LEFT), "code");
+
+var query = ModelQuery.<Post, Row>builder(ROOT, r -> new Row(r.get(ID), r.get(width)))
+        .select(SelectSet.of(ID, width, code)).primaryKey(PrimaryKey.of(ID)).orderBy(ID.asc()).build();
+```
+
+Selecting `unsafeCode` instead of `code` is refused. The independent join keeps all six posts.
+For an entity test, change `cb.isNotNull(next.resolve(j))` to
+`cb.isNotNull(fresh.resolve(j))` inside `customize`. This keeps all six here because every
+post has a next post. A missing next post would fail the test.
+
+The same risk applies when a subquery reads the untreated outer join, even on INNER.
+Give the outer reference its own to-one join too.
+
+```java
+var unsafe = query(width, f -> f.exists(SubSelect.of(ID),
+        (a, o) -> a.compare(column(ROOT, "code"), Op.EQ, o.column(column(next, "code")))));
+var safe = query(width, f -> f.exists(SubSelect.of(ID),
+        (a, o) -> a.compare(column(ROOT, "code"), Op.EQ, o.column(column(fresh, "code")))));
+```
+
+Here every code has a match. LEFT keeps all six posts, with widths only for posts 2 and 3.
+Starting both paths with INNER keeps just posts 2 and 3.
+
+If the association belongs to Big, a second untreated join cannot reach it. There is no
+equivalent single read for this LEFT path. Start a second query at Big.
+
+```java
+var unsafe = query(column(TableField.join(NEXT.treat(Big.class), "via", LEFT), "code"), f -> f);
+var big = TableField.root(Big.class);
+var key = ColumnField.of(Row.class, big, "id", Long.class);
+var via = column(TableField.join(big, "via", LEFT), "code");
+var values = ModelQuery.<Big, Row>builder(big, r -> new Row(r.get(key), r.get(via)))
+        .select(SelectSet.of(key, via)).primaryKey(PrimaryKey.of(key)).orderBy(key.asc()).build();
+```
+
+With `via` pointing back to the same Big, this returns only `(4, 4)` and `(5, 5)`.
+Match the next post's id to the first value and leave unmatched posts empty.
+
+#### When one parent has children of several types
+
+Suppose instead that all six posts point to post 1 and `children` is the inverse of `next`.
+On SINGLE_TABLE and TABLE_PER_CLASS a treated LEFT collection can hide children. A parent
+with only one child can conceal this problem. The filter must need a non-null value from
+one of the types the join is treated as. With two treats, either one suffices. An OR that
+requires a different type on each arm is still refused. Other checks still apply, including
+the TABLE_PER_CLASS check for extra tables in the union.
+
+```java
+var children = TableField.<Post, Post>join(ROOT, "children", LEFT);
+var width = column(children.treat(Big.class), "width");
+var unsafe = query(width, f -> f);
+var matching = query(width, f -> f.isNotNull(width));
+var child = TableField.<Post, Post>join(ROOT, "children", INNER);
+var onlyBig = query(column(child.treat(Big.class), "width"), f -> f);
+var all = query(column(child, "code"), f -> f);
+```
+
+On SINGLE_TABLE the filter keeps the two non-null widths, 54 and 55. INNER keeps both Big
+children even if a width is null. To get all six children, run `all` separately. Adding a
+second collection join can multiply the rows. For paging, include a child key in the order
+to break ties between children of the same parent.
+
+#### When a default can appear on another type’s row
+
+Suppose `Big.active` has a database default. With JOINED, a plain depot has no row in the Big
+table. With TABLE_PER_CLASS the other branches supply null. In both cases read `active` just as
+you would a plain column of Big. A default on `Depot.grade` still belongs to all depots.
+
+With SINGLE_TABLE, a plain depot can get the default too. Require Big rows, for example with
+`Big.width > 0` if only positive widths count. A missing target gives null even with a default.
+A wider read on the same join can remove the restriction.
+
+These rules also apply to database-generated values and embedded fields. A timestamp set in
+memory by `@CreationTimestamp` follows the plain column rules. Map schema defaults explicitly.
+If the message says defaults could not be read, restore the Model Query integration when building
+the session factory or start at `Big` if only big depots are wanted.
+
+Check every mapping of the same physical table and column, even a read-only alias. If the
+mapping promises nulls on other types' rows, keep those nulls in old data, triggers and any
+defaults or generated values the mapping doesn't declare.
+
+A simple type such as `integer`, `varchar(20)` or `numeric(19,2)` can establish that the mapping
+sets no default. Nonblank `@Column(options = …)` on Hibernate 7 or any suffix in `columnDefinition`
+can supply values on other types' rows. Even a harmless suffix blocks this proof. Move a check
+constraint out of the definition on SINGLE_TABLE.
+
+```java
+// Before
+@Column(name = "safe_no", columnDefinition = "integer check (safe_no > 0)")
+Integer safeNo;
+```
+
+```java
+// After
+@org.hibernate.annotations.Check(constraints = "safe_no > 0")
+@Column(name = "safe_no")
+Integer safeNo;
+```
+
+This keeps all six posts with nulls outside Big. If you only want matching rows instead,
+use `query(column(BIG, "safeNo"), f -> f.isNotNull(column(BIG, "width")))` for posts 4 and 5.
+
+#### Calculations can give a value for a missing row
+
+Unless Hibernate checks the type around the whole read, formulas and custom reads require
+a matching row of the requested type. A LEFT join can miss its target. Even a RIGHT join
+on a separate path can leave the calculation without a row. For example, on JOINED the
+following fields cannot be selected together.
+
+```java
+var required = TableField.<Post, Post>join(ROOT, "next", INNER).treat(Big.class);
+var right = TableField.<Post, Post>join(ROOT, "next", RIGHT).as("unmatched");
+var unsafe = column(required, "calculated");
+var code = column(right, "code");
+```
+
+Keep the RIGHT join and the target id in the first read. Use the Big root and key above
+in a separate query and match by target id. Leave missing values empty.
+
+```java
+var value = column(big, "calculated");
+var values = ModelQuery.<Big, Row>builder(big, r -> new Row(r.get(key), r.get(value)))
+        .select(SelectSet.of(key, value)).primaryKey(PrimaryKey.of(key)).orderBy(key.asc()).build();
+```
+
+The second query returns only `(4, 54)` and `(5, 55)`.
+
+A filter through an association declared on Depot can give the right rows today yet be refused.
+For example, if `onward` points back to the same depot, a LEFT join through Big followed by
+`onward.code > 0` keeps posts 4 and 5. Require `Big.width > 0` too, or join `onward` with INNER.
+Both keep those same two posts here. The width filter drops nonpositive and null widths in other
+data. INNER drops unmatched rows, which the code filter already excludes.
+
+A formula such as `coalesce(width, 0)` can give you zero for an absent Big. A custom SQL read on a
+column can do the same. If you only need big depots with positive width, require their plain width.
+
+```java
+var query = query(column(BIG, "calculated"), f -> f.gt(column(BIG, "width"), 0));
+```
+
+Only posts 4 and 5 remain, with values 54 and 55. Run either query as follows.
+
+=== "Plain JPA"
+
+    ```java
+    List<Row> rows = executor.list(query, Limit.unlimited());
+    ```
+
+=== "Spring repository"
+
+    ```java
+    List<Row> rows = repository.findAll(query, Limit.unlimited());
+    ```
 
 ### Capability refusal (`MQ4016`)
 

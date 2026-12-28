@@ -16,6 +16,7 @@ import static jakarta.persistence.criteria.JoinType.LEFT;
 import static jakarta.persistence.criteria.JoinType.RIGHT;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.tck.harness.TckDatabase;
 import com.rey.modelquery.tck.harness.TckTest;
 import com.rey.modelquery.tck.src.PathReads.Case;
@@ -103,6 +104,10 @@ class WrittenReadsAgreeTest {
                     : "(select p.* from agree_posts p where p.dtype = 'AgreeDepot')";
             String asDepot = " from agree_posts r left join " + depots + " d on d.id = r.id";
             try (var factory = AgreeEntities.posts(db, strategy)) {
+                if (strategy == InheritanceType.SINGLE_TABLE) {
+                    PathReads.refused(factory, TreatedPathReadsAgreeTest.kind(strategy, 1, false), AgreeEntities.IDS,
+                            of(List.of(LEFT, INNER), SELECT, 1, FILTER, 2), MqCode.MQ4016);
+                }
                 assertAsWritten(db, factory, List.of(
                         new Written<>(root, of(List.of(LEFT, INNER), SELECT, 1, EXISTS, 2), "select r.id, d.grade"
                                 + asDepot + " where exists (select 1 from agree_posts o where o.id = d.onward_id"
@@ -110,8 +115,9 @@ class WrittenReadsAgreeTest {
                         new Written<>(root, of(List.of(LEFT, RIGHT), CASE, 1, OR, 2), "select r.id,"
                                 + " case when r.id <= 7 then d.grade else 0 end" + asDepot
                                 + " right join agree_posts o on o.id = d.onward_id where o.code = 2 or r.id <= 7"),
-                        new Written<>(TreatedPathReadsAgreeTest.kind(strategy, 1, false), of(List.of(LEFT, INNER),
-                                SELECT, 1, FILTER, 2), "select r.id, a.grade from agree_posts r left join " + depots
+                        new Written<>(TreatedPathReadsAgreeTest.kind(strategy, 1, false), of(List.of(
+                                strategy == InheritanceType.SINGLE_TABLE ? INNER : LEFT, INNER), SELECT, 1, FILTER, 2),
+                                "select r.id, a.grade from agree_posts r left join " + depots
                                 + " a on a.id = r.next_id join agree_posts o on o.id = a.onward_id"
                                 + " where o.code in (1, 2)"),
                         new Written<>(TreatedPathReadsAgreeTest.kind(strategy, 2, false), of(List.of(RIGHT, LEFT),

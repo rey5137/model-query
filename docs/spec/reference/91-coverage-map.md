@@ -171,6 +171,7 @@ RFC 0004 (rey5137/model-query#29) is mapped the same way, by its own sections, a
 | M52.30 (D-425) | `RIGHT` and `FULL` in write key selects, AC-WRT-60 (TCK `RightPathWriteTest`) | `api/14` R-WRT-17 |
 | M52.31 (D-426) | `on(...)` in `exists`, AC-FLT-52 (TCK `CustomPredicateJoinConditionTest`) | `api/12` R-FLT-11 |
 | M52.32 (D-431) | RIGHT joins, AC-FLT-63, AC-COL-79, AC-ERR-03, AC-QA-15 | R-FLT-27, R-EXE-16, R-VND-26, R-QA-19 |
+| M52.44 (D-432) | AC-COL-80–81, AC-ERR-04–05, AC-QA-16–17 | R-COL-35, R-VND-26, R-ERR-06, R-QA-19 |
 | M52.40 (D-427) | Multi-table deletes, AC-WRT-61 (TCK `OwnCollectionDeleteTest`) | `api/14` R-WRT-11, R-WRT-17 |
 | M52.42 (D-428) | Restrictions, AC-WRT-62 (TCK `RestrictedDeleteTest`) | `api/14` R-WRT-11, `vendor/40` R-VND-13 |
 | M52.28 (D-419) | Every read of a path agrees, by enumeration, AC-QA-13 (TCK `ToOneReadsAgreeTest`, `EmbeddableReadsAgreeTest`, `EntityJoinReadsAgreeTest`, `TreatedRootReadsAgreeTest`, `TreatedPathReadsAgreeTest` on H2; `WrittenReadsAgreeTest`, Tier 1; both Hibernate lines) | `delivery/60` R-QA-19 |

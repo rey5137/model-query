@@ -110,8 +110,32 @@ public final class TableField<P, T> {
 
     /**
      * This node read as a strict entity subtype, sharing its treated Criteria node per statement (R-COL-34).
+     * A column declared between the path's type and the requested subtype can expose other rows' values.
+     * A wider treat or an untreated read on the same join can lift its type restriction. A plain
+     * column, including a timestamp set in memory, needs that restriction or must stay null on
+     * other types and missing targets. Hibernate checks the type around a direct column available
+     * at this step, including inherited columns with defaults, generated values or custom reads.
+     * Without that check, a default or database-generated value needs restricted rows if the
+     * table is shared with other types. A missing row still gives null. Formulas and custom reads
+     * without a type check require a present subtype row. Even a sibling {@code RIGHT} can lose it.
+     * Check defaults and generators on every mapping of the same column. Other types' rows must
+     * stay null where the mapping promises that, including existing data and values set by triggers.
+     * <p>
+     * Hibernate can also hide rows needed by another use of the same join. Use a separate named
+     * to-one join for a correlated read, even on {@code INNER}. Outside JOINED, do the same for
+     * further joins or entity expressions on a treated {@code LEFT} join. Read associations of the
+     * downcast separately from the subtype. A treated {@code LEFT} collection outside JOINED needs
+     * a filter requiring a non-null value from one of its treated types. Fetch all elements in a
+     * second query without treating them.
+     * <p>
+     * The statement check refuses an unsafe read with {@code MQ4016}. For a root restricted by {@code ofType},
+     * keep that filter and treat as the declaring entity for the column. For a joined path use {@code INNER}
+     * if unmatched rows may drop. On JOINED without a discriminator a {@code LEFT} to-one can also lose a
+     * root column's value. Read it without treating the path if values of every type are wanted.
+     * <p>
      * On JOINED, a RIGHT step can include other subtypes ({@code MQ4016} at execution). Require the subtype
-     * with a test such as {@code isNotNull} on a column of the requested subtype or the step's own entity.
+     * with a test such as {@code isNotNull} on a plain column declared by the subtype
+     * or available on the step itself, including inherited attributes.
      * A column of an intermediate entity, a null-safe comparison or a function does not establish the subtype.
      * Alternatively use LEFT if unmatched targets can go, or start the query at the target.
      *

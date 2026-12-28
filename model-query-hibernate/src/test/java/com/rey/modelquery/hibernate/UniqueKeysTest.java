@@ -283,6 +283,38 @@ class UniqueKeysTest {
     }
 
     @Test
+    void ac_vnd_27_failed_column_and_key_captures_are_independent() {
+        try (SessionFactory sf = factory()) {
+            var factory = sf.unwrap(SessionFactoryImplementor.class);
+            var registry = new StandardServiceRegistryBuilder()
+                    .applySetting(AvailableSettings.JAKARTA_JDBC_URL, "jdbc:h2:mem:separate-captures").build();
+            try {
+                var metadata = new MetadataSources(registry).addAnnotatedClass(Owner.class).buildMetadata();
+                var integrator = new HibernateUniqueKeys();
+                for (int failure : List.of(1, 2)) {
+                    integrator.disintegrate(factory, null);
+                    int[] calls = {0};
+                    Metadata partial = (Metadata) Proxy.newProxyInstance(Metadata.class.getClassLoader(),
+                            new Class<?>[] {Metadata.class}, (proxy, method, args) -> {
+                                if (method.getName().equals("getEntityBindings") && ++calls[0] == failure) {
+                                    throw new NoSuchMethodError("moved");
+                                }
+                                return method.invoke(metadata, args);
+                            });
+                    integrator.integrate(partial, null, factory);
+                    assertThat(HibernateUniqueKeys.uniqueKeys(factory, Owner.class).isPresent())
+                            .isEqualTo(failure == 1);
+                    assertThat(HibernateColumnRules.defaults(factory, Owner.class, "id"))
+                            .isEqualTo(failure == 1 ? HibernateColumnRules.Defaults.UNKNOWN
+                                    : HibernateColumnRules.Defaults.NONE);
+                }
+            } finally {
+                StandardServiceRegistryBuilder.destroy(registry);
+            }
+        }
+    }
+
+    @Test
     void ac_vnd_25_reads_the_boot_key_map_without_cleansing_it() throws IllegalAccessException {
         try (SessionFactory sf = factory()) {
             var registry = new StandardServiceRegistryBuilder()

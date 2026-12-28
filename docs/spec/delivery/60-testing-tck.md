@@ -144,7 +144,7 @@ D-429 adds a thirteenth site, a custom `isNull` beside the existing `isNotNull` 
 Derive the missing targets from the fixture, including rejected conditions and required steps. A required
 step with no target cannot match even a null test. An empty answer here must match that reference. Keep
 the existing empty-result limit for the original sites. Compare 25 shapes with hand-written SQL on each
-vendor. Both Hibernate lines have these floors (48,044 agreeing in all) and exact list refusals.
+vendor. Both Hibernate lines have these floors (47,342 agreeing in all) and exact list refusals.
 The two `MQ1326` columns count conflicting reads first, then unproven collection filters (R-FLT-27, R-EXE-16).
 
 | Kind | Agree | Two reads | Collection | Other refusals |
@@ -153,11 +153,77 @@ The two `MQ1326` columns count conflicting reads first, then unproven collection
 | Embeddable | 10,846 | 18 | 368 | 0 |
 | Entity join | 18,456 | 8 | 656 | `MQ1302` 294, `MQ1304` 3,294, `MQ1311` 2,412, `MQ1911` 698 |
 | Treat of the root, each strategy | 1,890 | 0 | 0 | `MQ4016` 5,000 |
-| Treat of a path, `SINGLE_TABLE` | 2,139 | 0 | 0 | `MQ4016` 23,445 |
+| Treat of a path, `SINGLE_TABLE` | 1,437 | 0 | 0 | `MQ4016` 24,147 |
 | Treat of a path, `JOINED` | 1,977 | 0 | 0 | `MQ4016` 23,607 |
 
 Of the last row, 162 lists now refuse under R-VND-26. Exactly 117 previously refused lists now also
 refuse their formerly admitted count. Count those separately without adding them to the list total.
+
+D-432 moves 702 SINGLE_TABLE paths with a descendant below a treated LEFT join to `MQ4016`.
+For the rooted comparison use INNER on a required treated step where the all-LEFT reference is
+refused. A count that retains a required path retains its LEFT suffix too. Compare every surviving
+count with the rows of the retained terms. In the written shapes, test both the rejected LEFT step
+and its equivalent INNER step where an INNER descendant already requires the treated row.
+
+*Treated column coverage (D-432, R-QA-19).* The following inventory counts permanent assertions.
+`TreatedColumnTest` is the test unless named otherwise. Untested means no dedicated D-432 assertion.
+
+- **Join type and node.** AC-QA-16 crosses root, LEFT, INNER, RIGHT, LEFT to-many and a second treat
+  after an association below a treat. `TreatDefinitionTest` checks `MQ1106` for a treat directly on
+  a treat or on an entity join (AC-COL-48, AC-COL-77).
+  AC-COL-80 includes missing targets, repeated children, a null on a matching row and two associations.
+- **Strategy and declaring class.** AC-QA-16 takes the metamodel's own, root, intermediate (one and two
+  levels, including abstract), mapped superclass above and between, and deeper declarations for a leaf and
+  a non-leaf target. For 252 select, filter and count requests per mapping, correct totals on 6.6 / 7.4
+  are SINGLE_TABLE 191 / 191, JOINED 141 / 129, JOINED with discriminator 134 / 123 and TABLE_PER_CLASS
+  142 / 133. The rest get `MQ4016` or, for a deeper attribute unavailable on the target, also `MQ1002`.
+- **Start, sibling and expression.** AC-QA-16 also crosses a hierarchy root, intermediate root and
+  LEFT, INNER and RIGHT joins with no sibling, narrower, wider and disjoint treats. It checks plain
+  own and intermediate columns, a formula and a custom SQL read. On both lines SINGLE_TABLE admits
+  28 of 80 and each JOINED variant admits 21 of 80. TABLE_PER_CLASS admits 11 of 60, omitting the
+  formula that would refer to an unavailable column in other union branches. The rest get `MQ4016`.
+- **Start columns.** AC-QA-16 checks select, order, filter, count and proof for an intermediate
+  column across root, LEFT, INNER, RIGHT and LEFT to-many, including a missing target. Plain,
+  defaulted, generated and custom reads each admit 23, 21, 23 and 9 of 25 on SINGLE_TABLE,
+  JOINED, JOINED with discriminator and TABLE_PER_CLASS respectively. The rest get `MQ4016`.
+  AC-COL-80 checks a subtype default on a root and LEFT join against a parent row inserted
+  without the column, including the shared table's actual default and the other mappings without
+  a defaults snapshot. It covers timestamps generated in memory and on execution and quoted column
+  definitions.
+  AC-ERR-04 checks missing defaults. AC-VND-27 checks independent capture of keys and defaults.
+- **Other reads on the same step.** AC-QA-16 rotates start, intermediate and subtype attributes
+  across eleven companions, three clauses (select, filter, order) and five nodes (root, LEFT,
+  INNER, RIGHT and to-many). It checks plain, calculated, custom, generated and default values,
+  including embedded paths. Of 165 cases per mapping, SINGLE_TABLE admits 38, JOINED 58, JOINED
+  with a discriminator 60 and TABLE_PER_CLASS 16. The others get `MQ4016` or the earlier `MQ1002`
+  for an embedded path that cannot be resolved on the step.
+- **Shared joins and storage.** AC-QA-17 checks mixed children with wider, narrower and disjoint
+  treats, a filter on either and an OR across both. Of 27 reads per strategy on each line,
+  SINGLE_TABLE compares 18. TABLE_PER_CLASS compares six counts. Ordering by the untreated code
+  keeps a concrete branch in the union, so the list and page fail an earlier check. All other
+  reads in these 54 cases get `MQ4016`.
+  AC-ERR-05 checks list, page and total for INNER,
+  filtered LEFT and separate child reads. It also covers a second to-one alias for a further join,
+  an entity predicate and an outer reference in EXISTS, a subtype association and a RIGHT sibling.
+  AC-COL-81 checks aliases, a long quoted default at boot, nested comments and a check moved to
+  `@Check`. `HibernateColumnRulesTest` checks plain types and rejects suffixes for the null proof.
+- **Attribute kind.** AC-COL-80 checks a mapped superclass with an attribute override, an embedded
+  id (earlier composite-id refusal) and a default on a subtype secondary table on
+  SINGLE_TABLE (earlier secondary-table refusal on JOINED).
+  AC-QA-16 tests basic values. `GeneratedTreatJoinTest` covers inherited id beside
+  an own column (AC-COL-47). `TreatMappingVariantsTest` covers embeddable and to-one key paths.
+  AC-COL-80 covers to-one and collection joins. **Untested** across declaring entities are version,
+  enum, converted, component, foreign key as id, element collection and unknown mappings.
+- **Use.** AC-COL-80 tests own and root values in OR, NOT, coalesce, order, keyset order and source
+  projections. Its CASE condition, exists and sub-select filters get `MQ4016`. AC-ERR-04 covers
+  `ofType` and both null-safe column comparisons. **Untested** as a cross-product are other operators
+  (including ne, notIn, range and pattern filters). AC-ERR-04 checks wider and disjoint siblings,
+  calculated reads and rewrites. AC-COL-80 checks inherited and deeper filter proofs and a LEFT
+  association below the same treat.
+- **Statement and count mode.** AC-ERR-04 checks list, count, offset (COUNT, NO_COUNT, ONLY_COUNT,
+  INLINE_COUNT), keyset and export, including a pruned count projection. **Untested** in this
+  permanent matrix are insert-select and chunked update and delete keys with treated columns.
+- **Hibernate line and database.** H2 on 6.6 and 7.4. **Untested** for this matrix on PostgreSQL and MySQL.
 
 **R-QA-17** Apply RFC 0029 Part C to every optimisation. Its adoption decision records the reference switch, the
 catalogue with path assertions and fault tests, the benchmark result, and the supported reference path (R-REL-16).
@@ -219,3 +285,5 @@ R-ERR-06. Never add one. Check processor messages under `processor/32` R-DIAG-05
 | AC-QA-13 | Every read of an enumerated path returns `list`'s rows, `list` holds the relations of D-419, refusals are the stated ones, and the written shapes match native SQL on every Tier-1 vendor, on both Hibernate lines (R-QA-19). |
 | AC-QA-14 | Every `MqCode` has both rows and every code outside the frozen older set has a guide action (R-QA-20). |
 | AC-QA-15 | Pin each D-431 refusal by shape and code, including the count-only cases, on both lines (R-QA-19). |
+| AC-QA-16 | Cross declaration, target, node and strategy for selects, filters and counts on both lines (R-QA-19). |
+| AC-QA-17 | Check both treats of a mixed collection against Java rows, pages and totals (D-432). |

@@ -31,6 +31,27 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Changed
 
+- **Breaking change** — Some reads through `treat` now fail with `MQ4016` before SQL. Hibernate can
+  hide rows another use of the join needs. Build a correlated to-one read from `next.as("independent")`,
+  even on INNER. Outside JOINED, use that independent path for a further join or entity expression
+  on a treated LEFT step. For an association on the downcast, start a second query at the subtype.
+  A treated LEFT collection outside JOINED now requires a filter that needs a non-null value from
+  one of the treated types. Use INNER for matching elements only. Read all elements in a second
+  query without treating them. A second collection join can multiply the rows.
+  A wider treat or untreated read can also remove the type restriction. On shared tables, defaults
+  and generators on any mapping of a column matter. Move check constraints out of `columnDefinition`
+  to `@Check`. Keep other types' stored values null where the mapping promises that. A direct column
+  available at the start retains its type check. For an unguarded calculation beside RIGHT, read
+  the subtype separately and match by id. A plain subtype column required by the filter can also
+  restrict the rows when only matching values are wanted.
+  A column declared between the path's type and the requested subtype can expose other rows' values in a
+  filter or count. This includes `distinctFromColumn` and `notDistinctFromColumn` comparisons whose
+  results happened to be correct. A root column selected through a LEFT to-one on JOINED without a
+  discriminator can lose matching values. Look for the treated path in the error. For a root restricted by `ofType`,
+  keep the filter and read through the declaring entity. Use INNER if unmatched rows can drop, or read
+  a root column without `treat` for values of every type. See the
+  [examples and resulting rows](docs/site/docs/inheritance-roots.md#when-a-treated-column-is-refused).
+
 - **Breaking change** Some reads with `RIGHT` now fail before SQL, including counts. Look for
   `MQ1326` when a collection filter can match without the root or a subquery and an `or` or `not`
   read the same `RIGHT` step below `INNER`. Try `exists` for a positive collection test. Express

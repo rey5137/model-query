@@ -107,6 +107,25 @@ attribute on rows of the subtype and its own subtypes, and NULL on every other r
   the path of a selected or ordered `LEFT` to-many join *(D-407)*;
 - for every nullability rule the column is nullable, whatever the attribute's mapping says.
 
+Check the whole statement before SQL (R-VND-26, D-432). A type restriction must preserve the rows
+and values needed by every other use of the join. Otherwise refuse with `MQ4016`. An untreated outer
+reference in a subquery can change which rows survive. On SINGLE_TABLE and TABLE_PER_CLASS a treated
+LEFT join cannot have another join below it or its treat, or supply the entity itself in an expression.
+A treated LEFT collection on either strategy also requires a WHERE filter that needs a non-null value
+from one of the types the join is treated as. Each column still has to give the right value separately.
+
+A direct physical column available on the starting type has a type test around the read, including a
+custom read, default or generated value. A JOINED LEFT to-one without a discriminator can lose the
+subtype table for a projection. Otherwise stored columns need restricted rows or guaranteed nulls
+outside the subtype. A default or generator on any alias of a shared column can defeat that guarantee.
+Keep other types' stored values null when the mapping declares no source for them. A missing row gives
+a null stored column. Without a type test, formulas and custom reads need a present subtype row.
+Any RIGHT join in the statement can leave it absent.
+
+For an intermediate declaration on a root restricted by `ofType`, keep that filter and read through
+the declaring entity. Changing LEFT to INNER drops unmatched rows. A converter can map SQL NULL
+to a non-null Java value.
+
 A treated column in `GROUP BY`, under an aggregate or as a window function's argument, directly or inside an `Expr`,
 in a query or a source body, is `MQ4016` before any statement (D-221): a provider narrows a grouped statement to the
 subtype, and no window over a treated argument was measured (D-162). A correlated count whose
@@ -971,6 +990,8 @@ the planner must see as a literal (a partial index's predicate, a selective enum
 | AC-COL-77 | A `treat` of an entity join's root is `MQ1106` naming the join, for either join kind, under a `named(...)` copy, and when `withParent` or `under` moves a treated node onto it; a treated to-one below the root is allowed and is the site of an association join (R-COL-34, D-379, D-399). Tests: `ac_col_77_*`. |
 | AC-COL-78 | An embeddable's `on(...)` outside `WHERE` is `MQ1108`, even for `INNER`, in either order (R-COL-04). |
 | AC-COL-79 | A treated RIGHT step on JOINED needs proof that other subtypes drop, even for counts (R-VND-26). |
+| AC-COL-80 | A treated value meets R-COL-35 or is refused. Test the D-432 exceptions against native SQL. |
+| AC-COL-81 | Check defaults and generators across aliases and accept only plain type definitions for proof (D-432). |
 
 AC-COL-36..39, 41 and 42 run on every Tier-1 vendor and both Hibernate lines. Each scalar terminal selects,
 filters and orders. AC-COL-41 covers all R-COL-33 refusals, including generated annotations and

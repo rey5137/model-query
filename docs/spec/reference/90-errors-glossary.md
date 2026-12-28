@@ -46,6 +46,8 @@ R-QA-20 covers the checks.
 |---|---|
 | AC-ERR-02 | Each reason for `MQ1108` and `MQ1325` has an exact code and full message test. The rewrites in the guide return the stated rows against native SQL (R-ERR-06). |
 | AC-ERR-03 | Both `MQ1326` reasons and the new `MQ4016` reason give exact messages and tested fixes (R-ERR-06). |
+| AC-ERR-04 | Diagnose an unsafe treated column or missing subtype table before SQL (R-ERR-06). |
+| AC-ERR-05 | Name the affected paths, row loss or value risk and tested rewrite for shared uses (D-432). |
 
 ## 2. `MQ1xxx` — query definition
 
@@ -305,7 +307,7 @@ The runtime check shares one processor code.
 
 | `MQ4014` | Ranked child preflight requires a provider padding bound even without an `IN` filter (`api/15` R-FCH-27, D-348). The persistence provider lacks a renderer the query needs: a source, an ordered sub-query, a source feature or a treated path. `ProviderSupport#sources()`, `subqueries()` or `treats(emf)` is empty — `treats(emf)` on a Hibernate minor outside 6.6.x and 7.4.x included — there is no `ProviderSupport`, Hibernate's `hibernate.jpa.compliance.query=true` refuses `first` or a treated path, a `typeOf` or a non-empty `ofType`/`notOfType` (no `TreatRenderer`; for `ofType`/`notOfType` also no metamodel from the executor), a `SourceRenderer` default refuses recursive CTEs, joined sources (`join`), windows or set operations, or a tree renderer returns no duplicate-key check (`RecursiveCte.duplicateKey` is `null`), or an operator that `requires` an `OperatorFeature` is rendered with no operator gate or with a gate whose provider fact (`ProviderSupport#operators(emf, feature)`, false by default and with no `ProviderSupport`) answers false, or an `Agg.avgExact` has no `AggregateRenderer#exactAverage`, or an `Agg.firstBy` has no `AggregateRenderer#firstBy` (or no native `FILTER` form when filtered), after the vendor check (`MQ4015`) passed. At build time, before any statement; `PortabilityCheck` reports the reason per declared target with no database; also a missing `ProviderSupport#entityJoins()` hook or one unable to attach to the root, after vendor `MQ4015` and the SourceRenderer `MQ4014` (R-SRC-24, R-VND-32, D-193); also an `EntityJoinRenderer` that does not call `on` exactly once, returns a join other than the one it passed to `on`, or returns one with no `ON` (read through `Join#getOn` or a public `getOn()` on a public type the returned object implements; none means unverified), or whose `getOn` throws or cannot be invoked, naming the renderer class (R-VND-32, AC-VND-22, D-196) | `api/10` R-COL-32, `api/17` R-SRC-11, R-SRC-14, R-SRC-22, `vendor/40` R-VND-21, R-VND-25, R-VND-26, R-VND-23, R-COL-36, R-FLT-28, R-FLT-20, R-AGG-16, R-AGG-18, R-VND-30, D-143, D-147, D-150, D-154, D-167 |
 | `MQ4015` | A vendor fact only: the target's vendor lacks a source, operator or aggregate feature. `VendorProfile#sources(SourceFeature)` answers false for a source feature the query uses (a joined source's included: `CTE` on `OTHER`, `RECURSIVE_COMPOSITE_KEY` for a joined walk on H2; an entity join anchored on a joined source needs `CTE`, one anchored on the root's columns needs none, R-SRC-25), `VendorProfile#operators(OperatorFeature)` answers false for the feature an `op` requires (checked before the provider's `MQ4014`), `VendorProfile#aggregates(AggregateFeature)` answers false for `FIRST_BY` under an `Agg.firstBy` (checked before the provider's `MQ4014`), or a recursive source's `maxDepth + 2`, a joined walk's included, exceeds `VendorProfile#maxRecursionDepth()`. The message names the feature or the depth, the vendor and the query (for an `op`, the operator and the column); before any statement. Missing provider renderers, including `SourceRenderer` defaults, are MQ4014 | `api/17` R-SRC-08, R-SRC-11, R-SRC-21, R-SRC-25, `vendor/40` R-VND-21, R-VND-22, R-VND-23, D-143, D-150, D-167, D-197 |
-| `MQ4016` | Unsafe subtype read or write, including extra subtypes on RIGHT. | R-COL-35–36, R-VND-26, R-WRT-11 |
+| `MQ4016` | Unsafe subtype read or write, including shared joins and columns. | R-COL-35–36, R-VND-26, R-WRT-11 |
 | `MQ4018` | Profile supports `RECURSIVE` but lacks `RECURSIVE_DERIVED_READ` at this version. | R-SRC-11, D-269 |
 | `MQ4019` | Profile supports `RECURSIVE` but lacks `CHECKED_TREE_READ` at this version. | R-SRC-11, D-303 |
 | `MQ4020` | GraphQL schema does not match the model mapping. | `integration/51` R-GQL-03, D-328 |
@@ -330,7 +332,17 @@ ordering on JOINED roots without a discriminator. Mapping variants and composite
 support. A required hidden id anchor rules out `distinct()` and non-ALL set operations, including
 nested ones, and branches with incompatible id types or grouped, recursive or source-over-source
 branches that cannot project the anchor. Preflight rejects narrowed or unrecognised translations
-and treated RIGHT steps that could keep other subtypes. All checks precede SQL. A wrapped write
+and treated RIGHT steps that could keep other subtypes. A treated column that could expose a value
+outside the requested type or lose a matching value names the path and suggests a rewrite (D-432).
+Distinguish calculated reads from defaults and database-generated values on a shared table.
+If the mapping's defaults cannot be read and are needed to exclude other values, name the
+path and suggest restoring the integration. A shared INNER join that can keep rows matching
+none of its treated types names the join and suggests separate reads.
+If the type limit can hide rows another use needs, name both reads. Suggest an unused alias
+for the untreated to-one read. For a subtype association explain why a second query is needed. For a
+collection suggest reading all elements separately, or limiting the query to matching elements where
+possible. Identify calculated values on absent RIGHT targets and shared column definitions that may
+fill other types' rows. All checks precede SQL. A wrapped write
 filter names the label and treated type. Site refusals identify model, attribute, shape, uses,
 strategy and reason (R-EXE-05, R-SRC-20, R-SRC-21, D-154, D-326, D-399, D-431).
 

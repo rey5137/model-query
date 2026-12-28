@@ -37,7 +37,7 @@ class TreatedPathReadsAgreeTest {
 
     @Test
     void ac_qa_13_every_read_of_a_path_with_a_single_table_treat_agrees() {
-        agree(InheritanceType.SINGLE_TABLE, 2139, 23445, Map.of());
+        agree(InheritanceType.SINGLE_TABLE, 1437, 24147, Map.of());
     }
 
     @Test
@@ -77,7 +77,7 @@ class TreatedPathReadsAgreeTest {
     static Kind<Post> kind(InheritanceType strategy, int treated, boolean conditioned) {
         return new Kind<>(strategy + " treat at " + treated + (conditioned ? " on" : ""), AgreeEntities.POST,
                 PathReads.types(true).stream().filter(types -> types.size() >= treated).toList(),
-                types -> path(types, treated, conditioned), c -> refusal(c, treated),
+                types -> path(types, treated, conditioned), c -> refusal(c, treated, strategy),
                 c -> c.depth(EnumSet.allOf(Site.class)) >= treated, c -> c.depth(EnumSet.of(Site.ORDER)) >= treated,
                 c -> false, c -> strategy == InheritanceType.JOINED && unsafeTreat(c, treated));
     }
@@ -86,7 +86,11 @@ class TreatedPathReadsAgreeTest {
      * Hibernate's table admits a bare select, order and predicate through a treated join and nothing else these sites
      * write (R-VND-26), so a page after a cursor, whose condition is an {@code or}, is refused under an order by one.
      */
-    private static Optional<MqCode> refusal(Case c, int treated) {
+    private static Optional<MqCode> refusal(Case c, int treated, InheritanceType strategy) {
+        if (strategy == InheritanceType.SINGLE_TABLE && c.types().get(treated - 1) == LEFT
+                && c.depth(EnumSet.allOf(Site.class)) > treated) {
+            return Optional.of(MqCode.MQ4016);
+        }
         return c.depth(REFUSED) >= treated ? Optional.of(MqCode.MQ4016) : Optional.empty();
     }
 

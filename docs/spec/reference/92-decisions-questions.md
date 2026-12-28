@@ -5225,6 +5225,9 @@ through a treated root or a row reached through a map or list.
 
 **D-407 — A built statement gains no join, and no result depends on which term came first (M52.27, 2026-12-24, amends
 D-406, D-154, D-156).**
+
+*Amended by D-432:* The declaring entity also matters for direct basic columns.
+
 - **A join after the build, cause.** A count, a page or an export resolves a selected value's columns again once the
   statement is built, to look for a to-many join. An empty `in(...)` or `notIn(...)` reads no column (R-FLT-02), so
   inside a `CASE` or a correlated value its path had no join, and looking made one, by its declared type. Over an
@@ -6037,8 +6040,10 @@ a second join can then change the answer. With JOINED inheritance the subtype ta
 even when the target is required. Apply three checks before SQL, preserving earlier errors.
 
 - On JOINED, a later INNER or RIGHT step below the treat removes other subtypes. Otherwise require
-  a filter that needs a non-null value through the treat (R-VND-26). A bare column must start with
-  an attribute of the step's entity or the requested subtype. An intermediate entity can have a value
+  a filter that needs a non-null value through the treat (R-VND-26). As amended by D-432, either
+  proof can come from a deeper treat of that step. Use a column that tests the requested type
+  or a plain column whose path starts with an attribute available on the step or declared by
+  the requested subtype. An intermediate entity can have a value
   even when the subtype is missing. A null-safe comparison or a function can also match that row.
   Without proof refuse with `MQ4016`, including a count that selects no treated column.
 - A branch and a sub-query must read a shared target. If `or` or `not` reads a RIGHT step below INNER
@@ -6064,6 +6069,76 @@ a root. A new provider hook would duplicate the existing one. Keep the SQL of ad
 
 → `api/12` R-FLT-10, R-FLT-27, `engine/20` R-EXE-16, `vendor/40` R-VND-26, `delivery/60` R-QA-19,
 `reference/90` R-ERR-06, AC-FLT-63, AC-COL-79, AC-QA-15, AC-ERR-03.
+
+**D-432 — Prove each treated column in its statement (M52.44, 2026-12-28).**
+
+- **Cause.** With `Big extends Depot extends Post`, a treat from Post to Big can read grade from a
+  plain Depot on a root or JOINED LEFT step. Hibernate restricts a shared step to the combined
+  types or drops the restriction, depending on all uses in the finished statement. A second treat
+  to Depot can expose its grades even on INNER. A limit applied to the whole join can hide rows
+  needed by another read. A LEFT collection returned six rows against a total of seven.
+- **Decision.** After earlier refusals, preserve other uses of the join (R-VND-26). Refuse a
+  correlated untreated read even on INNER. Outside JOINED, refuse a treated LEFT step with a
+  further join from the step or its downcast, or a use of the joined entity in an expression.
+  For a LEFT collection outside JOINED the filter must need a non-null value from one of the
+  types the join is treated as. The shared limit includes them all. One required type protects
+  the elements even when a second column reads a sibling. Check each column's value separately.
+  **A** means only the requested type can supply a row. **B** means the target row exists.
+  **C** means the stored column stays null for every other type and every missing target.
+  **D** means Hibernate tests the requested type around the whole read. This guards a direct physical
+  column available at the start, inherited attributes included, even with a custom read, database
+  default or generated value. It also guards a missing target. A formula or a component inside an
+  embeddable has no such test. On JOINED without a discriminator a LEFT to-one projection can
+  lose the subtype table and thus the matching values.
+  A stored column needs A, C or D. It gives null for a missing row, so B is unnecessary.
+  For C compare the column's table with the tables the declaring entity's parent writes, including
+  secondary tables. A default or database generator can fill another type's row on a shared table.
+  There it needs A or D. On a separate table it follows the plain column rule, including in a filter.
+  JOINED has no matching subtype row for other types. TABLE_PER_CLASS supplies null in the other
+  branches of the union. An intermediate declaration still has rows outside the requested subtype.
+  Values generated in memory are plain. Only a shared table can require the defaults snapshot.
+  Check all aliases of the physical table and column. A type name with optional length or precision
+  and scale is safe. Treat any suffix in `columnDefinition` or nonblank column options as a
+  possible source of values.
+  Parsing arbitrary SQL, including quotes and nested comments, is unreliable and can exhaust the stack.
+  The adopter must keep other types' rows null, including historical data, triggers and defaults
+  or generated values absent from the mapping.
+  A formula or custom read without D needs A and B because it can supply a value for a missing row.
+  Any RIGHT in the statement, including a sibling, can defeat the guarantee of a present row.
+  A filter requiring a non-null column can prove the subtype through C or through D when the
+  test names that subtype or a more specific one on the same step. For example, a positive
+  defaulted Post column read through Big can restrict grade to big depots. A direct untreated
+  read can widen a shared to-one just like a wider treat.
+  On JOINED a LEFT association below Big or Big's own plain column can keep the subtype table
+  without excluding ordinary depots. Refuse unsafe reads with `MQ4016`. Offline checks lack the statement.
+- **Migration.** Give the independent to-one read an alias unused in the statement. For a subtype association
+  or calculation beside RIGHT, query the subtype separately and match by id. Fetch all children
+  separately without treating them. A second collection join multiplies rows. Use INNER or a
+  required plain subtype column for matching elements only. Move a check constraint to `@Check`.
+  Read grade through the wider treat for all depots. Separate disjoint INNER reads by type.
+- **Compatibility.** A filter through an association declared between the start and requested type
+  can return correct rows when its join condition tests the subtype. We decline to infer that condition.
+  Require a plain column of the subtype too, or use INNER for that association if unmatched rows may drop.
+  In the original matrix, 165 previously correct reads also fail. For 21 root reads already
+  restricted by `ofType`, keep the restriction and read grade through Depot. In 144 null-safe column
+  comparisons (`distinctFromColumn` and `notDistinctFromColumn`), the other value happened to differ from
+  the leaked value. Equality reverses the answer, including for counts. An INNER step drops unmatched
+  rows. Reading an untreated root column gives values for every type.
+- **Evidence.** Across 21,435 cases on each Hibernate line, 3,577 ran correctly and 402 previously
+  correct cases were refused. SQL for surviving reads was unchanged. Three existing TABLE_PER_CLASS
+  formula errors remain. The 18 wrong results all violated the stored-value assumption above
+  (five generated, five historical, four defaults and four triggers).
+  The conservative checks also cost harmless definition suffixes, correlations, unrelated RIGHT
+  joins, descendants and entity expressions. The collection check alone cost 79 correct reads
+  with one child per parent (39 alone, 20 narrower, ten wider and ten sibling). It blocked 92
+  wrong reads. Asking once per join preserved eleven filtered reads. An OR requiring a different
+  type on each arm still lacks a single proven type.
+- **Rejected.** No new rendering or SQL changes. A new SPI member to pass the entire filter would duplicate
+  the statement check. Admitting `ofType` on its own would require attributing the restriction to the exact
+  treated path, which D-431 does not establish.
+
+R-COL-35, R-VND-26, R-QA-19, R-ERR-06, AC-COL-80, AC-COL-81, AC-ERR-04, AC-ERR-05, AC-QA-16, AC-QA-17.
+
 
 ## 2. Open questions
 

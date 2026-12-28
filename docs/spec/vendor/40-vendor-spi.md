@@ -592,11 +592,14 @@ outside the table, with no database (AC-VND-17, D-163).
 
 *(D-431)* On `JOINED` a treat of a step itself declared `RIGHT` needs proof that the statement drops
 other subtypes. A later `INNER` or `RIGHT` step below the treat suffices. Otherwise prove that the
-filter requires a non-null value through the treat.
+filter requires a non-null value through the treat. Both proofs also accept a treat of the same step
+to a more specific subtype (D-432).
 
-- Use a bare column. Its first attribute at the treat, including an association followed by `LEFT`,
-  must belong to the step's entity or the requested subtype. A mapped superclass contributes to the
-  next entity down. A column of an intermediate entity can still have a value for another subtype.
+- Use a direct physical column guarded by a test of that subtype or a more specific subtype
+  on the same step (D below). Otherwise use a plain column. Its first attribute at the treat,
+  including an association followed by LEFT, must belong to the requested subtype or already be
+  available on the step's type, including inherited attributes and ids. A mapped superclass contributes
+  to the next entity down. A column of an intermediate entity can have a value outside the subtype.
 - Accept either operand of `=`, `<>`, `<`, `<=`, `>` or `>=`, the tested value of `between` or a
   nonempty `in` list, or the text of `like`. With a null value these tests are neither true nor false.
   A null test proves the subtype only when it requires a non-null value. Neither form of
@@ -605,7 +608,75 @@ filter requires a non-null value through the treat.
   require proof in every arm. A `not` reverses the required truth value. Earlier site checks still apply.
 
 Otherwise preflight refuses with `MQ4016` even for a count without a treated projection. Earlier refusals
-take precedence. A root treat and `SINGLE_TABLE` are unchanged.
+take precedence. This RIGHT check is specific to JOINED.
+
+*Declaring entity (D-432).* Check direct paths on each treated node in each built statement. Earlier
+refusals, including the RIGHT check, take precedence. Embeddable components retain D-407's check.
+A to-one including its id, a collection or an element join has its own restriction in ON. Other direct
+paths must be basic, including basic ids, versions, enums and converted values. Attribute ownership comes
+from the metamodel. A mapped superclass contributes to the first entity below it.
+
+The renderer decides individual sites. Admission of the full statement also requires preflight.
+In the cell tests (AC-VND-19, AC-VND-21), check the renderer's exact use sets even for an unsafe
+combination. For an INNER descendant below a treated LEFT step, assert the list, count and page
+refusals on SINGLE_TABLE and TABLE_PER_CLASS and compare rows and totals on JOINED.
+
+*Shared uses.* A type restriction must preserve what every other use reads. Refuse an untreated
+reference to the same joined row from a nested query, including on INNER. On SINGLE_TABLE and
+TABLE_PER_CLASS refuse a treated LEFT join with a further join below the step or any of its treats,
+or with the joined entity itself in an expression. Reading an ordinary attribute alongside a treated
+to-one column still allows the column checks below.
+
+On those two strategies also refuse a treated LEFT collection unless WHERE requires a non-null value
+from one of the types the join is treated as. Apply the filter proof above to each treat on the step.
+One success suffices because the join keeps their union. Neither the join's own restriction nor HAVING
+proves this. A disjunction requiring different unrelated treats in different arms supplies no such
+proof. Check the columns separately even when the collection passes.
+
+A stored read requires A, C or D. A formula or custom read needs D or both A and B.
+Check the final column of an embedded path too. Only C or a test of the required type
+under D can supply the filter proof above.
+
+- **A. Only the requested subtype supplies rows.** D-431's required join or filter suffices.
+  An INNER or RIGHT step itself, or a LEFT step on SINGLE_TABLE or TABLE_PER_CLASS, counts only
+  when Hibernate restricts the join. All treats on it must request this type or a subtype. A direct
+  untreated attribute on a to-one, even its id, can lift that restriction in any clause.
+  A JOINED INNER step shared by disjoint treats can even return rows of none of the requested types.
+  Require a common treated supertype on that step or proof that one of the types is required.
+- **B. A target row exists.** Require an INNER match on the step or below the treat, or a filter
+  requiring a non-null subtype value. Any RIGHT join in the query block, including a sibling,
+  prevents this proof because it can leave an earlier row absent.
+- **C. Other types and absent targets give SQL NULL.** Require a plain physical column of the
+  requested entity. On JOINED a deeper entity's table also suffices, subject to earlier checks.
+  Exclude formulas and custom reads. A stored value is null whenever its row is missing.
+  Compare its table with the tables the declaring entity's parent writes, including secondary
+  tables. On a shared table exclude mapped defaults and values Hibernate generates on execution.
+  A restricted join still suffices under A, even if unmatched rows survive. On a separate table,
+  defaults and generation follow the plain column rules for both reads and filter proofs.
+  A JOINED subtype table has no row of another type. Other TABLE_PER_CLASS branches supply null.
+  Neither case makes an intermediate declaration specific to a deeper subtype.
+  Values generated in memory are plain. Group defaults and generators by physical table and column
+  across all mapped aliases. A shared column with an explicit definition qualifies as plain only for
+  `int`, `integer`, `bigint`, `smallint`, `boolean`, `date`, `timestamp`, `real`, `double`, `text`, `varchar`,
+  `uuid`, `numeric` or `decimal`, ignoring case and surrounding whitespace. Allow optional length or
+  precision and scale in parentheses. Reject any suffix for this proof, even a harmless CHECK or comment.
+  Nonblank column options on any alias can also supply a default, even with a plain type.
+  Trust the mapping for stored values. Adopters must ensure that triggers, undeclared defaults or
+  generation and historical data leave the column null on other types' rows.
+  Capture defaults independently of unique keys. Only a shared table needs that snapshot.
+  If it is missing and neither A nor D suffices, report its absence and suggest restoring the integration.
+- **D. Hibernate tests the type around the whole read.** Require a direct physical column already
+  available at the start of the path. The test covers a default, database generation or custom
+  read, even for an absent target. It does not cover a formula or a component inside an embeddable.
+  This applies to projections, predicates, counts and orders, including inherited columns.
+  A projection through a JOINED LEFT to-one without a physical discriminator also
+  needs the subtype table. An order key can be projected. A join below this treat (even LEFT), direct
+  selection of its own physical column or a direct null or non-null test of that column in the filter
+  (including under grouping and AND) retains the table. The value may be null. Table retention alone
+  cannot restrict rows for an intermediate column. A root `ofType` alone supplies no proof.
+
+Refuse any remaining read with `MQ4016` before sending SQL. An offline check without the built statement
+cannot report this refusal.
 
 *Engine-declared narrowings (D-157).* Each statement comes with the `ExpectedNarrowing`s its own build rendered on
 purpose, in build order, compared as a multiset: an `EXISTS_ROOT` for the correlated root of a path `exists` read

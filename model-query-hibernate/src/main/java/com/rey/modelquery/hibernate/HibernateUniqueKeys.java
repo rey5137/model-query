@@ -57,11 +57,16 @@ public final class HibernateUniqueKeys implements Integrator {
     @Incubating
     @Override
     public void integrate(Metadata metadata, BootstrapContext bootstrap, SessionFactoryImplementor factory) {
-        if (BOOT_UNIQUE_KEYS == null) {
-            return;
+        try {
+            HibernateColumnRules.capture(metadata, factory);
+        } catch (RuntimeException | LinkageError failed) {
+            System.getLogger(HibernateColumnRules.class.getName()).log(System.Logger.Level.WARNING,
+                    "model-query could not read column defaults from Hibernate''s boot model ({0})", failed.toString());
         }
         try {
-            TABLE_KEYS.put(factory, capture(metadata));
+            if (BOOT_UNIQUE_KEYS != null) {
+                TABLE_KEYS.put(factory, capture(metadata));
+            }
         } catch (IllegalAccessException | RuntimeException | LinkageError failed) {
             // Optional evidence never stops a boot: with no snapshot, core reads the keys from the annotations.
             LOG.log(System.Logger.Level.WARNING,
@@ -103,6 +108,7 @@ public final class HibernateUniqueKeys implements Integrator {
     @Override
     public void disintegrate(SessionFactoryImplementor factory, SessionFactoryServiceRegistry registry) {
         TABLE_KEYS.remove(factory);
+        HibernateColumnRules.remove(factory);
     }
 
     @Incubating

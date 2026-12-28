@@ -416,7 +416,7 @@ See [Models and QModels](models.md).
 | `MQ4013` | The [portability check](portability.md) cannot boot your unit offline for a target: no provider support for its vendor, a vendor with no offline boot (Oracle, SQL Server, `OTHER`), or a version that is not numeric. |
 | `MQ4014` | Missing provider renderer, source check or custom operator feature support; see below. |
 | `MQ4015` | The vendor lacks a source, operator or aggregate feature, an entity join anchored on a joined source lacks `CTE`, or a recursive source exceeds its depth limit. |
-| `MQ4016` | A subtype read in the query or a source can add or lose rows. **Fix** Change a [treated `RIGHT` step](filters.md#when-a-right-join-is-refused) to `LEFT` if appropriate. For other refusals, [check the supported shapes](inheritance-roots.md#capability-refusal-mq4016). |
+| `MQ4016` | Unsafe treat. **Fix** Check [reads][treat-fix] or [RIGHT](filters.md#when-a-right-join-is-refused). |
 | `MQ4018` | The profile supports recursion but lacks `RECURSIVE_DERIVED_READ` at this version. |
 | `MQ4019` | The profile supports recursion but lacks `CHECKED_TREE_READ` at this version. |
 | `MQ4020` | The GraphQL schema does not match the model mapping. |
@@ -433,6 +433,21 @@ any statement; the [portability check](portability.md) reports them per declared
 For `MQ4015`, `VendorProfile#operators` refuses an operator's required feature before the provider check (`MQ4014`), and `VendorProfile#aggregates` does the same for an `Agg.firstBy`: false on MySQL and `OTHER`. A joined source needs the same source features as a source root, so it is `MQ4015` where `CTE` is false (`OTHER`). An entity join anchored on a joined source needs `CTE` too; one anchored on the root's columns needs no vendor fact and renders on `OTHER`.
 The message names the feature, vendor, operator and column. For sources it names the unsupported feature or depth:
 `maxDepth + 2` must fit `VendorProfile#maxRecursionDepth()` (R-VND-23).
+
+For `MQ4016`, follow the named paths in the message. A treated join can hide rows needed
+by another read. Give a correlated to-one read its own join with an unused alias (`next.as(newAlias)`),
+even on INNER. Outside JOINED do the same for a further join or an entity expression on a
+treated LEFT step. Read an association on the downcast separately from the subtype.
+A treated LEFT collection outside JOINED needs a filter requiring a non-null value from
+one of its treated types. To keep every element, fetch the collection separately without
+treating it. A second join can multiply rows.
+
+A wider treat or untreated read can expose values from other types. Check every mapping of
+the physical column for defaults, generators and nonblank column options. Move constraints out of `columnDefinition`
+to `@Check`. Keep other types' rows null where the mapping promises that. If defaults could
+not be read, restore the Model Query integration or start at the subtype. An unguarded
+calculation needs a present subtype row. Even a sibling RIGHT can leave that row missing.
+Read the calculation separately from the subtype and match by id.
 
 See [Spring Data and the starter](spring.md) and [Vendor notes](vendors.md).
 
@@ -486,3 +501,5 @@ straight to SLF4J, keeps `TRACE` as `TRACE`, and follows level changes, since SL
 ## Reporting a problem
 
 If you meet a failure without a code, that is a bug: please report it with the stack trace and the model involved.
+
+[treat-fix]: inheritance-roots.md#when-a-treated-column-is-refused

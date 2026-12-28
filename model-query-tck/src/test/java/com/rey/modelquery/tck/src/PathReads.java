@@ -300,6 +300,17 @@ final class PathReads<E> {
                 ModelQueryConfig.defaults()), kind, ids).run());
     }
 
+    static <E> void refused(SessionFactory factory, Kind<E> kind, List<Long> ids, Case c, MqCode code) {
+        factory.inSession(em -> {
+            var reads = new PathReads<>(factory, ModelQueryExecutor.create(em, kind.root().type(),
+                    ModelQueryConfig.defaults()), kind, ids);
+            reads.path = kind.path().apply(c.types());
+            reads.treated = kind.treated().test(c);
+            reads.reject(kind.name() + " " + c, c, code, Optional.empty());
+            reads.result.assertAgreed(0, Map.of(code, 1), Map.of());
+        });
+    }
+
     /** Runs one case, which lists {@code written} rows. */
     static <E> Result run(SessionFactory factory, Kind<E> kind, List<Long> ids, Case c, List<String> written) {
         return factory.fromSession(em -> {
@@ -318,11 +329,28 @@ final class PathReads<E> {
         });
     }
 
+    /**
+     * Compare rooted rows with LEFT steps plus explicit presence tests. Where D-432 refuses a LEFT treat
+     * with a descendant, use INNER for that required target only. A RIGHT step adds no rooted rows.
+     */
+    private List<Step> reference(List<JoinType> types) {
+        var left = new ArrayList<>(Collections.nCopies(types.size(), LEFT));
+        var selection = new Read(Site.SELECT, types.size());
+        if (kind.refusal().apply(new Case(left, selection, null)).isPresent()) {
+            for (int i = 0; i < types.size(); i++) {
+                if (types.get(i) != LEFT && kind.treated().test(new Case(types, new Read(Site.SELECT, i + 1), null))) {
+                    left.set(i, INNER);
+                    break;
+                }
+            }
+        }
+        return kind.path().apply(left);
+    }
+
     private Result run() {
         for (List<JoinType> types : kind.types()) {
             path = kind.path().apply(types);
-            // The same path with every step LEFT, which the relations compare every other declaration with.
-            List<Step> left = kind.path().apply(types.stream().map(type -> LEFT).toList());
+            List<Step> left = reference(types);
             listed.clear();
             for (Case c : cases(types)) {
                 treated = kind.treated().test(c);
@@ -374,6 +402,11 @@ final class PathReads<E> {
         List<Read> kept = c.reads().stream().filter(read -> !Site.SELECTED_ONLY.contains(read.site())
                 || read.site() == Site.LIFT && !allLeft(c.types().subList(0, read.depth()))).toList();
         if (kept.stream().anyMatch(read -> kind.refusal().apply(new Case(c.types(), read, null)).isPresent())) {
+            return Optional.empty();
+        }
+        // A count keeps the whole selected path when any step is required, including its LEFT suffix.
+        if (!allLeft(c.types()) && kind.refusal().apply(
+                new Case(c.types(), new Read(Site.SELECT, c.types().size()), null)).isPresent()) {
             return Optional.empty();
         }
         return Optional.of(() -> {

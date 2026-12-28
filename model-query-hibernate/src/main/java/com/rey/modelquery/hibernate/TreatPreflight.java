@@ -2,10 +2,11 @@ package com.rey.modelquery.hibernate;
 
 import com.rey.modelquery.core.ExpectedNarrowing;
 import jakarta.persistence.criteria.Predicate.BooleanOperator;
+import jakarta.persistence.criteria.Selection;
 import jakarta.persistence.metamodel.Attribute;
 import jakarta.persistence.metamodel.EntityType;
 import jakarta.persistence.metamodel.IdentifiableType;
-import jakarta.persistence.metamodel.MappedSuperclassType;
+import jakarta.persistence.metamodel.PluralAttribute;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -23,12 +24,15 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
+import org.hibernate.metamodel.mapping.AttributeMapping;
+import org.hibernate.metamodel.mapping.BasicValuedModelPart;
 import org.hibernate.metamodel.mapping.DiscriminatorConverter;
 import org.hibernate.metamodel.mapping.EmbeddableValuedModelPart;
 import org.hibernate.metamodel.mapping.EntityAssociationMapping;
 import org.hibernate.metamodel.mapping.EntityDiscriminatorMapping;
 import org.hibernate.metamodel.mapping.EntityMappingType;
 import org.hibernate.metamodel.mapping.EntityValuedModelPart;
+import org.hibernate.metamodel.mapping.ModelPart;
 import org.hibernate.metamodel.mapping.PluralAttributeMapping;
 import org.hibernate.metamodel.mapping.SingularAttributeMapping;
 import org.hibernate.persister.entity.AbstractEntityPersister;
@@ -41,8 +45,10 @@ import org.hibernate.query.sqm.tree.SqmJoinType;
 import org.hibernate.query.sqm.tree.SqmVisitableNode;
 import org.hibernate.query.sqm.tree.domain.SqmBasicValuedSimplePath;
 import org.hibernate.query.sqm.tree.domain.SqmDerivedRoot;
+import org.hibernate.query.sqm.tree.domain.SqmEntityValuedSimplePath;
 import org.hibernate.query.sqm.tree.domain.SqmPath;
 import org.hibernate.query.sqm.tree.domain.SqmTreatedPath;
+import org.hibernate.query.sqm.tree.from.SqmAttributeJoin;
 import org.hibernate.query.sqm.tree.from.SqmDerivedJoin;
 import org.hibernate.query.sqm.tree.from.SqmFrom;
 import org.hibernate.query.sqm.tree.from.SqmJoin;
@@ -182,6 +188,7 @@ final class TreatPreflight extends AbstractSqlAstWalker {
 
     private String refusal;
     private String rightTreat;
+    private String treatedColumn;
 
     private TreatPreflight(List<ExpectedNarrowing> expected) {
         this.unused = new ArrayList<>(expected.stream()
@@ -235,7 +242,10 @@ final class TreatPreflight extends AbstractSqlAstWalker {
         if (walk.refusal == null && !walk.checkedJoins.containsAll(walk.treatedJoins.keySet())) {
             walk.refuse("a treated TABLE_PER_CLASS join has no recognised SQL table group");
         }
-        return Optional.ofNullable(walk.refusal == null ? walk.rightTreat : walk.refusal);
+        if (walk.refusal != null) {
+            return Optional.of(walk.refusal);
+        }
+        return Optional.ofNullable(walk.rightTreat == null ? walk.treatedColumn : walk.rightTreat);
     }
 
     private void treatedJoins(SqmFrom<?, ?> from, SessionFactoryImplementor factory, Set<SqmFrom<?, ?>> seen,
@@ -247,20 +257,15 @@ final class TreatPreflight extends AbstractSqlAstWalker {
                 && step.getSqmJoinType() == SqmJoinType.RIGHT
                 && factory.getMappingMetamodel().getEntityDescriptor(step.getJavaType())
                         instanceof JoinedSubclassEntityPersister
-                && !requiresJoin(from) && (spec.getWhereClause() == null
-                        || !new RightTreat(from, step.getJavaType(),
-                                factory.getJpaMetamodel().entity(from.getJavaType()))
-                                .requiresTreat(spec.getWhereClause().getPredicate(), true))) {
+                && !requiresSubtype(from, factory, spec)) {
             String name = step.getNavigablePath().getLocalName();
-            String label = name;
-            for (SqmPath<?> parent = step.getLhs(); parent != null; parent = parent.getLhs()) {
-                label = (parent.getLhs() == null ? parent.getJavaType().getSimpleName()
-                        : parent.getNavigablePath().getLocalName()) + "." + label;
-            }
-            rightTreat = label + " declared RIGHT and treated as " + from.getJavaType().getSimpleName()
+            rightTreat = pathName(step) + " declared RIGHT and treated as " + from.getJavaType().getSimpleName()
                     + " could include rows of other subtypes. Declare '" + name
                     + "' LEFT, which can change the rows. To keep unmatched rows, start the query from the other "
                     + "entity.";
+        }
+        if (from instanceof SqmTreatedPath<?, ?> treated && treatedColumn == null) {
+            checkColumns(from, treated.getWrappedPath(), factory, spec);
         }
         treatedPaths(from, Collections.newSetFromMap(new IdentityHashMap<>()));
         if (from instanceof SqmTreatedPath<?, ?> treated && treated.getWrappedPath() instanceof SqmJoin<?, ?> join
@@ -292,15 +297,464 @@ final class TreatPreflight extends AbstractSqlAstWalker {
             }
         }
         from.getSqmJoins().forEach(join -> treatedJoins(join, factory, seen, walker, spec));
+        if (treatedColumn == null && from instanceof SqmJoin<?, ?> step && !step.getSqmTreats().isEmpty()) {
+            treatedColumn = sharedUse(spec, step, factory);
+        }
         from.getSqmTreats().forEach(treat -> treatedJoins(treat, factory, seen, walker, spec));
     }
 
-    private static boolean requiresJoin(SqmFrom<?, ?> from) {
-        return from.getSqmJoins().stream().anyMatch(join -> join.getSqmJoinType() == SqmJoinType.INNER
-                || join.getSqmJoinType() == SqmJoinType.RIGHT || requiresJoin(join));
+    private static String pathName(SqmPath<?> path) {
+        return path.getLhs() == null ? path.getJavaType().getSimpleName()
+                : pathName(path.getLhs()) + "." + path.getNavigablePath().getLocalName();
     }
 
-    private record RightTreat(SqmFrom<?, ?> path, Class<?> stepType, EntityType<?> subtype) {
+    /**
+     * D-432. Hibernate can move the type limit to the whole join or drop it. Check uses in the finished
+     * statement, including outer references in nested queries. Outside JOINED, a treated LEFT collection can lose
+     * siblings even when no other column is read. The join admits the union of its treated types, so requiring
+     * any one of them in WHERE suffices. Each column still needs its own check.
+     */
+    private static String sharedUse(SqmQuerySpec<?> spec, SqmJoin<?, ?> step,
+            SessionFactoryImplementor factory) {
+        var mapping = factory.getMappingMetamodel().getEntityDescriptor(step.getJavaType());
+        boolean optional = step.getSqmJoinType() == SqmJoinType.LEFT
+                && !(mapping instanceof JoinedSubclassEntityPersister);
+        boolean collection = step.getModel() instanceof PluralAttribute<?, ?, ?>;
+        boolean losesElements = optional && collection && step.getSqmTreats().stream()
+                .noneMatch(use -> filterRequiresSubtype(use, step, factory, spec));
+        class Uses extends BaseSemanticQueryWalker {
+            SqmPath<?> conflict;
+            int depth;
+
+            @Override
+            public Object visitQuerySpec(SqmQuerySpec<?> current) {
+                depth++;
+                Object result = super.visitQuerySpec(current);
+                depth--;
+                return result;
+            }
+
+            private void read(SqmPath<?> path) {
+                for (SqmPath<?> part = path; part != null; part = part.getLhs()) {
+                    if (part == step || part instanceof SqmFrom<?, ?> from
+                            && from.isCorrelated() && from.getCorrelationParent() == step) {
+                        conflict = path;
+                        return;
+                    }
+                }
+            }
+
+            @Override
+            public Object visitBasicValuedPath(SqmBasicValuedSimplePath<?> path) {
+                if (depth > 1) {
+                    read(path);
+                }
+                return path;
+            }
+
+            @Override
+            public Object visitEntityValuedPath(SqmEntityValuedSimplePath<?> path) {
+                if (depth > 1) {
+                    read(path);
+                }
+                return path;
+            }
+
+            @Override
+            public Object visitQualifiedAttributeJoin(SqmAttributeJoin<?, ?> join) {
+                if (depth > 1 || optional) {
+                    read(join);
+                }
+                return join;
+            }
+        }
+        var uses = new Uses();
+        spec.accept(uses);
+        var below = step.getSqmTreats().stream().filter(use -> !use.getSqmJoins().isEmpty()).findFirst();
+        boolean furtherJoin = optional && (!step.getSqmJoins().isEmpty() || below.isPresent());
+        if (uses.conflict == null && !furtherJoin && !losesElements) {
+            return null;
+        }
+        String path = pathName(step);
+        var treated = below.isPresent() ? below.get() : step.getSqmTreats().get(0);
+        String type = treated.getJavaType().getSimpleName();
+        String read = path + ".treat(" + type + ".class)";
+        if (optional && below.isPresent()) {
+            String association = treated.getSqmJoins().get(0).getNavigablePath().getLocalName();
+            return read + "." + association + " can hide rows of other types. No equivalent single read is "
+                    + "supported. Start a second query at " + type + " for its " + association + " values.";
+        }
+        List<SqmPath<?>> columns = new ArrayList<>();
+        collectColumns(treated, columns);
+        if (!columns.isEmpty()) {
+            read += "." + attributePath(columns.get(0));
+        }
+        if (collection) {
+            String only = furtherJoin || uses.conflict != null ? ""
+                    : " For matching elements only, use INNER or filter on a non-null plain column of " + type + ".";
+            return read + " can hide other elements of " + path + "." + only
+                    + " Read all elements in a second query without treat.";
+        }
+        String other = furtherJoin ? pathName(step.getSqmJoins().get(0)) : pathName(uses.conflict);
+        return read + " can hide rows needed by " + other + ". Use " + path
+                + ".as(newAlias) with an unused alias for that read.";
+    }
+
+    /** D-432. Check independent uses before relying on a restriction to present subtype rows. */
+    private void checkColumns(SqmFrom<?, ?> from, SqmPath<?> base, SessionFactoryImplementor factory,
+            SqmQuerySpec<?> spec) {
+        var mapping = factory.getMappingMetamodel().getEntityDescriptor(base.getJavaType());
+        Class<?> wider = widerType(base, from.getJavaType());
+        boolean limited = rowsLimited(from, base, factory, spec, wider);
+        if (limited && targetPresent(from, base, factory, spec)) {
+            return;
+        }
+        // An INNER join of disjoint JOINED tables can retain rows matching none of the treats.
+        if (!limited && mapping instanceof JoinedSubclassEntityPersister && base instanceof SqmJoin<?, ?> step
+                && step.getSqmJoinType() == SqmJoinType.INNER && wider != null
+                && step.getSqmTreats().stream().noneMatch(use -> requiresSubtype(use, factory, spec)
+                        || step.getSqmTreats().stream().allMatch(other ->
+                                use.getJavaType().isAssignableFrom(other.getJavaType())))) {
+            String path = pathName(base);
+            treatedColumn = path + " with INNER can include rows matching none of its treated types. "
+                    + "Read " + path + " with INNER in a separate query for each type.";
+            return;
+        }
+        List<SqmPath<?>> columns = new ArrayList<>();
+        collectColumns(from, columns);
+        for (SqmPath<?> column : columns) {
+            if (column.getModel() instanceof Attribute<?, ?> attribute && coveredPath(attribute)) {
+                continue;
+            }
+            treatedColumn = columnRefusal(column, base, from, factory, spec, limited, wider);
+            if (treatedColumn != null) {
+                return;
+            }
+        }
+    }
+
+    private static String columnRefusal(SqmPath<?> column, SqmPath<?> base, SqmFrom<?, ?> from,
+            SessionFactoryImplementor factory, SqmQuerySpec<?> spec, boolean limited, Class<?> wider) {
+        EntityType<?> subtype = factory.getJpaMetamodel().entity(from.getJavaType());
+        Class<?> target = subtype.getJavaType();
+        boolean joined = base instanceof SqmJoin<?, ?>;
+        String path = pathName(base);
+        String type = target.getSimpleName();
+        String name = attributePath(column);
+        String read = path + ".treat(" + type + ".class)." + name;
+        if (!(column instanceof SqmBasicValuedSimplePath<?>)
+                || !(column.getModel() instanceof Attribute<?, ?> attribute)
+                || attribute.getPersistentAttributeType() != Attribute.PersistentAttributeType.BASIC) {
+            return read + " may show values from other types. Start the query at " + type
+                    + " if only those rows are needed.";
+        }
+        Class<?> owner = declaringEntity(subtype, attribute);
+        var physical = physicalColumn(factory, column);
+        if (physical != null && physical.guardedByType(base, column, owner)) {
+            if (limited || retainsTypeTest(base, from, subtype, column, factory, spec)) {
+                return null;
+            }
+            return read + " through LEFT can lose the value even on " + type + " rows. Join " + path
+                    + " with INNER if only matching rows are needed, or read " + path + "." + name
+                    + " without treat for values of every type.";
+        }
+        if (physical == null || physical.customRead()) {
+            if (hasRightJoin(spec)) {
+                return read + " can give a value where RIGHT leaves no " + type + " row. Read " + name
+                        + " in a second query starting at " + type + " and match by id.";
+            }
+            return read + " is calculated even on rows outside " + type + ". For only " + type
+                    + " rows, require a non-null plain column of " + type + " through this treat.";
+        }
+        // A stored value vanishes with its row, even when the database supplied it.
+        if (limited) {
+            return null;
+        }
+        var defaults = physical.defaults(factory);
+        if (defaults == HibernateColumnRules.Defaults.UNKNOWN) {
+            return read + " could show a value outside " + type
+                    + " because the mapping's column defaults could not be read. Restore Hibernate's "
+                    + "Model Query integration or start the query at " + type + " for only those rows.";
+        }
+        if (defaults == HibernateColumnRules.Defaults.DEFINITION) {
+            return read + " may have a value outside " + type + " because of columnDefinition. For only " + type
+                    + " rows, require a non-null plain column of " + type + ". For a check constraint, use @Check"
+                    + " instead of columnDefinition.";
+        }
+        if (defaults == HibernateColumnRules.Defaults.FILLED) {
+            return read + " can have a database-supplied value on rows outside " + type + ". For only " + type
+                    + " rows, require a non-null plain column of " + type + " through this treat.";
+        }
+        // C. The renderer already checked the declaring entity of embedded paths (D-407).
+        if (embeddedParent(column) || owner == target
+                || target.isAssignableFrom(owner) && factory.getMappingMetamodel()
+                        .getEntityDescriptor(base.getJavaType()) instanceof JoinedSubclassEntityPersister) {
+            return null;
+        }
+        if (joined && wider != null) {
+            String other = wider.getSimpleName();
+            String declaring = owner.getSimpleName();
+            return read + " can also show " + name + " on rows outside " + type + " because "
+                    + path + " also reads " + other + ". For " + name + " values of all " + declaring
+                    + " rows, read " + path + ".treat(" + declaring + ".class)." + name + ".";
+        } else {
+            return read + " can also show " + name + " on " + owner.getSimpleName() + " rows outside "
+                    + type + (joined ? ". Join " + path + " with INNER if only matching rows are needed."
+                            : ". For only " + type + " rows, read " + path + ".treat("
+                                    + owner.getSimpleName() + ".class)." + name + " and keep ofType("
+                                    + type + ").");
+        }
+    }
+
+    /** A. No other type supplies a row here. A lower RIGHT can still leave the parent absent. */
+    private static boolean rowsLimited(SqmFrom<?, ?> from, SqmPath<?> base, SessionFactoryImplementor factory,
+            SqmQuerySpec<?> spec, Class<?> wider) {
+        if (wider == null && base instanceof SqmJoin<?, ?> join) {
+            var mapping = factory.getMappingMetamodel().getEntityDescriptor(base.getJavaType());
+            if (join.getSqmJoinType() == SqmJoinType.INNER || join.getSqmJoinType() == SqmJoinType.RIGHT
+                    || mapping instanceof SingleTableEntityPersister
+                    || mapping instanceof UnionSubclassEntityPersister) {
+                return true;
+            }
+        }
+        return requiresSubtype(from, factory, spec);
+    }
+
+    private static boolean hasRightJoin(SqmQuerySpec<?> spec) {
+        return spec.getFromClause().getRoots().stream().anyMatch(root -> hasJoinBelow(root, SqmJoinType.RIGHT));
+    }
+
+    /** B. An INNER match or a null-rejecting filter requires a present target. */
+    private static boolean targetPresent(SqmFrom<?, ?> from, SqmPath<?> base, SessionFactoryImplementor factory,
+            SqmQuerySpec<?> spec) {
+        if (hasRightJoin(spec)) {
+            return false;
+        }
+        if (filterRequiresSubtype(from, base, factory, spec)) {
+            return true;
+        }
+        if (!(base instanceof SqmFrom<?, ?> step)) {
+            return false;
+        }
+        return step instanceof SqmJoin<?, ?> join && join.getSqmJoinType() == SqmJoinType.INNER
+                || step.getSqmTreats().stream().anyMatch(candidate ->
+                        from.getJavaType().isAssignableFrom(candidate.getJavaType())
+                                && hasJoinBelow(candidate, SqmJoinType.INNER));
+    }
+
+    /** D. The type test around a start column can lose the table it needs on JOINED. */
+    private static boolean retainsTypeTest(SqmPath<?> base, SqmFrom<?, ?> from, EntityType<?> subtype,
+            SqmPath<?> column, SessionFactoryImplementor factory, SqmQuerySpec<?> spec) {
+        var mapping = factory.getMappingMetamodel().getEntityDescriptor(base.getJavaType());
+        return !(base instanceof SqmJoin<?, ?> step) || step.getSqmJoinType() != SqmJoinType.LEFT
+                || !(mapping instanceof JoinedSubclassEntityPersister)
+                || base.getModel() instanceof PluralAttribute<?, ?, ?>
+                || mapping.getDiscriminatorMapping().hasPhysicalColumn()
+                || !from.getSqmJoins().isEmpty() || readsOwnColumn(from, subtype, factory, spec)
+                || spec.getSelectClause().getSelections().stream()
+                        .noneMatch(selection -> selects(selection.getSelectableNode(), column));
+    }
+
+    /** Direct reads widen a to-one. A lower LEFT to-one, including a foreign key read, keeps its restriction. */
+    private static Class<?> widerType(SqmPath<?> base, Class<?> target) {
+        if (base instanceof SqmJoin<?, ?> join) {
+            if (!(join.getModel() instanceof PluralAttribute<?, ?, ?>)
+                    && (!join.getReusablePaths().isEmpty() || join.getSqmJoins().stream().anyMatch(child ->
+                            child.getSqmJoinType() != SqmJoinType.LEFT
+                                    || child.getModel() instanceof PluralAttribute<?, ?, ?>))) {
+                return base.getJavaType();
+            }
+            for (var sibling : join.getSqmTreats()) {
+                if (!target.isAssignableFrom(sibling.getJavaType())) {
+                    return sibling.getJavaType();
+                }
+            }
+        }
+        return null;
+    }
+
+    private static void collectColumns(SqmPath<?> path, List<SqmPath<?>> columns) {
+        for (var child : path.getReusablePaths()) {
+            if (embedded(child)) {
+                collectColumns(child, columns);
+            } else {
+                columns.add(child);
+            }
+        }
+    }
+
+    private static boolean embedded(SqmPath<?> path) {
+        return path.getModel() instanceof Attribute<?, ?> attribute
+                && attribute.getPersistentAttributeType() == Attribute.PersistentAttributeType.EMBEDDED;
+    }
+
+    private static boolean embeddedParent(SqmPath<?> path) {
+        return path.getLhs() != null && embedded(path.getLhs());
+    }
+
+    private static String attributePath(SqmPath<?> path) {
+        String name = path.getNavigablePath().getLocalName();
+        return embeddedParent(path) ? attributePath(path.getLhs()) + "." + name : name;
+    }
+
+    private record PhysicalColumn(BasicValuedModelPart basic, ModelPart top, Class<?> entity, String name,
+            Class<?> owner) {
+        // Hibernate wraps the entire read (even a custom read) only immediately below the treat.
+        boolean guardedByType(SqmPath<?> base, SqmPath<?> column, Class<?> owner) {
+            return !embeddedParent(column) && owner.isAssignableFrom(base.getJavaType());
+        }
+
+        boolean customRead() {
+            String read = basic.getCustomReadExpression();
+            return read != null && !read.equals(Template.TEMPLATE + "." + basic.getSelectionExpression());
+        }
+
+        boolean plain(SessionFactoryImplementor factory) {
+            return !customRead() && defaults(factory) == HibernateColumnRules.Defaults.NONE;
+        }
+
+        HibernateColumnRules.Defaults defaults(SessionFactoryImplementor factory) {
+            // Only a table written by the declaring entity's parent can fill this column for other types.
+            // Inspect the parent's write tables, not a union of the tables it can read.
+            var parent = factory.getMappingMetamodel().getEntityDescriptor(owner).getSuperMappingType();
+            if (parent != null) {
+                Set<String> tables = new HashSet<>();
+                parent.getEntityPersister().forEachMutableTable(table -> tables.add(table.getTableName()));
+                if (!tables.contains(basic.getContainingTableExpression())) {
+                    return HibernateColumnRules.Defaults.NONE;
+                }
+            }
+            // Generator positions index the entity's state array, even for an embedded attribute.
+            if (top instanceof AttributeMapping attribute) {
+                var generator = attribute.getGenerator();
+                if (generator != null && generator.generatedOnExecution()) {
+                    return HibernateColumnRules.Defaults.FILLED;
+                }
+            }
+            return HibernateColumnRules.defaults(factory, entity, name);
+        }
+    }
+
+    private static PhysicalColumn physicalColumn(SessionFactoryImplementor factory, SqmPath<?> path) {
+        var first = path;
+        while (embeddedParent(first)) {
+            first = first.getLhs();
+        }
+        if (!(first.getModel() instanceof Attribute<?, ?> attribute)) {
+            return null;
+        }
+        Class<?> declaring = attribute.getDeclaringType().getJavaType();
+        Class<?> source = first.getLhs().getJavaType();
+        var type = source.isAssignableFrom(declaring) ? declaring : source;
+        var entity = factory.getMappingMetamodel().findEntityDescriptor(type);
+        String name = attributePath(path);
+        if (entity == null) {
+            return null;
+        }
+        ModelPart part = attribute.getName().equals(entity.getIdentifierMapping().getAttributeName())
+                ? entity.getIdentifierMapping() : entity.findAttributeMapping(attribute.getName());
+        ModelPart top = part;
+        int dot = name.indexOf('.');
+        while (dot >= 0 && part instanceof EmbeddableValuedModelPart component) {
+            name = name.substring(dot + 1);
+            dot = name.indexOf('.');
+            part = component.getEmbeddableTypeDescriptor()
+                    .findAttributeMapping(dot < 0 ? name : name.substring(0, dot));
+        }
+        if (!(part instanceof BasicValuedModelPart basic) || basic.isFormula()) {
+            return null;
+        }
+        Class<?> owner = declaringEntity(factory.getJpaMetamodel().entity(type), attribute);
+        return new PhysicalColumn(basic, top, type, attributePath(path), owner);
+    }
+
+    private static boolean coveredPath(Attribute<?, ?> attribute) {
+        return switch (attribute.getPersistentAttributeType()) {
+            // A to-one (including its id), collection or element join has its own restriction in ON.
+            case ONE_TO_ONE, MANY_TO_ONE, ONE_TO_MANY, MANY_TO_MANY, ELEMENT_COLLECTION -> true;
+            default -> false;
+        };
+    }
+
+    /** A direct selection or null test forces this very treat's table into the type test, even for a null value. */
+    private static boolean readsOwnColumn(SqmFrom<?, ?> from, EntityType<?> subtype,
+            SessionFactoryImplementor factory, SqmQuerySpec<?> spec) {
+        var entity = factory.getMappingMetamodel().getEntityDescriptor(subtype.getJavaType());
+        for (SqmPath<?> path : from.getReusablePaths()) {
+            if (!(path instanceof SqmBasicValuedSimplePath<?>)
+                    || !(path.getModel() instanceof Attribute<?, ?> attribute)
+                    || declaringEntity(subtype, attribute) != subtype.getJavaType()) {
+                continue;
+            }
+            var physical = physicalColumn(factory, path);
+            if (physical != null && physical.plain(factory)
+                    && entity.getMappedTableDetails().getTableName()
+                            .equals(physical.basic().getContainingTableExpression())
+                    && (spec.getSelectClause().getSelections().stream()
+                            .anyMatch(selection -> selects(selection.getSelectableNode(), path))
+                            || spec.getWhereClause() != null
+                                    && testsNull(spec.getWhereClause().getPredicate(), path))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean testsNull(SqmPredicate predicate, SqmPath<?> path) {
+        if (predicate instanceof SqmGroupedPredicate group) {
+            return testsNull(group.getSubPredicate(), path);
+        }
+        if (predicate instanceof SqmJunctionPredicate junction && junction.getOperator() == BooleanOperator.AND) {
+            return junction.getPredicates().stream().anyMatch(part -> testsNull(part, path));
+        }
+        return predicate instanceof SqmNullnessPredicate test && test.getExpression() == path;
+    }
+
+    private static boolean selects(Selection<?> selection, SqmPath<?> column) {
+        return selection instanceof SqmPath<?> path && path.getNavigablePath().equals(column.getNavigablePath())
+                || selection.isCompoundSelection()
+                        && selection.getCompoundSelectionItems().stream().anyMatch(item -> selects(item, column));
+    }
+
+    /** A mapped superclass contributes its attributes to the first entity below it. */
+    private static Class<?> declaringEntity(EntityType<?> subtype, Attribute<?, ?> attribute) {
+        Class<?> entity = subtype.getJavaType();
+        for (IdentifiableType<?> type = subtype; type != null; type = type.getSupertype()) {
+            if (type instanceof EntityType<?>) {
+                entity = type.getJavaType();
+            }
+            if (type.getJavaType() == attribute.getDeclaringType().getJavaType()) {
+                return entity;
+            }
+        }
+        return attribute.getDeclaringType().getJavaType();
+    }
+
+    private static boolean hasJoinBelow(SqmFrom<?, ?> from, SqmJoinType type) {
+        return from.getSqmJoins().stream().anyMatch(join -> join.getSqmJoinType() == type || hasJoinBelow(join, type))
+                || from.getSqmTreats().stream().anyMatch(treat -> hasJoinBelow(treat, type));
+    }
+
+    private static boolean requiresSubtype(SqmFrom<?, ?> from, SessionFactoryImplementor factory,
+            SqmQuerySpec<?> spec) {
+        var treated = (SqmTreatedPath<?, ?>) from;
+        var base = treated.getWrappedPath();
+        if (base instanceof SqmFrom<?, ?> step && step.getSqmTreats().stream()
+                .anyMatch(candidate -> from.getJavaType().isAssignableFrom(candidate.getJavaType())
+                        && (hasJoinBelow(candidate, SqmJoinType.INNER)
+                                || hasJoinBelow(candidate, SqmJoinType.RIGHT)))) {
+            return true;
+        }
+        return filterRequiresSubtype(from, base, factory, spec);
+    }
+
+    private static boolean filterRequiresSubtype(SqmFrom<?, ?> from, SqmPath<?> base,
+            SessionFactoryImplementor factory, SqmQuerySpec<?> spec) {
+        return spec.getWhereClause() != null && new RequiredValue(base, from.getJavaType(), factory)
+                .requiresTreat(spec.getWhereClause().getPredicate(), true);
+    }
+
+    private record RequiredValue(SqmPath<?> base, Class<?> target, SessionFactoryImplementor factory) {
         /** Can the predicate have the required truth value only for a row of the subtype? */
         boolean requiresTreat(SqmPredicate predicate, boolean truth) {
             if (predicate instanceof SqmNegatedPredicate not) {
@@ -339,21 +793,24 @@ final class TreatPreflight extends AbstractSqlAstWalker {
             if (!(expression instanceof SqmBasicValuedSimplePath<?> column)) {
                 return false;
             }
+            var physical = physicalColumn(factory, column);
+            if (physical == null) {
+                return false;
+            }
             for (SqmPath<?> part = column; part != null; part = part.getLhs()) {
-                if (part.getLhs() == path && part.getModel() instanceof Attribute<?, ?> attribute) {
-                    Class<?> owner = attribute.getDeclaringType().getJavaType();
-                    if (owner == stepType || owner == subtype.getJavaType()) {
+                if (part instanceof SqmJoin<?, ?> join && join.getSqmJoinType() == SqmJoinType.RIGHT) {
+                    return false;
+                }
+                if (part.getLhs() instanceof SqmTreatedPath<?, ?> treated && treated.getWrappedPath() == base
+                        && target.isAssignableFrom(treated.getJavaType())
+                        && part.getModel() instanceof Attribute<?, ?> attribute) {
+                    var subtype = factory.getJpaMetamodel().entity(treated.getJavaType());
+                    Class<?> owner = declaringEntity(subtype, attribute);
+                    if (part == column && physical.guardedByType(base, column, owner)) {
                         return true;
                     }
-                    // A mapped superclass contributes its columns to the next entity down the hierarchy.
-                    IdentifiableType<?> parent = subtype.getSupertype();
-                    while (parent instanceof MappedSuperclassType<?>) {
-                        if (owner == parent.getJavaType()) {
-                            return true;
-                        }
-                        parent = parent.getSupertype();
-                    }
-                    return false;
+                    return (owner.isAssignableFrom(base.getJavaType()) || owner == subtype.getJavaType())
+                            && physical.plain(factory);
                 }
             }
             return false;

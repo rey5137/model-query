@@ -380,7 +380,20 @@ class TreatCellsTest {
             Map<String, Set<Set<TreatUse>>> ran) {
         Case adjusted = tree.variant && each.count != null && each.count.stream().anyMatch(ROOT_ID_COUNTED::contains)
                 ? new Case(each.name, each.query, each.rows, each.content, null) : each;
-        run(em, renderer, tree.name, adjusted);
+        if (each.name.equals("an inner join below a left treated join")
+                && tree.payment != CellEntities.JdPayment.class
+                && tree.payment != VariantEntities.JoinedPayment.class) {
+            // The renderer admits both sites. Preflight must reject the combination before execution.
+            assertThat(sites(em, renderer, each.query, StatementShape.CONTENT)).as(tree.name).isEqualTo(each.content);
+            assertThat(sites(em, renderer, each.query, StatementShape.COUNT)).as(tree.name).isEqualTo(each.count);
+            var executor = executor(em, each.query);
+            var query = raw(each.query);
+            assertTreatRefused(() -> executor.list(query, Limit.of(20)));
+            assertTreatRefused(() -> executor.count(query));
+            assertTreatRefused(() -> executor.page(query, PageSpec.of(0, 2), CountMode.COUNT));
+        } else {
+            run(em, renderer, tree.name, adjusted);
+        }
         List<StatementShape> shapes = adjusted.count == null ? List.of(StatementShape.CONTENT)
                 : List.of(StatementShape.CONTENT, adjusted.clientSide ? StatementShape.GROUPED : StatementShape.COUNT);
         for (StatementShape shape : shapes) {
