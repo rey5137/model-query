@@ -2,6 +2,7 @@ package com.rey.modelquery.hibernate;
 
 import com.rey.modelquery.jpa.spi.ForeignKeyColumn;
 import java.util.Arrays;
+import java.util.OptionalInt;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.metamodel.mapping.EmbeddableValuedModelPart;
 import org.hibernate.metamodel.mapping.EntityAssociationMapping;
@@ -28,9 +29,51 @@ final class HibernateForeignKeys {
 
     /** {@link HibernateProviderSupport#foreignKeyColumn}, in {@code sf}. */
     static ForeignKeyColumn column(SessionFactoryImplementor sf, Class<?> entity, String toOne) {
+        Path path = find(sf, entity, toOne);
+        return path == null ? ForeignKeyColumn.UNKNOWN
+                : classify(path.association(), path.persister(), path.table(), path.below());
+    }
+
+    /** {@link HibernateProviderSupport#foreignKeyColumnCount}, in {@code sf}. */
+    static OptionalInt columnCount(SessionFactoryImplementor sf, Class<?> entity, String toOne) {
+        if (toOne.endsWith(".")) {
+            return OptionalInt.empty();
+        }
+        Path path = find(sf, entity, toOne);
+        if (path == null || path.aggregate() || !path.below().isEmpty() || !ownsKey(path.association())
+                || hasFormula(path.association()) || !writesKeyTable(path)) {
+            return OptionalInt.empty();
+        }
+        return OptionalInt.of(path.association().getForeignKeyDescriptor().getJdbcTypeCount());
+    }
+
+    private record Path(EntityAssociationMapping association, EntityPersister persister, String table, String below,
+            boolean aggregate) {}
+
+    /** Even an inverse one-to-one can have KEY nature. Its key table belongs to the other side. */
+    private static boolean writesKeyTable(Path path) {
+        ForeignKeyDescriptor key = path.association().getForeignKeyDescriptor();
+        if (path.table() != null) {
+            return sameTable(path.table(), key.getKeyTable());
+        }
+        // An inherited key in a table per class is written to the concrete table.
+        EntityPersister entity = path.persister();
+        String table = entity instanceof UnionSubclassEntityPersister union
+                ? union.physicalTableNameForMutation(key.getKeyPart().getSelectable(0)) : key.getKeyTable();
+        boolean[] found = new boolean[1];
+        entity.forEachMutableTable(candidate -> found[0] |= sameTable(candidate.getTableName(), table));
+        return found[0];
+    }
+
+    private static boolean ownsKey(EntityAssociationMapping association) {
+        return association.getSideNature() == ForeignKeyDescriptor.Nature.KEY;
+    }
+
+    private static Path find(SessionFactoryImplementor sf, Class<?> entity, String toOne) {
         EntityPersister persister = sf.getMappingMetamodel().findEntityDescriptor(entity);
         ManagedMappingType owner = persister;
         String table = null;
+        boolean aggregate = false;
         String[] segments = toOne.split("\\.");
         for (int i = 0; owner != null && i < segments.length; i++) {
             ModelPart part = owner.findAttributeMapping(segments[i]);
@@ -39,15 +82,20 @@ final class HibernateForeignKeys {
             }
             if (part instanceof EntityAssociationMapping association) {
                 String below = String.join(".", Arrays.asList(segments).subList(i + 1, segments.length));
-                return classify(association, persister, table, below);
+                return new Path(association, persister, table, below, aggregate);
             }
             if (part instanceof PluralAttributeMapping collection) {
                 part = collection.getElementDescriptor();
                 table = collection.getSeparateCollectionTable();
             }
-            owner = part instanceof EmbeddableValuedModelPart embedded ? embedded.getEmbeddableTypeDescriptor() : null;
+            if (!(part instanceof EmbeddableValuedModelPart embedded)) {
+                return null;
+            }
+            var component = embedded.getEmbeddableTypeDescriptor();
+            aggregate |= component.getAggregateMapping() != null;
+            owner = component;
         }
-        return ForeignKeyColumn.UNKNOWN;
+        return null;
     }
 
     /**
@@ -71,7 +119,7 @@ final class HibernateForeignKeys {
     private static ForeignKeyColumn classify(EntityAssociationMapping association, EntityPersister persister,
             String collection, String below) {
         boolean held = below.isEmpty() || association.getTargetKeyPropertyNames().contains(below);
-        if (!held || association.getSideNature() != ForeignKeyDescriptor.Nature.KEY || hasNotFoundAction(association)) {
+        if (!held || !ownsKey(association) || hasNotFoundAction(association)) {
             return ForeignKeyColumn.JOINS;
         }
         if (!association.isFkOptimizationAllowed()) {

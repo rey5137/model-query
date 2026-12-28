@@ -51,6 +51,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -340,6 +341,13 @@ public final class HibernateProviderSupport implements ProviderSupport {
     public ForeignKeyColumn foreignKeyColumn(EntityManagerFactory emf, Class<?> entity, String toOne) {
         return sessionFactory(emf).map(sf -> HibernateForeignKeys.column(sf, entity, toOne))
                 .orElse(ForeignKeyColumn.UNKNOWN);
+    }
+
+    /** The width of a physical foreign key on the owning side of a to-one (R-VND-13, D-433). */
+    @Override
+    public OptionalInt foreignKeyColumnCount(EntityManagerFactory emf, Class<?> entity, String toOne) {
+        return sessionFactory(emf).map(sf -> HibernateForeignKeys.columnCount(sf, entity, toOne))
+                .orElseGet(OptionalInt::empty);
     }
 
     /** The query spaces of {@code entity} and its subtypes in {@code sf}, as {@link #normalised} names. */

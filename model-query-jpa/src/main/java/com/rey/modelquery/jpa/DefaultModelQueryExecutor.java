@@ -2385,7 +2385,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             u.checkMetamodel(metamodel);
             // A to-one read by its id anywhere in the statement: MQ1004 unless its foreign key renders with no join
             // (D-136)
-            u.checkForeignKeys(em.getCriteriaBuilder(), renderOptions, em::getReference, this::foreignKeyColumn);
+            u.checkForeignKeys(em.getCriteriaBuilder(), renderOptions, em::getReference, foreignKeys());
         });
         // Each run: the renderer is this executor's, and the refusal comes before the flush or a key select (R-WRT-53)
         u.checkSequences(renderOptions);
@@ -2684,7 +2684,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         checkWriteOnce(d, metamodel -> {
             d.checkMetamodel(metamodel);
             // A to-one read by its id in the filter: MQ1004 unless its foreign key renders with no join (D-136)
-            d.checkForeignKeys(em.getCriteriaBuilder(), renderOptions, this::foreignKeyColumn);
+            d.checkForeignKeys(em.getCriteriaBuilder(), renderOptions, foreignKeys());
         });
         requireTransaction(d.entityMode() ? "an entity-mode delete" : "a bulk delete", d.chunkOptions());
         if (d.writesNothing()) {
@@ -2802,19 +2802,28 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 ? path + "." + target.getId(target.getIdType().getJavaType()).getName() : path).toList();
     }
 
-    /**
-     * The provider's answer how the to-one {@code toOne} of {@code entity} renders by its target's id, unknown when no
-     * {@link ProviderSupport} serves this factory (R-COL-29, D-136).
-     */
-    private ForeignKeyLookup.Answer foreignKeyColumn(Class<?> entity, String toOne) {
-        return vendor.providerSupport()
-                .map(support -> switch (support.foreignKeyColumn(em.getEntityManagerFactory(), entity, toOne)) {
-                    case LOCAL_COLUMN -> ForeignKeyLookup.Answer.LOCAL_COLUMN;
-                    case TARGET_JOINED -> ForeignKeyLookup.Answer.TARGET_JOINED;
-                    case PARENT_COLUMN -> ForeignKeyLookup.Answer.PARENT_COLUMN;
-                    case JOINS -> ForeignKeyLookup.Answer.JOINS;
-                    case UNKNOWN -> ForeignKeyLookup.Answer.UNKNOWN;
-                }).orElse(ForeignKeyLookup.Answer.UNKNOWN);
+    /** Both provider answers for writes through this executor (R-VND-13, D-433). */
+    ForeignKeyLookup foreignKeys() {
+        return new ForeignKeyLookup() {
+            @Override
+            public Answer answer(Class<?> entity, String toOne) {
+                return vendor.providerSupport()
+                        .map(support -> switch (support.foreignKeyColumn(em.getEntityManagerFactory(), entity, toOne)) {
+                            case LOCAL_COLUMN -> Answer.LOCAL_COLUMN;
+                            case TARGET_JOINED -> Answer.TARGET_JOINED;
+                            case PARENT_COLUMN -> Answer.PARENT_COLUMN;
+                            case JOINS -> Answer.JOINS;
+                            case UNKNOWN -> Answer.UNKNOWN;
+                        }).orElse(Answer.UNKNOWN);
+            }
+
+            @Override
+            public OptionalInt columnCount(Class<?> entity, String toOne) {
+                return vendor.providerSupport()
+                        .map(support -> support.foreignKeyColumnCount(em.getEntityManagerFactory(), entity, toOne))
+                        .orElseGet(OptionalInt::empty);
+            }
+        };
     }
 
     /** The {@code MQ1809} refusal of a returning write of {@code kind} combined with {@code clause} (R-WRT-50). */
@@ -3248,7 +3257,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     i.writesId(metamodel));
             // A to-one written by an id its foreign key does not hold (D-422), and one the doUpdate where reads by its
             // id: MQ1004 unless its foreign key renders with no join (D-136)
-            i.checkForeignKeys(em.getCriteriaBuilder(), renderOptions, this::foreignKeyColumn);
+            i.checkForeignKeys(em.getCriteriaBuilder(), renderOptions, foreignKeys());
             if (!i.conflictKeys().isEmpty()) {
                 InsertChecks.checkConflict(i, i.conflictKeys(), support.uniqueKeys(emf, rootEntity),
                         !i.conflictSkips() || support.doNothingRendered(emf), i.conflictArbiter().isEmpty());

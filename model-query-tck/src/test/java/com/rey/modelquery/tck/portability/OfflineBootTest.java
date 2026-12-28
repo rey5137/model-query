@@ -27,6 +27,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -318,6 +319,11 @@ class OfflineBootTest {
         @Override
         public boolean supports(EntityManagerFactory emf) {
             return hibernate.supports(emf);
+        }
+
+        @Override
+        public OptionalInt foreignKeyColumnCount(EntityManagerFactory emf, Class<?> entity, String toOne) {
+            return hibernate.foreignKeyColumnCount(emf, entity, toOne);
         }
 
         @Override

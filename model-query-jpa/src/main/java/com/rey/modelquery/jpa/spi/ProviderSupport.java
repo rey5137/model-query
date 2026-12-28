@@ -24,6 +24,7 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -207,6 +208,17 @@ public interface ProviderSupport {
     @Incubating
     default ForeignKeyColumn foreignKeyColumn(EntityManagerFactory emf, Class<?> entity, String toOne) {
         return ForeignKeyColumn.UNKNOWN;
+    }
+
+    /**
+     * The number of physical columns of the foreign key held on this side of the to-one, including shared and
+     * read-only columns, or empty unless the provider can establish this for every part (R-VND-13, D-433).
+     * Paths follow {@link #foreignKeyColumn}, including embedded and id attributes and collection elements,
+     * but must end at the to-one itself.
+     */
+    @Incubating
+    default OptionalInt foreignKeyColumnCount(EntityManagerFactory emf, Class<?> entity, String toOne) {
+        return OptionalInt.empty();
     }
 
     /**

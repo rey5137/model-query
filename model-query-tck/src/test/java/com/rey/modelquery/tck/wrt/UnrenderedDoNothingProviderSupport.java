@@ -15,6 +15,7 @@ import jakarta.persistence.criteria.CriteriaQuery;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -32,6 +33,11 @@ public final class UnrenderedDoNothingProviderSupport implements ProviderSupport
     @Override
     public boolean supports(EntityManagerFactory emf) {
         return hibernate.supports(emf);
+    }
+
+    @Override
+    public OptionalInt foreignKeyColumnCount(EntityManagerFactory emf, Class<?> entity, String toOne) {
+        return hibernate.foreignKeyColumnCount(emf, entity, toOne);
     }
 
     @Override

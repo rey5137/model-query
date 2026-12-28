@@ -1,5 +1,8 @@
 package com.rey.modelquery.core;
 
+import com.rey.modelquery.annotations.Incubating;
+import java.util.OptionalInt;
+
 /**
  * How an executor answers whether the to-one attribute of an entity, read by its target's id in a write, renders as
  * the entity's own foreign-key column with no join, and whether an attribute of its target is one (R-COL-29, D-136,
@@ -15,6 +18,15 @@ public interface ForeignKeyLookup {
      * elements of a collection count by its own table.
      */
     Answer answer(Class<?> entity, String toOne);
+
+    /**
+     * The number of physical columns held on this side of the foreign key, including shared and read-only columns,
+     * or empty unless every part is known and the path ends at the to-one itself (R-VND-13, D-433).
+     */
+    @Incubating
+    default OptionalInt columnCount(Class<?> entity, String toOne) {
+        return OptionalInt.empty();
+    }
 
     /** The executor's answer for one to-one attribute. */
     enum Answer {

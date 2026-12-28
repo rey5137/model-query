@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="3.1">
+    <entity class="com.rey.modelquery.tck.wrt.ForeignKeyColumnCountTest$XmlRef" access="FIELD">
+        <table name="mq_fkw_xml"/>
+        <attributes>
+            <id name="id"/>
+            <many-to-one name="target">
+                <join-column name="target_code" referenced-column-name="code"/>
+            </many-to-one>
+        </attributes>
+    </entity>
+</entity-mappings>

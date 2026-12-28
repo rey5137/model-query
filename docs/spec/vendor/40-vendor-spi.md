@@ -53,8 +53,14 @@ public interface ProviderSupport {                             // what a persist
         return Optional.empty();
     }
 
+    @Incubating
     default ForeignKeyColumn foreignKeyColumn(EntityManagerFactory emf, Class<?> entity, String toOne) {
         return ForeignKeyColumn.UNKNOWN;                       // R-VND-13, D-136
+    }
+
+    @Incubating
+    default OptionalInt foreignKeyColumnCount(EntityManagerFactory emf, Class<?> entity, String toOne) {
+        return OptionalInt.empty();                            // R-VND-13, D-433
     }
 }
 ```
@@ -160,6 +166,14 @@ own table, for the source of an insert-select only: a write through a collection
 R-WRT-27, D-422). The executor refuses with `MQ1004` a write's to-one id the provider does not answer `LOCAL_COLUMN`
 for, and a to-one a write filters on by its entity where it answers `TARGET_JOINED` (`api/10` R-COL-29); `core` receives
 the answer as the `@EngineFacing` `ForeignKeyLookup` and never sees the provider.
+
+`@Incubating ProviderSupport.foreignKeyColumnCount(emf, entity, toOne)` reports the number of physical columns
+of the foreign key held on this side, including shared and read-only columns, or an empty `OptionalInt` (the
+default) unless the path ends at a to-one and the provider can establish this for every part (D-433).
+Paths follow `foreignKeyColumn` through embeddables, ids and collection elements. Hibernate counts a key on a
+join table and keys to `@NotFound`, `@SoftDelete` and `@SQLRestriction` targets. A formula in any part, an inverse
+one-to-one or an `@Any` gives no answer. The executor passes the count to `ForeignKeyLookup.columnCount`, also
+empty by default. M52.37 changes no write.
 
 **R-VND-14** Bulk inserts split the database facts from the provider mechanism as R-VND-12 does (D-117).
 `ProviderSupport#inserts()` returns an `Optional<InsertSupport>`, empty by default; `InsertSupport` lives in `jpa.spi`
@@ -1016,6 +1030,13 @@ explicitly (`likeIgnoreCase`, `nullsFirst`), and the library renders it the same
 | AC-VND-28 | With padding on and a dialect whose IN limit is 3, the padding charged for a key guard equals the binds Hibernate renders beyond the list's size, within the limit, padded up to it and split into chunks, on 6.6 and 7.4 (R-SRC-27). Tests: `ac_vnd_28_*`. |
 | AC-VND-29 | Beside a joined source with a treated body, an untreated to-one or entity join and an `exists` over a to-one, to-many or element collection return the rows they return without it, on every strategy, Tier-1 vendor and both lines; the preflight refuses such a `TABLE_PER_CLASS` join when a type test narrows it or a treat of it is undeclared, such an `exists` over an entity when it is treated or narrowed, and both when no declarations were read (R-VND-26, D-399). Tests: `ac_vnd_29_*`. |
 | AC-VND-30 | On both lines, a mapping file's plain hierarchy is admitted as the annotated one; its null or not-null discriminator value is refused; its secondary table and its forced discriminator are a variant on `SINGLE_TABLE` and refused on `JOINED`; a to-one's join table, in a file or annotated, leaves a `JOINED` hierarchy admitted with its rows unless it has a secondary table too; its subtype restriction fails bootstrap on 7.4 and is dropped by 6.6 (R-VND-26, D-399). Tests: `ac_vnd_30_*`. |
+| AC-VND-31 | On both lines the width agrees with physical keys and is empty where unproven (R-VND-13, D-433). |
+
+For AC-VND-31, `ForeignKeyColumnCountTest` compares with H2 tables for simple, composite and derived ids,
+generic targets and ids, embedded and inherited paths, collection elements, overrides in both directions
+and XML. It checks shared and read-only columns and the join, formula and inverse cases of R-VND-13, and
+accounts for every to-one in the fixture metamodel. `ForeignKeyColumnExecutionTest` checks both empty
+defaults, a lookup lambda and the executor passing on the width.
 
 Run `UniqueKeysTest.ac_vnd_25_reads_natural_ids_basic_columns_and_whole_constraints_from_the_mapping`,
 `UniqueKeysTest.ac_vnd_25_xml_metadata_is_authoritative`,

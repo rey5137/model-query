@@ -12,6 +12,7 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Added (incubating)
 
+- Providers can report a to-one's key width with `ProviderSupport.foreignKeyColumnCount` (default empty).
 - `FilterMatchers` covers every `Filters` operator: `distinctFrom`, `notDistinctFrom`, `distinctFromColumn`,
   `notDistinctFromColumn`, `ofType` and `notOfType` are new.
 - `ChildQueryAssert` has `child`, `values` and `map`, and `joinPlan(field)` on it and on `QueryAssert` reaches the loads

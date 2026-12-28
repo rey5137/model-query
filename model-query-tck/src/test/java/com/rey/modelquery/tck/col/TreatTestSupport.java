@@ -41,6 +41,7 @@ import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.stream.Stream;
 import javax.sql.DataSource;
 import org.hibernate.SessionFactory;
@@ -119,6 +120,11 @@ public final class TreatTestSupport {
         @Override
         public boolean supports(EntityManagerFactory emf) {
             return emf == FACTORY.get();
+        }
+
+        @Override
+        public OptionalInt foreignKeyColumnCount(EntityManagerFactory emf, Class<?> entity, String toOne) {
+            return new HibernateProviderSupport().foreignKeyColumnCount(emf, entity, toOne);
         }
 
         @Override

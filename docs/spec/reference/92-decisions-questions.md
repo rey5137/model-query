@@ -5552,6 +5552,8 @@ mapped by `referencedColumnName`, wrote 2 to the root's primary key, on every ve
   `LOCAL_COLUMN` for such a to-one's plain name too, where they got `JOINS` and refused a statement that takes no join.
 - **A provider that cannot tell.** The to-one and its target's `@Id` attributes are written, as the metamodel says. Any
   other path is `MQ1002`: nothing proves that the root holds it.
+  *Amended by D-433:* M52.47 will require a reported width for a copy as one expression and M52.48 will
+  refuse a value split into no parts even without a report.
 - **The checks that compare names.** A path that passed is a foreign key column, so it is one column with its to-one,
   for an assignment made twice, a key column and the order of the assignments under a `where`. MySQL lost the status and
   the version of `setNull(byCode.code).set(status, "PAID").where(isNotNull(byCode))`, with `byCode` read as an entity.
@@ -5638,6 +5640,8 @@ reports no id type for it. The class then comes from the target's `@IdClass` ann
   the collection's table. A treated join is `MQ4016` in any insert-select, before these.
 - **A provider that cannot tell** refuses no ordinary to-one in an insert or an assignment. A `setExpression` by id
   reads the foreign key, so there it stays `MQ1004`, as for the root (D-136).
+  *Amended by D-433:* M52.47 and M52.48 will make exceptions for a copy as one expression and a value
+  split into no parts respectively.
 - **Not covered.** A root to-one typed as its entity in an insert, and a path to one attribute of an `@IdClass`
   (`batch.serial`) in `persist`, stay as they were. So does a `map` from a root `@NotFound` to-one by its target's id,
   which reads it as any query does (D-124): every row is copied, a dangling key as `null`.
@@ -6139,6 +6143,26 @@ a root. A new provider hook would duplicate the existing one. Keep the SQL of ad
 
 R-COL-35, R-VND-26, R-QA-19, R-ERR-06, AC-COL-80, AC-COL-81, AC-ERR-04, AC-ERR-05, AC-QA-16, AC-QA-17.
 
+
+**D-433 — Check a to-one against the width of its mapped foreign key (M52.37, 2026-12-28).**
+The JPA metamodel can report a type variable's bound or no parts for a generic embedded id. Counting the
+member's join columns misses an association override or a mapping file. With a composite key mistaken for
+one column, Hibernate 6 copied the first column into each. A value split into no parts could be dropped.
+
+- **M52.37 supplies the answer only.** The provider reports the width of a key held on this side when every
+  part is a physical column. Shared and read-only columns count. Hibernate's JDBC count includes formulas
+  and counts the opposite side's columns for an inverse one-to-one, so neither proves a width. An `@Any`
+  has no single target key. All three give the same empty answer as a provider without this mapping fact.
+- **Planned checks.** M52.47 will allow a to-one copied as one expression only for a reported width of one.
+  This will refuse some copies Hibernate 7 gets right on its own and allow an override to one column.
+  M52.48 will require a split value to supply exactly the reported number of parts and use that width for
+  the `where` check of R-WRT-34. An entity value bound by the provider supplies the whole key.
+- **No answer.** Only a copy as one expression and a value split into no parts will be refused for lack
+  of proof. Other writes will keep D-421's rule. These checks will run before any statement.
+- **Rejected.** Extending the annotation reader would still miss XML. Refusing every entity-form copy would
+  exclude valid single-column keys. Changing `severalColumns` would change rendering.
+
+R-VND-13, AC-VND-31, `delivery/61`. Planned for R-WRT-14, R-WRT-30 and R-WRT-34 in M52.47 and M52.48.
 
 ## 2. Open questions
 

@@ -56,6 +56,11 @@ public class NoSourceProviderSupport implements ProviderSupport {
     }
 
     @Override
+    public OptionalInt foreignKeyColumnCount(EntityManagerFactory emf, Class<?> entity, String toOne) {
+        return hibernate.foreignKeyColumnCount(emf, entity, toOne);
+    }
+
+    @Override
     public Optional<DatabaseVendor> detectVendor(EntityManagerFactory emf) {
         return hibernate.detectVendor(emf);
     }

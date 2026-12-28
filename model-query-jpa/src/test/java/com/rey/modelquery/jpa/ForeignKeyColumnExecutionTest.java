@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.rey.modelquery.core.ColumnField;
+import com.rey.modelquery.core.ForeignKeyLookup;
 import com.rey.modelquery.core.ModelDelete;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.ModelUpdate;
@@ -21,6 +22,7 @@ import jakarta.persistence.TypedQuery;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.hibernate.SessionFactory;
@@ -79,6 +81,31 @@ class ForeignKeyColumnExecutionTest {
     void forget() {
         SQL.clear();
         Answering.ASKED.clear();
+    }
+
+    @Test
+    void ac_vnd_31_the_width_defaults_to_unknown_and_the_executor_passes_the_provider_answer() {
+        ForeignKeyLookup lookup = (entity, path) -> ForeignKeyLookup.Answer.JOINS;
+        assertThat(lookup.answer(LockParentEntity.class, "child")).isEqualTo(ForeignKeyLookup.Answer.JOINS);
+        assertThat(lookup.columnCount(LockParentEntity.class, "child")).isEmpty();
+        ProviderSupport defaults = new ProviderSupport() {
+            @Override
+            public boolean supports(EntityManagerFactory emf) {
+                return true;
+            }
+
+            @Override
+            public <T> Stream<T> resultStream(TypedQuery<T> query, int fetchSize) {
+                return query.getResultStream();
+            }
+        };
+        assertThat(defaults.foreignKeyColumnCount(silent, LockParentEntity.class, "child")).isEmpty();
+        inTransaction(silent, em -> assertThat(new DefaultModelQueryExecutor<>(em, LockParentEntity.class, H2)
+                .foreignKeys().columnCount(LockParentEntity.class, "child")).isEmpty());
+        inTransaction(answering, em -> {
+            var executor = new DefaultModelQueryExecutor<>(em, LockParentEntity.class, H2);
+            assertThat(executor.foreignKeys().columnCount(LockParentEntity.class, "child")).hasValue(2);
+        });
     }
 
     @Test
@@ -202,6 +229,12 @@ class ForeignKeyColumnExecutionTest {
         @Override
         public <T> Stream<T> resultStream(TypedQuery<T> query, int fetchSize) {
             return query.getResultStream();
+        }
+
+        @Override
+        public OptionalInt foreignKeyColumnCount(EntityManagerFactory emf, Class<?> entity, String toOne) {
+            return emf == answering && entity == LockParentEntity.class && toOne.equals("child")
+                    ? OptionalInt.of(2) : OptionalInt.empty();
         }
 
         @Override

@@ -39,6 +39,7 @@ import java.util.Enumeration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
@@ -71,6 +72,11 @@ public final class OperatorProviderSupport implements ProviderSupport {
     @Override
     public boolean supports(EntityManagerFactory emf) {
         return hibernate.supports(emf);
+    }
+
+    @Override
+    public OptionalInt foreignKeyColumnCount(EntityManagerFactory emf, Class<?> entity, String toOne) {
+        return hibernate.foreignKeyColumnCount(emf, entity, toOne);
     }
 
     @Override
