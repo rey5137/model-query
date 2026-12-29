@@ -145,9 +145,14 @@ class ToOneByIdWriteTest {
     void ac_wrt_57_a_bulk_update_writes_a_to_one_by_id_or_by_its_entity(TckDatabase db) {
         for (boolean inline : new boolean[] {false, true}) {
             try (InsertProbes p = open(db, inline)) {
-                for (Target<?> target : all(SINGLE, COMPOSITE, ENTITIES, List.of(AGENT_BY_ID, BAY))) {
+                for (Target<?> target : all(SINGLE, COMPOSITE, ENTITIES, List.of(AGENT_BY_ID))) {
                     updated(p, target, false);
                 }
+                var bay = BAY.column();
+                refused(p, update(b -> b.set(bay, BAY.value()), false), MqCode.MQ1004, "managed entity loaded by find");
+                managedBay(p, false, value -> update(b -> b.set(bay, value), false));
+                managedBay(p, false, value -> update(b -> b.set(new OneChange<>(bay, value)), false));
+                changed(p, BAY, nulls(BAY), "setNull", update(b -> b.setNull(bay), false));
             }
         }
     }
@@ -244,10 +249,33 @@ class ToOneByIdWriteTest {
     void ac_wrt_57_an_insert_writes_a_to_one_by_id_or_by_its_entity(TckDatabase db) {
         for (boolean inline : new boolean[] {false, true}) {
             try (InsertProbes p = open(db, inline)) {
-                for (Target<?> target : all(SINGLE, COMPOSITE, ENTITIES, List.of(BAY))) {
+                for (Target<?> target : all(SINGLE, COMPOSITE, ENTITIES)) {
                     inserted(p, target);
                 }
+                var bay = BAY.column();
+                refused(p, x -> x.insert(rows(KEY).set(bay, BAY.value()).build()), MqCode.MQ1801,
+                        "managed entity loaded by find");
+                managedBay(p, true, value -> x -> x.insert(rows(KEY.add(bay, r -> value)).build()));
+                managedBay(p, true, value -> x -> x.insert(rows(KEY).set(bay, value).build()));
+                added(p, BAY, Map.of(), "a null column", x -> x.insert(rows(KEY.add(bay, r -> null)).build()));
             }
+        }
+    }
+
+    private static void managedBay(InsertProbes p, boolean insert,
+            Function<Bay, ToLongFunction<ModelQueryExecutor<Delivery>>> work) {
+        seed(p);
+        p.factory().inTransaction(session -> {
+            Bay bay = session.find(Bay.class, 3L);
+            p.forget();
+            var executor = ModelQueryExecutor.create(session, Delivery.class, ModelQueryConfig.defaults());
+            work.apply(bay).applyAsLong(executor);
+        });
+        assertThat(p.statements()).singleElement().asString().contains("bay_x", "bay_y");
+        if (insert) {
+            assertRow(p, BAY, BAY.stored(), "managed bay");
+        } else {
+            assertChanged(p, BAY, BAY.stored(), "managed bay");
         }
     }
 
@@ -577,6 +605,10 @@ class ToOneByIdWriteTest {
             ToLongFunction<ModelQueryExecutor<Delivery>> work) {
         seed(p);
         execute(p, work);
+        assertChanged(p, target, stored, path);
+    }
+
+    private static void assertChanged(InsertProbes p, Target<?> target, Map<String, ?> stored, String path) {
         var expected = seeded();
         expected.put("version", 1);
         expected.putAll(stored);
@@ -594,6 +626,10 @@ class ToOneByIdWriteTest {
             ToLongFunction<ModelQueryExecutor<Delivery>> work) {
         seed(p);
         execute(p, work);
+        assertRow(p, target, stored, path);
+    }
+
+    private static void assertRow(InsertProbes p, Target<?> target, Map<String, ?> stored, String path) {
         var expected = new LinkedHashMap<String, Object>();
         COLUMNS.forEach(name -> expected.put(name, null));
         expected.put("id", 10);

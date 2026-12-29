@@ -5572,6 +5572,8 @@ mapped by `referencedColumnName`, wrote 2 to the root's primary key, on every ve
 *Amended by D-433:* A copy rendered as one expression on the to-one itself also requires a reported foreign
 key width of one. Assignments to id paths keep their existing rules.
 
+*Amended by D-434:* A conflict value must cover the local key. Count its mapped columns in the predicate.
+
 **D-422 — A to-one written by its target's id stores that key, or is refused by a code (M52.35, 2026-12-25).** Only a
 root to-one with a plain id was handled: one inside an embeddable was `MQ1001` in an update and an uncoded provider
 error in an insert, and one whose target has an `@IdClass` a `NullPointerException` on Hibernate 6, whose metamodel
@@ -5659,6 +5661,8 @@ reports no id type for it. The class then comes from the target's `@IdClass` ann
 
 *Amended by D-433:* A copy rendered as one expression on the to-one itself also requires a reported foreign
 key width of one. Assignments to id paths keep their existing rules.
+
+*Amended by D-434:* A reference to several other attributes requires a managed target for a non-null value.
 
 **D-423 — A foreign key the provider joins, or that is in another place than the entity's table (M52.36, 2026-12-26).**
 Closes the cases D-421 and D-422 left. Before it, `isNull` on a to-one to a `@SoftDelete` entity updated or deleted no
@@ -6189,6 +6193,71 @@ can report a type variable's bound instead. A conflict update can still bind the
 an entity-typed column. An unloaded reference can bind null for other attributes. Otherwise advise a
 parameterized native update of every foreign key column.
 Value splitting and the `where` check remain planned for M52.48.
+
+*Amended by D-434:* One mapping answer supplies the width and the other facts needed for values.
+A key inside an aggregate has a member count for values. The copy restriction still applies.
+
+**D-434 — A value must supply the whole local foreign key (M52.48, 2026-12-29).**
+A column declared as `Object` could yield no parts. An insert omitted the key and a conflict update could
+write nothing. A generic id could count as one column in a predicate. A joined association inside an id
+could redirect an assignment to the row's own id. See `OrdinaryValueTest`, `TypeVariableWriteTest` and
+`NestedKeyTest` on both lines.
+
+- Ask once for width, reference to the primary key, overlap with the owner's primary key and storage in
+  an aggregate (R-VND-13). Check the parts the renderer already uses. No parts always fails. Without a
+  provider answer require only nonempty parts. With a known to-one require a count, exact coverage and
+  local paths through the key. A bulk update cannot change the row's own key.
+- Refuse a composite key in JSON or another document even for NULL. A single member keeps its existing rules.
+  Only a confirmed SQL struct allows several members. Check their count like ordinary columns for values.
+  A member is still unavailable for a copy as one expression. Count the mapped columns for a conflict
+  predicate, leaving bind counts alone (`AggregateValueTest`, `OrdinaryValueTest`).
+- For several columns referencing other attributes, check each non-null instance in the executing persistence
+  context (R-WRT-14). Accept a loaded managed entity or a managed proxy when all persistent attributes use
+  getters. Include inherited and embedded attributes. The owner confirmed the proxy case on 2026-12-29.
+  A generic bound can admit an id. Refuse non-entities with the write's code before asking whether they
+  are managed. Never cache this check on the definition or factory.
+- A `JOINED` parent's id part still supplies a local column below the first association. In contrast, an
+  `@IdClass` part referencing a code bound id 8 instead of code 1 on both lines. Follow the id through
+  associations and embeddables at every depth. Refuse that part for non-null values unless the id class
+  property accepts the entity itself. An entity can supply a local primary key even when its single derived
+  id joins for a code or `@NotFound`. A null id also works for the latter when the part references the primary
+  key (`NestedKeyTest`). NULL supplies all columns regardless of the depth of an unsplit part (`ValueKeyTest`).
+  Check shared keys against the actual table, including secondary tables (`SpecialValueTest`).
+- For several alternate columns, recommend a managed entity only inside an embeddable. At the root
+  recommend native SQL. When Hibernate resolves all referenced columns to one embedded attribute, it looks
+  for the attribute's fields on the entity itself. Refuse non-null values in this case. A synthetic group
+  spanning several attributes can read the entity, even when a read-only view overlaps the columns.
+  NULL needs no target fields (`ValueKeyTest`).
+  Hibernate misorders a whole embeddable followed by an attribute sorting before it, even on `persist`. Allow it.
+- Use the provider's mapping for updateability, inverse sides and formulas, including XML and overrides.
+  Recommend entity mode only for a writable, separate key. Write an inverse association on its owning side.
+  A formula-only key has no column. For a mixed key use native SQL for the actual columns (`SpecialValueTest`).
+
+Bulk updates were measured on H2 before the check. The native row started at (3, 4).
+Target 8 supplied (1, 2). Each cell gives the stored pair. `ValueKeyTest` checks the decision on both lines.
+
+| Instance | Hibernate 6.6.58 fields | 6.6.58 getters | Hibernate 7.4.14 fields | 7.4.14 getters |
+|---|---|---|---|---|
+| Managed `find` | 1, 2 | 1, 2 | 1, 2 | 1, 2 |
+| Uninitialized managed proxy | NULL, NULL | 1, 2 | NULL, NULL | 1, 2 |
+| Initialized managed proxy | NULL, NULL | 1, 2 | NULL, NULL | 1, 2 |
+| Transient, both attributes set | 1, 2 | 1, 2 | 1, 2 | 1, 2 |
+| Transient, id only | NULL, NULL | NULL, NULL | NULL, NULL | NULL, NULL |
+| Detached after `find` | 1, 2 | 1, 2 | 1, 2 | 1, 2 |
+
+Initialization alone cannot distinguish the proxy cases. Both transient instances reported loaded.
+The enhanced lazy-attribute case is unmeasured. We assume the provider's loaded check for mapped instances.
+
+Some writes that stored the right key now fail, on both lines. Of 998 such executions, 730
+missed a conflict whose hit failed or wrote incorrectly, 104 omitted a null column that could have a default,
+92 read several assigned columns and 72 wrote a composite key inside JSON. PostgreSQL writes SQL struct
+members separately and preserves the other members on both lines (`AggregateValueTest`). All 36 working
+composite struct writes remain available. For several columns referencing other attributes,
+detached loaded and fully populated transient instances also lose a working write. Use the managed result
+of `find` in the same transaction. Otherwise bind every key column in native SQL.
+
+The checks leave `persist` with `insertable = false` and single-key inserts inside JSON unchanged.
+R-WRT-14, R-WRT-30, R-WRT-34, R-VND-13, AC-WRT-64, AC-VND-32.
 
 ## 2. Open questions
 

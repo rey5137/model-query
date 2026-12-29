@@ -89,7 +89,7 @@ class ForeignKeyCopyWidthTest {
                     () -> advice(sf, SingleRef.class, "target", Single.class, NATIVE, null),
                     () -> advice(sf, Root.class, "target", Alternate.class, NATIVE, null),
                     () -> advice(sf, InPlace.class, "place.target", Alternate.class, NATIVE, LOADED),
-                    () -> advice(sf, Variable.class, "target", Alternate.class, NATIVE, LOADED),
+                    () -> advice(sf, Variable.class, "target", Alternate.class, NATIVE, NATIVE),
                     () -> advice(sf, VariablePlace.class, "place.target", Alternate.class, NATIVE, LOADED),
                     () -> advice(sf, FaceRef.class, "spot.parent", Alternate.class, NATIVE, LOADED, pair(1, 2), 1),
                     () -> advice(sf, SubRef.class, "spot.parent", Sub.class, NATIVE, LOADED, 1L, 101),

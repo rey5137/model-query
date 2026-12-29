@@ -59,8 +59,9 @@ public interface ProviderSupport {                             // what a persist
     }
 
     @Incubating
-    default OptionalInt foreignKeyColumnCount(EntityManagerFactory emf, Class<?> entity, String toOne) {
-        return OptionalInt.empty();                            // R-VND-13, D-433
+    default Optional<ForeignKeyMapping> foreignKeyMapping(EntityManagerFactory emf, Class<?> entity,
+            String toOne) {
+        return Optional.empty();                              // R-VND-13, D-434
     }
 }
 ```
@@ -149,10 +150,11 @@ returns the `@Incubating` enum `ForeignKeyColumn`: `LOCAL_COLUMN` when `toOne.id
 own table, with no join and no formula, referencing the target's primary key; `JOINS` when it renders a join (a key on
 another table, a formula, a reference to another column); `UNKNOWN` when the provider cannot tell, the default. Two more
 answers are kinds of `JOINS` that say why (D-423): `TARGET_JOINED` when the provider joins the target wherever it reads
-the to-one (`@SoftDelete`, on Hibernate 7.x `@SQLRestriction`), and `PARENT_COLUMN` when the key is a `LOCAL_COLUMN` in
+the to-one (`@SoftDelete`, on Hibernate 7.x `@SQLRestriction`, see `JoinedTargetWriteTest`), and
+`PARENT_COLUMN` when the key is a `LOCAL_COLUMN` in
 all but its table, which is a `JOINED` supertype's. `TARGET_JOINED` comes first: it is the answer whatever the key
 references (`referencedColumnName`) and whichever table holds it (a `@JoinTable`, a formula), so it proves neither. It
-is not one for a join that keeps the row, as Hibernate's `LEFT` join of a `@NotFound` target. Only a copy (`api/14`
+is not one for a join that keeps the row, such as a `LEFT` join of a `@NotFound` target. Only a copy (`api/14`
 R-WRT-27) takes `PARENT_COLUMN` as holding the id; every other check of an id treats the three alike.
 `model-query-hibernate` answers `LOCAL_COLUMN` only for the key side, a reference to the primary key, no not-found
 action (checked on the mapping, so `orm.xml` counts), no formula part and a key on the entity's own table, which under
@@ -167,18 +169,30 @@ R-WRT-27, D-422). The executor refuses with `MQ1004` a write's to-one id the pro
 for, and a to-one a write filters on by its entity where it answers `TARGET_JOINED` (`api/10` R-COL-29); `core` receives
 the answer as the `@EngineFacing` `ForeignKeyLookup` and never sees the provider.
 
-`@Incubating ProviderSupport.foreignKeyColumnCount(emf, entity, toOne)` reports the number of physical columns
-of the foreign key held on this side, including shared and read-only columns, or an empty `OptionalInt` (the
-default) unless the path ends at a to-one and the provider can establish this for every part (D-433).
-Paths follow `foreignKeyColumn` through embeddables, ids and collection elements. Hibernate counts a key on a
-join table and keys to `@NotFound`, `@SoftDelete` and `@SQLRestriction` targets. A formula in any part, an inverse
-one-to-one or an `@Any` gives no answer. Below another to-one, Hibernate counts only a to-one in the target's
-own id held by the local foreign key, and only that part's physical columns. It does not follow a second
-key into that part's id. Thus `parent.line.order` two keys deep has no count and cannot be copied as one
-expression (R-WRT-14, R-WRT-34). A path beyond the key, a reference to another attribute, a target that
-requires a join or a path inside an aggregate gives no count.
-The executor passes the count to `ForeignKeyLookup.columnCount`, also
-empty by default. M52.37 changes no write.
+`@Incubating ProviderSupport.foreignKeyMapping(emf, entity, toOne)` returns an optional `ForeignKeyMapping`.
+The executor passes it to `ForeignKeyLookup.mapping`. Both default to empty. Empty with `UNKNOWN` from
+`foreignKeyColumn` means no provider answer. With any other classification the to-one is known but its
+storage is unproven (D-434).
+
+Report the number of physical key columns on this side, including shared and read-only columns, whether
+they reference the target's primary key, whether any belongs to the owner's primary key and the key's
+storage (`ForeignKeyMapping.Storage`). Check the key of the table holding the association, including
+secondary tables and parent and child tables in a `JOINED` hierarchy. For a multi-column alternate key
+report whether every referenced column resolves to the same embedded attribute. Report updateability from
+the mapped columns, including overrides and XML. A read-only column makes the key read-only in entity mode.
+Report `COLUMNS` outside aggregates. Report `STRUCT` only when every
+enclosing aggregate is a known SQL struct. Otherwise report `DOCUMENT`, including for JSON. Count key members
+inside either kind of aggregate. For values check struct members like ordinary columns. A copy as one
+expression still needs a single physical column outside an aggregate (R-WRT-14, R-WRT-34).
+
+Follow `foreignKeyColumn` paths through embeddables, ids and collection elements. Check each to-one crossed
+for a required join, even inside an id. Count a join table key and keys to `@NotFound`, `@SoftDelete` and
+`@SQLRestriction` targets. Distinguish inverse sides, formula-only keys and mixed keys by
+`ForeignKeyMapping.Access`. These three have no usable width (count zero). An `@Any` gives no mapping. Below a
+to-one, report only a to-one in its target's own id held by the local key. Count just that part.
+A column in a `JOINED` parent qualifies below the first to-one. Do not
+follow another key into its id, a non-id reference or a required join (`ForeignKeyColumnCountTest`,
+`NestedKeyTest`).
 
 **R-VND-14** Bulk inserts split the database facts from the provider mechanism as R-VND-12 does (D-117).
 `ProviderSupport#inserts()` returns an `Optional<InsertSupport>`, empty by default; `InsertSupport` lives in `jpa.spi`
@@ -1036,6 +1050,10 @@ explicitly (`likeIgnoreCase`, `nullsFirst`), and the library renders it the same
 | AC-VND-29 | Beside a joined source with a treated body, an untreated to-one or entity join and an `exists` over a to-one, to-many or element collection return the rows they return without it, on every strategy, Tier-1 vendor and both lines; the preflight refuses such a `TABLE_PER_CLASS` join when a type test narrows it or a treat of it is undeclared, such an `exists` over an entity when it is treated or narrowed, and both when no declarations were read (R-VND-26, D-399). Tests: `ac_vnd_29_*`. |
 | AC-VND-30 | On both lines, a mapping file's plain hierarchy is admitted as the annotated one; its null or not-null discriminator value is refused; its secondary table and its forced discriminator are a variant on `SINGLE_TABLE` and refused on `JOINED`; a to-one's join table, in a file or annotated, leaves a `JOINED` hierarchy admitted with its rows unless it has a secondary table too; its subtype restriction fails bootstrap on 7.4 and is dropped by 6.6 (R-VND-26, D-399). Tests: `ac_vnd_30_*`. |
 | AC-VND-31 | On both lines the width agrees with physical keys and is empty where unproven (R-VND-13, D-433). |
+| AC-VND-32 | Report key storage and detect a join inside the key on both lines (R-VND-13, D-434). |
+
+For AC-VND-32, check a nested always-joined target with `NestedKeyTest`, ownership and primary key references
+with `SpecialValueTest` and member counts inside JSON and struct columns with `AggregateValueTest`.
 
 For AC-VND-31, `ForeignKeyColumnCountTest` compares with H2 tables for simple, composite and derived ids,
 generic targets and ids, embedded and inherited paths, collection elements, overrides in both directions

@@ -46,7 +46,7 @@ For `MQ1325` or `MQ1108`, [match the message to a working query](filters.md#cust
 | `MQ1001` | A column's declared type does not match the entity attribute; a to-one is written by a type that is not its target's id type; two compared columns are not [stored alike](filters.md#columns-stored-alike); a value or map child field's declared element, key or value type is not the element collection's, at the plan build. |
 | `MQ1002` | An attribute named by a column or join does not exist on its entity, or a write assigns a column through a collection (`lines.sku`), whose rows are in another table, or one that only a subclass of the written entity declares. |
 | `MQ1003` | A column or table sits on a root entity the query is not rooted at. |
-| `MQ1004` | A write reads a to-one by its id in its filter, set clause or an upsert's `doUpdate(...).where(...)`, but the provider does not report the foreign key as a column of the entity's own table referencing the target's primary key. The message says "the provider reports that it is not" or "the provider cannot tell". Also a write that filters on a to-one, by its id or its entity, inside an `exists` too, whose target is soft-deleted, or on Hibernate 7 has an `@SQLRestriction`: filter on a basic attribute of the foreign key's column. Also a bulk update that sets a to-one whose target is soft-deleted: use `throughEntities()`. |
+| `MQ1004` | [Unsafe to-one value](#writing-a-to-one-by-value). A write reads a to-one by its id in its filter, set clause or an upsert's `doUpdate(...).where(...)`, but the provider does not report the foreign key as a column of the entity's own table referencing the target's primary key. The message says "the provider reports that it is not" or "the provider cannot tell". Also a write that filters on a to-one, by its id or its entity, inside an `exists` too, whose target is soft-deleted, or on Hibernate 7 has an `@SQLRestriction`: filter on a basic attribute of the foreign key's column. Also a bulk update that sets a to-one whose target is soft-deleted. Use `throughEntities()` only for a writable association with a separate key. |
 | `MQ1101` | Two TableFields share a join key but carry different `on(...)` conditions. |
 | `MQ1102` | `on(...)` used without `as(...)`. |
 | `MQ1103` | Two `Agg.of` fields share a name with different expressions. |
@@ -142,10 +142,10 @@ For `MQ1325` or `MQ1108`, [match the message to a working query](filters.md#cust
 | `MQ1611` | Write assignment: an unknown path, an id, a `@Version`, a collection, a to-one or a whole embeddable, overlapping kinds for one path, or an entity class that is a subclass of the write's root. |
 | `MQ1612` | Write assignment: a type the attribute cannot take, or a supplier returning `null` or the wrong type. |
 | `MQ1613` | Write assignment: a `setExpression(column, ExpressionField)` whose expression reads a column or binds a parameter, or an insert-values with one on a provider that cannot render it. |
-| `MQ1801` | Insert: a column is not mapped, is mapped or set twice, is not on the written root, or is not in the model's `InsertColumns`; a `map` between columns of different types or not [stored alike](filters.md#columns-stored-alike), or between to-ones by entity, or embeddables that hold one, an `@EmbeddedId` and a to-one by that id included, whose foreign keys the engine cannot tell reference the same attributes (see [insert-select](inserts.md#insert-select)), or from a `@NotFound` to-one or the inverse side of a one-to-one, which would lose the rows without a target; a to-one written by an id its foreign key does not hold, or set by its entity in an insert-select; `lockKeys()` on insert-values; `insertReturningKeys` with `commitEachChunk()`. |
+| `MQ1801` | [Unsafe to-one value](#writing-a-to-one-by-value). Insert: a column is not mapped, is mapped or set twice, is not on the written root, or is not in the model's `InsertColumns`; a `map` between columns of different types or not [stored alike](filters.md#columns-stored-alike), or between to-ones by entity, or embeddables that hold one, an `@EmbeddedId` and a to-one by that id included, whose foreign keys the engine cannot tell reference the same attributes (see [insert-select](inserts.md#insert-select)), or from a `@NotFound` to-one or the inverse side of a one-to-one, which would lose the rows without a target; a to-one written by an id its foreign key does not hold, or set by its entity in an insert-select; `lockKeys()` on insert-values; `insertReturningKeys` with `commitEachChunk()`. |
 | `MQ1802` | Insert: the model names a generated id, lacks an id that has no generator, a `setExpression` writes the id, or a row has a `null` assigned id; `persist` names a generated id (where the provider reports the generator) or part of a composite id. |
 | `MQ1803` | Insert: a `null` row. |
-| `MQ1804` | Invalid conflict clause, unsupported filter or unsafe key copy. **Fix** Check the conflict columns and filter below or [bind the parent with `set`](inserts.md#when-a-parent-key-cannot-be-copied). |
+| `MQ1804` | [Unsafe to-one value](#writing-a-to-one-by-value). Invalid conflict clause, unsupported filter or unsafe key copy. **Fix** Check the conflict columns and filter below or [bind the parent with `set`](inserts.md#when-a-parent-key-cannot-be-copied). |
 | `MQ1805` | Insert: a generator that is not supported for the call (a pooled sequence or a table or UUID generator on an insert-select), a `JOINED` or `@SecondaryTable` root, a composite id with generated parts, `@MapsId`, or a constructor-only embeddable under `persist`. |
 | `MQ1806` | Insert: a `chunked` insert-select whose source and target overlap, or whose tables the provider cannot name, or whose source joins through a link or collection table (`@ManyToMany`, `@ElementCollection`, a `@OneToMany` over a join table). |
 | `MQ1807` | Insert: keys requested for an `IDENTITY` or assigned id, or a key type that is not the id's type. |
@@ -246,11 +246,211 @@ provider reports several foreign key columns or gives no count. One key part cou
 An `@Any` has no reported width. Only a reported width and a path without an intervening to-one can qualify for `set`.
 Use `set(column, id)` only for a bulk update at the root where every id path is proven local.
 Where the column takes an entity, [bind the loaded target entity](inserts.md#when-a-parent-key-cannot-be-copied)
-on an entity-typed column. An unloaded reference can bind null for other attributes. Otherwise
+on an entity-typed column using `find` in this transaction. An unloaded reference can bind null for
+other attributes. For several alternate columns this rewrite requires a to-one inside an embeddable
+and fails if all columns resolve to one embedded attribute of the target. In that case
 [set every foreign key column in a parameterized native update](bulk-writes.md#when-a-parent-key-cannot-be-copied).
 
 See [Running queries](queries.md), [Filters](filters.md), [Grouped queries](grouped-queries.md),
 [Bulk writes](bulk-writes.md) and [Inserts](inserts.md).
+
+### Writing a to-one by value
+
+Check the operation first. A bulk update reports `MQ1004`, an insert reports `MQ1801` and a conflict
+assignment reports `MQ1804`. The insert can fail before its conflict action. These examples show the
+refused call and its replacement as alternatives. Run the replacement in a transaction with your own
+table names, row filters, version checks and tenant restrictions.
+
+| Message or symptom | Reason and example |
+|---|---|
+| No writable parts | An `Object` column can omit the key. [Declare the id type](inserts.md#supplying-the-whole-parent-key). |
+| A shared primary key or a read-only join | Use a parameterized native statement on the owning table. |
+| An inverse association | Write it on the owning side. |
+| Only join formulas | There is no writable column. Change the attributes the formulas read. |
+| Columns and formulas | Use a parameterized native statement for the columns. |
+| One embedded attribute supplies all alternate columns | For a non-null value, use a parameterized native statement. |
+| The id part … references another attribute than the id | Bind the referenced value in a parameterized native statement. |
+| An id cannot supply other attributes | [Bind the stored pair](bulk-writes.md#setting-a-parent-by-value). |
+| The instance may bind missing values | [Use a managed target](inserts.md#supplying-the-whole-parent-key). |
+| The predicate reads several assigned columns | [Check the filter](inserts.md#conflictupdatewhereonassignedcolumns). |
+
+#### The provider cannot count the key
+
+On the inverse side there is no local key to update. Set the owning row's column instead.
+Here order 7 refers back to owner 66. See `SpecialValueTest`.
+
+=== "Plain JPA"
+
+    ```java
+    executor.update(update.set(OWNER_ID, 66L).whereKey(7L).build()); // refused
+    em.createNativeQuery("update owners set order_id=:o where id=:id")
+            .setParameter("o", 7L)
+            .setParameter("id", 66L).executeUpdate();
+    ```
+
+=== "Spring repository"
+
+    ```java
+    // In the transactional service
+    orders.update(update.set(OWNER_ID, 66L).whereKey(7L).build()); // refused
+    orders.attachOrder(7L, 66L); // rewrite
+
+    // In the repository
+    @Modifying
+    @Query(value = "update owners set order_id=:o where id=:id", nativeQuery = true)
+    int attachOrder(@Param("o") long o,
+            @Param("id") long id);
+    ```
+
+#### The key shares the primary key
+
+Changing or clearing a shared part can change the row's identity. If you intend to move the row to a
+new key and its constraints allow that, explicitly update the key with the old identity in the filter.
+Here owner and sequence form the key. See `SpecialValueTest.ac_wrt_64_key_ownership_comes_from_the_mapping`.
+
+=== "Plain JPA"
+
+    ```java
+    executor.update(update.set(OWNER_ID, 11L).whereKey(oldKey).build()); // refused
+    em.createNativeQuery("update orders set owner=:o where owner=:old and seq=:s")
+            .setParameter("o", 11L)
+            .setParameter("old", 10L)
+            .setParameter("s", 1L).executeUpdate();
+    ```
+
+=== "Spring repository"
+
+    ```java
+    // In the transactional service
+    orders.update(update.set(OWNER_ID, 11L).whereKey(oldKey).build()); // refused
+    orders.moveOrder(11L, 10L, 1L); // rewrite
+
+    // In the repository
+    @Modifying
+    @Query(value = "update orders set owner=:o where owner=:old and seq=:s", nativeQuery = true)
+    int moveOrder(@Param("o") long o,
+            @Param("old") long old,
+            @Param("s") long s);
+    ```
+
+#### The key is inside JSON or another document
+
+Setting or clearing several members can damage the document. Write the entire aggregate, preserving
+its other members. Here `document` contains two null key members and the original stamp on PostgreSQL.
+A single key member keeps its existing checks. In a SQL struct, you can set or clear a composite key
+directly. PostgreSQL updates its members separately and preserves the stamp. See `AggregateValueTest`.
+
+=== "Plain JPA"
+
+    ```java
+    executor.update(update.setNull(PARENT).whereKey(7L).build()); // refused
+    em.createNativeQuery("update orders set payload=cast(:doc as jsonb) where id=:id")
+            .setParameter("doc", document)
+            .setParameter("id", 7L).executeUpdate();
+    ```
+
+=== "Spring repository"
+
+    ```java
+    // In the transactional service
+    orders.update(update.setNull(PARENT).whereKey(7L).build()); // refused
+    orders.replacePayload(document, 7L); // rewrite
+
+    // In the repository
+    @Modifying
+    @Query(value = "update orders set payload=cast(:doc as jsonb) where id=:id", nativeQuery = true)
+    int replacePayload(@Param("doc") String doc,
+            @Param("id") long id);
+    ```
+
+#### The parts cover fewer or more columns than the key
+
+The declared id can split differently from the actual mapping. Supply all mapped key columns explicitly.
+This also works when a known association lacks a count and you know the owning columns.
+See `OrdinaryValueTest` and `ForeignKeyColumnExecutionTest`.
+
+=== "Plain JPA"
+
+    ```java
+    executor.insert(rows.set(PARENT_ID, key).build()); // refused
+    em.createNativeQuery("insert into orders(id,fa,fb) values (:id,:a,:b)")
+            .setParameter("id", 7L)
+            .setParameter("a", 1L)
+            .setParameter("b", 2L).executeUpdate();
+    ```
+
+=== "Spring repository"
+
+    ```java
+    // In the transactional service
+    orders.insert(rows.set(PARENT_ID, key).build()); // refused
+    orders.addOrder(7L, 1L, 2L); // rewrite
+
+    // In the repository
+    @Modifying
+    @Query(value = "insert into orders(id,fa,fb) values (:id,:a,:b)", nativeQuery = true)
+    int addOrder(@Param("id") long id,
+            @Param("a") long a,
+            @Param("b") long b);
+    ```
+
+#### A key part requires a join
+
+An id can itself contain a to-one whose target always requires a join. Writing `parent.order` can then
+write the root id. Bind both local columns directly. See `NestedKeyTest`.
+
+=== "Plain JPA"
+
+    ```java
+    executor.insert(rows.onConflict(ID).doUpdate(u -> u.set(PARENT_ID, key)).build()); // refused
+    em.createNativeQuery("update orders set fa=:a,fb=:b where id=:id")
+            .setParameter("a", 1L)
+            .setParameter("b", 2L)
+            .setParameter("id", 7L).executeUpdate();
+    ```
+
+=== "Spring repository"
+
+    ```java
+    // In the transactional service
+    orders.insert(rows.onConflict(ID).doUpdate(u -> u.set(PARENT_ID, key)).build()); // refused
+    orders.changeParent(1L, 2L, 7L); // rewrite
+
+    // In the repository
+    @Modifying
+    @Query(value = "update orders set fa=:a,fb=:b where id=:id", nativeQuery = true)
+    int changeParent(@Param("a") long a,
+            @Param("b") long b,
+            @Param("id") long id);
+    ```
+
+This update assumes the row already exists. For an upsert use the database's conflict clause and bind
+both columns on both branches. An insert-select copying the joined key also needs both local columns.
+
+=== "Plain JPA"
+
+    ```java
+    executor.insert(select.map(ID, SOURCE_ID).map(PARENT, SOURCE_PARENT)
+            .where(f -> f.eq(SOURCE_ID, 7L)).build()); // refused
+    em.createNativeQuery("insert into orders(id,fa,fb) "
+            + "select id,fa,fb from source_orders where id=:id")
+            .setParameter("id", 7L).executeUpdate();
+    ```
+
+=== "Spring repository"
+
+    ```java
+    // In the transactional service
+    orders.insert(select.map(ID, SOURCE_ID).map(PARENT, SOURCE_PARENT)
+            .where(f -> f.eq(SOURCE_ID, 7L)).build()); // refused
+    orders.copyOrder(7L); // rewrite
+
+    // In the repository
+    @Modifying
+    @Query(value = "insert into orders(id,fa,fb) "
+            + "select id,fa,fb from source_orders where id=:id", nativeQuery = true)
+    int copyOrder(@Param("id") long id);
+    ```
 
 ## `MQ2xxx`: execution
 

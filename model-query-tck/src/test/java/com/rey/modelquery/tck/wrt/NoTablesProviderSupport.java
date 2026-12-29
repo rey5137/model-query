@@ -1,5 +1,6 @@
 package com.rey.modelquery.tck.wrt;
 
+import com.rey.modelquery.core.ForeignKeyMapping;
 import com.rey.modelquery.hibernate.HibernateProviderSupport;
 import com.rey.modelquery.jpa.spi.DatabaseVendor;
 import com.rey.modelquery.jpa.spi.InsertSupport;
@@ -15,7 +16,6 @@ import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.stream.Stream;
 
 /**
@@ -35,8 +35,9 @@ public final class NoTablesProviderSupport implements ProviderSupport {
     }
 
     @Override
-    public OptionalInt foreignKeyColumnCount(EntityManagerFactory emf, Class<?> entity, String toOne) {
-        return hibernate.foreignKeyColumnCount(emf, entity, toOne);
+    public Optional<ForeignKeyMapping> foreignKeyMapping(EntityManagerFactory emf, Class<?> entity,
+            String toOne) {
+        return hibernate.foreignKeyMapping(emf, entity, toOne);
     }
 
     @Override

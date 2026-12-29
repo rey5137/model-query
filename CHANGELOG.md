@@ -12,7 +12,7 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Added (incubating)
 
-- Providers can report a to-one's key width with `ProviderSupport.foreignKeyColumnCount` (default empty).
+- Providers can report a to-one's key storage with `ProviderSupport.foreignKeyMapping` (default empty).
 - `FilterMatchers` covers every `Filters` operator: `distinctFrom`, `notDistinctFrom`, `distinctFromColumn`,
   `notDistinctFromColumn`, `ofType` and `notOfType` are new.
 - `ChildQueryAssert` has `child`, `values` and `map`, and `joinPlan(field)` on it and on `QueryAssert` reaches the loads
@@ -32,6 +32,9 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Changed
 
+- **Breaking change** — Unsafe to-one values now fail before SQL with `MQ1004`, `MQ1801` or `MQ1804`.
+  This includes composite keys inside JSON or other documents. SQL struct members remain writable.
+  A value supplying several non-id attributes must be a managed entity, even through a generic column.
 - **Breaking change** — Some reads through `treat` now fail with `MQ4016` before SQL. Hibernate can
   hide rows another use of the join needs. Build a correlated to-one read from `next.as("independent")`,
   even on INNER. Outside JOINED, use that independent path for a further join or entity expression

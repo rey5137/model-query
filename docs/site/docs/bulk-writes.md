@@ -140,12 +140,57 @@ ModelUpdate<OrderEntity, OrderPatch> u = QOrderPatch.update(changes)
 - An update with nothing to write returns 0 without running SQL.
 - Values are bound parameters and pass through the column's converter. A to-one association set by id, a composite one
   or one inside an embeddable included, binds a reference, so no row is loaded, unless its foreign key references
-  another attribute than the id. A to-one to a soft-deleted entity fails with `MQ1004`; use `throughEntities()`. A
+  a single other attribute. For several other attributes see [below](#setting-a-parent-by-value).
+  A to-one to a soft-deleted entity fails with `MQ1004`. Use `throughEntities()` only for a writable
+  association that does not share the row's primary key. A
   `setExpression` on a to-one whose foreign key has several columns fails with `MQ1609`. For a
   rewrite see [below](#when-a-parent-key-cannot-be-copied). Test:
   `ToOneByIdWriteTest.ac_wrt_57_a_bulk_update_writes_a_to_one_by_id_or_by_its_entity`.
 - `setExpression` is an escape hatch for expressions over the entity's own columns. Expressions that read a column
   another `setExpression` writes behave differently on MySQL (new value) than on PostgreSQL and H2 (old value).
+
+### Setting a parent by value
+
+Suppose `spot.parent` stores the parent's region and number. An id alone cannot supply those two attributes
+(`MQ1004`). A detached parent or a reference whose fields are empty can also bind two nulls. For an
+entity-typed column inside the embeddable, use the managed result of `find` in this transaction.
+A managed proxy qualifies only if the entire target uses getters, including inherited and embedded attributes.
+For a non-null value at the root, or if all alternate columns resolve to one embedded attribute of the
+target, use a parameterized native update of all key columns. A single top-level alternate column can
+still be set by id. For a single alternate column inside an embeddable, Hibernate may fail before the write.
+
+For a shared primary key or a read-only join, use a parameterized native update on the owning table.
+Write an inverse association on its owning side. A key made entirely of formulas has no writable column.
+If it combines columns and formulas, use a parameterized native update of the columns.
+
+Inside a SQL struct, `set` and `setNull` can write a composite parent key while leaving other members intact.
+Inside JSON or another document, [replace the document](diagnostics.md#the-key-is-inside-json-or-another-document)
+to change a composite key. A single key member keeps the usual checks.
+
+Here `update` selects orders by primary key. The first two calls show separate failures.
+
+=== "Plain JPA"
+
+    ```java
+    executor.update(update.set(PARENT_ID, 8L).whereKey(7L).build()); // refused
+    executor.update(update.set(PARENT, detached).whereKey(7L).build()); // refused
+    var parent = em.find(Parent.class, 8L);
+    executor.update(update.set(PARENT, parent).whereKey(7L).build());
+    ```
+
+=== "Spring repository"
+
+    ```java
+    orders.update(update.set(PARENT_ID, 8L).whereKey(7L).build()); // refused
+    orders.update(update.set(PARENT, detached).whereKey(7L).build()); // refused
+    var parent = em.find(Parent.class, 8L);
+    orders.update(update.set(PARENT, parent).whereKey(7L).build());
+    ```
+
+A root column that takes only an id needs a [native update](#when-a-parent-key-cannot-be-copied)
+of both stored attributes. `setNull(PARENT)` needs no instance. It still has to clear the whole key.
+See [other value refusals](diagnostics.md#writing-a-to-one-by-value) and
+`ValueKeyTest.ac_wrt_64_non_identifier_keys_read_every_property_before_writing`.
 
 #### When a parent key cannot be copied
 

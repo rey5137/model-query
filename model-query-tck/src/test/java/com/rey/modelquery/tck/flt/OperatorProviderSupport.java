@@ -1,6 +1,7 @@
 package com.rey.modelquery.tck.flt;
 
 import com.rey.modelquery.core.ConstantRenderer;
+import com.rey.modelquery.core.ForeignKeyMapping;
 import com.rey.modelquery.core.NullOrdering;
 import com.rey.modelquery.core.NullPrecedence;
 import com.rey.modelquery.core.NullPrecedenceRenderer;
@@ -39,7 +40,6 @@ import java.util.Enumeration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
@@ -75,8 +75,9 @@ public final class OperatorProviderSupport implements ProviderSupport {
     }
 
     @Override
-    public OptionalInt foreignKeyColumnCount(EntityManagerFactory emf, Class<?> entity, String toOne) {
-        return hibernate.foreignKeyColumnCount(emf, entity, toOne);
+    public Optional<ForeignKeyMapping> foreignKeyMapping(EntityManagerFactory emf, Class<?> entity,
+            String toOne) {
+        return hibernate.foreignKeyMapping(emf, entity, toOne);
     }
 
     @Override

@@ -664,7 +664,8 @@ class InsertDefinitionTest {
         // The setExpression column counts as an assigned column, so a where reading it is R-WRT-34's case
         ModelInsert<Order, NewOrder> read = values().onConflict(REF)
                 .doUpdate(u -> u.setExpression(STATUS, newest).where(f -> f.eq(STATUS, "NEW"))).keepVersion().build();
-        assertThat(read.conflictWhereReadsAssigned(METAMODEL, List.of()))
+        assertThat(read.conflictWhereReadsAssigned(METAMODEL, List.of(),
+                (owner, path) -> ForeignKeyLookup.Answer.UNKNOWN))
                 .containsOnlyKeys("status");
     }
 

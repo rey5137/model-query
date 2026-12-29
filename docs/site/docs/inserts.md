@@ -123,10 +123,64 @@ the vendor's bind and `VALUES` limits. An empty list runs no SQL. Test:
     long written = archives.insert(insert);
     ```
 
-The library does not validate rows. A to-one column binds its target's id, so no row is loaded; a composite id
-(`@IdClass` or `@EmbeddedId`) writes each of its columns, and each counts against the bind limit. A to-one mapped by
-`referencedColumnName` to another column than the id fails with `MQ1801`: write the attribute it references
+For a to-one written by id, the insert binds the id directly. A composite id
+(`@IdClass` or `@EmbeddedId`) normally binds one value per part. An unsplit id counts as one bind.
+A to-one written by id with a `referencedColumnName` outside the id fails with `MQ1801`.
+Write the attribute it references
 (`byCode.code`). Test: `ToOneByIdWriteTest.ac_wrt_57_an_insert_writes_a_to_one_by_id_or_by_its_entity`.
+
+### Supplying the whole parent key
+
+Rows, constants and `doUpdate` can supply a composite parent key inside a SQL struct. The same key inside
+JSON or another document fails before SQL. A copy as one expression still needs a standalone column.
+
+The insert checks every value before the first chunk, even if a conflict would skip the insert.
+This includes a constant in an insert-select. In this example `rows` supplies the order id alone.
+A generic parent declared as `Object` can leave no writable parts (`MQ1801`). Bind the actual id type
+to write both columns. Use the same typed column in `doUpdate` (`MQ1804`), including for `setNull`.
+
+=== "Plain JPA"
+
+    ```java
+    var key = new PairKey(1L, 2L);
+    executor.insert(rows.set(UNTYPED_PARENT, key).build()); // refused
+    executor.insert(rows.set(PARENT_ID, key).build());
+    ```
+
+=== "Spring repository"
+
+    ```java
+    var key = new PairKey(1L, 2L);
+    orders.insert(rows.set(UNTYPED_PARENT, key).build()); // refused
+    orders.insert(rows.set(PARENT_ID, key).build());
+    ```
+
+For a key made of several other attributes, use an entity-typed column inside an embeddable.
+Here `PARENT` is declared with `"spot.parent"` and `Parent.class`. Load the parent in this transaction.
+An id-only transient object can silently clear those columns. A detached object also fails the check.
+A null needs no target. For a non-null value at the root, or if all referenced columns resolve to one
+embedded attribute of the target, supply all key columns in a parameterized native statement.
+
+=== "Plain JPA"
+
+    ```java
+    var conflict = rows.onConflict(ID);
+    executor.insert(conflict.doUpdate(u -> u.set(PARENT, detached)).build()); // refused
+    var parent = em.find(Parent.class, 8L);
+    executor.insert(conflict.doUpdate(u -> u.set(PARENT, parent)).build());
+    ```
+
+=== "Spring repository"
+
+    ```java
+    var conflict = rows.onConflict(ID);
+    orders.insert(conflict.doUpdate(u -> u.set(PARENT, detached)).build()); // refused
+    var parent = em.find(Parent.class, 8L);
+    orders.insert(conflict.doUpdate(u -> u.set(PARENT, parent)).build());
+    ```
+
+See [key checks and native rewrites](diagnostics.md#writing-a-to-one-by-value),
+`OrdinaryValueTest` and `ValueKeyTest`.
 
 ### Returning keys
 
@@ -191,8 +245,8 @@ Where the provider does not render `doNothing` (H2 on Hibernate 6.6), the first 
 are one column: assigning both, or one when the other is a key column, is `MQ1804`, and so is an embeddable with one of
 its attributes. An assignment through a to-one must name a foreign key column of the written table: `parent.status` is
 `MQ1002`, as is a column that only a subclass of the entity declares, and a to-one mapped by `referencedColumnName` to
-another column than the id is `MQ1804`, so assign the attribute it references (`byCode.code`). A to-one whose foreign
-key has several columns is `MQ1804` in a `setExpression`: assign its attributes there one by one. With a `where`,
+another column than the id is `MQ1804` when assigned by id. Assign the referenced attribute (`byCode.code`).
+A `setExpression` for several key columns is `MQ1804`. Assign the attributes one by one. With a `where`,
 `setFromRow` of a to-one inside an embeddable, typed as its entity, is `MQ1804` unless its foreign key holds the
 target's id: use `set`. A `where` may read one assigned column. Assigning a whole embeddable, or a to-one whose foreign
 key has several columns, writes several columns, so a `where` that reads any of them is `MQ1804`: assign the attributes
@@ -233,6 +287,33 @@ vendor that cannot (MySQL) still throws `MQ1804`. Tests:
 `InsertConflictTest.ac_wrt_25_a_where_reading_two_assigned_columns_throws_mq1804_by_default_on_every_vendor` and
 `InsertConflictTest.ac_wrt_25_with_the_option_a_where_reading_two_assigned_columns_reads_the_stored_row_or_throws_mq1804`.
 
+The predicate counts the actual key columns even for a generic parent or an association override.
+Here the parent uses two columns. Reading it while clearing it raises `MQ1804` by default.
+If the actual condition is that the conflict belongs to order 7, filter on the unassigned id.
+To preserve a condition on the stored parent use the option above on a supported vendor.
+
+=== "Plain JPA"
+
+    ```java
+    var conflict = rows.onConflict(ID);
+    executor.insert(conflict.doUpdate(u -> u.setNull(PARENT)
+            .where(f -> f.isNotNull(PARENT))).build()); // refused
+    executor.insert(conflict.doUpdate(u -> u.setNull(PARENT)
+            .where(f -> f.eq(ID, 7L))).build());
+    ```
+
+=== "Spring repository"
+
+    ```java
+    var conflict = rows.onConflict(ID);
+    orders.insert(conflict.doUpdate(u -> u.setNull(PARENT)
+            .where(f -> f.isNotNull(PARENT))).build()); // refused
+    orders.insert(conflict.doUpdate(u -> u.setNull(PARENT)
+            .where(f -> f.eq(ID, 7L))).build());
+    ```
+
+See `OrdinaryValueTest.ac_wrt_64_where_counts_the_key_columns_without_changing_the_bind_budget`.
+
 ```java
 var config = ModelQueryConfig.defaults().conflictUpdateWhereOnAssignedColumns(true);
 var insert = ValuesInsert.builder(NAMED, Long.class, List.of(new Named(1L, "c1x", "Y1"),
@@ -272,8 +353,11 @@ var refused = values.onConflict(ID).doUpdate(u -> u.setFromRow(PARENT)).anyUniqu
 ```
 
 Use `set` only when the message recommends it. That requires a reported width, no intervening to-one and a
-column that accepts the entity. Otherwise [set every foreign key column in a parameterized native
-update](bulk-writes.md#when-a-parent-key-cannot-be-copied). Use the loaded target entity here, since an
+column that accepts the entity. For several alternate columns this requires a to-one inside an
+embeddable. If the columns resolve to one embedded attribute of the target, or the to-one is at the root,
+[set every foreign key column in a parameterized native
+update](bulk-writes.md#when-a-parent-key-cannot-be-copied). Use the managed target returned by
+`find` in the same transaction. An
 unloaded reference can bind null for a key that uses other attributes. Declare `PARENT` with `Pair.class`,
 including when the original query used
 `Object.class`. Here `columns` supplies the id and the same `parent` for the incoming row.

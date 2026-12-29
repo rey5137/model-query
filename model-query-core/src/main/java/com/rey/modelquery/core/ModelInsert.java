@@ -278,7 +278,11 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
     void checkConflictForeignKeys(EntityType<E> entity, ForeignKeyLookup lookup) {
         InsertDraft.Conflict<E, M> conflict = definition.conflict();
         List<ColumnField<?, ?, ?>> written = conflictAssigned(conflict);
-        written.forEach(column -> InsertMetamodel.checkConflictColumn(entity, column, lookup));
+        conflict.update().fromRow().forEach(column ->
+                InsertMetamodel.checkConflictColumn(entity, column, lookup, false, false));
+        conflict.update().assignments().forEach(assignment -> InsertMetamodel.checkConflictColumn(entity,
+                assignment.column(), lookup, assignment instanceof Assignment.Value<?, ?>,
+                assignment instanceof Assignment.Null<?, ?>));
         boolean conditional = !conflict.update().where().isEmpty();
         conflict.update().fromRow().forEach(column -> InsertMetamodel.checkConflictCopy(entity, column, false,
                 conditional, lookup));
@@ -734,12 +738,28 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
      * @param source the entity an insert-select reads, or {@code null} for an insert-values
      * @throws ModelQueryDefinitionException {@code MQ1801}, as {@link #checkForeignKeys} states
      */
-    void checkWrittenForeignKeys(EntityType<E> entity, EntityType<?> source, ForeignKeyLookup lookup) {
-        writtenColumns().forEach(column -> InsertMetamodel.checkInsertColumn(entity, column, lookup));
+    private void checkWrittenForeignKeys(EntityType<E> entity, EntityType<?> source, ForeignKeyLookup lookup,
+            Runnable checkCopies) {
+        writtenColumns().forEach(column -> InsertMetamodel.checkInsertColumn(entity, column, lookup,
+                () -> hasValue(column)));
         if (source != null) {
             definition.mappings().forEach(mapping ->
                     InsertMetamodel.checkCopiedForeignKey(entity, source, mapping, lookup));
         }
+        checkCopies.run();
+        if (source == null) {
+            definition.columns().columns().forEach(column ->
+                    InsertMetamodel.pairValue(entity, column, lookup, MqCode.MQ1801, () -> hasValue(column)));
+        }
+        valueConstants().forEach(value ->
+                InsertMetamodel.pairValue(entity, value.column(), lookup, MqCode.MQ1801, () -> true));
+    }
+
+    /** Only scan rows for a mapping that needs a non-null instance to supply referenced attributes. */
+    private boolean hasValue(ColumnField<?, ?, ?> column) {
+        int index = definition.columns().columns().indexOf(column);
+        return index < 0 || definition.source() != null
+                || requireValues().stream().anyMatch(row -> row.get(index) != null);
     }
 
     /**
@@ -781,19 +801,75 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
             }
         }
         checkWrittenForeignKeys(scratch.getModel(), sourceEntity().<EntityType<?>>map(source ->
-                cb.createQuery().from(source).getModel()).orElse(null), lookup);
+                cb.createQuery().from(source).getModel()).orElse(null), lookup, () -> {
+                    if (update != null) {
+                        checkCopies(scratch, update, lookup, cb, options);
+                    }
+                });
         if (update != null) {
-            try {
-                checkCopyWidths(scratch, update, lookup);
-            } catch (ModelQueryDefinitionException refusal) {
-                // Keep expression errors anywhere in the assignment list ahead of this new refusal (D-433).
-                for (var computed : computed()) {
-                    computed.value().expression(JoinContext.rootless(cb, options));
+            for (var assignment : update.assignments()) {
+                if (assignment instanceof Assignment.Value<?, ?> || assignment instanceof Assignment.Null<?, ?>) {
+                    InsertMetamodel.pairValue(scratch.getModel(), assignment.column(), lookup, MqCode.MQ1804,
+                            () -> assignment instanceof Assignment.Value<?, ?>);
                 }
-                Root<E> incoming = cb.createQuery().from(rootEntity());
-                buildConflictUpdate(scratch, incoming, cb, options, Map.of(), (p, v) -> {}, (p, e) -> {}, (p, v) -> {});
-                throw refusal;
             }
+        }
+    }
+
+    /** Preflight every affected value before the first chunk. Most keys need no row access at all. */
+    @EngineFacing
+    public void checkForeignKeyValues(Metamodel model, ForeignKeyLookup lookup,
+            java.util.function.BiPredicate<Class<?>, Object> loaded) {
+        EntityType<E> entity = model.entity(rootEntity());
+        if (sourceEntity().isEmpty()) {
+            var columns = definition.columns().columns();
+            for (int i = 0; i < columns.size(); i++) {
+                var column = columns.get(i);
+                if (InsertMetamodel.readsEntity(entity, column, lookup)) {
+                    for (var row : requireValues()) {
+                        if (row.get(i) != null) {
+                            InsertMetamodel.checkEntity(model, entity, column, attributeValue(column, row.get(i)),
+                                    MqCode.MQ1801, loaded);
+                        }
+                    }
+                }
+            }
+        }
+        var constants = valueConstants();
+        for (int i = 0; i < constants.size(); i++) {
+            var column = constants.get(i).column();
+            if (InsertMetamodel.readsEntity(entity, column, lookup)) {
+                InsertMetamodel.checkEntity(model, entity, column, constantValues().get(i), MqCode.MQ1801, loaded);
+            }
+        }
+        if (conflictUpdate() != null) {
+            for (var assignment : conflictUpdate().assignments()) {
+                if (assignment instanceof Assignment.Value<?, ?> value
+                        && InsertMetamodel.readsEntity(entity, value.column(), lookup)) {
+                    InsertMetamodel.checkEntity(model, entity, value.column(),
+                            attributeValue(value.column(), value.value()), MqCode.MQ1804, loaded);
+                }
+            }
+        }
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static Object attributeValue(ColumnField column, Object value) {
+        return column.toAttribute(value);
+    }
+
+    private void checkCopies(Root<E> scratch, ConflictUpdate.Action<E, M> update, ForeignKeyLookup lookup,
+            CriteriaBuilder cb, RenderOptions options) {
+        try {
+            checkCopyWidths(scratch, update, lookup);
+        } catch (ModelQueryDefinitionException refusal) {
+            // Keep expression errors anywhere in the assignment list ahead of this new refusal (D-433).
+            for (var computed : computed()) {
+                computed.value().expression(JoinContext.rootless(cb, options));
+            }
+            Root<E> incoming = cb.createQuery().from(rootEntity());
+            buildConflictUpdate(scratch, incoming, cb, options, Map.of(), (p, v) -> {}, (p, e) -> {}, (p, v) -> {});
+            throw refusal;
         }
     }
 
@@ -835,7 +911,8 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
      * @param written the attribute paths of the engine's write assignments
      */
     @EngineFacing
-    public Map<String, List<String>> conflictWhereReadsAssigned(Metamodel metamodel, Collection<String> written) {
+    public Map<String, List<String>> conflictWhereReadsAssigned(Metamodel metamodel, Collection<String> written,
+            ForeignKeyLookup lookup) {
         ConflictUpdate.Action<E, M> update = conflictUpdate();
         if (update == null) {
             return Map.of();
@@ -854,7 +931,11 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
         for (String name : assigned) {
             if (reads(name, read)) {
                 // One assignment of several columns writes them one after another, as several assignments do
-                shared.put(name, InsertMetamodel.assignedColumns(entity, name));
+                var paths = InsertMetamodel.assignedColumns(entity, name);
+                var reported = lookup.mapping(rootEntity(), name).filter(ForeignKeyMapping::hasColumnCount);
+                int count = reported.isPresent() ? reported.get().columnCount()
+                        : paths.size() == 1 ? InsertMetamodel.reportedWidth(entity, name, lookup) : paths.size();
+                shared.put(name, count == paths.size() ? paths : Collections.nCopies(count, name));
             }
         }
         return shared;
@@ -1195,9 +1276,14 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
         }
 
         /**
-         * Writes {@code value} to {@code column} in every row, one bind per row: a column the server fills, which the
+         * Writes {@code value} to {@code column} in every row for a column the server fills, which the
          * insert model leaves out. A column the model has, or one set twice, throws {@code MQ1801} at
          * {@code build()} (R-WRT-25).
+         * A to-one must supply its whole local key or execution fails with {@code MQ1801}.
+         * A composite key can be written inside a SQL struct. JSON and other documents allow only one key member.
+         * For a key referencing several other attributes, a to-one inside an embeddable takes an entity-typed
+         * column and the managed result of {@code find} in this transaction. At the root, or if all key columns
+         * resolve to one target embeddable, use a parameterized native statement (R-WRT-14).
          *
          * @throws ModelQueryDefinitionException {@code MQ1603} for a {@code null} value
          */

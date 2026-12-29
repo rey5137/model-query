@@ -1,0 +1,288 @@
+both col.CardEntity.issuer MQ1801
+both col.CardHolderEntity.card MQ1801
+both col.FormulaLineEntity.product MQ1801
+both col.SkuOrderLineEntity.product MQ1801
+both exe.EmbeddedNodeEntity.parent bulk MQ1001
+both gql.GqlNodeEntity.parent bulk MQ1001
+both inheritance.CellEntities$JdCard.owner MQ1805
+both inheritance.CellEntities$JdPremium.owner MQ1805
+both inheritance.CellEntities$TpCard.owner bulk MQ1001
+both inheritance.CellEntities$TpPremium.owner bulk MQ1001
+both inheritance.GateEntities$HeldGold.owner MQ1805
+both inheritance.GateEntities$HeldSilver.owner MQ1805
+both inheritance.GateEntities$InverseBank.guest MQ1801
+both inheritance.GateEntities$InverseBank.holder MQ1801
+both inheritance.GateEntities$InverseBank.twin bulk MQ1001
+both inheritance.GateEntities$InverseCard.guest MQ1801
+both inheritance.GateEntities$InverseCard.holder MQ1801
+both inheritance.GateEntities$InverseCard.links.guest MQ1801
+both inheritance.GateEntities$InverseCard.links.holder MQ1801
+both inheritance.GateEntities$InverseCard.twin bulk MQ1001
+both inheritance.GateEntities$InverseGold.guest MQ1801
+both inheritance.GateEntities$InverseGold.holder MQ1801
+both inheritance.GateEntities$InverseGold.links.guest MQ1801
+both inheritance.GateEntities$InverseGold.links.holder MQ1801
+both inheritance.GateEntities$InverseGold.twin bulk MQ1001
+both inheritance.GateEntities$InverseSilver.keys.self bulk MQ1004
+both inheritance.GateEntities$InverseSilver.keys.twin bulk MQ1004
+both inheritance.GateEntities$NotNullCard.owner bulk MQ1001
+both inheritance.GateEntities$OwnerGold.agent MQ1805
+both inheritance.GateEntities$OwnerGold.broker MQ1805
+both inheritance.GateEntities$OwnerGold.guest MQ1805
+both inheritance.GateEntities$OwnerGold.host MQ1805
+both inheritance.GateEntities$OwnerGold.owner MQ1805
+both inheritance.GateEntities$OwnerMid.agent MQ1805
+both inheritance.GateEntities$OwnerMid.host MQ1805
+both inheritance.GateEntities$OwnerSilver.agent MQ1805
+both inheritance.GateEntities$OwnerSilver.guest MQ1805
+both inheritance.GateEntities$OwnerSilver.host MQ1805
+both inheritance.GateEntities$OwnerSilver.owner MQ1805
+both inheritance.GateEntities$OwnerSilver.seller MQ1805
+both inheritance.NarrowingEntities$NestedBank.currency bulk MQ1001
+both inheritance.NarrowingEntities$NestedCard.currency bulk MQ1001
+both inheritance.NarrowingEntities$NestedPayment.currency bulk MQ1001
+both inheritance.NarrowingEntities$NestedPremium.currency bulk MQ1001
+both inheritance.OuterShapeEntities$JdBank.owner MQ1805
+both inheritance.OuterShapeEntities$JdCard.owner MQ1805
+both inheritance.OuterShapeEntities$JdHolder.visits.payment MQ1002
+both inheritance.OuterShapeEntities$JdPayment.owner MQ1805
+both inheritance.OuterShapeEntities$JdPremium.owner MQ1805
+both inheritance.OuterShapeEntities$JtBank.owner MQ1805
+both inheritance.OuterShapeEntities$JtCard.issuer MQ1805
+both inheritance.OuterShapeEntities$JtCard.owner MQ1805
+both inheritance.OuterShapeEntities$JtHolder.visits.payment MQ1002
+both inheritance.OuterShapeEntities$JtPayment.owner MQ1805
+both inheritance.OuterShapeEntities$JtPremium.issuer MQ1805
+both inheritance.OuterShapeEntities$JtPremium.owner MQ1805
+both inheritance.OuterShapeEntities$StHolder.visits.payment MQ1002
+both inheritance.OuterShapeEntities$TpBank.owner bulk MQ1001
+both inheritance.OuterShapeEntities$TpCard.owner bulk MQ1001
+both inheritance.OuterShapeEntities$TpHolder.visits.payment MQ1002
+both inheritance.OuterShapeEntities$TpPayment.owner bulk MQ1001
+both inheritance.OuterShapeEntities$TpPremium.owner bulk MQ1001
+both inheritance.VariantEntities$JoinedCard.owner MQ1805
+both inheritance.VariantEntities$JoinedPremium.owner MQ1805
+both inheritance.VariantEntities$OptionalCard.owner MQ1805
+both inheritance.VariantEntities$OptionalPremium.owner MQ1805
+both inheritance.VariantEntities$RequiredCard.owner MQ1805
+both inheritance.VariantEntities$RequiredPremium.owner MQ1805
+both secondary.CardExtraEntity.holder MQ1805
+both src.ElementExistsTest$Route.legs.destination MQ1002
+both src.ElementExistsTest$Route.legs.origin MQ1002
+both src.EntityJoinExecutionTest$AssociationNode.node bulk MQ1605
+both src.EntityJoinTargetIdTest$Derived.owner bulk MQ1605
+both src.EntityJoinTargetIdTest$Leaf.classed MQ1805
+both src.EntityJoinTargetIdTest$Leaf.derived MQ1805
+both src.EntityJoinTargetIdTest$Leaf.embedded MQ1805
+both src.EntityJoinTargetIdTest$Leaf.linked MQ1805
+both src.EntityJoinTargetIdTest$Leaf.linkedEmbedded MQ1805
+both src.EntityJoinTargetIdTest$Leaf.single MQ1805
+both src.ExistsDocsSnippetTest$Order.lines.buyer MQ1002
+both src.ExistsDocsSnippetTest$Order.lines.seller MQ1002
+both src.IndexedExistsTest$Board.marks.next MQ1002
+both src.NestedExistsSamePathTest$Owner.notes.vet MQ1002
+both src.RightJoinDocsSnippetTest$Customer.sponsor MQ1805
+both src.RightJoinDocsSnippetTest$Member.sponsor MQ1805
+both src.RightJoinSubtypeTest$Hub.next MQ1805
+both src.RightJoinSubtypeTest$Hub.onward MQ1805
+both src.RightJoinSubtypeTest$Node.next MQ1805
+both src.RightJoinSubtypeTest$Port.next MQ1805
+both src.RightJoinSubtypeTest$Port.onward MQ1805
+both vnd.ins.InsMapsIdEntity.parent bulk MQ1001
+both wrt.AssociationPathWriteTest$Bill.byCode MQ1801
+both wrt.AssociationPathWriteTest$Bill.ghost MQ1801
+both wrt.AssociationPathWriteTest$Bill.inverse MQ1801
+both wrt.AssociationPathWriteTest$Bill.place.receipt MQ1801
+both wrt.AssociationPathWriteTest$Bill.soft MQ1801
+both wrt.AssociationPathWriteTest$Crate.hold.soft MQ1801
+both wrt.AssociationPathWriteTest$Crate.tag MQ1801
+both wrt.AssociationPathWriteTest$DebitNote.byCode bulk MQ1001
+both wrt.AssociationPathWriteTest$DebitNote.owner bulk MQ1001
+both wrt.AssociationPathWriteTest$DebitNote.payer bulk MQ1001
+both wrt.AssociationPathWriteTest$Note.byCode bulk MQ1001
+both wrt.AssociationPathWriteTest$Note.owner bulk MQ1001
+both wrt.AssociationPathWriteTest$Pallet.lot bulk MQ1605
+both wrt.AssociationPathWriteTest$PaySlip.byCode bulk MQ1001
+both wrt.AssociationPathWriteTest$PaySlip.owner bulk MQ1001
+both wrt.AssociationPathWriteTest$PaySlip.payer bulk MQ1001
+both wrt.AssociationPathWriteTest$Slip.byCode bulk MQ1001
+both wrt.AssociationPathWriteTest$Slip.owner bulk MQ1001
+both wrt.ForeignKeyColumnCountTest$Bag.places.target MQ1002
+both wrt.ForeignKeyColumnCountTest$Derived.target bulk MQ1605
+both wrt.ForeignKeyColumnCountTest$GenericPlace.place.target MQ1801
+both wrt.ForeignKeyColumnCountTest$GenericRef.target MQ1801
+both wrt.ForeignKeyColumnCountTest$Inside.id.target bulk MQ1605
+both wrt.ForeignKeyColumnCountTest$Joined.target MQ1805
+both wrt.ForeignKeyColumnCountTest$JoinedChild.target MQ1805
+both wrt.ForeignKeyColumnCountTest$LinkOwner.destination MQ1805
+both wrt.ForeignKeyColumnCountTest$LinkOwner.secondary MQ1805
+both wrt.ForeignKeyColumnCountTest$Narrower.target MQ1801
+both wrt.ForeignKeyColumnCountTest$Owner.formulaOnly MQ1805
+both wrt.ForeignKeyColumnCountTest$Owner.ghost MQ1805
+both wrt.ForeignKeyColumnCountTest$Owner.linked MQ1805
+both wrt.ForeignKeyColumnCountTest$Owner.mixed MQ1805
+both wrt.ForeignKeyColumnCountTest$Owner.plain MQ1805
+both wrt.ForeignKeyColumnCountTest$Owner.readOnly MQ1805
+both wrt.ForeignKeyColumnCountTest$Owner.restricted MQ1805
+both wrt.ForeignKeyColumnCountTest$Owner.shared MQ1805
+both wrt.ForeignKeyColumnCountTest$Owner.soft MQ1805
+both wrt.ForeignKeyColumnCountTest$Plain.inverse MQ1805
+both wrt.ForeignKeyColumnCountTest$Plain.linkOwner MQ1805
+both wrt.ForeignKeyColumnCountTest$Repeated.target bulk MQ1001
+both wrt.ForeignKeyColumnCountTest$Repeating.target bulk MQ1001
+both wrt.ForeignKeyColumnCountTest$SharedId.target bulk MQ1001
+both wrt.ForeignKeyColumnCountTest$XmlRef.target MQ1801
+both wrt.ForeignKeyCopyWidthTest$GenericIdRef.place.target MQ1801
+both wrt.ForeignKeyCopyWidthTest$Inside.id.ref bulk MQ1605
+both wrt.ForeignKeyCopyWidthTest$InsideRef.place.target MQ1801
+both wrt.ForeignKeyCopyWidthTest$Narrow.place.target MQ1801
+both wrt.ForeignKeyCopyWidthTest$SharedId.target bulk MQ1004
+both wrt.ForeignKeyCopyWriteTest$CopyTarget.soft MQ1801
+both wrt.ForeignKeyCopyWriteTest$EmbCodeEntity.id.party bulk MQ1605
+both wrt.ForeignKeyCopyWriteTest$EmbIdCopy.id.party bulk MQ1605
+both wrt.ForeignKeyCopyWriteTest$EmbIdEntity.id.party bulk MQ1605
+both wrt.ForeignKeyCopyWriteTest$IdClassCodeEntity.party bulk MQ1605
+both wrt.ForeignKeyCopyWriteTest$IdClassEntity.party bulk MQ1605
+both wrt.ForeignKeyCopyWriteTest$JoinedBase.baseParty MQ1805
+both wrt.ForeignKeyCopyWriteTest$JoinedBase.baseSoft MQ1805
+both wrt.ForeignKeyCopyWriteTest$JoinedBase.place.party MQ1805
+both wrt.ForeignKeyCopyWriteTest$JoinedSub.baseParty MQ1805
+both wrt.ForeignKeyCopyWriteTest$JoinedSub.baseSoft MQ1805
+both wrt.ForeignKeyCopyWriteTest$JoinedSub.ownParty MQ1805
+both wrt.ForeignKeyCopyWriteTest$JoinedSub.place.party MQ1805
+both wrt.ForeignKeyCopyWriteTest$SpecialEmbedSource.notFoundSpot.ghost MQ1801
+both wrt.ForeignKeyCopyWriteTest$SpecialEmbedSource.softSpot.soft MQ1801
+both wrt.ForeignKeyCopyWriteTest$SpecialEmbedTarget.notFoundSpot.ghost MQ1801
+both wrt.ForeignKeyCopyWriteTest$SpecialEmbedTarget.softSpot.soft MQ1801
+both wrt.ForeignKeyCopyWriteTest$SubChild.wants.w MQ1002
+both wrt.ForeignKeyWriteTest$Ticket.soft MQ1801
+both wrt.ForeignKeyWriteTest$Ticket.spot.soft MQ1801
+both wrt.JoinedTargetWriteTest$FilteredByCode.target MQ1801
+both wrt.JoinedTargetWriteTest$FilteredByTable.spot.target MQ1805
+both wrt.JoinedTargetWriteTest$FilteredByTable.target MQ1805
+both wrt.JoinedTargetWriteTest$Ghosts.byFormula MQ1801
+both wrt.JoinedTargetWriteTest$Ghosts.plain MQ1801
+both wrt.JoinedTargetWriteTest$Ghosts.soft MQ1801
+both wrt.JoinedTargetWriteTest$Ghosts.spot.plain MQ1801
+both wrt.JoinedTargetWriteTest$Line.soft MQ1801
+both wrt.JoinedTargetWriteTest$Owner.soft MQ1801
+both wrt.JoinedTargetWriteTest$SharedKey.plain bulk MQ1001
+both wrt.JoinedTargetWriteTest$SoftByCode.spot.target MQ1801
+both wrt.JoinedTargetWriteTest$SoftByCode.target MQ1801
+both wrt.JoinedTargetWriteTest$SoftByTable.spot.target MQ1805
+both wrt.JoinedTargetWriteTest$SoftByTable.target MQ1805
+both wrt.NestedKeyTest$Parent.order bulk MQ1605
+both wrt.OrdinaryValueTest$ByClass.spot.parent MQ1801
+both wrt.OrdinaryValueTest$ByVariable.spot.parent MQ1801
+both wrt.OwnCollectionDeleteTest$Child.parent MQ1805
+both wrt.OwnCollectionDeleteTest$Counted.self MQ1801
+both wrt.ToOneByIdWriteTest$Delivery.hidden MQ1801
+both wrt.ToOneByIdWriteTest$Delivery.place.ghost MQ1801
+both wrt.ToOneByIdWriteTest$Delivery.place.hidden MQ1801
+both wrt.ToOneByIdWriteTest$Rack.batch bulk MQ1605
+both wrt.ToOneKeyWriteTest$Badge.wearer bulk MQ1001
+both wrt.ToOneKeyWriteTest$Draft.formulaAgent MQ1805
+both wrt.ToOneKeyWriteTest$Draft.ghost MQ1805
+both wrt.ToOneKeyWriteTest$Draft.ghostCrate MQ1805
+both wrt.ToOneKeyWriteTest$Draft.ghostLot MQ1805
+both wrt.ToOneKeyWriteTest$Draft.hints.agent MQ1805
+both wrt.ToOneKeyWriteTest$Draft.hints.buyer MQ1805
+both wrt.ToOneKeyWriteTest$Draft.hints.crate MQ1805
+both wrt.ToOneKeyWriteTest$Draft.hints.deep.ghost MQ1805
+both wrt.ToOneKeyWriteTest$Draft.hints.ghost MQ1805
+both wrt.ToOneKeyWriteTest$Draft.hints.ghostAgent MQ1805
+both wrt.ToOneKeyWriteTest$Draft.hints.ghostCrate MQ1805
+both wrt.ToOneKeyWriteTest$Draft.hints.ghostLot MQ1805
+both wrt.ToOneKeyWriteTest$Draft.hints.ghostPair MQ1805
+both wrt.ToOneKeyWriteTest$Draft.hints.lot MQ1805
+both wrt.ToOneKeyWriteTest$Draft.hints.overridden.agent MQ1805
+both wrt.ToOneKeyWriteTest$Draft.hints.overridden.buyer MQ1805
+both wrt.ToOneKeyWriteTest$Draft.hints.pair MQ1805
+both wrt.ToOneKeyWriteTest$Draft.hints.tray MQ1805
+both wrt.ToOneKeyWriteTest$Draft.hints.wants.agent MQ1002
+both wrt.ToOneKeyWriteTest$Draft.hints.wants.buyer MQ1002
+both wrt.ToOneKeyWriteTest$Draft.hints.wants.deep.ghost MQ1002
+both wrt.ToOneKeyWriteTest$Draft.hints.wants.ghost MQ1002
+both wrt.ToOneKeyWriteTest$Draft.hints.wants.lot MQ1002
+both wrt.ToOneKeyWriteTest$Draft.mirror MQ1805
+both wrt.ToOneKeyWriteTest$Draft.origin MQ1805
+both wrt.ToOneKeyWriteTest$Draft.owner MQ1805
+both wrt.ToOneKeyWriteTest$Draft.second MQ1805
+both wrt.ToOneKeyWriteTest$Draft.secondBadge MQ1805
+both wrt.ToOneKeyWriteTest$Draft.secondBearer MQ1805
+both wrt.ToOneKeyWriteTest$Draft.secondLot MQ1805
+both wrt.ToOneKeyWriteTest$Draft.secondMedal MQ1805
+both wrt.ToOneKeyWriteTest$Draft.secondTray MQ1805
+both wrt.ToOneKeyWriteTest$Draft.tabled MQ1805
+both wrt.ToOneKeyWriteTest$Draft.tabledAgent MQ1805
+both wrt.ToOneKeyWriteTest$Draft.wants.agent MQ1002
+both wrt.ToOneKeyWriteTest$Draft.wants.buyer MQ1002
+both wrt.ToOneKeyWriteTest$Draft.wants.deep.ghost MQ1002
+both wrt.ToOneKeyWriteTest$Draft.wants.ghost MQ1002
+both wrt.ToOneKeyWriteTest$Draft.wants.lot MQ1002
+both wrt.ToOneKeyWriteTest$Draft.wantsByName.agent MQ1002
+both wrt.ToOneKeyWriteTest$Draft.wantsByName.buyer MQ1002
+both wrt.ToOneKeyWriteTest$Draft.wantsByName.deep.ghost MQ1002
+both wrt.ToOneKeyWriteTest$Draft.wantsByName.ghost MQ1002
+both wrt.ToOneKeyWriteTest$Draft.wantsByName.lot MQ1002
+both wrt.ToOneKeyWriteTest$Item.agent MQ1801
+both wrt.ToOneKeyWriteTest$Item.ghost MQ1801
+both wrt.ToOneKeyWriteTest$Item.want.deep.ghost MQ1801
+both wrt.ToOneKeyWriteTest$Item.want.ghost MQ1801
+both wrt.ToOneKeyWriteTest$Item.wants.agent MQ1002
+both wrt.ToOneKeyWriteTest$Item.wants.buyer MQ1002
+both wrt.ToOneKeyWriteTest$Item.wants.deep.ghost MQ1002
+both wrt.ToOneKeyWriteTest$Item.wants.ghost MQ1002
+both wrt.ToOneKeyWriteTest$Item.wants.lot MQ1002
+both wrt.ToOneKeyWriteTest$Medal.winner bulk MQ1001
+both wrt.ToOneKeyWriteTest$Parcel.ghost MQ1801
+both wrt.ToOneKeyWriteTest$Parcel.ghostCrate MQ1801
+both wrt.ToOneKeyWriteTest$Parcel.ghostLot MQ1801
+both wrt.ToOneKeyWriteTest$Parcel.needs.agent MQ1002
+both wrt.ToOneKeyWriteTest$Parcel.needs.buyer MQ1002
+both wrt.ToOneKeyWriteTest$Parcel.place.ghost MQ1801
+both wrt.ToOneKeyWriteTest$Parcel.place.ghostCrate MQ1801
+both wrt.ToOneKeyWriteTest$Parcel.place.ghostLot MQ1801
+both wrt.ToOneKeyWriteTest$Parcel.place.inner.ghost MQ1801
+both wrt.ToOneKeyWriteTest$Parcel.place.inner.ghostCrate MQ1801
+both wrt.ToOneKeyWriteTest$Parcel.place.inner.ghostLot MQ1801
+both wrt.ToOneKeyWriteTest$RushItem.agent MQ1801
+both wrt.ToOneKeyWriteTest$RushItem.ghost MQ1801
+both wrt.ToOneKeyWriteTest$RushItem.want.deep.ghost MQ1801
+both wrt.ToOneKeyWriteTest$RushItem.want.ghost MQ1801
+both wrt.ToOneKeyWriteTest$RushItem.wants.agent MQ1002
+both wrt.ToOneKeyWriteTest$RushItem.wants.buyer MQ1002
+both wrt.ToOneKeyWriteTest$RushItem.wants.deep.ghost MQ1002
+both wrt.ToOneKeyWriteTest$RushItem.wants.ghost MQ1002
+both wrt.ToOneKeyWriteTest$RushItem.wants.lot MQ1002
+both wrt.TypeVariableWriteTest$BoundLinked.coded MQ1801
+both wrt.TypeVariableWriteTest$BoundLinked.hidden MQ1801
+both wrt.TypeVariableWriteTest$BoundPlaced.place.coded MQ1801
+both wrt.TypeVariableWriteTest$BoundPlaced.place.hidden MQ1801
+both wrt.TypeVariableWriteTest$FreeLinked.coded MQ1801
+both wrt.TypeVariableWriteTest$FreeLinked.hidden MQ1801
+both wrt.TypeVariableWriteTest$FreeLinked.link MQ1801
+both wrt.TypeVariableWriteTest$FreeLinked.pair MQ1801
+both wrt.TypeVariableWriteTest$FreePlaced.place.coded MQ1801
+both wrt.TypeVariableWriteTest$FreePlaced.place.hidden MQ1801
+both wrt.TypeVariableWriteTest$FreePlaced.place.link MQ1801
+both wrt.TypeVariableWriteTest$FreePlaced.place.pair MQ1801
+both wrt.TypeVariableWriteTest$GenericPlaced.place.coded MQ1801
+both wrt.TypeVariableWriteTest$GenericPlaced.place.link MQ1801
+both wrt.TypeVariableWriteTest$HiddenChild.parent MQ1801
+both wrt.TypeVariableWriteTest$PairChild.parent MQ1801
+both wrt.TypeVariableWriteTest$PairHolder.spot.parent MQ1801
+both wrt.TypeVariableWriteTest$SingleChild.parent MQ1801
+both wrt.TypeVariableWriteTest$SingleHolder.spot.parent MQ1801
+both wrt.TypeVariableWriteTest$TargetChild.parent MQ1801
+both wrt.ValueKeyTest$DeepGroup.line bulk MQ1605
+both wrt.ValueKeyTest$DeepLine.id.order bulk MQ1605
+joined differential.GeneratedEntities$Order.customer MQ1801
+joined differential.GeneratedEntities$Order.secondCustomer MQ1801
+joined src.VisibleExistsTest$Tour.chosen MQ1801
+joined wrt.AssociationPathWriteTest$Crate.filtered MQ1801
+joined wrt.AssociationPathWriteTest$Crate.hold.filtered MQ1801
+joined wrt.ForeignKeyCopyWriteTest$SpecialEmbedSource.filteredSpot.filtered MQ1801
+joined wrt.ForeignKeyCopyWriteTest$SpecialEmbedTarget.filteredSpot.filtered MQ1801
+joined wrt.ForeignKeyWriteTest$Ticket.filtered MQ1801
+joined wrt.JoinedTargetWriteTest$FilteredByCode.spot.target MQ1801

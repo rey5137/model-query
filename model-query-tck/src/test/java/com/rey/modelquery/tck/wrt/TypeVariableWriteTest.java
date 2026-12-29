@@ -354,18 +354,22 @@ class TypeVariableWriteTest {
             var id = col(entity, "id", Long.class);
             var column = col(entity, "spot.parent", Target.class);
             var columns = ids(entity).add(column, r -> parent);
-            ForeignKeyLookup unknown = (type, path) -> ForeignKeyLookup.Answer.LOCAL_COLUMN;
+            ForeignKeyLookup noCount = (type, path) -> ForeignKeyLookup.Answer.LOCAL_COLUMN;
+            ForeignKeyLookup unknown = (type, path) -> ForeignKeyLookup.Answer.UNKNOWN;
             var criteria = p.factory().getCriteriaBuilder();
             var options = RenderOptions.portable();
             p.forget();
             for (var copy : List.of(upsert(entity, columns, u -> u.setFromRow(column)),
                     upsert(entity, columns, u -> u.setExpression(column, (current, incoming, builder) -> incoming)))) {
-                assertThatThrownBy(() -> copy.checkForeignKeys(criteria, options, unknown))
+                assertThatThrownBy(() -> copy.checkForeignKeys(criteria, options, noCount))
                         .hasMessageContainingAll("MQ1804", "provider does not report", "parameterized native update");
             }
             var value = upsert(entity, columns, u -> u.set(column, parent));
-            value.checkForeignKeys(criteria, options, unknown);
-            upsert(entity, columns, u -> u.setNull(column)).checkForeignKeys(criteria, options, unknown);
+            for (var write : List.of(value, upsert(entity, columns, u -> u.setNull(column)))) {
+                assertThatThrownBy(() -> write.checkForeignKeys(criteria, options, noCount))
+                        .hasMessageContainingAll("MQ1801", "number of foreign key columns", "native insert");
+                write.checkForeignKeys(criteria, options, unknown);
+            }
             assertThat(p.statements()).isEmpty();
             reset(p, entity);
             execute(p, entity, value);

@@ -6,13 +6,18 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.ForeignKeyLookup;
+import com.rey.modelquery.core.ForeignKeyMapping;
+import com.rey.modelquery.core.ForeignKeyMapping.Storage;
+import com.rey.modelquery.core.InsertColumns;
 import com.rey.modelquery.core.ModelDelete;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.ModelUpdate;
 import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.PrimaryKey;
+import com.rey.modelquery.core.RenderOptions;
 import com.rey.modelquery.core.SubSelect;
 import com.rey.modelquery.core.TableField;
+import com.rey.modelquery.core.ValuesInsert;
 import com.rey.modelquery.jpa.spi.DatabaseVendor;
 import com.rey.modelquery.jpa.spi.ForeignKeyColumn;
 import com.rey.modelquery.jpa.spi.ProviderSupport;
@@ -22,7 +27,7 @@ import jakarta.persistence.TypedQuery;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.OptionalInt;
+import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.hibernate.SessionFactory;
@@ -81,13 +86,14 @@ class ForeignKeyColumnExecutionTest {
     void forget() {
         SQL.clear();
         Answering.ASKED.clear();
-        Answering.width = OptionalInt.of(2);
+        Answering.width =
+                Optional.of(new ForeignKeyMapping(2, true, false, Storage.COLUMNS));
     }
 
     @Test
-    void ac_wrt_63_no_count_refuses_only_the_copy_of_the_association_itself() {
+    void ac_wrt_64_no_count_refuses_a_copy_and_values_of_a_known_association() {
         Answering.answer = ForeignKeyColumn.LOCAL_COLUMN;
-        Answering.width = OptionalInt.empty();
+        Answering.width = Optional.empty();
         var entity = of(Row.class, PARENTS, "child", LockChildEntity.class);
         var copy = ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID))
                 .setExpression(entity, (path, cb) -> path).all().build();
@@ -97,21 +103,79 @@ class ForeignKeyColumnExecutionTest {
         assertThat(SQL).isEmpty();
         inTransaction(answering, em -> {
             var executor = ModelQueryExecutor.create(em, LockParentEntity.class, H2);
-            assertThat(executor.update(ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID))
-                    .set(CHILD, 1L).all().build())).isZero();
-            assertThat(executor.update(ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID))
-                    .setNull(CHILD).all().build())).isZero();
-            assertThat(executor.update(ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID))
-                    .setExpression(CHILD, (path, cb) -> path).all().build())).isZero();
+            var keys = InsertColumns.<Row, LockParentEntity>of(PARENTS).addKey(ID, Row::id);
+            var rows = List.of(new Row(7L, 1L));
+            var insert = ValuesInsert.builder(keys.add(CHILD, Row::child), Long.class, rows).build();
+            var conflict = ValuesInsert.builder(keys, Long.class, rows).onConflict(ID)
+                    .doUpdate(u -> u.set(CHILD, 1L)).build();
+            // This factory has no InsertSupport. Check the executor's precedence and the public definition hook.
+            assertThatThrownBy(() -> executor.insert(insert)).hasMessageContaining("MQ4009");
+            ForeignKeyLookup uncounted = (type, path) -> ForeignKeyLookup.Answer.LOCAL_COLUMN;
+            var cb = em.getCriteriaBuilder();
+            assertThatThrownBy(() -> insert.checkForeignKeys(cb, RenderOptions.portable(), uncounted))
+                    .hasMessageContainingAll("MQ1801", "number of foreign key columns", "parameterized native insert");
+            assertThatThrownBy(() -> conflict.checkForeignKeys(cb, RenderOptions.portable(), uncounted))
+                    .hasMessageContainingAll("MQ1804", "number of foreign key columns", "parameterized native update");
+            assertThatThrownBy(() -> executor.update(ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID))
+                    .set(CHILD, 1L).all().build())).hasMessageContainingAll("MQ1004", "number of foreign key columns");
+            assertThatThrownBy(() -> executor.update(ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID))
+                    .setNull(CHILD).all().build())).hasMessageContainingAll("MQ1004", "parameterized native update");
         });
-        assertThat(SQL).hasSize(3);
+        assertThat(SQL).isEmpty();
+        inTransaction(answering, em -> {
+            seed(em);
+            assertThat(em.createNativeQuery("insert into lock_parents(id,child_id) values (8,:child)")
+                    .setParameter("child", 1L).executeUpdate()).isOne();
+            assertThat(em.createNativeQuery("select child_id from lock_parents where id=8").getSingleResult())
+                    .isEqualTo(1L);
+            assertThat(em.createNativeQuery("update lock_parents set child_id=:child where id=:id")
+                    .setParameter("child", 1L).setParameter("id", 7L).executeUpdate()).isOne();
+            assertChild(em, 1L);
+        });
+        Answering.answer = ForeignKeyColumn.UNKNOWN;
+        for (var factory : List.of(answering, silent)) {
+            inTransaction(factory, em -> {
+                seed(em);
+                var executor = ModelQueryExecutor.create(em, LockParentEntity.class, H2);
+                SQL.clear();
+                assertThat(executor.update(ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID))
+                        .set(CHILD, 1L).all().build())).isOne();
+                assertChild(em, 1L);
+                SQL.clear();
+                assertThat(executor.update(ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID))
+                        .setNull(CHILD).all().build())).isOne();
+                assertChild(em, null);
+            });
+        }
+        Answering.answer = ForeignKeyColumn.LOCAL_COLUMN;
+        inTransaction(answering, em -> {
+            seed(em);
+            em.createNativeQuery("update lock_parents set child_id=1 where id=7").executeUpdate();
+            SQL.clear();
+            var executor = ModelQueryExecutor.create(em, LockParentEntity.class, H2);
+            assertThat(executor.update(ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID))
+                    .setExpression(CHILD, (path, cb) -> path).all().build())).isOne();
+            assertThat(SQL).hasSize(1);
+            assertChild(em, 1L);
+        });
+    }
+
+    private void seed(EntityManager em) {
+        em.createNativeQuery("insert into lock_children(id,name) values (1,'first')").executeUpdate();
+        em.createNativeQuery("insert into lock_parents(id) values (7)").executeUpdate();
+    }
+
+    private void assertChild(EntityManager em, Long expected) {
+        assertThat(SQL).last().asString().startsWith("update").contains("child_id=");
+        assertThat(em.createNativeQuery("select child_id from lock_parents where id=7").getSingleResult())
+                .isEqualTo(expected);
     }
 
     @Test
     void ac_vnd_31_the_width_defaults_to_unknown_and_the_executor_passes_the_provider_answer() {
         ForeignKeyLookup lookup = (entity, path) -> ForeignKeyLookup.Answer.JOINS;
         assertThat(lookup.answer(LockParentEntity.class, "child")).isEqualTo(ForeignKeyLookup.Answer.JOINS);
-        assertThat(lookup.columnCount(LockParentEntity.class, "child")).isEmpty();
+        assertThat(lookup.mapping(LockParentEntity.class, "child")).isEmpty();
         ProviderSupport defaults = new ProviderSupport() {
             @Override
             public boolean supports(EntityManagerFactory emf) {
@@ -123,12 +187,13 @@ class ForeignKeyColumnExecutionTest {
                 return query.getResultStream();
             }
         };
-        assertThat(defaults.foreignKeyColumnCount(silent, LockParentEntity.class, "child")).isEmpty();
+        assertThat(defaults.foreignKeyMapping(silent, LockParentEntity.class, "child")).isEmpty();
         inTransaction(silent, em -> assertThat(new DefaultModelQueryExecutor<>(em, LockParentEntity.class, H2)
-                .foreignKeys().columnCount(LockParentEntity.class, "child")).isEmpty());
+                .foreignKeys().mapping(LockParentEntity.class, "child")).isEmpty());
         inTransaction(answering, em -> {
             var executor = new DefaultModelQueryExecutor<>(em, LockParentEntity.class, H2);
-            assertThat(executor.foreignKeys().columnCount(LockParentEntity.class, "child")).hasValue(2);
+            assertThat(executor.foreignKeys().mapping(LockParentEntity.class, "child"))
+                    .hasValue(new ForeignKeyMapping(2, true, false, Storage.COLUMNS));
         });
     }
 
@@ -243,7 +308,8 @@ class ForeignKeyColumnExecutionTest {
         /** The {@code Entity.attribute} of each question, in the order asked. */
         static final List<String> ASKED = Collections.synchronizedList(new ArrayList<>());
 
-        static volatile OptionalInt width = OptionalInt.of(2);
+        static volatile Optional<ForeignKeyMapping> width =
+                Optional.of(new ForeignKeyMapping(2, true, false, Storage.COLUMNS));
         static volatile ForeignKeyColumn answer = ForeignKeyColumn.UNKNOWN;
 
         @Override
@@ -257,9 +323,10 @@ class ForeignKeyColumnExecutionTest {
         }
 
         @Override
-        public OptionalInt foreignKeyColumnCount(EntityManagerFactory emf, Class<?> entity, String toOne) {
+        public Optional<ForeignKeyMapping> foreignKeyMapping(EntityManagerFactory emf, Class<?> entity,
+                String toOne) {
             return emf == answering && entity == LockParentEntity.class && toOne.equals("child")
-                    ? width : OptionalInt.empty();
+                    ? width : Optional.empty();
         }
 
         @Override

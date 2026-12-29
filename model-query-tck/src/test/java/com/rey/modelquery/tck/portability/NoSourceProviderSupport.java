@@ -3,6 +3,7 @@ package com.rey.modelquery.tck.portability;
 import com.rey.modelquery.annotations.JoinKind;
 import com.rey.modelquery.core.ConstantRenderer;
 import com.rey.modelquery.core.EntityJoinRenderer;
+import com.rey.modelquery.core.ForeignKeyMapping;
 import com.rey.modelquery.core.NullPrecedence;
 import com.rey.modelquery.core.NullPrecedenceRenderer;
 import com.rey.modelquery.core.SequenceRenderer;
@@ -56,8 +57,9 @@ public class NoSourceProviderSupport implements ProviderSupport {
     }
 
     @Override
-    public OptionalInt foreignKeyColumnCount(EntityManagerFactory emf, Class<?> entity, String toOne) {
-        return hibernate.foreignKeyColumnCount(emf, entity, toOne);
+    public Optional<ForeignKeyMapping> foreignKeyMapping(EntityManagerFactory emf, Class<?> entity,
+            String toOne) {
+        return hibernate.foreignKeyMapping(emf, entity, toOne);
     }
 
     @Override

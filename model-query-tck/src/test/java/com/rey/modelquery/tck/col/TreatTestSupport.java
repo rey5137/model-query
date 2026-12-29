@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.ExpectedNarrowing;
+import com.rey.modelquery.core.ForeignKeyMapping;
 import com.rey.modelquery.core.StatementShape;
 import com.rey.modelquery.core.SourceRenderer;
 import com.rey.modelquery.core.TableField;
@@ -41,7 +42,6 @@ import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.stream.Stream;
 import javax.sql.DataSource;
 import org.hibernate.SessionFactory;
@@ -123,8 +123,9 @@ public final class TreatTestSupport {
         }
 
         @Override
-        public OptionalInt foreignKeyColumnCount(EntityManagerFactory emf, Class<?> entity, String toOne) {
-            return new HibernateProviderSupport().foreignKeyColumnCount(emf, entity, toOne);
+        public Optional<ForeignKeyMapping> foreignKeyMapping(EntityManagerFactory emf, Class<?> entity,
+                String toOne) {
+            return new HibernateProviderSupport().foreignKeyMapping(emf, entity, toOne);
         }
 
         @Override

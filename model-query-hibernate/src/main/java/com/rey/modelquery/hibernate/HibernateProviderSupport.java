@@ -5,6 +5,7 @@ import com.rey.modelquery.core.AggregateField;
 import com.rey.modelquery.core.AggregateRenderer;
 import com.rey.modelquery.core.ConstantRenderer;
 import com.rey.modelquery.core.EntityJoinRenderer;
+import com.rey.modelquery.core.ForeignKeyMapping;
 import com.rey.modelquery.core.ModelQueryConfigurationException;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.MqCode;
@@ -51,7 +52,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -345,9 +345,9 @@ public final class HibernateProviderSupport implements ProviderSupport {
 
     /** The width of a physical foreign key on the owning side of a to-one (R-VND-13, D-433). */
     @Override
-    public OptionalInt foreignKeyColumnCount(EntityManagerFactory emf, Class<?> entity, String toOne) {
-        return sessionFactory(emf).map(sf -> HibernateForeignKeys.columnCount(sf, entity, toOne))
-                .orElseGet(OptionalInt::empty);
+    public Optional<ForeignKeyMapping> foreignKeyMapping(EntityManagerFactory emf, Class<?> entity,
+            String toOne) {
+        return sessionFactory(emf).flatMap(sf -> HibernateForeignKeys.mapping(sf, entity, toOne));
     }
 
     /** The query spaces of {@code entity} and its subtypes in {@code sf}, as {@link #normalised} names. */

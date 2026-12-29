@@ -4,6 +4,7 @@ import com.rey.modelquery.annotations.Incubating;
 import com.rey.modelquery.core.AggregateRenderer;
 import com.rey.modelquery.core.ConstantRenderer;
 import com.rey.modelquery.core.EntityJoinRenderer;
+import com.rey.modelquery.core.ForeignKeyMapping;
 import com.rey.modelquery.core.NullPrecedence;
 import com.rey.modelquery.core.NullPrecedenceRenderer;
 import com.rey.modelquery.core.NullSafeEqualityRenderer;
@@ -24,7 +25,6 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -211,15 +211,25 @@ public interface ProviderSupport {
     }
 
     /**
-     * The number of physical columns of the foreign key held on this side of the to-one, including shared and
-     * read-only columns, or empty unless the provider can establish this for every part (R-VND-13, D-433).
+     * The storage of this to-one, or empty unless every fact is known (R-VND-13). An empty result with
+     * {@link ForeignKeyColumn#UNKNOWN} from {@link #foreignKeyColumn} means no provider answer. Any other
+     * classification with an empty result identifies a known to-one whose key cannot be established.
      * Paths follow {@link #foreignKeyColumn}, including embedded and id attributes and collection elements,
      * but must end at the to-one itself. Below another to-one, only a to-one in its target's id held on this
      * side has a width, that of the requested part alone.
+     * Include shared and read-only columns. Report whether the key references the target's primary key,
+     * overlaps the owner's primary key and how it is stored. Report whether every column is updatable and
+     * whether all columns of a composite alternate key resolve to one embedded attribute. Distinguish inverse
+     * sides, formula-only keys and mixed keys, all without a usable width.
+     * Count key members inside a SQL struct like ordinary
+     * columns for values. Treat every other aggregate as a document, where only a single key member is writable.
+     * A single-expression copy still requires one physical column
+     * outside an aggregate (R-WRT-14, R-WRT-34).
      */
     @Incubating
-    default OptionalInt foreignKeyColumnCount(EntityManagerFactory emf, Class<?> entity, String toOne) {
-        return OptionalInt.empty();
+    default Optional<ForeignKeyMapping> foreignKeyMapping(EntityManagerFactory emf, Class<?> entity,
+            String toOne) {
+        return Optional.empty();
     }
 
     /**

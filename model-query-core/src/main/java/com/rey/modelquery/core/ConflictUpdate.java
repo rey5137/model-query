@@ -39,8 +39,9 @@ public final class ConflictUpdate<E, M> {
      * When the assignment copies the to-one itself as one expression, the provider must report one foreign key
      * column or the first execution throws {@code MQ1804}. Assigning separate id paths needs no such count.
      * Only basic and embedded attributes bypass this check. Where the diagnostic recommends {@code set},
-     * bind the loaded target entity on an entity-typed column. Otherwise use a parameterized native update
-     * of every foreign key column.
+     * bind the loaded target entity on an entity-typed column. For several alternate columns this requires
+     * a to-one inside an embeddable. If all columns resolve to one target embeddable, use a parameterized native
+     * update of every foreign key column.
      */
     @SafeVarargs
     public final Assigned<E, M> setFromRow(ColumnField<M, E, ?> first, ColumnField<M, E, ?>... rest) {
@@ -49,6 +50,11 @@ public final class ConflictUpdate<E, M> {
 
     /**
      * Writes {@code value} to {@code column}.
+     * A to-one must supply its whole local key or execution fails with {@code MQ1804}.
+     * A composite key can be written inside a SQL struct. JSON and other documents allow only one key member.
+     * For a key referencing several other attributes, a to-one inside an embeddable takes an entity-typed
+     * column and the managed result of {@code find} in this transaction. At the root, or if all key columns
+     * resolve to one target embeddable, use a parameterized native statement (R-WRT-14).
      *
      * @throws ModelQueryDefinitionException {@code MQ1603} for a {@code null} value, which {@link #setNull} writes
      */
@@ -56,7 +62,10 @@ public final class ConflictUpdate<E, M> {
         return new Assigned<E, M>(List.of(), List.of()).set(column, value);
     }
 
-    /** Writes NULL to {@code column}. */
+    /**
+     * Writes NULL to {@code column}. For a to-one the same key checks as {@link #set(ColumnField, Object)}
+     * apply ({@code MQ1804}), without requiring a target instance.
+     */
     public <C> Assigned<E, M> setNull(ColumnField<?, E, C> column) {
         return new Assigned<E, M>(List.of(), List.of()).setNull(column);
     }
@@ -149,6 +158,11 @@ public final class ConflictUpdate<E, M> {
 
         /**
          * Also writes {@code value} to {@code column}.
+         * A to-one must supply its whole local key or execution fails with {@code MQ1804}.
+         * A composite key can be written inside a SQL struct. JSON and other documents allow only one key member.
+         * For a key referencing several other attributes, a to-one inside an embeddable takes an entity-typed
+         * column and the managed result of {@code find} in this transaction. At the root, or if all key columns
+         * resolve to one target embeddable, use a parameterized native statement (R-WRT-14).
          *
          * @throws ModelQueryDefinitionException {@code MQ1603} for a {@code null} value
          */
@@ -156,7 +170,10 @@ public final class ConflictUpdate<E, M> {
             return assign(Assignment.of(Objects.requireNonNull(column, "column"), value));
         }
 
-        /** Also writes NULL to {@code column}. */
+        /**
+         * Also writes NULL to {@code column}. For a to-one the same key checks as {@link #set(ColumnField, Object)}
+         * apply ({@code MQ1804}), without requiring a target instance.
+         */
         public <C> Assigned<E, M> setNull(ColumnField<?, E, C> column) {
             return assign(Assignment.ofNull(Objects.requireNonNull(column, "column")));
         }

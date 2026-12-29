@@ -19,6 +19,7 @@ import com.rey.modelquery.core.ExportOptions;
 import com.rey.modelquery.core.ExpressionField;
 import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.ForeignKeyLookup;
+import com.rey.modelquery.core.ForeignKeyMapping;
 import com.rey.modelquery.core.JoinContext;
 import com.rey.modelquery.core.JoinField;
 import com.rey.modelquery.core.JoinPlan;
@@ -2378,6 +2379,48 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         return rows.models();
     }
 
+    /** A proxy delegates getters, but reading its fields directly can bind nulls even after initialization. */
+    private boolean suppliesKey(Class<?> targetType, Object value) {
+        if (!targetType.isInstance(value) || !em.contains(value)) {
+            return false;
+        }
+        EntityType<?> concrete = null;
+        for (var type : em.getMetamodel().getEntities()) {
+            Class<?> javaType = type.getJavaType();
+            if (javaType == value.getClass()) {
+                return em.getEntityManagerFactory().getPersistenceUnitUtil().isLoaded(value);
+            }
+            if (javaType.isInstance(value)
+                    && (concrete == null || concrete.getJavaType().isAssignableFrom(javaType))) {
+                concrete = type;
+            }
+        }
+        return concrete != null && propertyAccess(concrete, new HashSet<>());
+    }
+
+    private static boolean propertyAccess(ManagedType<?> type, Set<ManagedType<?>> visited) {
+        if (!visited.add(type)) {
+            return true;
+        }
+        for (var attribute : type.getAttributes()) {
+            if (!(attribute.getJavaMember() instanceof java.lang.reflect.Method)) {
+                return false;
+            }
+            var part = attribute instanceof SingularAttribute<?, ?> single ? single.getType()
+                    : ((PluralAttribute<?, ?, ?>) attribute).getElementType();
+            if (part instanceof jakarta.persistence.metamodel.EmbeddableType<?> embedded
+                    && !propertyAccess(embedded, visited)) {
+                return false;
+            }
+            if (attribute instanceof jakarta.persistence.metamodel.MapAttribute<?, ?, ?> map
+                    && map.getKeyType() instanceof jakarta.persistence.metamodel.EmbeddableType<?> keyEmbedded
+                    && !propertyAccess(keyEmbedded, visited)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** {@link #update(ModelUpdate)}, collecting the changed rows into {@code returning} when it is given (R-WRT-50). */
     private long update(ModelUpdate<E, ?> u, Returning<?> returning) {
         Objects.requireNonNull(u, "u");
@@ -2389,6 +2432,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         });
         // Each run: the renderer is this executor's, and the refusal comes before the flush or a key select (R-WRT-53)
         u.checkSequences(renderOptions);
+        u.checkForeignKeyValues(em.getMetamodel(), foreignKeys(), this::suppliesKey);
         WriteAssignments assignments = writeAssignments();
         requireTransaction(u.entityMode() ? "an entity-mode update" : "a bulk update", u.chunkOptions());
         if (u.writesNothing()) {
@@ -2818,10 +2862,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             }
 
             @Override
-            public OptionalInt columnCount(Class<?> entity, String toOne) {
+            public Optional<ForeignKeyMapping> mapping(Class<?> entity, String toOne) {
                 return vendor.providerSupport()
-                        .map(support -> support.foreignKeyColumnCount(em.getEntityManagerFactory(), entity, toOne))
-                        .orElseGet(OptionalInt::empty);
+                        .flatMap(support -> support.foreignKeyMapping(em.getEntityManagerFactory(), entity, toOne));
             }
         };
     }
@@ -3283,8 +3326,10 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     vendor.profile().conflictTargetHonoured() || i.conflictAnyUniqueKey());
         }
         List<String> updated = conflictUpdates(i) ? assignments.paths(WriteKind.UPDATE) : List.of();
-        InsertChecks.checkConflictWhere(i, i.conflictWhereReadsAssigned(em.getMetamodel(), updated),
-                conflictUpdateWhereOnAssignedColumns, vendor.profile().conflictWhereSeesEarlierAssignments());
+        InsertChecks.checkConflictWhere(i, i.conflictWhereReadsAssigned(em.getMetamodel(), updated,
+                foreignKeys()), conflictUpdateWhereOnAssignedColumns,
+                vendor.profile().conflictWhereSeesEarlierAssignments());
+        i.checkForeignKeyValues(em.getMetamodel(), foreignKeys(), this::suppliesKey);
         return computed;
     }
 

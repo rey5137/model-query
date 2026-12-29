@@ -1,5 +1,6 @@
 package com.rey.modelquery.tck.wrt;
 
+import com.rey.modelquery.core.ForeignKeyMapping;
 import com.rey.modelquery.hibernate.HibernateProviderSupport;
 import com.rey.modelquery.jpa.spi.ConflictClause;
 import com.rey.modelquery.jpa.spi.DatabaseVendor;
@@ -15,7 +16,6 @@ import jakarta.persistence.criteria.CriteriaQuery;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -36,8 +36,9 @@ public final class UnrenderedDoNothingProviderSupport implements ProviderSupport
     }
 
     @Override
-    public OptionalInt foreignKeyColumnCount(EntityManagerFactory emf, Class<?> entity, String toOne) {
-        return hibernate.foreignKeyColumnCount(emf, entity, toOne);
+    public Optional<ForeignKeyMapping> foreignKeyMapping(EntityManagerFactory emf, Class<?> entity,
+            String toOne) {
+        return hibernate.foreignKeyMapping(emf, entity, toOne);
     }
 
     @Override

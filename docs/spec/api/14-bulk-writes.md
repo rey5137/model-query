@@ -268,9 +268,40 @@ one. In the JVM's time zone a `DATE` takes the start of the given day and a `TIM
 a supplied `Timestamp` keeps its nanoseconds. Neither the definition nor the caller's row changes.
 The provider handles an attribute mapped with a JPA `AttributeConverter<Date, ...>`.
 
-A to-one attribute set by id, at the root or inside embeddables (`place.buyer`), binds
-`EntityManager#getReference(target, id)`, so no row is loaded, except where a `referencedColumnName` names another
-attribute, which the provider reads from the target. Inside an embeddable a column typed as the target's entity binds
+A value assignment to a to-one must cover its whole foreign key (D-434). This includes NULL, insert rows and
+constants and conflict assignments. Refuse before SQL with `MQ1004` for a bulk update, `MQ1801` for an insert
+and `MQ1804` for a conflict assignment.
+
+- Require at least one rendered part. With no provider answer this is the only extra check. Refuse a known
+  to-one without a count (R-VND-13).
+- Count the whole association or its single unsplit id as the reported width, the latter only for a reference
+  to the primary key. Count each other part once. Require the exact width for a non-null value. NULL supplies
+  every column even when an embedded id several levels down binds as one part.
+  Every association crossed must read local key columns. Below the first to-one, a part held in a `JOINED`
+  parent table qualifies. Follow associations through embedded ids too. For a non-null value, refuse an
+  `@IdClass` part referencing a non-id attribute at any depth unless its property accepts the entity itself.
+  An entity can supply a local primary key even when reading its single derived id would join for a code
+  or `@NotFound`. For the latter, a null id also clears the key when that part references the primary key.
+  Refuse an always-joined target even at the end of a part.
+- Count the members of a SQL struct like ordinary key columns. Refuse a key of several members inside
+  JSON or any other document, including for NULL. A bulk update also refuses a key sharing any column
+  with the row's primary key, including in a secondary table or any table in a `JOINED` hierarchy.
+- For several columns referencing other attributes, a non-null value must be a managed target. Accept a
+  loaded instance of a mapped class or a managed proxy of a target mapped wholly on getters, including
+  inherited and embedded attributes. Use `find` in the same transaction. An id alone cannot supply these values.
+  Use an entity-typed column inside an embeddable. At the root, use a parameterized native statement.
+  Refuse a non-null value when the provider resolves all those columns to one embedded attribute of the
+  target, even for a loaded entity. Recommend a parameterized native statement. A null supplies every column
+  without reading the target.
+  Reject a non-entity before asking the persistence context about it, even under a generic bound.
+  Check every such value on each execution before the first statement or chunk, even on a conflict miss.
+  Skip this scan for no rows or no such column.
+
+A bulk update setting a to-one by id, at the root or inside embeddables (`place.buyer`), binds
+`EntityManager#getReference(target, id)`. No row is loaded for a reference to the primary key. For a single
+column referencing another top-level attribute the provider reads that attribute from the target
+(`ValueKeyTest.ac_wrt_64_a_single_alternate_column_is_still_read_by_the_provider`).
+Inside an embeddable a column typed as the target's entity binds
 that entity. Any other type is `MQ1001`, on every write, before any statement (D-422), and a column through a collection
 (`lines.sku`) `MQ1002`, since its rows are another table's and the provider writes the root's own column of that name.
 So is, on every write, a column the root's metamodel does not have, one that only a subclass declares included. A path
@@ -279,7 +310,10 @@ metamodel reports the variable's bound, a bulk update cannot write it, and a `do
 An id that a mapped superclass declares by a type variable (`@Id ID id`) has the type the target's class gives it. A
 bulk update refuses with `MQ1004` a to-one whose target the provider always joins (`@SoftDelete`, on Hibernate 7.x
 `@SQLRestriction`), whatever its foreign key references and in whichever table it is, which it would render as the
-root's id or not at all; `throughEntities()` writes one (D-422, D-423). A `setExpression` of
+root's id or not at all. Recommend `throughEntities()` only for a writable association with a separate key
+(`JoinedTargetWriteTest`, D-422, D-423). For a shared primary key or read-only join recommend a native
+statement. Direct inverse writes to the owning side. A formula has no writable column. Apply this advice
+to `MQ1004`, `MQ1801` and `MQ1804`. A `setExpression` of
 a to-one whose foreign key has several columns is `MQ1609` on the definition's first execution, on a bulk update and an
 insert, since an expression is one value. A bulk update assigning the to-one itself as one expression requires
 the provider to report exactly one foreign key column. Any other count or no answer is `MQ1609` before any statement,
@@ -490,7 +524,16 @@ public interface ModelQueryExecutor<E> {
 | AC-WRT-60 | Updates and deletes (entity mode too) skip rootless `RIGHT` and `FULL` rows. See below. |
 | AC-WRT-61 | A multi-table delete removes exactly the chosen owners and their rows (D-427). |
 | AC-WRT-62 | Refuse a repeated mapping sub-query before a multi-table bulk delete (D-428). |
-| AC-WRT-63 | On both Hibernate lines, a bulk update or conflict update copying a to-one as one expression needs a reported width of one. Refuse several columns or no answer before any statement with `MQ1609` or `MQ1804` respectively, after existing expression errors. Check `@Any`, generic and nested composite ids, shared keys, `Object` columns and overrides in both directions by stored columns. Keep copies by id, split assignments, values and nulls unchanged. Exercise the suggested rewrites (R-WRT-14, R-WRT-34, D-433). |
+| AC-WRT-63 | On both Hibernate lines, a bulk update or conflict update copying a to-one as one expression needs a reported width of one. Refuse several columns or no answer before any statement with `MQ1609` or `MQ1804` respectively, after existing expression errors. Check `@Any`, generic and nested composite ids, shared keys, `Object` columns and overrides in both directions by stored columns. Check copies by id and split assignments separately. Values and nulls follow AC-WRT-64. Exercise the suggested rewrites (R-WRT-14, R-WRT-34, D-433). |
+| AC-WRT-64 | Write every local key column or refuse before SQL (R-WRT-14, R-WRT-30, R-WRT-34, D-434). |
+
+For AC-WRT-64, on both lines check the SQL and native keys for ordinary and generic ids, overrides,
+parts in parent tables, shared columns in primary and secondary tables, aggregates and alternate keys.
+Check alternate keys resolved to one embeddable, split across attributes and exposed through read-only views.
+Exercise ids, entities, proxies and nulls, hits and misses, a code two levels deep, the reported width in a
+predicate and the recommended rewrites. A bad last row
+must leave every row untouched even with chunks. Reuse a definition across persistence contexts.
+Check no provider separately from a known to-one without a count. Compare fixture refusals with the expected list.
 
 For AC-WRT-60, plain and chunked updates and deletes affect the same roots. A partial key raises `MQ2201`.
 A plain insert-select writes the rootless row when the joined columns supply its values. A chunked insert-select
@@ -684,12 +727,16 @@ empty list). Stages follow D-60: `insert(rows)` returns `ValuesInsert.Rows`, whi
 `MQ1801` at `build()`.
 
 **R-WRT-30** Insert-values rows, `set` constants (including an insert-select's) and a `doUpdate`'s `set` follow
-R-WRT-14 for conversion, the stored type of a `java.util.Date` and binding. A `setExpression` value (R-WRT-53) is
+R-WRT-14 for conversion, the stored type of a `java.util.Date`, binding and the complete key check.
+For rows and constants, count key members inside a SQL struct and refuse composite keys inside documents.
+Check insert values even when the conflict action would copy a column or skip the row.
+A `setExpression` value (R-WRT-53) is
 SQL the provider renders, which binds nothing. A to-one column binds its target's id
 to the target's id attribute (`customer.id`), as an insert-select copies it (R-WRT-27), so no reference is loaded or
 created; so does one inside embeddables, unless its column is typed as the target's entity, which binds that entity's
 key. A composite id (`@IdClass` or `@EmbeddedId`, a part that is itself such a to-one's id included) is split into its
-attributes, each written to its own column and counted as a bind of its own; a `null` key is a `null` in each. Each part
+attributes where the renderer exposes them, one bind per part. A `null` key clears every column, including
+when an `@EmbeddedId` is bound whole. Each part
 is read by the key's access type, a field or a getter, as the provider reads it, so every write stores one key. An
 `@EmbeddedId` declared by a type variable of a mapped superclass, whose attributes the provider does not report, is
 `MQ1001`. A to-one by an id its foreign key does not hold (`referencedColumnName` of another column, `@NotFound`, a
@@ -773,23 +820,28 @@ statement, since the provider would render any other attribute of the target as 
   `@Id` attributes are written and any other path is `MQ1002`.
 - A to-one assigned by its target's id is `MQ1804` where the provider answers that no foreign key column holds that
   id: a `referencedColumnName` of another column, a `@NotFound` action, a `@SoftDelete` target, on Hibernate 7 an
-  `@SQLRestriction` target (Hibernate 6 writes its key) or the inverse side. It is by its id unless the column's type is
+  `@SQLRestriction` target (Hibernate 6 writes its key, `AssociationPathWriteTest`) or the inverse side.
+  It is by its id unless the column's type is
   the target's, inside an embeddable too (`place.agent` as a `Long`). The message names the attribute the foreign key
   references, if there is one: assign that one (`place.agent.code`). An inverse side assigned as an entity is `MQ1804`
   too, and so is a to-one whose target the provider always joins, a `@SoftDelete` one and on Hibernate 7 an
   `@SQLRestriction` one; any other to-one inside an embeddable assigned as an entity is written.
 - A to-one whose foreign key has several columns, assigned from the row as an entity (`setFromRow`), is written by its
-  target's id attributes, one assignment each: Hibernate 6 renders the first column for all of them. A `setExpression`
+  target's id attributes, one assignment each. This avoids repeating the first column (D-421). A `setExpression`
   gives one value and is `MQ1804`; the message names those attributes, to assign one by one. By the target's
   `@EmbeddedId` (`part.id`, or `part` by its id's type) both are written, as an embeddable is. A foreign key of several
   columns that reference other attributes than the id has no such paths, so `setFromRow` is `MQ1804` too; `set` and
-  `setNull` write it.
+  `setNull` follow R-WRT-14. Inside an embeddable supply the managed target found in the same transaction.
+  For a non-null value at the root or when all alternate columns resolve to one target embeddable,
+  use a parameterized native update.
+  On both hits and misses, check values inside a SQL struct by member count. Refuse composite keys in documents.
 - After the assignment checks, including expression errors anywhere in the list, a `setFromRow` or
   `setExpression` assigning the to-one itself as one expression requires the provider to report exactly one foreign
   key column. Any other count or no answer is `MQ1804` before any statement. Only basic and embedded attributes
   skip this check, so it also covers an `@Any`. Recommend `set(column, entity)` only for a reported width,
   without an intervening to-one and where the assignment takes an entity-typed column. Use the loaded target
-  entity. Otherwise recommend a parameterized native update of every foreign key column. The mapped
+  entity found in the same transaction. Otherwise recommend a parameterized native update of every foreign
+  key column. The mapped
   width includes overrides, regardless of the column's Java type. This check leaves assignments to the target's id
   path or separate id attributes alone (D-433).
 - Under a `where`, `setFromRow` of a to-one inside an embeddable, typed as its entity, is written by its target's id
@@ -822,13 +874,16 @@ the profile's `conflictWhereSeesEarlierAssignments()` is true (`vendor/40` R-VND
 filter on the values the earlier assignments wrote (R-WRT-35). For one assignment of several columns the message names
 it and says to assign its columns one by one, or only to filter on another column where no path reaches them. The check
 runs on each execution, after the first-execution checks, because the option is the executor's; so does R-WRT-36's,
-because the profile is. A `where` reading at most one assigned column runs on every vendor. A root `@Version` is
+because the profile is. Count a to-one by the provider's reported width where available, including overrides
+and generic targets. This affects only the predicate check. Bind counts still follow the rendered parts.
+A `where` reading at most one assigned column runs on every vendor. A root `@Version` is
 incremented unless `keepVersion()`; `MQ1606` applies to a version type it cannot increment. `onConstraint(String)` names
 a unique constraint or index instead of columns, so a partial or expression index no column set names can be targeted;
 its stage has no `where`, so `onConstraint(...).where(...)` does not compile, and a blank name is `MQ1804` at `build()`.
 Its columns are unknown to the engine, so only the model's `@PrimaryKey` is checked by R-WRT-34's key-column rule, not
 the mapping's declared keys; the database checks the name. `doNothing()` throws `MQ1804` on first execution where the
-provider reports that it does not render it for the dialect (Hibernate 6 on a `MERGE` vendor writes a plain insert),
+provider reports that it does not render it for the dialect (Hibernate 6 on a `MERGE` vendor writes a plain insert,
+`InsertConflictTest.ac_wrt_25_do_nothing_the_provider_does_not_render_throws_mq1804_on_first_execution`),
 rather than failing per row (D-116).
 
 **R-WRT-35** Rendering is the provider's: `ON CONFLICT` on PostgreSQL; `ON DUPLICATE KEY UPDATE` with a row alias on

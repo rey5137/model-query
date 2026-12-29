@@ -376,15 +376,17 @@ class AssociationPathWriteTest {
             var two = new Pair(2L, 2L, 3L);
             String message = "BillRow.hold.pair: doUpdate(...) assigns the to-one Crate.hold.pair, whose foreign key "
                     + "has several columns, with ";
+            String advice = "; use set(BillRow.hold.pair, entity) with the loaded target entity obtained by find"
+                    + " in the same transaction, not getReference, and a column typed as its entity class";
             refused(p, Crate.class, pair, two, u -> u.setFromRow(pair), MqCode.MQ1804,
-                    message + "setFromRow(...); use set(BillRow.hold.pair, entity) with the loaded target entity");
+                    message + "setFromRow(...)" + advice);
             refused(p, Crate.class, pair, two, u -> u.setExpression(pair, (stored, incoming, cb) -> incoming),
-                    MqCode.MQ1804, message + "setExpression(...); use set(BillRow.hold.pair, entity) with the loaded"
-                            + " target entity");
+                    MqCode.MQ1804, message + "setExpression(...)" + advice);
             assertThat(p.rows(CRATE_KEYS)).containsExactly("1|1|1|1|1|1|1|1|1");
 
             String row = "select pair_x, pair_y from mq_crate";
-            writtenCrate(p, null, null, u -> u.set(pair, two), row, "2|3");
+            refused(p, Crate.class, null, null, u -> u.set(pair, two), MqCode.MQ1804, "managed entity loaded by find");
+            writtenPair(p, value -> u -> u.set(pair, value));
             writtenCrate(p, null, null, u -> u.setNull(pair), row, "null|null");
 
             // MySQL renders the where into each of the two columns, and the second reads the first as already written
@@ -397,7 +399,7 @@ class AssociationPathWriteTest {
             refused(p, Crate.class, null, null, u -> u.setNull(pair).where(f -> f.isNotNull(pair)), MqCode.MQ1804,
                     several);
             assertThat(p.rows(row)).containsExactly("1|1");
-            writtenCrate(p, null, null, u -> u.set(pair, two).where(f -> f.eq(status, "NEW")), row, "2|3");
+            writtenPair(p, value -> u -> u.set(pair, value).where(f -> f.eq(status, "NEW")));
         }
     }
 
@@ -480,13 +482,25 @@ class AssociationPathWriteTest {
     /** Row 1 again on {@code root}, so {@code clause} updates it; {@code value} comes in for {@code extra}, if any. */
     private static <E, C> void write(InsertProbes p, Class<E> root, ColumnField<BillRow, E, C> extra, C value,
             RootClause<E> clause) {
+        p.factory().inTransaction(session -> write(p, session, root, extra, value, clause));
+    }
+
+    private static void writtenPair(InsertProbes p, Function<Pair, RootClause<Crate>> clause) {
+        seedCrate(p);
+        p.factory().inTransaction(session -> write(p, session, Crate.class, null, null,
+                clause.apply(session.find(Pair.class, 2L))));
+        assertThat(p.statements()).singleElement().asString().contains("pair_x", "pair_y");
+        assertThat(p.rows("select pair_x, pair_y from mq_crate")).containsExactly("2|3");
+    }
+
+    private static <E, C> void write(InsertProbes p, org.hibernate.Session session, Class<E> root,
+            ColumnField<BillRow, E, C> extra, C value, RootClause<E> clause) {
         var id = on(root, "id", Long.class);
         var columns = InsertColumns.<BillRow, E>of(TableField.root(root)).addKey(id, BillRow::id);
         var insert = ValuesInsert.builder(extra == null ? columns : columns.add(extra, row -> value), Long.class,
                 List.of(new BillRow(1L, "INCOMING", 2L))).onConflict(id).doUpdate(clause).anyUniqueKey().build();
         p.forget();
-        p.factory().inTransaction(session -> ModelQueryExecutor.create(session, root, ModelQueryConfig.defaults())
-                .insert(insert));
+        ModelQueryExecutor.create(session, root, ModelQueryConfig.defaults()).insert(insert);
     }
 
     /** Writes {@code clause} over the seeded crate, for which {@code query} then returns {@code row}. */

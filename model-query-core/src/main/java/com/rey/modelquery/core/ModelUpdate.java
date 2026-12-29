@@ -309,7 +309,7 @@ public final class ModelUpdate<E, M> {
      * (D-423). It renders the statement, so every clause is covered, the {@code SET} included. Call it once per
      * factory, before any statement (D-136). A bulk update assigns no to-one whose target the provider always
      * joins, as a soft-deleted one, either: it renders the root's id as the foreign key there, or none for one in a
-     * {@code @JoinTable}. One {@code throughEntities()} writes it through its mapping.
+     * {@code @JoinTable}. Use {@code throughEntities()} only for a writable association with a separate key.
      *
      * @throws ModelQueryDefinitionException {@code MQ1004} naming the first column it does not report, or that a bulk
      *     update assigns so, or {@code MQ1609} when an expression assigns the to-one itself and {@code lookup}
@@ -327,7 +327,15 @@ public final class ModelUpdate<E, M> {
             EntityType<E> entity = cb.createCriteriaUpdate(rootEntity()).from(rootEntity()).getModel();
             for (Assignment<M, ?> assignment : definition.assignments()) {
                 if (InsertMetamodel.alwaysJoined(entity, assignment.column().name(), lookup)) {
-                    String toOne = rootEntity().getSimpleName() + "." + assignment.column().name();
+                    var column = assignment.column();
+                    InsertMetamodel.checkKeyOwnership(entity, column, lookup, MqCode.MQ1004);
+                    String toOne = rootEntity().getSimpleName() + "." + column.name();
+                    var key = lookup.mapping(rootEntity(), column.name()).orElse(null);
+                    if (key == null || key.access() != ForeignKeyMapping.Access.UPDATABLE) {
+                        throw new ModelQueryDefinitionException(MqCode.MQ1004, column + ": " + toOne
+                                + (key == null ? " has no confirmed writable mapping" : " is read-only")
+                                + "; use a parameterized native update of every foreign key column");
+                    }
                     throw new ModelQueryDefinitionException(MqCode.MQ1004, assignment.column() + ": a bulk update "
                             + "assigns the to-one " + toOne + ", whose target the provider always joins, as a "
                             + "soft-deleted one, so it would not write the foreign key, but the root's own id or "
@@ -341,6 +349,31 @@ public final class ModelUpdate<E, M> {
         for (var column : copies) {
             InsertMetamodel.checkCopyWidth(rendered.update().getRoot().getModel(), column,
                     InsertMetamodel.Copy.BULK, lookup);
+        }
+        if (!definition.entityMode()) {
+            for (var assignment : definition.assignments()) {
+                if (assignment instanceof Assignment.Value<?, ?> || assignment instanceof Assignment.Null<?, ?>) {
+                    InsertMetamodel.pairValue(rendered.update().getRoot().getModel(), assignment.column(), lookup,
+                            MqCode.MQ1004, () -> assignment instanceof Assignment.Value<?, ?>);
+                }
+            }
+        }
+    }
+
+    /** Checks the current persistence context on every execution, even after successful definition checks. */
+    @EngineFacing
+    public void checkForeignKeyValues(Metamodel model, ForeignKeyLookup lookup,
+            java.util.function.BiPredicate<Class<?>, Object> loaded) {
+        if (definition.entityMode()) {
+            return;
+        }
+        EntityType<E> entity = model.entity(rootEntity());
+        for (var assignment : definition.assignments()) {
+            if (assignment instanceof Assignment.Value<?, ?> value
+                    && InsertMetamodel.readsEntity(entity, value.column(), lookup)) {
+                InsertMetamodel.checkEntity(model, entity, value.column(), attributeValue(value),
+                        MqCode.MQ1004, loaded);
+            }
         }
     }
 
@@ -545,7 +578,7 @@ public final class ModelUpdate<E, M> {
     }
 
     /** Whether {@code column}, a to-one to {@code target} inside an embeddable, holds the target itself. */
-    private static boolean byEntity(ColumnField<?, ?, ?> column, EntityType<?> target) {
+    static boolean byEntity(ColumnField<?, ?, ?> column, EntityType<?> target) {
         return column.name().indexOf('.') >= 0 && column.attributeType() == target.getJavaType();
     }
 
@@ -914,6 +947,12 @@ public final class ModelUpdate<E, M> {
 
         /**
          * Writes {@code value} to {@code column}.
+         * A to-one must supply its whole local key or execution fails with {@code MQ1004}.
+         * A composite key can be written inside a SQL struct. JSON and other documents allow only one key member.
+         * A bulk update cannot change a key shared with the row's primary key.
+         * For a key referencing several other attributes, a to-one inside an embeddable takes an entity-typed
+         * column and the managed result of {@code find} in this transaction. At the root, or if all key columns
+         * resolve to one target embeddable, use a parameterized native statement (R-WRT-14).
          *
          * @throws ModelQueryDefinitionException {@code MQ1603} for a {@code null} value, which {@link #setNull}
          *     writes
@@ -923,7 +962,10 @@ public final class ModelUpdate<E, M> {
                     value))));
         }
 
-        /** Writes NULL to {@code column}. */
+        /**
+         * Writes NULL to {@code column}. For a to-one the same key checks as {@link #set(ColumnField, Object)}
+         * apply ({@code MQ1004}), without requiring a target instance.
+         */
         public <C> Builder<E, K, M> setNull(ColumnField<M, E, C> column) {
             return new Builder<>(draft.assign(List.of(Assignment.ofNull(column))));
         }

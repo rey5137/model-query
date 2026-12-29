@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.entry;
 
+import com.rey.modelquery.core.ForeignKeyMapping.Storage;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.JoinTable;
 import jakarta.persistence.metamodel.EmbeddableType;
@@ -17,7 +18,7 @@ import java.lang.reflect.Field;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.OptionalInt;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Stream;
@@ -115,7 +116,24 @@ class OneForeignKeyTest {
         }
     }
 
+    @Test
+    void ac_vnd_32_one_member_inside_an_aggregate_is_not_a_column_for_a_copy() {
+        var sale = metamodel().entity(Sale.class);
+        var column = ColumnField.of(NewSale.class, ROOT, "buyer", BuyerTarget.class);
+        var aggregate = mapping(new ForeignKeyMapping(1, true, false, Storage.DOCUMENT));
+        for (var copy : InsertMetamodel.Copy.values()) {
+            assertThatThrownBy(() -> InsertMetamodel.checkCopyWidth(sale, column, copy, aggregate))
+                    .hasMessageContainingAll(copy == InsertMetamodel.Copy.BULK ? "MQ1609" : "MQ1804",
+                            "provider does not report", "parameterized native update");
+            InsertMetamodel.checkCopyWidth(sale, column, copy, width(1));
+        }
+    }
+
     private static ForeignKeyLookup width(int count) {
+        return mapping(new ForeignKeyMapping(count, true, false, Storage.COLUMNS));
+    }
+
+    private static ForeignKeyLookup mapping(ForeignKeyMapping key) {
         return new ForeignKeyLookup() {
             @Override
             public Answer answer(Class<?> entity, String path) {
@@ -123,8 +141,8 @@ class OneForeignKeyTest {
             }
 
             @Override
-            public OptionalInt columnCount(Class<?> entity, String path) {
-                return OptionalInt.of(count);
+            public Optional<ForeignKeyMapping> mapping(Class<?> entity, String path) {
+                return Optional.of(key);
             }
         };
     }
@@ -235,7 +253,8 @@ class OneForeignKeyTest {
         var insert = upsert(BUYER, ID, u -> u.setFromRow(BUYER, STATUS)
                 .where(f -> f.eq(BUYER_CODE, "b1").eq(STATUS, "NEW")));
 
-        assertThat(insert.conflictWhereReadsAssigned(METAMODEL, List.of())).containsExactly(
+        assertThat(insert.conflictWhereReadsAssigned(METAMODEL, List.of(),
+                (owner, path) -> ForeignKeyLookup.Answer.UNKNOWN)).containsExactly(
                 entry("buyer", List.of("buyer")), entry("status", List.of("status")));
     }
 
@@ -244,7 +263,8 @@ class OneForeignKeyTest {
         var insert = upsert(BUYER, ID, u -> u.setNull(column("part")).set(STATUS, "PAID")
                 .where(f -> f.eq(column("part.id.b"), "b1")));
 
-        assertThat(insert.conflictWhereReadsAssigned(METAMODEL, List.of())).containsExactly(
+        assertThat(insert.conflictWhereReadsAssigned(METAMODEL, List.of(),
+                (owner, path) -> ForeignKeyLookup.Answer.UNKNOWN)).containsExactly(
                 entry("part", List.of("part.id.a", "part.id.b")));
     }
 
@@ -289,7 +309,9 @@ class OneForeignKeyTest {
         assertThatThrownBy(() -> checkForeignKeys(ID, u -> u.setNull(column("part")),
                 Map.of("part.id", ForeignKeyLookup.Answer.JOINS)))
                 .isInstanceOf(ModelQueryDefinitionException.class)
-                .hasMessageStartingWith("MQ1804: NewSale.part: ").hasMessageEndingWith("it can write holds that id");
+                .hasMessage("MQ1804: NewSale.part: doUpdate(...) assigns the to-one Sale.part by its target's id, but "
+                        + "the provider reports that no foreign key column of Sale it can write holds that id; use a "
+                        + "parameterized native update that sets every foreign key column");
         assertThatThrownBy(() -> checkForeignKeys(ID, u -> u.set(column("part.id"), "x"), toCity))
                 .isInstanceOf(ModelQueryDefinitionException.class)
                 .hasMessage("MQ1002: NewSale.part.id: doUpdate(...) assigns Sale.part.id, an attribute across the "
@@ -313,7 +335,8 @@ class OneForeignKeyTest {
                 .hasMessage("MQ1804: NewSale.lot: doUpdate(...) assigns a column that the key column NewSale.lot.city "
                         + "names too; the conflict key and the id stay as stored");
         var insert = upsert(BUYER, ID, u -> u.setNull(city).set(STATUS, "PAID").where(f -> f.isNotNull(lot)));
-        assertThat(insert.conflictWhereReadsAssigned(METAMODEL, List.of())).containsExactly(
+        assertThat(insert.conflictWhereReadsAssigned(METAMODEL, List.of(),
+                (owner, path) -> ForeignKeyLookup.Answer.UNKNOWN)).containsExactly(
                 entry("lot.city", List.of("lot.city")));
     }
 
@@ -589,7 +612,8 @@ class OneForeignKeyTest {
                 "both", List.of("both.lotByCode", "pair_x", "pair_y")).forEach((name, columns) -> {
                     var insert = upsert(BUYER, ID, u -> u.setNull(column(name))
                             .where(f -> f.isNotNull(column(name))));
-                    assertThat(insert.conflictWhereReadsAssigned(metamodel, List.of()))
+                    assertThat(insert.conflictWhereReadsAssigned(metamodel, List.of(),
+                            (owner, path) -> ForeignKeyLookup.Answer.UNKNOWN))
                             .containsExactly(entry(name, columns));
                 });
     }
