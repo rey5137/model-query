@@ -4,6 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertAll;
 
+import com.rey.modelquery.core.ColumnField;
+import com.rey.modelquery.core.CopyWidthAssertions;
+import com.rey.modelquery.core.ForeignKeyLookup;
+import com.rey.modelquery.core.InsertColumns;
+import com.rey.modelquery.core.ModelUpdate;
+import com.rey.modelquery.core.PrimaryKey;
+import com.rey.modelquery.core.RenderOptions;
+import com.rey.modelquery.core.TableField;
+import com.rey.modelquery.core.ValuesInsert;
 import com.rey.modelquery.hibernate.HibernateProviderSupport;
 import com.rey.modelquery.tck.inheritance.GateEntities;
 import com.rey.modelquery.tck.portability.child.ChildEntities;
@@ -37,6 +46,8 @@ import java.io.Serializable;
 import java.lang.reflect.AnnotatedElement;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.OptionalInt;
+import java.util.TreeSet;
 import org.hibernate.AnnotationException;
 import org.hibernate.SessionFactory;
 import org.hibernate.annotations.Any;
@@ -50,6 +61,9 @@ import org.hibernate.annotations.NotFoundAction;
 import org.hibernate.annotations.SQLRestriction;
 import org.hibernate.annotations.SoftDelete;
 import org.hibernate.annotations.Struct;
+import org.hibernate.boot.Metadata;
+import org.hibernate.boot.MetadataSources;
+import org.hibernate.boot.registry.StandardServiceRegistryBuilder;
 import org.hibernate.cfg.Configuration;
 import org.hibernate.type.SqlTypes;
 import org.junit.jupiter.api.Test;
@@ -77,6 +91,14 @@ class ForeignKeyColumnCountTest {
             width(sf, GenericIdRef.class, "target", "generic_id_ref", 2);
             width(sf, InsideRef.class, "target", "inside_ref", 2);
             width(sf, Inside.class, "id.target", "inside", 2);
+            width(sf, InsideRef.class, "target.id.target", "inside_ref", 2);
+            width(sf, DerivedRef.class, "parent.target", "derived_ref", 1);
+            copyKeyPart(sf, DerivedRef.class, "parent.target", Plain.class);
+            assertThatThrownBy(() -> copyKeyPart(sf, InsideRef.class, "target.id.target", Pair.class))
+                    .hasMessageContainingAll("MQ1804", "target.id.target", "several columns");
+            for (String path : List.of("parent.id", "parent.target.id", "parent.target.inverse")) {
+                assertThat(provider.foreignKeyColumnCount(sf, DerivedRef.class, path)).as(path).isEmpty();
+            }
             width(sf, Derived.class, "target", "derived", 1);
             width(sf, SharedId.class, "target", "shared_id", 2);
             width(sf, Wider.class, "target", "wider", 2);
@@ -99,13 +121,59 @@ class ForeignKeyColumnCountTest {
             assertThat(provider.foreignKeyColumnCount(sf, Nested.class, "spot.place")).isEmpty();
             assertThat(provider.foreignKeyColumnCount(sf, String.class, "target")).isEmpty();
             specialKeys(sf);
+            anyCopies(sf);
         }
+    }
+
+    private void anyCopies(SessionFactory sf) {
+        var root = TableField.root(Owner.class);
+        var id = ColumnField.of(Long.class, root, "id", Long.class);
+        var any = ColumnField.of(Long.class, root, "polymorphic", Object.class);
+        var columns = InsertColumns.<Long, Owner>of(root).addKey(id, row -> row).add(any, row -> null);
+        var bulk = ModelUpdate.builder(root).primaryKey(PrimaryKey.of(id))
+                .setExpression(any, (current, cb) -> current).all().build();
+        String advice = "use a parameterized native update that sets every foreign key column";
+        assertAll(
+                () -> assertThatThrownBy(() -> copyKeyPart(sf, Owner.class, "polymorphic", Object.class))
+                        .hasMessageContainingAll("MQ1804", "setFromRow", advice),
+                () -> assertThatThrownBy(() -> ValuesInsert.builder(columns, Long.class, List.of(1L)).onConflict(id)
+                        .doUpdate(u -> u.setExpression(any, (stored, incoming, cb) -> stored)).anyUniqueKey().build()
+                        .checkForeignKeys(sf.getCriteriaBuilder(), RenderOptions.portable(), lookup(sf)))
+                        .hasMessageContainingAll("MQ1804", "setExpression", advice),
+                () -> assertThatThrownBy(() -> ValuesInsert.builder(columns, Long.class, List.of(1L)).onConflict(id)
+                        .doUpdate(u -> u.setExpression(any, (stored, incoming, cb) -> incoming)).anyUniqueKey().build()
+                        .checkForeignKeys(sf.getCriteriaBuilder(), RenderOptions.portable(), lookup(sf)))
+                        .hasMessageContainingAll("MQ1804", "setExpression", advice),
+                () -> assertThatThrownBy(() -> bulk.checkForeignKeys(sf.getCriteriaBuilder(),
+                        RenderOptions.portable(), (type, key) -> null, lookup(sf)))
+                        .hasMessageContainingAll("MQ1609", "setExpression", advice));
+        sf.inTransaction(s -> {
+            s.createNativeMutationQuery("insert into mq_fkw_owner(id,kind,any_id) values (77,'P',3)")
+                    .executeUpdate();
+            String select = "select kind,any_id from mq_fkw_owner where id=77";
+            assertThat(s.createNativeQuery(select, Object[].class).getSingleResult()).containsExactly("P", 3L);
+            assertThat(s.createNativeMutationQuery("update mq_fkw_owner set kind=:kind,any_id=:key where id=:id")
+                    .setParameter("kind", "P").setParameter("key", 11L).setParameter("id", 77L)
+                    .executeUpdate()).isOne();
+            assertThat(s.createNativeQuery(select, Object[].class).getSingleResult()).containsExactly("P", 11L);
+        });
+    }
+
+    private <E, T> void copyKeyPart(SessionFactory sf, Class<E> entity, String path, Class<T> target) {
+        var root = TableField.root(entity);
+        var id = ColumnField.of(Long.class, root, "id", Long.class);
+        var part = ColumnField.of(Long.class, root, path, target);
+        var columns = InsertColumns.<Long, E>of(root).addKey(id, row -> row).add(part, row -> null);
+        var insert = ValuesInsert.builder(columns, Long.class, List.of(1L)).onConflict(id)
+                .doUpdate(u -> u.setFromRow(part)).anyUniqueKey().build();
+        insert.checkForeignKeys(sf.getCriteriaBuilder(), RenderOptions.portable(), lookup(sf));
     }
 
     private void width(SessionFactory sf, Class<?> entity, String path, String table, int expected) {
         long columns = sf.fromSession(s -> s.createNativeQuery("""
                 select count(*) from information_schema.columns
                 where table_schema = 'PUBLIC' and table_name = upper(:table) and column_name <> 'ID'
+                  and (table_name <> 'MQ_FKW_DERIVED_REF' or column_name <> 'PARENT_ID')
                 """, Long.class).setParameter("table", "mq_fkw_" + table).getSingleResult());
         assertThat(columns).as(table).isEqualTo(expected);
         assertThat(provider.foreignKeyColumnCount(sf, entity, path))
@@ -224,13 +292,9 @@ class ForeignKeyColumnCountTest {
     @Test
     void ac_vnd_31_every_fixture_to_one_has_a_width_or_a_known_reason() {
         // A named unit may load only its explicitly listed entities. Register the whole fixture package.
-        var cfg = new Configuration().setProperty("hibernate.connection.url", "jdbc:h2:mem:foreign-key-sweep")
-                .addResource("META-INF/width-orm.xml");
         var managed = new PersistenceManagedTypesScanner(new DefaultResourceLoader())
                 .scan("com.rey.modelquery.tck").getManagedClassNames().stream()
                 .<Class<?>>map(name -> ClassUtils.resolveClassName(name, null)).toList();
-        // Only Code needs auto-application. The isolated String converter would also claim unrelated ids.
-        cfg.addAttributeConverter(ChildEntities.CodeConverter.class, true);
         // The negative subtype restriction fixture cannot boot on both lines. Its parent is swept below.
         var rejected = GateEntities.SubtypeRestrictedCard.class;
         assertThat(rejected.getDeclaredFields()).singleElement()
@@ -238,17 +302,58 @@ class ForeignKeyColumnCountTest {
         var fixtures = managed.stream().filter(type -> type.isAnnotationPresent(Entity.class))
                 .filter(type -> type != rejected).toList();
         assertThat(fixtures).contains(Owner.class, ForeignKeyWriteTest.Ticket.class);
-        fixtures.forEach(cfg::addAnnotatedClass);
-        try (var sf = cfg.buildSessionFactory()) {
-            var entities = sf.getMetamodel().getEntities();
-            assertThat(entities).hasSize(fixtures.size() + 1); // XmlRef
-            for (var entity : entities) {
-                checkPaths(sf, entity.getJavaType(), entity, "");
+        try (var registry = new StandardServiceRegistryBuilder()
+                .applySetting("hibernate.connection.url", "jdbc:h2:mem:foreign-key-sweep").build()) {
+            var sources = new MetadataSources(registry).addResource("META-INF/width-orm.xml");
+            fixtures.forEach(sources::addAnnotatedClass);
+            // Only Code needs auto-application. The isolated String converter would also claim unrelated ids.
+            var tables = sources.getMetadataBuilder().applyAttributeConverter(ChildEntities.CodeConverter.class, true)
+                    .build();
+            try (var sf = tables.buildSessionFactory()) {
+                var entities = sf.getMetamodel().getEntities();
+                assertThat(entities).hasSize(fixtures.size() + 1); // XmlRef
+                var early = new TreeSet<String>();
+                var copies = new CopyWidthAssertions(early);
+                assertAll(entities.stream().map(entity ->
+                        () -> checkPaths(sf, tables, entity.getJavaType(), entity, "", copies)));
+                checkEarlyRefusals(sf, early);
             }
         }
     }
 
-    private void checkPaths(EntityManagerFactory sf, Class<?> root, ManagedType<?> type, String prefix) {
+    private void checkEarlyRefusals(EntityManagerFactory sf, TreeSet<String> early) {
+        // Restricted targets can be joined or read locally. Each has a complete expected list.
+        String mode = lookup(sf).answer(Owner.class, "restricted") == ForeignKeyLookup.Answer.TARGET_JOINED
+                ? "joined" : "local";
+        var expected = new TreeSet<String>();
+        try (var lines = new java.util.Scanner(getClass().getResourceAsStream("/early-copy-refusals.txt"),
+                StandardCharsets.UTF_8)) {
+            while (lines.hasNextLine()) {
+                var entry = lines.nextLine().split(" ", 2);
+                if (entry[0].equals("both") || entry[0].equals(mode)) {
+                    expected.add(entry[1]);
+                }
+            }
+        }
+        assertThat(early).containsExactlyElementsOf(expected);
+    }
+
+    private ForeignKeyLookup lookup(EntityManagerFactory sf) {
+        return new ForeignKeyLookup() {
+            @Override
+            public Answer answer(Class<?> entity, String path) {
+                return Answer.valueOf(provider.foreignKeyColumn(sf, entity, path).name());
+            }
+
+            @Override
+            public OptionalInt columnCount(Class<?> entity, String path) {
+                return provider.foreignKeyColumnCount(sf, entity, path);
+            }
+        };
+    }
+
+    private void checkPaths(EntityManagerFactory sf, Metadata tables, Class<?> root, ManagedType<?> type,
+            String prefix, CopyWidthAssertions copies) {
         for (var attribute : type.getAttributes()) {
             String path = prefix + attribute.getName();
             var member = (AnnotatedElement) attribute.getJavaMember();
@@ -261,6 +366,7 @@ class ForeignKeyColumnCountTest {
             switch (attribute.getPersistentAttributeType()) {
                 case ONE_TO_ONE, MANY_TO_ONE -> {
                     var answer = provider.foreignKeyColumnCount(sf, root, path);
+                    var columns = OptionalInt.empty();
                     String label = root.getName() + "." + path;
                     var one = member.getAnnotation(OneToOne.class);
                     if (one != null && !one.mappedBy().isEmpty()) {
@@ -268,14 +374,30 @@ class ForeignKeyColumnCountTest {
                     } else if (formula(member)) {
                         assertThat(answer).as("%s formula in key", label).isEmpty();
                     } else {
-                        assertThat(answer).as(label).isPresent();
+                        var mapping = tables.getEntityBinding(root.getName());
+                        String[] names = path.split("\\.");
+                        var value = mapping.getRecursiveProperty(names[0]).getValue();
+                        for (int i = 1; i < names.length; i++) {
+                            if (value instanceof org.hibernate.mapping.Collection collection) {
+                                value = collection.getElement();
+                            }
+                            value = ((org.hibernate.mapping.Component) value).getProperty(names[i]).getValue();
+                        }
+                        var key = value.getColumns().isEmpty()
+                                && (one != null || member.isAnnotationPresent(MapsId.class))
+                                ? mapping.getIdentifier() : value;
+                        long count = key.getTable().getColumns().stream().filter(key.getColumns()::contains).count();
+                        assertThat(count).as(label).isPositive();
+                        columns = OptionalInt.of(Math.toIntExact(count));
+                        assertThat(answer).as(label).isEqualTo(columns);
                     }
+                    copies.check(sf, root, path, attribute.getJavaType(), lookup(sf), columns);
                 }
                 case EMBEDDED, ELEMENT_COLLECTION -> {
                     var nested = attribute instanceof PluralAttribute<?, ?, ?> plural ? plural.getElementType()
                             : ((SingularAttribute<?, ?>) attribute).getType();
                     if (nested instanceof ManagedType<?> component) {
-                        checkPaths(sf, root, component, path + ".");
+                        checkPaths(sf, tables, root, component, path + ".", copies);
                     }
                 }
                 default -> { }
@@ -314,13 +436,13 @@ class ForeignKeyColumnCountTest {
     static class GenericId extends Base<Key> {}
 
     @Embeddable
-    static class InsideKey implements Serializable {
-        @ManyToOne Pair target;
+    static class InsideKey<P> implements Serializable {
+        @ManyToOne P target;
     }
 
     @Entity @Table(name = "mq_fkw_inside")
     static class Inside {
-        @EmbeddedId InsideKey id;
+        @EmbeddedId InsideKey<Pair> id;
     }
 
     @MappedSuperclass
@@ -351,6 +473,11 @@ class ForeignKeyColumnCountTest {
     @Entity @Table(name = "mq_fkw_inside_ref")
     static class InsideRef extends Row {
         @ManyToOne Inside target;
+    }
+
+    @Entity @Table(name = "mq_fkw_derived_ref")
+    static class DerivedRef extends Row {
+        @ManyToOne Derived parent;
     }
 
     static class DerivedKey implements Serializable {

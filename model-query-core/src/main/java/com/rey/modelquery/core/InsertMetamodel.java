@@ -5,6 +5,7 @@ import jakarta.persistence.IdClass;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.metamodel.Attribute;
+import jakarta.persistence.metamodel.Bindable;
 import jakarta.persistence.metamodel.EmbeddableType;
 import jakarta.persistence.metamodel.EntityType;
 import jakarta.persistence.metamodel.IdentifiableType;
@@ -26,6 +27,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
@@ -574,7 +576,7 @@ final class InsertMetamodel {
             throw new ModelQueryDefinitionException(MqCode.MQ1804, column + ": doUpdate(...) assigns the to-one "
                     + path + " with " + copy + ", below an embeddable whose type is a type variable, where the engine "
                     + "cannot assign it by its target's id" + (conditional ? " under a where(...)" : ", though its "
-                    + "foreign key has several columns") + "; assign it with set(...) or setNull(...)");
+                    + "foreign key has several columns") + "; " + NATIVE_UPDATE);
         }
     }
 
@@ -635,11 +637,12 @@ final class InsertMetamodel {
      * @throws ModelQueryDefinitionException {@code MQ1609} for the first, {@code MQ1001} for the second (R-WRT-14,
      *     D-422)
      */
-    static void checkExpressionColumn(EntityType<?> entity, ColumnField<?, ?, ?> column) {
+    static void checkExpressionColumn(EntityType<?> entity, ColumnField<?, ?, ?> column, boolean bulk) {
         if (severalColumns(entity, column.name())) {
             throw new ModelQueryDefinitionException(MqCode.MQ1609, column + ": setExpression(...) on the to-one "
                     + entity.getJavaType().getSimpleName() + "." + column.name() + ", whose foreign key has several "
-                    + "columns; an expression is one value, so write it with set(column, id)");
+                    + "columns; an expression is one value, so " + (bulk ? NATIVE_UPDATE
+                    : "write it with set(column, id)"));
         }
         SingularAttribute<?, ?> toOne = toOne(entity, column.name());
         Class<?> reported = toOne == null || holdsEntity(column, toOne) ? null
@@ -1089,9 +1092,10 @@ final class InsertMetamodel {
             if (expression || !split) {
                 throw new ModelQueryDefinitionException(MqCode.MQ1804, column + ": doUpdate(...) assigns the to-one "
                         + path + name + ", whose foreign key has several columns, with "
-                        + (expression ? "setExpression(...)" : "setFromRow(...)") + "; assign "
-                        + (split ? "its attributes one by one, " + parts.stream().map(path::concat)
-                                .collect(Collectors.joining(", ")) : "it with set(...) or setNull(...)"));
+                        + (expression ? "setExpression(...)" : "setFromRow(...)") + "; "
+                        + (split ? "assign its attributes one by one, " + parts.stream().map(path::concat)
+                                .collect(Collectors.joining(", ")) : copyRewrite(entity, column, false,
+                                        lookup.columnCount(entity.getJavaType(), name), lookup)));
             }
         }
         if (!expression && conditional && embeddedEntityToOne(entity, column)) {
@@ -1099,9 +1103,67 @@ final class InsertMetamodel {
             if (!answers.equals(Set.of(ForeignKeyLookup.Answer.LOCAL_COLUMN))) {
                 throw new ModelQueryDefinitionException(MqCode.MQ1804, column + ": doUpdate(...).where(...) assigns "
                         + "the to-one " + path + name + " by its entity with setFromRow(...), which requires a local "
-                        + "foreign key column holding its target's id; assign it with set(...) or setNull(...)");
+                        + "foreign key column holding its target's id; " + copyRewrite(entity, column, false,
+                                lookup.columnCount(entity.getJavaType(), name), lookup));
             }
         }
+    }
+
+    enum Copy { FROM_ROW, EXPRESSION, BULK }
+
+    private static final String NATIVE_UPDATE = "use a parameterized native update that sets every foreign key column";
+
+    /** A discriminated association can have no JPA attribute kind. */
+    static boolean needsCopyWidth(Bindable<?> model) {
+        return !(model instanceof Attribute<?, ?> attribute)
+                || attribute.getPersistentAttributeType() != Attribute.PersistentAttributeType.BASIC
+                && attribute.getPersistentAttributeType() != Attribute.PersistentAttributeType.EMBEDDED;
+    }
+
+    /** Only for an assignment to the to-one itself, after choosing the paths that will be rendered (D-433). */
+    static void checkCopyWidth(EntityType<?> entity, ColumnField<?, ?, ?> column, Copy copy,
+            ForeignKeyLookup lookup) {
+        OptionalInt count = lookup.columnCount(entity.getJavaType(), column.name());
+        if (count.orElse(0) == 1) {
+            return;
+        }
+        boolean bulk = copy == Copy.BULK;
+        String name = entity.getJavaType().getSimpleName() + "." + column.name();
+        String reason = count.isEmpty() ? "the provider does not report how many columns the foreign key has"
+                : count.getAsInt() > 1 ? "the foreign key has several columns"
+                : "the provider reports " + count.getAsInt() + " columns for the foreign key";
+        throw new ModelQueryDefinitionException(bulk ? MqCode.MQ1609 : MqCode.MQ1804, column + ": "
+                + (bulk ? "a bulk update" : "doUpdate(...)") + " assigns " + name + " with "
+                + (copy == Copy.FROM_ROW ? "setFromRow(...)" : "setExpression(...)") + ", but " + reason
+                + " and one expression can safely copy only one column; "
+                + copyRewrite(entity, column, bulk, count, lookup));
+    }
+
+    private static String copyRewrite(EntityType<?> entity, ColumnField<?, ?, ?> column, boolean bulk,
+            OptionalInt count, ForeignKeyLookup lookup) {
+        String name = column.name();
+        if (count.orElse(0) < 1 || toOneAbove(entity, name) != null || toOneAbove(entity, name, lookup) != null) {
+            return NATIVE_UPDATE;
+        }
+        boolean embedded = name.contains(".");
+        var association = toOne(entity, name);
+        if (bulk) {
+            if (association == null || !(association.getType() instanceof EntityType<?> target)
+                    || target.getJavaType() == Object.class) {
+                return NATIVE_UPDATE;
+            }
+            if (!embedded) {
+                return idAnswers(entity, name, lookup).equals(Set.of(ForeignKeyLookup.Answer.LOCAL_COLUMN))
+                        ? "use set(" + column + ", id) with the column typed as the target id" : NATIVE_UPDATE;
+            }
+            // The provider can report a type variable's bound as the target inside an embeddable.
+            if (target.getJavaType() != column.attributeType()) {
+                return NATIVE_UPDATE;
+            }
+        } else if (!embedded && association != null && association.getType().getJavaType() != Object.class) {
+            return NATIVE_UPDATE;
+        }
+        return "use set(" + column + ", entity) with the loaded target entity and a column typed as its entity class";
     }
 
     /** Whether {@code column} is a to-one inside an embeddable declared as its target's entity. */

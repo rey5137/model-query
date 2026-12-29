@@ -19,9 +19,9 @@ class DiagnosticRowsTest {
             MQ1317 MQ1318 MQ1319 MQ1320 MQ1321 MQ1322 MQ1323 MQ1324 MQ1401 MQ1402 MQ1403 MQ1404
             MQ1405 MQ1406 MQ1407 MQ1408 MQ1409 MQ1410 MQ1411 MQ1412 MQ1501 MQ1502 MQ1503 MQ1504
             MQ1505 MQ1506 MQ1507 MQ1508 MQ1509 MQ1510 MQ1511 MQ1512 MQ1513 MQ1514 MQ1601 MQ1602
-            MQ1603 MQ1604 MQ1605 MQ1606 MQ1607 MQ1608 MQ1609 MQ1610 MQ1611 MQ1612 MQ1613 MQ1701
+            MQ1603 MQ1604 MQ1605 MQ1606 MQ1607 MQ1608 MQ1610 MQ1611 MQ1612 MQ1613 MQ1701
             MQ1702 MQ1703 MQ1704 MQ1705 MQ1706 MQ1707 MQ1708 MQ1711 MQ1713 MQ1714 MQ1715 MQ1716
-            MQ1801 MQ1802 MQ1803 MQ1804 MQ1805 MQ1806 MQ1807 MQ1808 MQ1809 MQ1901 MQ1902 MQ1903
+            MQ1801 MQ1802 MQ1803 MQ1805 MQ1806 MQ1807 MQ1808 MQ1809 MQ1901 MQ1902 MQ1903
             MQ1904 MQ1905 MQ1906 MQ1907 MQ1908 MQ1909 MQ1910 MQ1911 MQ1912 MQ2001 MQ2002 MQ2003
             MQ2005 MQ2101 MQ2102 MQ2201 MQ2202 MQ2203 MQ2204 MQ2205 MQ2206 MQ2207 MQ2208 MQ2209
             MQ2210 MQ2211 MQ2212 MQ2213 MQ2214 MQ2215 MQ2216 MQ2301 MQ2501 MQ2502 MQ2503 MQ2601
@@ -44,6 +44,10 @@ class DiagnosticRowsTest {
             assertThat(rows).as("diagnostics for %s", code).hasSize(1);
             if (code == MqCode.MQ1326 || code == MqCode.MQ4016) {
                 assertThat(rows.get(0)).contains("filters.md#when-a-right-join-is-refused");
+            }
+            if (code == MqCode.MQ1609 || code == MqCode.MQ1804) {
+                String page = code == MqCode.MQ1609 ? "bulk-writes" : "inserts";
+                assertThat(rows.get(0)).contains(page + ".md#when-a-parent-key-cannot-be-copied");
             }
             assertThat(FIX.matcher(rows.get(0)).matches()).as("Add **Fix** and an action for %s, then remove it "
                     + "from OLDER", code).isEqualTo(!OLDER.contains(code.code()));

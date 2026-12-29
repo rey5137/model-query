@@ -184,7 +184,7 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
             InsertMetamodel.checkToOneType(entity, column);
             InsertMetamodel.checkKeyAttributes(entity, column);
         });
-        computed().forEach(computed -> InsertMetamodel.checkExpressionColumn(entity, computed.column()));
+        computed().forEach(computed -> InsertMetamodel.checkExpressionColumn(entity, computed.column(), false));
         sourceEntity().ifPresent(source -> {
             valueConstants().forEach(constant ->
                     InsertMetamodel.checkSelectedConstant(entity, constant.column()));
@@ -758,7 +758,9 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
      *     foreign key, the target's id excepted where it cannot tell; {@code MQ1804} for one to a to-one by its
      *     target's id that {@code lookup} reports is not so held, or for a to-one and the attribute its foreign key
      *     references, both assigned, or one a key column and the other assigned, or a {@code setExpression} on a to-one
-     *     whose foreign key has several columns, or a {@code setFromRow} of one where they do not hold the target's id;
+     *     whose foreign key has several columns, a {@code setFromRow} of one where they do not hold the target's id,
+     *     or either assigning an attribute other than a basic or embedded one as a single expression without
+     *     exactly one reported foreign key column;
      *     {@code MQ1004} naming the first column the {@code where} reads that {@code lookup} does not report
      * @implSpec R-COL-29, R-WRT-27, R-WRT-30, R-WRT-34
      */
@@ -780,6 +782,43 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
         }
         checkWrittenForeignKeys(scratch.getModel(), sourceEntity().<EntityType<?>>map(source ->
                 cb.createQuery().from(source).getModel()).orElse(null), lookup);
+        if (update != null) {
+            try {
+                checkCopyWidths(scratch, update, lookup);
+            } catch (ModelQueryDefinitionException refusal) {
+                // Keep expression errors anywhere in the assignment list ahead of this new refusal (D-433).
+                for (var computed : computed()) {
+                    computed.value().expression(JoinContext.rootless(cb, options));
+                }
+                Root<E> incoming = cb.createQuery().from(rootEntity());
+                buildConflictUpdate(scratch, incoming, cb, options, Map.of(), (p, v) -> {}, (p, e) -> {}, (p, v) -> {});
+                throw refusal;
+            }
+        }
+    }
+
+    private void checkCopyWidths(Root<E> root, ConflictUpdate.Action<E, M> update, ForeignKeyLookup lookup) {
+        EntityType<E> entity = root.getModel();
+        for (var column : update.fromRow()) {
+            if (InsertMetamodel.rowPaths(entity, column, !update.where().isEmpty()).equals(List.of(column.name()))) {
+                checkCopyWidth(root, column, InsertMetamodel.Copy.FROM_ROW, lookup);
+            }
+        }
+        for (var assignment : update.assignments()) {
+            if (assignment instanceof Assignment.Conflict<?, ?> || assignment instanceof Assignment.Computed<?, ?>) {
+                var column = assignment.column();
+                if (InsertMetamodel.toOneIdPath(entity, column).equals(column.name())) {
+                    checkCopyWidth(root, column, InsertMetamodel.Copy.EXPRESSION, lookup);
+                }
+            }
+        }
+    }
+
+    private void checkCopyWidth(Root<E> root, ColumnField<?, ?, ?> column, InsertMetamodel.Copy copy,
+            ForeignKeyLookup lookup) {
+        if (InsertMetamodel.needsCopyWidth(path(root, column.name()).getModel())) {
+            InsertMetamodel.checkCopyWidth(root.getModel(), column, copy, lookup);
+        }
     }
 
     /**

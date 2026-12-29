@@ -256,6 +256,48 @@ var insert = ValuesInsert.builder(NAMED, Long.class, List.of(new Named(1L, "c1",
         .anyUniqueKey().build();
 ```
 
+#### When a parent key cannot be copied
+
+I got `MQ1804` on `setFromRow(PARENT)` in a conflict update. How do I keep both parts of the key?
+
+Suppose `PairChild` inherits `@ManyToOne P parent` and supplies `Pair` for `P`. The incoming row has parent
+`(1, 2)`. When the database gets the first part twice, it can link the child to `(1, 1)` instead. Both
+`setFromRow` and `setExpression` require the provider to report one foreign key column when the assignment is the
+association itself. Several columns or no count give the same refusal. An assignment to the target's id path
+or separate id attributes keeps its existing rules.
+
+```java
+var values = ValuesInsert.builder(columns, Long.class, List.of(new Row(1L)));
+var refused = values.onConflict(ID).doUpdate(u -> u.setFromRow(PARENT)).anyUniqueKey().build();
+```
+
+Use `set` only when the message recommends it. That requires a reported width, no intervening to-one and a
+column that accepts the entity. Otherwise [set every foreign key column in a parameterized native
+update](bulk-writes.md#when-a-parent-key-cannot-be-copied). Use the loaded target entity here, since an
+unloaded reference can bind null for a key that uses other attributes. Declare `PARENT` with `Pair.class`,
+including when the original query used
+`Object.class`. Here `columns` supplies the id and the same `parent` for the incoming row.
+The assignment applies to every conflict in this call. Group rows by parent when their parents differ.
+
+```java
+var insert = values.onConflict(ID).doUpdate(u -> u.set(PARENT, parent)).anyUniqueKey().build();
+```
+
+=== "Plain JPA"
+
+    ```java
+    ModelQueryExecutor.create(em, PairChild.class, ModelQueryConfig.defaults()).insert(insert);
+    ```
+
+=== "Spring repository"
+
+    ```java
+    children.insert(insert);
+    ```
+
+See `TypeVariableWriteTest.ac_wrt_63_a_copy_needs_each_part_of_the_parent_key` and
+[bulk updates of a parent](bulk-writes.md#when-a-parent-key-cannot-be-copied).
+
 ### `onConstraint` and the arbiter `where`
 
 PostgreSQL can detect a conflict on a named constraint, or on a partial unique index. `onConstraint(name)` names a

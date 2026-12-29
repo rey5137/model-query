@@ -81,6 +81,30 @@ class ForeignKeyColumnExecutionTest {
     void forget() {
         SQL.clear();
         Answering.ASKED.clear();
+        Answering.width = OptionalInt.of(2);
+    }
+
+    @Test
+    void ac_wrt_63_no_count_refuses_only_the_copy_of_the_association_itself() {
+        Answering.answer = ForeignKeyColumn.LOCAL_COLUMN;
+        Answering.width = OptionalInt.empty();
+        var entity = of(Row.class, PARENTS, "child", LockChildEntity.class);
+        var copy = ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID))
+                .setExpression(entity, (path, cb) -> path).all().build();
+        inTransaction(answering, em -> assertThatThrownBy(() -> ModelQueryExecutor
+                .create(em, LockParentEntity.class, H2).update(copy))
+                .hasMessageContainingAll("MQ1609", "provider does not report", "parameterized native update"));
+        assertThat(SQL).isEmpty();
+        inTransaction(answering, em -> {
+            var executor = ModelQueryExecutor.create(em, LockParentEntity.class, H2);
+            assertThat(executor.update(ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID))
+                    .set(CHILD, 1L).all().build())).isZero();
+            assertThat(executor.update(ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID))
+                    .setNull(CHILD).all().build())).isZero();
+            assertThat(executor.update(ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID))
+                    .setExpression(CHILD, (path, cb) -> path).all().build())).isZero();
+        });
+        assertThat(SQL).hasSize(3);
     }
 
     @Test
@@ -219,6 +243,7 @@ class ForeignKeyColumnExecutionTest {
         /** The {@code Entity.attribute} of each question, in the order asked. */
         static final List<String> ASKED = Collections.synchronizedList(new ArrayList<>());
 
+        static volatile OptionalInt width = OptionalInt.of(2);
         static volatile ForeignKeyColumn answer = ForeignKeyColumn.UNKNOWN;
 
         @Override
@@ -234,7 +259,7 @@ class ForeignKeyColumnExecutionTest {
         @Override
         public OptionalInt foreignKeyColumnCount(EntityManagerFactory emf, Class<?> entity, String toOne) {
             return emf == answering && entity == LockParentEntity.class && toOne.equals("child")
-                    ? OptionalInt.of(2) : OptionalInt.empty();
+                    ? width : OptionalInt.empty();
         }
 
         @Override

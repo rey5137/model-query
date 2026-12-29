@@ -5552,7 +5552,7 @@ mapped by `referencedColumnName`, wrote 2 to the root's primary key, on every ve
   `LOCAL_COLUMN` for such a to-one's plain name too, where they got `JOINS` and refused a statement that takes no join.
 - **A provider that cannot tell.** The to-one and its target's `@Id` attributes are written, as the metamodel says. Any
   other path is `MQ1002`: nothing proves that the root holds it.
-  *Amended by D-433:* M52.47 will require a reported width for a copy as one expression and M52.48 will
+  *Amended by D-433:* M52.47 requires a reported width for a copy as one expression and M52.48 will
   refuse a value split into no parts even without a report.
 - **The checks that compare names.** A path that passed is a foreign key column, so it is one column with its to-one,
   for an assignment made twice, a key column and the order of the assignments under a `where`. MySQL lost the status and
@@ -5568,6 +5568,9 @@ mapped by `referencedColumnName`, wrote 2 to the root's primary key, on every ve
   D-422:* a to-one by an id its foreign key does not hold is `MQ1801` there.
 
 → `api/14` R-WRT-13, R-WRT-34, AC-WRT-53, AC-WRT-56, `vendor/40` R-VND-13, `reference/90`.
+
+*Amended by D-433:* A copy rendered as one expression on the to-one itself also requires a reported foreign
+key width of one. Assignments to id paths keep their existing rules.
 
 **D-422 — A to-one written by its target's id stores that key, or is refused by a code (M52.35, 2026-12-25).** Only a
 root to-one with a plain id was handled: one inside an embeddable was `MQ1001` in an update and an uncoded provider
@@ -5640,8 +5643,8 @@ reports no id type for it. The class then comes from the target's `@IdClass` ann
   the collection's table. A treated join is `MQ4016` in any insert-select, before these.
 - **A provider that cannot tell** refuses no ordinary to-one in an insert or an assignment. A `setExpression` by id
   reads the foreign key, so there it stays `MQ1004`, as for the root (D-136).
-  *Amended by D-433:* M52.47 and M52.48 will make exceptions for a copy as one expression and a value
-  split into no parts respectively.
+  *Amended by D-433:* M52.47 makes an exception for a copy as one expression. M52.48 will make one for
+  a value split into no parts.
 - **Not covered.** A root to-one typed as its entity in an insert, and a path to one attribute of an `@IdClass`
   (`batch.serial`) in `persist`, stay as they were. So does a `map` from a root `@NotFound` to-one by its target's id,
   which reads it as any query does (D-124): every row is copied, a dangling key as `null`.
@@ -5653,6 +5656,9 @@ reports no id type for it. The class then comes from the target's `@IdClass` ann
   column of that name, 7.x fails with an error of its own. *Amended by D-423:* the last three are covered there.
 
 → `api/14` R-WRT-14, R-WRT-27, R-WRT-30, R-WRT-39, AC-WRT-57, `reference/90`.
+
+*Amended by D-433:* A copy rendered as one expression on the to-one itself also requires a reported foreign
+key width of one. Assignments to id paths keep their existing rules.
 
 **D-423 — A foreign key the provider joins, or that is in another place than the entity's table (M52.36, 2026-12-26).**
 Closes the cases D-421 and D-422 left. Before it, `isNull` on a to-one to a `@SoftDelete` entity updated or deleted no
@@ -5735,6 +5741,9 @@ refused.
 
 → `api/10` R-COL-29, `api/14` R-WRT-14, R-WRT-27, R-WRT-34, AC-WRT-58, `vendor/40` R-VND-13, `delivery/61`,
 `reference/90`.
+
+*Amended by D-433:* A copy rendered as one expression on the to-one itself also requires a reported foreign
+key width of one. Assignments to id paths keep their existing rules.
 
 **D-424 — A `java.util.Date` model column in writes and filters (M52.29, 2026-12-26).** Hibernate 7.4 treats
 a plain `Date` in insert-values as a timestamp and refuses it for a `DATE` or `TIME`. On both lines binding an
@@ -6153,16 +6162,33 @@ one column, Hibernate 6 copied the first column into each. A value split into no
   part is a physical column. Shared and read-only columns count. Hibernate's JDBC count includes formulas
   and counts the opposite side's columns for an inverse one-to-one, so neither proves a width. An `@Any`
   has no single target key. All three give the same empty answer as a provider without this mapping fact.
-- **Planned checks.** M52.47 will allow a to-one copied as one expression only for a reported width of one.
-  This will refuse some copies Hibernate 7 gets right on its own and allow an override to one column.
-  M52.48 will require a split value to supply exactly the reported number of parts and use that width for
-  the `where` check of R-WRT-34. An entity value bound by the provider supplies the whole key.
-- **No answer.** Only a copy as one expression and a value split into no parts will be refused for lack
-  of proof. Other writes will keep D-421's rule. These checks will run before any statement.
+- **Copy check.** M52.47 allows a to-one copied as one expression only for a reported width of one.
+  This refuses some copies Hibernate 7 gets right on its own and allows an override to one column.
+- **Planned checks.** M52.48 will require a split value to supply exactly the reported number of parts and use that
+  width for the `where` check of R-WRT-34. An entity value bound by the provider supplies the whole key.
+- **No answer.** A copy as one expression is refused before any statement. Other writes keep D-421's rule.
+  M52.48 will also refuse a value split into no parts.
 - **Rejected.** Extending the annotation reader would still miss XML. Refusing every entity-form copy would
   exclude valid single-column keys. Changing `severalColumns` would change rendering.
 
-R-VND-13, AC-VND-31, `delivery/61`. Planned for R-WRT-14, R-WRT-30 and R-WRT-34 in M52.47 and M52.48.
+R-VND-13, AC-VND-31, `delivery/61`. M52.48 is planned for R-WRT-14, R-WRT-30 and R-WRT-34.
+
+**M52.47 (AC-WRT-63, R-WRT-14, R-WRT-34).** The copy check now runs on both Hibernate lines before any statement,
+after assignment checks including expression errors across the list. For `setExpression` in a bulk update
+(`MQ1609`) and `setExpression` or `setFromRow` in a conflict update (`MQ1804`), an assignment to the to-one itself
+needs a reported count of exactly one. The paths chosen by the renderer decide this, including for an `Object`
+column. A target id path and a list of id paths keep the previous checks. An override to one physical column can
+therefore still copy. For a to-one in the target's id held by the local foreign key, Hibernate reports the
+width of that part alone. The limit is the first target's own key. Hibernate gives no count two keys deep,
+so a copy of `parent.line.order` as one expression is refused.
+Only basic and embedded attributes bypass the check for a copy rendered as one expression. An `@Any` lacks a count.
+Recommend `set` only for a reported width with no intervening to-one. A bulk update of a root to-one can bind
+the id only when all its paths get `LOCAL_COLUMN`. For a bulk update inside an embeddable, recommend the
+loaded target entity only when the reported target class matches the column's entity class exactly. Hibernate
+can report a type variable's bound instead. A conflict update can still bind the loaded target where it accepts
+an entity-typed column. An unloaded reference can bind null for other attributes. Otherwise advise a
+parameterized native update of every foreign key column.
+Value splitting and the `where` check remain planned for M52.48.
 
 ## 2. Open questions
 

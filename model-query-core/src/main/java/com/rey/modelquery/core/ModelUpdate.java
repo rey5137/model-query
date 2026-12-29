@@ -150,7 +150,7 @@ public final class ModelUpdate<E, M> {
         }
         for (Assignment<M, ?> assignment : definition.assignments()) {
             if (expression(assignment)) {
-                InsertMetamodel.checkExpressionColumn(entity, assignment.column());
+                InsertMetamodel.checkExpressionColumn(entity, assignment.column(), true);
             } else {
                 EntityType<?> target = toOneTarget(entity, assignment.column().name());
                 if (target != null) {
@@ -312,7 +312,8 @@ public final class ModelUpdate<E, M> {
      * {@code @JoinTable}. One {@code throughEntities()} writes it through its mapping.
      *
      * @throws ModelQueryDefinitionException {@code MQ1004} naming the first column it does not report, or that a bulk
-     *     update assigns so
+     *     update assigns so, or {@code MQ1609} when an expression assigns the to-one itself and {@code lookup}
+     *     does not report exactly one foreign key column. Only basic and embedded attributes bypass the check.
      * @implSpec R-COL-29, R-WRT-14
      */
     @EngineFacing
@@ -334,7 +335,13 @@ public final class ModelUpdate<E, M> {
                 }
             }
         }
-        WriteRendering.checkForeignKeys(render(cb, options, references, null, false).joins(), lookup);
+        var copies = new ArrayList<ColumnField<?, ?, ?>>();
+        var rendered = render(cb, options, references, null, false, copies);
+        WriteRendering.checkForeignKeys(rendered.joins(), lookup);
+        for (var column : copies) {
+            InsertMetamodel.checkCopyWidth(rendered.update().getRoot().getModel(), column,
+                    InsertMetamodel.Copy.BULK, lookup);
+        }
     }
 
     /** The primary key the update chooses rows by, whose columns a key select reads (D-63). */
@@ -461,9 +468,15 @@ public final class ModelUpdate<E, M> {
     @EngineFacing
     public record Rendered<E>(CriteriaUpdate<E> update, JoinContext joins) {}
 
-    @SuppressWarnings({"unchecked", "rawtypes"})
     private Rendered<E> render(CriteriaBuilder cb, RenderOptions options,
             BiFunction<Class<?>, Object, ?> references, List<Object> keys, boolean rootTermsOnly) {
+        return render(cb, options, references, keys, rootTermsOnly, null);
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private Rendered<E> render(CriteriaBuilder cb, RenderOptions options,
+            BiFunction<Class<?>, Object, ?> references, List<Object> keys, boolean rootTermsOnly,
+            List<ColumnField<?, ?, ?>> copies) {
         Objects.requireNonNull(cb, "cb");
         Objects.requireNonNull(options, "options");
         Objects.requireNonNull(references, "references");
@@ -475,11 +488,12 @@ public final class ModelUpdate<E, M> {
         // Expressions first, so one reading a column a plain assignment writes sees the old value on MySQL too.
         for (Assignment<M, ?> assignment : definition.assignments()) {
             if (assignment instanceof Assignment.Expression expression) {
-                Path path = expressionPath(expression.column(), from, ctx, entity);
+                Path path = expressionPath(expression.column(), from, ctx, entity, copies);
                 setTo(update, path, (Expression) expression.expression().apply(path, cb));
             } else if (assignment instanceof Assignment.Computed computed) {
                 // Evaluated per written row: a sequence gives each row its own value (R-WRT-53).
-                setTo(update, expressionPath(computed.column(), from, ctx, entity), computed.value().expression(ctx));
+                setTo(update, expressionPath(computed.column(), from, ctx, entity, copies),
+                        computed.value().expression(ctx));
             }
         }
         for (Assignment<M, ?> assignment : definition.assignments()) {
@@ -540,11 +554,15 @@ public final class ModelUpdate<E, M> {
      * key column, as {@link ColumnField#path} renders one of the root; any other column is its own path.
      */
     private static Path<?> expressionPath(ColumnField<?, ?, ?> column, Root<?> from, JoinContext ctx,
-            EntityType<?> entity) {
+            EntityType<?> entity, List<ColumnField<?, ?, ?>> copies) {
         SingularAttribute<?, ?> id = column.name().indexOf('.') < 0 ? null
                 : column.idOf(InsertMetamodel.toOne(entity, column.name()));
         if (id == null) {
-            return column.path(ctx);
+            Path<?> path = column.path(ctx);
+            if (copies != null && InsertMetamodel.needsCopyWidth(path.getModel())) {
+                copies.add(column);
+            }
+            return path;
         }
         ctx.readByForeignKey(column, entity.getJavaType()); // the executor asks the provider for its join (MQ1004)
         return ModelInsert.path(from, column.name()).get(id.getName());
@@ -917,7 +935,11 @@ public final class ModelUpdate<E, M> {
          * vendor-dependent: MySQL reads the new value, PostgreSQL and H2 the old one. A column with a converter
          * throws {@code MQ1609} at {@link Options#build()}, since the path has the entity attribute's type; so
          * does a to-one whose foreign key has several columns, on first execution, since an expression is one value
-         * (R-WRT-13, R-WRT-14).
+         * (R-WRT-13, R-WRT-14). A copy of the association itself requires one reported column. No count also
+         * gives {@code MQ1609}. A copy rendered as an id path needs no count.
+         * Inside an embeddable, the message recommends {@code set} with the loaded target only if the reported
+         * target class matches the column's entity class exactly. At the root with a proven local id,
+         * use the id on an id-typed column. Otherwise use a parameterized native update of every foreign key column.
          */
         public <C> Builder<E, K, M> setExpression(ColumnField<M, E, C> column,
                 BiFunction<Path<C>, CriteriaBuilder, Expression<? extends C>> expression) {
@@ -928,7 +950,8 @@ public final class ModelUpdate<E, M> {
          * Writes {@code value}, an expression reading no column and binding nothing (e.g. {@code Expr.nextval}),
          * evaluated per written row: each row a chunked update writes gets its own value. It renders with the other
          * expression assignments, and a column with a converter throws {@code MQ1609} at {@link Options#build()},
-         * as {@link #setExpression(ColumnField, BiFunction)} does (R-WRT-53).
+         * as {@link #setExpression(ColumnField, BiFunction)} does (R-WRT-53). The same requirement of one
+         * reported column for an assignment to the to-one itself applies on first execution ({@code MQ1609}).
          *
          * @throws ModelQueryDefinitionException {@code MQ1613} for an expression that reads a column or binds a
          *     parameter

@@ -214,7 +214,8 @@ public interface ProviderSupport {
      * The number of physical columns of the foreign key held on this side of the to-one, including shared and
      * read-only columns, or empty unless the provider can establish this for every part (R-VND-13, D-433).
      * Paths follow {@link #foreignKeyColumn}, including embedded and id attributes and collection elements,
-     * but must end at the to-one itself.
+     * but must end at the to-one itself. Below another to-one, only a to-one in its target's id held on this
+     * side has a width, that of the requested part alone.
      */
     @Incubating
     default OptionalInt foreignKeyColumnCount(EntityManagerFactory emf, Class<?> entity, String toOne) {

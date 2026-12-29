@@ -22,6 +22,8 @@ public interface ForeignKeyLookup {
     /**
      * The number of physical columns held on this side of the foreign key, including shared and read-only columns,
      * or empty unless every part is known and the path ends at the to-one itself (R-VND-13, D-433).
+     * Below another to-one, count only a part of its immediate target's own id held on this side.
+     * A key within that part's key has no count.
      */
     @Incubating
     default OptionalInt columnCount(Class<?> entity, String toOne) {

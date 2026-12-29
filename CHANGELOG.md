@@ -297,6 +297,9 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Fixed
 
+- **Breaking:** Copying a to-one or `@Any` as one expression now requires a reported foreign key width of one
+  (`MQ1804` in a conflict update, `MQ1609` in a bulk update).
+
 - A bulk delete could remove collection rows and leave their owners behind. Multi-table deletes now stop
   before any SQL when the mapping repeats a sub-query. With `commitEachChunk()`, each chunk checks its own
   filters after any caller flush and before its own SQL. Earlier chunks stay committed. Use `throughEntities()`

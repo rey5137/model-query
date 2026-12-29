@@ -137,7 +137,7 @@ For `MQ1325` or `MQ1108`, [match the message to a working query](filters.md#cust
 | `MQ1606` | Bulk write: `expectVersion` used incorrectly or on a root with wrong type. |
 | `MQ1607` | Bulk write: `Changes.from(...)` names a column that is not writable. |
 | `MQ1608` | Bulk write: `@PrimaryKey` is not the root entity's id. |
-| `MQ1609` | Bulk write: `setExpression` on a column with a converter, or on a to-one whose foreign key has several columns: use `set(column, id)`. |
+| `MQ1609` | A write expression uses a converter or cannot safely copy a foreign key. **Fix** Bind converted values with `set` or [write the complete parent key](bulk-writes.md#when-a-parent-key-cannot-be-copied). |
 | `MQ1610` | Bulk write: an update `throughEntities()` combined with `keepVersion()`, `expectVersion(v)` or `setExpression`, whatever the call order. |
 | `MQ1611` | Write assignment: an unknown path, an id, a `@Version`, a collection, a to-one or a whole embeddable, overlapping kinds for one path, or an entity class that is a subclass of the write's root. |
 | `MQ1612` | Write assignment: a type the attribute cannot take, or a supplier returning `null` or the wrong type. |
@@ -145,7 +145,7 @@ For `MQ1325` or `MQ1108`, [match the message to a working query](filters.md#cust
 | `MQ1801` | Insert: a column is not mapped, is mapped or set twice, is not on the written root, or is not in the model's `InsertColumns`; a `map` between columns of different types or not [stored alike](filters.md#columns-stored-alike), or between to-ones by entity, or embeddables that hold one, an `@EmbeddedId` and a to-one by that id included, whose foreign keys the engine cannot tell reference the same attributes (see [insert-select](inserts.md#insert-select)), or from a `@NotFound` to-one or the inverse side of a one-to-one, which would lose the rows without a target; a to-one written by an id its foreign key does not hold, or set by its entity in an insert-select; `lockKeys()` on insert-values; `insertReturningKeys` with `commitEachChunk()`. |
 | `MQ1802` | Insert: the model names a generated id, lacks an id that has no generator, a `setExpression` writes the id, or a row has a `null` assigned id; `persist` names a generated id (where the provider reports the generator) or part of a composite id. |
 | `MQ1803` | Insert: a `null` row. |
-| `MQ1804` | Invalid insert conflict clause or unsupported conflict filter; see below. |
+| `MQ1804` | Invalid conflict clause, unsupported filter or unsafe key copy. **Fix** Check the conflict columns and filter below or [bind the parent with `set`](inserts.md#when-a-parent-key-cannot-be-copied). |
 | `MQ1805` | Insert: a generator that is not supported for the call (a pooled sequence or a table or UUID generator on an insert-select), a `JOINED` or `@SecondaryTable` root, a composite id with generated parts, `@MapsId`, or a constructor-only embeddable under `persist`. |
 | `MQ1806` | Insert: a `chunked` insert-select whose source and target overlap, or whose tables the provider cannot name, or whose source joins through a link or collection table (`@ManyToMany`, `@ElementCollection`, a `@OneToMany` over a join table). |
 | `MQ1807` | Insert: keys requested for an `IDENTITY` or assigned id, or a key type that is not the id's type. |
@@ -240,6 +240,14 @@ assigned columns in its `where` without `conflictUpdateWhereOnAssignedColumns(tr
 `onConstraint` or arbiter `where` the vendor does not support. Any `op` in an arbiter's `where` fails at `build()`; a
 value-form `op` in a conflict update's `where` fails on first execution, naming the operator. Field-form `op` is allowed
 there (R-WRT-34, R-WRT-52).
+
+A conflict update also raises `MQ1804` if it would copy a to-one as one expression and the
+provider reports several foreign key columns or gives no count. One key part could be repeated.
+An `@Any` has no reported width. Only a reported width and a path without an intervening to-one can qualify for `set`.
+Use `set(column, id)` only for a bulk update at the root where every id path is proven local.
+Where the column takes an entity, [bind the loaded target entity](inserts.md#when-a-parent-key-cannot-be-copied)
+on an entity-typed column. An unloaded reference can bind null for other attributes. Otherwise
+[set every foreign key column in a parameterized native update](bulk-writes.md#when-a-parent-key-cannot-be-copied).
 
 See [Running queries](queries.md), [Filters](filters.md), [Grouped queries](grouped-queries.md),
 [Bulk writes](bulk-writes.md) and [Inserts](inserts.md).

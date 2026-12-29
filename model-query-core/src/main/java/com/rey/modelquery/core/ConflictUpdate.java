@@ -36,6 +36,11 @@ public final class ConflictUpdate<E, M> {
     /**
      * Writes the incoming row's values of {@code first} and {@code rest} over the stored row's. Each must be a column
      * of the model's {@code InsertColumns}, else {@code build()} throws {@code MQ1804}.
+     * When the assignment copies the to-one itself as one expression, the provider must report one foreign key
+     * column or the first execution throws {@code MQ1804}. Assigning separate id paths needs no such count.
+     * Only basic and embedded attributes bypass this check. Where the diagnostic recommends {@code set},
+     * bind the loaded target entity on an entity-typed column. Otherwise use a parameterized native update
+     * of every foreign key column.
      */
     @SafeVarargs
     public final Assigned<E, M> setFromRow(ColumnField<M, E, ?> first, ColumnField<M, E, ?>... rest) {
@@ -61,7 +66,9 @@ public final class ConflictUpdate<E, M> {
      * an escape hatch like {@link ModelUpdate}'s {@code setExpression} with the incoming ({@code excluded}) row added
      * (R-WRT-51). Expression assignments render before the others, as R-WRT-13 orders them, except one to a column the
      * {@code where} reads, which still renders after the others (R-WRT-35). A column with a converter throws
-     * {@code MQ1609} at {@code build()}, since the path has the entity attribute's type.
+     * {@code MQ1609} at {@code build()}, since the path has the entity attribute's type. A copy of the to-one
+     * itself requires one reported foreign key column, otherwise {@code MQ1804} on first execution.
+     * Follow the same rewrite as for {@code setFromRow}.
      */
     public <C> Assigned<E, M> setExpression(ColumnField<?, E, C> column, ConflictExpression<C> expression) {
         return new Assigned<E, M>(List.of(), List.of()).setExpression(column, expression);
@@ -71,7 +78,8 @@ public final class ConflictUpdate<E, M> {
      * Writes {@code value}, an expression reading no column and binding nothing (e.g. {@code Expr.nextval}), to
      * {@code column} of each stored row the update writes, so a sequence advances only for rows the update writes. It
      * renders with the other expression assignments, and a column with a converter throws {@code MQ1609} at
-     * {@code build()} (R-WRT-53).
+     * {@code build()} (R-WRT-53). Assigning the to-one itself requires one reported foreign key column, as for
+     * the expression taking the stored and incoming rows ({@code MQ1804}).
      *
      * @throws ModelQueryDefinitionException {@code MQ1613} for an expression that reads a column or binds a parameter
      */

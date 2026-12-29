@@ -17,6 +17,7 @@ import java.lang.reflect.Field;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Stream;
@@ -91,6 +92,41 @@ class OneForeignKeyTest {
 
     private static SingularAttribute<?, ?> toOne(String name, EntityType<?> target) {
         return fake(SingularAttribute.class, Map.of("getName", name, "isAssociation", true, "getType", target));
+    }
+
+    @Test
+    void ac_wrt_63_a_copy_names_the_key_and_a_rewrite_for_that_write() {
+        var sale = metamodel().entity(Sale.class);
+        var column = ColumnField.of(NewSale.class, ROOT, "buyer", BuyerTarget.class);
+        assertThatThrownBy(() -> InsertMetamodel.checkCopyWidth(sale, column, InsertMetamodel.Copy.FROM_ROW,
+                width(2)))
+                .hasMessage("MQ1804: NewSale.buyer: doUpdate(...) assigns Sale.buyer with setFromRow(...), "
+                        + "but the foreign key has several columns and one expression can safely copy only one column; "
+                        + "use a parameterized native update that sets every foreign key column");
+        assertThatThrownBy(() -> InsertMetamodel.checkCopyWidth(sale, column, InsertMetamodel.Copy.BULK,
+                (entity, path) -> ForeignKeyLookup.Answer.UNKNOWN))
+                .hasMessage("MQ1609: NewSale.buyer: a bulk update assigns Sale.buyer with setExpression(...), "
+                        + "but the provider does not report how many columns the foreign key has and one expression "
+                        + "can safely copy only one column; use a parameterized native update that sets every "
+                        + "foreign key column");
+        for (int count : new int[] {-1, 0, 2, 3}) {
+            assertThatThrownBy(() -> InsertMetamodel.checkCopyWidth(sale, column, InsertMetamodel.Copy.EXPRESSION,
+                    width(count))).hasMessageContainingAll("MQ1804", "setExpression", "parameterized native update");
+        }
+    }
+
+    private static ForeignKeyLookup width(int count) {
+        return new ForeignKeyLookup() {
+            @Override
+            public Answer answer(Class<?> entity, String path) {
+                return Answer.UNKNOWN;
+            }
+
+            @Override
+            public OptionalInt columnCount(Class<?> entity, String path) {
+                return OptionalInt.of(count);
+            }
+        };
     }
 
     @Test
@@ -317,7 +353,8 @@ class OneForeignKeyTest {
                     (entity, path) -> answer)).as("conditional %s", answer)
                     .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
                             e -> assertThat(e.code()).isEqualTo(MqCode.MQ1804))
-                    .hasMessageContaining("NewSale.place.buyer").hasMessageContaining("set(...)");
+                    .hasMessageContaining("NewSale.place.buyer")
+                    .hasMessageContaining("use a parameterized native update that sets every foreign key column");
         }
     }
 

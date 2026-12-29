@@ -172,7 +172,12 @@ of the foreign key held on this side, including shared and read-only columns, or
 default) unless the path ends at a to-one and the provider can establish this for every part (D-433).
 Paths follow `foreignKeyColumn` through embeddables, ids and collection elements. Hibernate counts a key on a
 join table and keys to `@NotFound`, `@SoftDelete` and `@SQLRestriction` targets. A formula in any part, an inverse
-one-to-one or an `@Any` gives no answer. The executor passes the count to `ForeignKeyLookup.columnCount`, also
+one-to-one or an `@Any` gives no answer. Below another to-one, Hibernate counts only a to-one in the target's
+own id held by the local foreign key, and only that part's physical columns. It does not follow a second
+key into that part's id. Thus `parent.line.order` two keys deep has no count and cannot be copied as one
+expression (R-WRT-14, R-WRT-34). A path beyond the key, a reference to another attribute, a target that
+requires a join or a path inside an aggregate gives no count.
+The executor passes the count to `ForeignKeyLookup.columnCount`, also
 empty by default. M52.37 changes no write.
 
 **R-VND-14** Bulk inserts split the database facts from the provider mechanism as R-VND-12 does (D-117).

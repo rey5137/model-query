@@ -141,10 +141,58 @@ ModelUpdate<OrderEntity, OrderPatch> u = QOrderPatch.update(changes)
 - Values are bound parameters and pass through the column's converter. A to-one association set by id, a composite one
   or one inside an embeddable included, binds a reference, so no row is loaded, unless its foreign key references
   another attribute than the id. A to-one to a soft-deleted entity fails with `MQ1004`; use `throughEntities()`. A
-  `setExpression` on a to-one whose foreign key has several columns fails with `MQ1609`; use `set(column, id)`. Test:
+  `setExpression` on a to-one whose foreign key has several columns fails with `MQ1609`. For a
+  rewrite see [below](#when-a-parent-key-cannot-be-copied). Test:
   `ToOneByIdWriteTest.ac_wrt_57_a_bulk_update_writes_a_to_one_by_id_or_by_its_entity`.
 - `setExpression` is an escape hatch for expressions over the entity's own columns. Expressions that read a column
   another `setExpression` writes behave differently on MySQL (new value) than on PostgreSQL and H2 (old value).
+
+#### When a parent key cannot be copied
+
+I got `MQ1609` when assigning the current parent back to a row. Why can that change the parent?
+
+Here `PARENT` names `spot.parent`, declared as `@ManyToOne P parent` inside `Place<P>`. The holder declares
+`@Embedded Place<Pair> spot`. Even copying the current parent can turn its key `(3, 4)` into `(3, 3)` if one
+expression supplies both columns. A bulk update refuses that expression before writing. A copy of the association itself
+requires the provider to report one foreign key column. If the provider gives no count, the same rewrite applies.
+A copy rendered as the target's id path keeps its existing rules.
+
+```java
+var refused = ModelUpdate.builder(TableField.root(PairHolder.class)).primaryKey(PrimaryKey.of(ID))
+        .setExpression(PARENT, (current, cb) -> current).whereKey(1L).build();
+```
+
+Follow the rewrite in the message. A `set` needs a reported width and no intervening to-one. At the root use
+`set(PARENT_ID, new PairKey(1L, 2L))` only when the provider confirms every key column holds the target id.
+Inside an embeddable, the message recommends `set(PARENT, parent)` only if the provider reports the exact
+entity class declared by the column. For a `Pair.class` column, load the target with
+`em.find(Pair.class, new PairKey(1L, 2L))`. An unloaded reference can bind null for a key that uses other
+attributes. If the provider reports a different class, use a parameterized native update of every foreign key column.
+
+Here the provider sees only the bound of `P`. To change the parent to `(1, 2)`, bind both columns in a native
+update in your transaction. Keep the same row filter and include any version or tenant checks your write needs.
+Use your mapped table and column names.
+
+=== "Plain JPA"
+
+    ```java
+    em.createNativeQuery("update pair_holder set parent_a = :a, parent_b = :b where id = :id")
+            .setParameter("a", 1L).setParameter("b", 2L).setParameter("id", 1L).executeUpdate();
+    ```
+
+=== "Spring repository"
+
+    ```java
+    @Modifying
+    @Query(value = "update pair_holder set parent_a = :a, parent_b = :b where id = :id", nativeQuery = true)
+    int changeParent(@Param("id") long id, @Param("a") long a, @Param("b") long b);
+
+    // In the transactional service
+    holders.changeParent(1L, 1L, 2L);
+    ```
+
+See `TypeVariableWriteTest.ac_wrt_63_a_bulk_expression_cannot_repeat_one_part_of_the_key` and
+[conflict updates](inserts.md#when-a-parent-key-cannot-be-copied).
 
 ### Choosing rows
 

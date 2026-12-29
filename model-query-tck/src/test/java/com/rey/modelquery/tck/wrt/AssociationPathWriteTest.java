@@ -377,9 +377,10 @@ class AssociationPathWriteTest {
             String message = "BillRow.hold.pair: doUpdate(...) assigns the to-one Crate.hold.pair, whose foreign key "
                     + "has several columns, with ";
             refused(p, Crate.class, pair, two, u -> u.setFromRow(pair), MqCode.MQ1804,
-                    message + "setFromRow(...); assign it with set(...) or setNull(...)");
+                    message + "setFromRow(...); use set(BillRow.hold.pair, entity) with the loaded target entity");
             refused(p, Crate.class, pair, two, u -> u.setExpression(pair, (stored, incoming, cb) -> incoming),
-                    MqCode.MQ1804, message + "setExpression(...); assign it with set(...) or setNull(...)");
+                    MqCode.MQ1804, message + "setExpression(...); use set(BillRow.hold.pair, entity) with the loaded"
+                            + " target entity");
             assertThat(p.rows(CRATE_KEYS)).containsExactly("1|1|1|1|1|1|1|1|1");
 
             String row = "select pair_x, pair_y from mq_crate";

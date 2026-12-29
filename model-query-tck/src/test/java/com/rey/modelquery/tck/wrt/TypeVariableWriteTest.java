@@ -5,10 +5,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.ConflictUpdate;
+import com.rey.modelquery.core.Expr;
+import com.rey.modelquery.core.ForeignKeyLookup;
 import com.rey.modelquery.core.InsertColumns;
 import com.rey.modelquery.core.ModelInsert;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
+import com.rey.modelquery.core.ModelUpdate;
 import com.rey.modelquery.core.MqCode;
+import com.rey.modelquery.core.PrimaryKey;
+import com.rey.modelquery.core.RenderOptions;
 import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.core.ValuesInsert;
 import com.rey.modelquery.jpa.ModelQueryConfig;
@@ -230,6 +235,158 @@ class TypeVariableWriteTest {
     }
 
     // ---- helpers
+
+    @TckTest
+    void ac_wrt_63_a_copy_needs_each_part_of_the_parent_key(TckDatabase db) {
+        try (InsertProbes p = InsertProbes.withRoots(db, Target.class, Hidden.class, Pair.class, PairChild.class,
+                PairHolder.class, PlacedChild.class, NestedChild.class)) {
+            seed(p, List.of(PairChild.class, PairHolder.class, PlacedChild.class, NestedChild.class));
+            var parent = p.factory().fromSession(s -> s.find(Pair.class, new PairKey(1L, 2L)));
+            var column = col(PairChild.class, "parent", Pair.class);
+            var status = col(PairChild.class, "status", String.class);
+            refused(p, PairChild.class, ids(PairChild.class).add(column, r -> parent),
+                    u -> u.setFromRow(column).setExpression(status, Expr.constant(status, "BAD")),
+                    MqCode.MQ1508, "Expr.constant");
+            copyPair(p, PairChild.class, "parent", parent, false);
+            copyPair(p, PairHolder.class, "spot.parent", parent, false);
+            copyPair(p, PlacedChild.class, "spot.parent", parent, true);
+            copyPair(p, NestedChild.class, "outer.spot.parent", parent, true);
+        }
+    }
+
+    private static <E> void copyPair(InsertProbes p, Class<E> entity, String path, Pair parent, boolean split) {
+        var column = col(entity, path, Pair.class);
+        var row = ids(entity).add(column, r -> parent);
+        String keys = "parent_a, parent_b";
+        var status = col(entity, "status", String.class);
+        if (split) {
+            run(p, entity, row, u -> u.setFromRow(column));
+            assertThat(stored(p, entity, keys)).containsExactly(STORED + "|1|2");
+            run(p, entity, row, u -> u.setFromRow(column).where(f -> f.eq(status, "NEW")));
+            assertThat(stored(p, entity, keys)).containsExactly(STORED + "|1|2");
+        } else {
+            refused(p, entity, row, u -> u.setFromRow(column), MqCode.MQ1804, "setFromRow");
+            assertThat(stored(p, entity, keys)).containsExactly(STORED + "|null|null");
+            refused(p, entity, row, u -> u.setFromRow(column).where(f -> f.eq(status, "NEW")),
+                    MqCode.MQ1804, path);
+            assertThat(stored(p, entity, keys)).containsExactly(STORED + "|null|null");
+        }
+        refused(p, entity, row, u -> u.setExpression(column, (current, incoming, cb) -> current),
+                MqCode.MQ1804, path);
+        assertThat(stored(p, entity, keys)).containsExactly(STORED + "|null|null");
+        refused(p, entity, row, u -> u.setExpression(column, (current, incoming, cb) -> incoming)
+                .where(f -> f.eq(status, "NEW")), MqCode.MQ1804, path);
+        assertThat(stored(p, entity, keys)).containsExactly(STORED + "|null|null");
+        run(p, entity, row, u -> u.set(column, parent));
+        assertThat(stored(p, entity, keys)).containsExactly(STORED + "|1|2");
+        execute(p, entity, upsert(entity, ids(entity), u -> u.setNull(column)));
+        assertThat(stored(p, entity, keys)).containsExactly(STORED + "|null|null");
+    }
+
+    @TckTest
+    void ac_wrt_63_bind_both_columns_for_an_explicit_pair_of_join_columns(TckDatabase db) {
+        try (var p = openLinks(db)) {
+            var entity = FreeLinked.class;
+            reset(p, entity);
+            var column = col(entity, "pair", Pair.class);
+            var key = PrimaryKey.of(col(entity, "id", Long.class));
+            var update = ModelUpdate.builder(TableField.root(entity)).primaryKey(key)
+                    .setExpression(column, (current, cb) -> current).whereKey(1L).build();
+            p.forget();
+            assertThatThrownBy(() -> p.factory().inTransaction(s ->
+                    ModelQueryExecutor.create(s, entity, ModelQueryConfig.defaults()).update(update)))
+                    .hasMessageContainingAll("MQ1609", "parameterized native update");
+            assertThat(p.statements()).isEmpty();
+            assertThat(stored(p, entity, "pair_a, pair_b")).containsExactly(STORED + "|null|null");
+            p.factory().inTransaction(s -> s.createNativeMutationQuery("update " + table(entity)
+                    + " set pair_a = :a, pair_b = :b where id = :id")
+                    .setParameter("a", 1L).setParameter("b", 2L).setParameter("id", 1L).executeUpdate());
+            assertThat(stored(p, entity, "pair_a, pair_b")).containsExactly(STORED + "|1|2");
+        }
+    }
+
+    @TckTest
+    void ac_wrt_63_a_bulk_expression_cannot_repeat_one_part_of_the_key(TckDatabase db) {
+        try (InsertProbes p = InsertProbes.withRoots(db, Target.class, Hidden.class, Pair.class, PairHolder.class)) {
+            seed(p, List.of(PairHolder.class));
+            p.factory().inTransaction(s -> s.persist(new Pair(new PairKey(3L, 4L))));
+            var entity = PairHolder.class;
+            var id = col(entity, "id", Long.class);
+            var column = col(entity, "spot.parent", Pair.class);
+            var parent = p.factory().fromSession(s -> s.find(Pair.class, new PairKey(3L, 4L)));
+            var columns = ids(entity).add(column, r -> parent);
+            execute(p, entity, ValuesInsert.builder(columns, Long.class, List.of(new Row(1L))).build());
+            String keys = "parent_a, parent_b";
+            assertThat(p.rows("select " + keys + " from " + table(entity))).containsExactly("3|4");
+            var update = ModelUpdate.builder(TableField.root(entity)).primaryKey(PrimaryKey.of(id))
+                    .setExpression(column, (current, cb) -> current).whereKey(1L).build();
+            p.forget();
+            assertThatThrownBy(() -> p.factory().inTransaction(s ->
+                    ModelQueryExecutor.create(s, entity, ModelQueryConfig.defaults()).update(update)))
+                    .isInstanceOfSatisfying(ModelQueryDefinitionException.class, e -> {
+                        assertThat(e.code()).isEqualTo(MqCode.MQ1609);
+                        assertThat(e.getMessage()).contains("spot.parent", "parameterized native update");
+                    });
+            assertThat(p.statements()).isEmpty();
+            assertThat(p.rows("select " + keys + " from " + table(entity))).containsExactly("3|4");
+            p.factory().inTransaction(s -> s.createNativeMutationQuery("update " + table(entity)
+                    + " set parent_a = :a, parent_b = :b where id = :id")
+                    .setParameter("a", 1L).setParameter("b", 2L).setParameter("id", 1L).executeUpdate());
+            assertThat(p.rows("select " + keys + " from " + table(entity))).containsExactly("1|2");
+            p.jdbc("update " + table(entity) + " set nextId = 2");
+            execute(p, entity, ModelInsert.select(columns, TableField.root(entity))
+                    .map(id, col(entity, "nextId", Long.class)).map(column, column).all().build());
+            assertThat(p.rows("select id, " + keys + " from " + table(entity) + " order by id"))
+                    .containsExactly("1|1|2", "2|1|2");
+        }
+    }
+
+    @TckTest
+    void ac_wrt_63_one_column_given_by_a_superclass_or_an_embedding_field_still_copies(TckDatabase db) {
+        try (InsertProbes p = InsertProbes.withRoots(db, Target.class, Hidden.class, Pair.class,
+                SingleChild.class, SingleHolder.class, ChainChild.class)) {
+            seed(p, List.of(SingleChild.class, SingleHolder.class, ChainChild.class));
+            var parent = p.factory().fromSession(s -> s.find(Target.class, 7L));
+            copySingle(p, SingleChild.class, "parent", parent);
+            copySingle(p, SingleHolder.class, "spot.parent", parent);
+            copySingle(p, ChainChild.class, "outer.spot.parent", parent);
+            var entity = SingleHolder.class;
+            var id = col(entity, "id", Long.class);
+            var column = col(entity, "spot.parent", Target.class);
+            var columns = ids(entity).add(column, r -> parent);
+            ForeignKeyLookup unknown = (type, path) -> ForeignKeyLookup.Answer.LOCAL_COLUMN;
+            var criteria = p.factory().getCriteriaBuilder();
+            var options = RenderOptions.portable();
+            p.forget();
+            for (var copy : List.of(upsert(entity, columns, u -> u.setFromRow(column)),
+                    upsert(entity, columns, u -> u.setExpression(column, (current, incoming, builder) -> incoming)))) {
+                assertThatThrownBy(() -> copy.checkForeignKeys(criteria, options, unknown))
+                        .hasMessageContainingAll("MQ1804", "provider does not report", "parameterized native update");
+            }
+            var value = upsert(entity, columns, u -> u.set(column, parent));
+            value.checkForeignKeys(criteria, options, unknown);
+            upsert(entity, columns, u -> u.setNull(column)).checkForeignKeys(criteria, options, unknown);
+            assertThat(p.statements()).isEmpty();
+            reset(p, entity);
+            execute(p, entity, value);
+            assertThat(stored(p, entity, "parent_id")).containsExactly(STORED + "|7");
+            var update = ModelUpdate.builder(TableField.root(entity)).primaryKey(PrimaryKey.of(id))
+                    .setExpression(column, (current, cb) -> current).whereKey(1L).build();
+            p.forget();
+            p.factory().inTransaction(s -> ModelQueryExecutor.create(s, entity, ModelQueryConfig.defaults())
+                    .update(update));
+            assertThat(p.statements()).anyMatch(sql -> sql.replace(" ", "").contains("parent_id="));
+            assertThat(stored(p, entity, "parent_id")).containsExactly(STORED + "|7");
+        }
+    }
+
+    private static <E> void copySingle(InsertProbes p, Class<E> entity, String path, Target parent) {
+        written(p, entity, path, Target.class, parent, "parent_id", "7");
+        var column = col(entity, path, Target.class);
+        run(p, entity, ids(entity).add(column, r -> parent), u ->
+                u.setExpression(column, (current, incoming, cb) -> incoming));
+        assertThat(stored(p, entity, "parent_id")).containsExactly(STORED + "|7");
+    }
 
     private static InsertProbes open(TckDatabase db) {
         InsertProbes p = InsertProbes.withRoots(db, Target.class, Hidden.class, Pair.class, FreeShelf.class,
@@ -749,5 +906,83 @@ class TypeVariableWriteTest {
         String sku;
         Long code;
         @Embedded GenericSpot<Target> place;
+    }
+
+    @MappedSuperclass
+    static class CopyRow {
+        @Id Long id;
+        String status;
+        String sku;
+        Long code;
+        Long nextId;
+    }
+
+    @MappedSuperclass
+    static class CopyLink<P> extends CopyRow {
+        @ManyToOne P parent;
+    }
+
+    @MappedSuperclass
+    static class Forward<Q> extends CopyLink<Q> {}
+
+    @Entity
+    @Table(name = "mq_tvw_copy_pair")
+    static class PairChild extends Forward<Pair> {}
+
+    @Entity
+    @Table(name = "mq_tvw_copy_single")
+    static class SingleChild extends Forward<Target> {}
+
+    @Embeddable
+    static class Place<P> {
+        @ManyToOne P parent;
+    }
+
+    @Entity
+    @Table(name = "mq_tvw_arg_pair")
+    static class PairHolder extends CopyRow {
+        @Embedded Place<Pair> spot;
+    }
+
+    @Entity
+    @Table(name = "mq_tvw_arg_single")
+    static class SingleHolder extends CopyRow {
+        @Embedded Place<Target> spot;
+    }
+
+    @Embeddable
+    static class Chain<Q> {
+        @Embedded Place<Q> spot;
+    }
+
+    @Entity
+    @Table(name = "mq_tvw_chain")
+    static class ChainChild extends CopyRow {
+        @Embedded Chain<Target> outer;
+    }
+
+    @MappedSuperclass
+    static class PlacedLink<P> {
+        @ManyToOne P parent;
+    }
+
+    @Embeddable
+    static class PairPlace extends PlacedLink<Pair> {}
+
+    @Entity
+    @Table(name = "mq_tvw_split")
+    static class PlacedChild extends CopyRow {
+        @Embedded PairPlace spot;
+    }
+
+    @Embeddable
+    static class Nest {
+        @Embedded PairPlace spot;
+    }
+
+    @Entity
+    @Table(name = "mq_tvw_split_nested")
+    static class NestedChild extends CopyRow {
+        @Embedded Nest outer;
     }
 }

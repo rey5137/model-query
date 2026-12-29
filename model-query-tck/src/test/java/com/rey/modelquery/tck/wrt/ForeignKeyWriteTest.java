@@ -227,10 +227,10 @@ class ForeignKeyWriteTest {
             assertThat(p.rows("select id, status, payer_id, agent_code, version from mq_fk_ticket where id = 1"))
                     .containsExactly("1|CLEARED|null|10|2");
 
-            // Non-LOCAL_COLUMN (referencedColumnName = "code"): MQ1804 with where, naming set(...)
+            // The key holds the code, so the conditional rewrite needs a loaded target.
             refused(p, x -> x.insert(upsertWith(AGENT, new TicketRow(1L, "PAID", null, p2),
                     u -> u.setFromRow(AGENT).where(f -> f.eq(STATUS, "CLEARED")))),
-                    MqCode.MQ1804, "TicketRow.spot.agent", "set(...)");
+                    MqCode.MQ1804, "set(TicketRow.spot.agent, entity)", "the loaded target entity");
             assertThat(p.rows("select id, status, payer_id, agent_code, version from mq_fk_ticket where id = 1"))
                     .containsExactly("1|CLEARED|null|10|2");
 
@@ -239,8 +239,9 @@ class ForeignKeyWriteTest {
                     u -> u.setFromRow(AGENT))));
             assertThat(p.rows("select agent_code, version from mq_fk_ticket where id = 1")).containsExactly("20|3");
 
+            var agent = p.factory().fromTransaction(s -> s.find(Party.class, 3L));
             write(p, x -> x.insert(upsert(new TicketRow(1L, "PAID", null, null),
-                    u -> u.set(AGENT, new Party(3L, 30L)).where(f -> f.eq(STATUS, "CLEARED")))));
+                    u -> u.set(AGENT, agent).where(f -> f.eq(STATUS, "CLEARED")))));
             assertThat(p.rows("select agent_code, version from mq_fk_ticket where id = 1")).containsExactly("30|4");
 
             write(p, x -> x.insert(upsert(new TicketRow(1L, "PAID", null, null),

@@ -40,11 +40,33 @@ final class HibernateForeignKeys {
             return OptionalInt.empty();
         }
         Path path = find(sf, entity, toOne);
-        if (path == null || path.aggregate() || !path.below().isEmpty() || !ownsKey(path.association())
+        if (path == null || path.aggregate() || !ownsKey(path.association())
                 || hasFormula(path.association()) || !writesKeyTable(path)) {
             return OptionalInt.empty();
         }
-        return OptionalInt.of(path.association().getForeignKeyDescriptor().getJdbcTypeCount());
+        EntityAssociationMapping key = path.association();
+        if (!path.below().isEmpty()) {
+            if (!key.isReferenceToPrimaryKey()
+                    || classify(key, path.persister(), path.table(), path.below()) != ForeignKeyColumn.LOCAL_COLUMN) {
+                return OptionalInt.empty();
+            }
+            // Only the target's identifier is carried on this side. Resolve its part in that same mapping.
+            String[] parts = path.below().split("\\.");
+            ModelPart part = idPart(key.getAssociatedEntityMappingType().getEntityPersister(), parts[0]);
+            for (int i = 1; i < parts.length; i++) {
+                if (!(part instanceof EmbeddableValuedModelPart embedded)
+                        || embedded.getEmbeddableTypeDescriptor().getAggregateMapping() != null) {
+                    return OptionalInt.empty();
+                }
+                part = embedded.getEmbeddableTypeDescriptor().findAttributeMapping(parts[i]);
+            }
+            if (!(part instanceof EntityAssociationMapping nested) || !ownsKey(nested) || hasFormula(nested)
+                    || hasNotFoundAction(nested) || !nested.isFkOptimizationAllowed()) {
+                return OptionalInt.empty();
+            }
+            key = nested;
+        }
+        return OptionalInt.of(key.getForeignKeyDescriptor().getJdbcTypeCount());
     }
 
     private record Path(EntityAssociationMapping association, EntityPersister persister, String table, String below,
