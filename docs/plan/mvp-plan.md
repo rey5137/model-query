@@ -1367,6 +1367,8 @@ A finding keeps the id given here, with its meaning in brackets.
 | M52.46 A count beside a `RIGHT` join and a treat (`opus` / `high`) | `count(root.id)` skips the rows a `RIGHT` join adds without a root, so a total can be lower than the rows its list returns when a treat stands beside the join | Measured first over both Hibernate lines, and the owner picks the rule from the counts; then a total equals its list's rows, or the query is refused by a code before any statement |
 | M52.47 Copies of a to-one (`opus` / `high`) | On Hibernate 6.6 a `setFromRow` or `setExpression` of such a to-one, in a `doUpdate` or a bulk update, writes the first key column into each | Refusal only: a copy as one expression runs only where the provider reports one key column; else `MQ1804` or `MQ1609` before any statement, alike on both lines |
 | M52.48 Values of a to-one (`opus` / `high`) | A value whose column is declared as `Object` splits into no parts: an insert stores `NULL` keys, a `doUpdate` on Hibernate 7.4 writes nothing. A `where` that reads such a to-one counts it as one column. A `set` stores a `NULL` key where the foreign key references other attributes than the target's id, and a wrong key for a key part whose own target is `@SoftDelete`. On Hibernate 7.4 a `set` or `setNull` of a composite-key to-one inside a JSON column corrupts the document | Value writes are measured first over what the key references. A value must account for each key column the provider reports, or is refused before any statement; the `where` rule of R-WRT-34 uses the reported count. A `set` or `setNull` of a composite-key to-one below a JSON column is refused; one with a single key column stays |
+| M52.53 Trial: prove a write in its statement (`opus` / `high`) | The engine predicts which columns the provider assigns and which values it binds, and each wrong prediction was one of D-420 to D-434 | Test code only. Each probed write is translated without running it, and its columns and bound keys are compared with what runs, on both lines. The pass marks are set beforehand (note below). The owner sees the result before anything is built |
+| M52.52 Entities nested in a value (`opus` / `high`) | The value check of M52.48 looks at the to-one that is written. One inside the target's id, or inside an embeddable written whole, stores a `NULL` key from an unloaded reference or an instance with only its id set; so may an id-only instance given for a key of one column that references another attribute | A to-one runs only when the entity given holds a value for every attribute its key references, at any depth, checked before any statement. Detached and fully set transient entities then run, which M52.48 refuses |
 | M52.49 Writes to a JSON or struct embeddable (`opus` / `high`) | An insert target below a JSON column is rendered as the whole column, and an embeddable stored as one JSON or struct column and written as one value binds only its first member. H2 stores both without an error on Hibernate 7.4, MySQL the second | Refusal only: both are refused by a code before any statement, alike on both lines. Updates member by member and members of a struct stay. The guide says that H2 reads a `byte[]` member of a JSON document wrongly |
 | M52.51 Copies of an incoming row's array, JSON or serialized value (`opus` / `high`) | On H2 a `doUpdate` with `setFromRow` or `setExpression` of such a column stores a corrupted value: `{"b","c"}` becomes one element, `"[b, c]"` | PostgreSQL and MySQL are measured first, on both lines. Such a copy is refused by a code before any statement where the database stores a wrong value; every stored value is read by native SQL |
 | M52.50 Mapping facts are asked, never assumed (`opus` / `high`) | Each defect of D-420 to D-423, D-433 and M52.49 came from a write that assumed a fact of the mapping | INV-11, for writes only: what a write needs to know about the mapping comes from the provider or from a rule the spec states; where neither answers, the write is refused before any statement. One place answers mapping questions. An architecture test lists the existing uses elsewhere, and the list only shrinks. The spec states what plain JPA guarantees without the Hibernate module |
@@ -1418,7 +1420,23 @@ One commit per slice, in table order (R-REL-04).
   (moved up on 2026-12-29), so that it finds old defects early; a later slice that changes a read adds its cases.
 - M52.49 and M52.50 were found while building M52.47, M52.51 while reviewing it, and all three were accepted on 2026-12-29. INV-11 covers
   writes; reads are measured before any rule for them.
-- Order from here: M52.47, M52.48, M52.49, M52.51, M52.50, M52.45, M52.43, M52.38, M52.46, M52.20, M52.21, M52.19, M52.22, M52.23.
+- M52.52 was found while building M52.48, and accepted on 2026-12-29. Cause: the check asks whether the persistence context manages the
+  instance, not whether it holds the key. `persist` is measured and brought to the owner before any refusal there.
+- M52.53 was accepted on 2026-12-29. Cause of the write defects since D-420: the engine predicts the provider's translation instead of reading it.
+  Marks, set before the trial: (1) no wrong or silent write outside JSON passes the comparison; (2) at most 770 right writes of M52.48's
+  matrix are refused, each a missed conflict or an omitted null beside a refused hit; (3a) the translated columns equal the executed SQL's
+  for a root in one table, and (3b) for a root in several; (4) the right writes of M52.48's reviews pass, their wrong ones do not; (5) both lines
+  agree and no extra statement runs; (6) no write passes and stores another row than wanted, outside documents, `persist` of a read-only
+  member and M52.51. Bound keys come from the provider's own function, never from stored rows. Failing 1, 3a, 3b or 6 drops the design: two sets
+  of checks are not kept side by side. If it holds, the owner decides on the build. M52.50 then becomes the proof and takes in M52.52 and M52.49.
+  If it is dropped, M52.52, M52.49, M52.51 and M52.50 follow as written. M52.48 adds the last prediction to `InsertMetamodel` until then.
+- After M52.45 and before the release, a benchmark compares M51 with the branch on H2 in memory: reads with fixed and per-call definitions, single
+  writes and a large insert. Anything more than 5% slower is looked into.
+- After M52.45's first full run, the owner gets one table of open defects for reads (M52.45) and writes (M52.48's matrix, rerun after M52.50),
+  and decides which later slices stay in 0.22.0. From then on a new finding joins M52 only if it silently returns or stores wrong data in a
+  plain typed query or write. In a corner shape it gets a refusal if that is cheap, otherwise a documented limit and a later release.
+- The note of a defect slice states its cause in one sentence and every place the cause applies: fixed here, not affected (why), or left (where).
+- Order from here: M52.53, M52.52, M52.49, M52.51, M52.50, M52.45, M52.43, M52.38, M52.46, M52.20, M52.21, M52.19, M52.22, M52.23.
 - Before 0.22.0, one review runs at least 100 new queries over admitted shapes against native SQL on both lines. It targets what
   M52.44's list and M52.45's coverage test leave untested. A wrong row in a custom
   predicate, `RIGHT`, element or embeddable shape gets a refusal; one in a plain typed query over entity rows stops the release.
@@ -1614,6 +1632,12 @@ no parts are refused; the rest keeps D-421's rule.
 
 **M52.48** `core/InsertMetamodel.java` (`addKeyParts`, `assignedColumns`), `core/ModelInsert.java` (`checkWrittenForeignKeys`). Spec: `api/14`
 R-WRT-14, R-WRT-30, R-WRT-34.
+
+**M52.53** Test code in `model-query-tck` only. `hib/HibernateMutations.java` (`translate`, `requireLine`), `hib/Hibernate6Mutations.java`,
+`hib/Hibernate7Mutations.java`: `grep -n` them. Spec: `api/14` R-WRT-13, R-WRT-14, R-WRT-30, R-WRT-34. Start with 3b, the likeliest to fail.
+
+**M52.52** `core/InsertMetamodel.java`, `jpa/DefaultModelQueryExecutor.java` (`suppliesKey`), `jpa/spi/ProviderSupport.java`. Spec: D-434, `api/14`
+R-WRT-14, R-WRT-30, R-WRT-34, `vendor/40` R-VND-13. Needs the names of the referenced attributes in the provider's answer.
 
 **M52.49** `core/InsertMetamodel.java`, `core/ModelInsert.java`, `core/ModelUpdate.java`, `jpa/spi/ProviderSupport.java`,
 `hibernate/HibernateForeignKeys.java`: `grep -n` the target checks. Spec: `api/14` R-WRT-14, R-WRT-30, `vendor/40` R-VND-13. Read the stored
