@@ -61,9 +61,10 @@ and dedupe are the group-key tuple, which is unique per result row even through 
 keys count as selected (D-29), so ordering through a to-many join is refused too: its repeated rows need not be adjacent. A to-many join used only by predicates is unaffected; select from the
 child side, or filter with `Filters.exists` (`api/12` R-FLT-12). `list`, `page` and `stream` still accept the shape, and
 `count` counts its rows (`engine/20` R-EXE-04). A selected or ordered expression reads every column it is built from, so
-one read through a to-many join is `MQ2204` and makes `count` count rows (`api/10` R-COL-17). Offset paging refuses a
-locked query with `MQ2211` (`engine/20` R-EXE-14): PostgreSQL locks the rows `OFFSET` skips, and a locking clause can
-return ordered rows out of order.
+one read through a to-many join is `MQ2204` and makes `count` count rows (`api/10` R-COL-17). So does a selected
+window, whose argument, default, partition keys and order keys are all read. An aggregate, and the inner columns of a
+correlated value, are not. Offset paging refuses a locked query with `MQ2211` (`engine/20` R-EXE-14): PostgreSQL locks
+the rows `OFFSET` skips, and a locking clause can return ordered rows out of order.
 
 ## 2. Keyset paging
 
@@ -353,7 +354,7 @@ that could overlap pages, and R-PAG-11 makes it unreachable.
 | AC-PAG-24 | A String primary key works on the keyset page, keyset export and primary-key-first paging: a first/after walk and its backward walk over a non-key order with tied keys visit every row once in the key-closed order, and export and primary-key-first hold the same rows as `list`, in that order, under a filter and an explicit non-key sort too (R-PAG-04, R-PAG-07, R-PAG-16, D-111). |
 | AC-PAG-25 | An `@EmbeddedId` primary key works the same on the keyset page, keyset export and primary-key-first paging: a first/after walk and its backward walk over a non-key order with tied keys visit every row once in the order the composite key closes, and export and primary-key-first hold the same rows as `list`, in that order, filtered and explicitly sorted too (R-PAG-04, R-PAG-07, R-PAG-16, D-111). |
 | AC-PAG-26 | Over a table with duplicated expression values: offset export ordered by an expression visits every row once; `primaryKeyFirst` returns the same rows in the same order as plain offset paging, single and composite keys; the step-2 batch split keeps the order (R-PAG-25, R-PAG-01, R-PAG-07, R-PAG-08). |
-| AC-PAG-27 | A selected or ordered expression reading a column through a to-many join throws `MQ2204` for offset export, keyset and `primaryKeyFirst` before querying, and `count` equals `list`'s size for the same query (R-PAG-13). |
+| AC-PAG-27 | A selected or ordered expression, or a selected window, reading a column through a to-many join throws `MQ2204` for offset export, keyset and `primaryKeyFirst` before querying, and `count`, a page's total and an inline total equal `list`'s size for the same query. For a window this holds for its argument, partition key and order key, alone and beside an `INNER` entity join; a default read through a to-many join is refused when the window is defined, and a window reading only root, to-one or correlated values is not refused and counts roots (R-PAG-13, R-EXE-04). |
 | AC-PAG-28 | A `byte[]` keyset cursor value is a bind parameter, never an inlined literal (R-FLT-08). Under `hibernate.criteria.value_handling_mode=inline` so is every cursor value, after and before, the comparison and each earlier key's equality, a composite primary key's included: typed by its column's mapping, while a provider with no operand binder binds a mapping-independent or `byte[]` value by its class and refuses any other with `MQ1502` before any statement, a keyset export before its first page; the pages are those of the default setting (R-PAG-17, D-177). |
 | AC-PAG-29 | Treated keyset paging and cursor identity, as detailed below (R-PAG-19). |
 | AC-PAG-30 | Treated offset paging and full export, as detailed below. |

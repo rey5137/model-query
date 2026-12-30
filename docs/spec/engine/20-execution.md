@@ -129,8 +129,8 @@ engine inspects `root.getJoins()` recursively and uses `count(distinct root)` on
 using `Filters.exists` instead of a join needs neither (`api/12` R-FLT-12), and neither does a filter through a to-many
 join that nothing else in the statement keeps, which renders as a semi-join (R-EXE-16), so its `count` is
 `count(root)` and equals `list`'s size. The distinct count stays for a customizer's to-many join and for the shapes
-R-EXE-16 excludes. When a selected column is read through a to-many join, each joined row is a result, so `count`
-counts rows and agrees with `list`; key-based paging refuses that shape (`engine/21` R-PAG-13).
+R-EXE-16 excludes. When a selected column, expression or window reads through a to-many join, each joined row is a
+result, so `count` counts rows and agrees with `list`; key-based paging refuses that shape (`engine/21` R-PAG-13).
 
 **R-EXE-16** *(D-177, D-180, D-181)* **A filter-only to-many join renders as a semi-join.** When a statement's `where`
 makes a to-many join that nothing else in the statement keeps, its terms that join or nest an `exists(...)` render inside

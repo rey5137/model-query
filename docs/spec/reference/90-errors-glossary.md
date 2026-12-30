@@ -174,7 +174,7 @@ a complete matching key and processor evidence exists, the message names both vi
 | `MQ2201` | A row's primary key mapped to `null` during export or primary-key-first paging | `engine/21` R-PAG-03 |
 | `MQ2202` | A keyset column is NULL and the column has no explicit null precedence | `engine/21` R-PAG-05 |
 | `MQ2203` | An operation needing a primary key (offset export of an ungrouped query, the `PRIMARY_KEY` phase, `one(q, key)`, `byKeys(q, keys)`, `first(q)` without an `orderBy`) on a query without one; a grouped query never has one (`api/13` R-AGG-09), though `first` orders it by its group keys | `api/11` R-QRY-03, `engine/20` R-EXE-12, R-EXE-13 |
-| `MQ2204` | Offset export of an ungrouped query, keyset paging or the primary-key-first phase over a selection, including an expression, read through a to-many join | `engine/21` R-PAG-13 |
+| `MQ2204` | Offset export of an ungrouped query, keyset paging or the primary-key-first phase over a selection, including an expression or a window, read through a to-many join | `engine/21` R-PAG-13 |
 | `MQ2205` | A keyset page holds the cursor's own primary key, or a keyset export page holds a key of the page before: a cursor value did not survive being bound, or a row's keyset value moved after the cursor; or a bulk write's key select returns a key the round before wrote | `engine/21` R-PAG-14, R-PAG-24, `api/14` R-WRT-17 |
 | `MQ2206` | A customizer narrows the phases of a query with `primaryKeyFirst(...)` differently | `engine/21` R-PAG-15 |
 | `MQ2207` | A keyset page on a query without `keyset()`: `<Model>: page(query, KeysetSpec) needs a keyset() query; add keyset() or page by PageSpec` | `api/11` R-QRY-03, `engine/21` R-PAG-16 |

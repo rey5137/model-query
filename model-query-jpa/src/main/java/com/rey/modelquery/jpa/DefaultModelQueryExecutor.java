@@ -67,6 +67,7 @@ import com.rey.modelquery.core.ValueOperands;
 import com.rey.modelquery.core.ValuesInsert;
 import com.rey.modelquery.core.SourceRenderer;
 import com.rey.modelquery.core.SourceQuery;
+import com.rey.modelquery.core.WindowField;
 import com.rey.modelquery.core.WindowSpec;
 import com.rey.modelquery.jpa.spi.ConflictClause;
 import com.rey.modelquery.jpa.spi.EntityWriteSupport;
@@ -4764,17 +4765,17 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     /**
      * Throws {@code MQ2204} when a column of {@code built}'s selection is read through a to-many join, before any
      * query runs: one primary key then spans several rows, so the stable order is not unique and the boundary dedupe
-     * would drop real rows (R-PAG-13). An expression reads every column it is built from, so one of them through a
-     * to-many join is refused too (R-COL-17).
+     * would drop real rows (R-PAG-13). An expression or a window reads every column it is built from, so one of them
+     * through a to-many join is refused too (R-COL-17).
      */
     private static void refuseToManySelection(ModelQuery<?, ?, ?> q, BuiltQuery<?> built, String operation) {
         for (SelectField<?, ?> field : built.selection().fields()) {
-            boolean expression = field instanceof ExpressionField<?, ?>;
-            for (ColumnField<?, ?, ?> column : selectedColumns(field)) {
+            String reads = field instanceof ExpressionField<?, ?> ? "reads a column of an expression"
+                    : field instanceof WindowField<?, ?> ? "reads a column of a window" : "selects a column";
+            for (ColumnField<?, ?, ?> column : ModelQuery.readColumns(field)) {
                 Join<?, ?> join = toManyJoin(column, built.joins());
                 if (join != null) {
-                    throw new ModelQueryExecutionException(MqCode.MQ2204, q + ": " + operation + " "
-                            + (expression ? "reads a column of an expression" : "selects a column")
+                    throw new ModelQueryExecutionException(MqCode.MQ2204, q + ": " + operation + " " + reads
                             + " through the to-many join " + joinName(join) + ", so one primary key spans several "
                             + "rows; select from the child side, or filter with Filters.exists(...)");
                 }
@@ -4797,7 +4798,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
     private static List<Join<?, ?>> selectedToManyJoins(BuiltQuery<?> built) {
         List<Join<?, ?>> joins = new ArrayList<>();
         for (SelectField<?, ?> field : built.selection().fields()) {
-            for (ColumnField<?, ?, ?> column : selectedColumns(field)) {
+            for (ColumnField<?, ?, ?> column : ModelQuery.readColumns(field)) {
                 Join<?, ?> join = toManyJoin(column, built.joins());
                 if (join != null) {
                     joins.add(join);
@@ -4805,18 +4806,6 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             }
         }
         return joins;
-    }
-
-    /** The columns a selected field reads: a column itself, an expression's operands, or none for an aggregate. */
-    @SuppressWarnings("unchecked")
-    private static List<ColumnField<?, ?, ?>> selectedColumns(SelectField<?, ?> field) {
-        if (field instanceof ColumnField<?, ?, ?> column) {
-            return List.of(column);
-        }
-        if (field instanceof ExpressionField<?, ?> expression) {
-            return (List<ColumnField<?, ?, ?>>) (List<?>) expression.columns();
-        }
-        return List.of();
     }
 
     /** The nearest to-many join {@code column} is read through, or {@code null} (R-PAG-13, R-COL-19). */

@@ -167,8 +167,8 @@ var q = QOrderView.query()
   sort value changed while the export ran, fails with `MQ2205` instead of looping or skipping.
 
 Keyset paging, primary-key-first paging and offset export of an ungrouped query refuse a selection read through a
-to-many join (`MQ2204`), because one primary key then spans several rows. Select from the child side, or filter with
-`Filters.exists`.
+to-many join (`MQ2204`), a column an expression or a window reads included, because one primary key then spans several
+rows. Select from the child side, or filter with `Filters.exists`.
 
 ## Deep offsets: primary-key-first
 

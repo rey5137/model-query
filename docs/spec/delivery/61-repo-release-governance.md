@@ -256,6 +256,8 @@ methods (`vendor/40` R-VND-26) are `@Incubating` the same way: `TreatRenderer`, 
 
 `ModelQuery#buildCount(CriteriaBuilder, RenderOptions)` (D-437, R-EXE-05) is `@EngineFacing` and
 `@Incubating` through 1.0. It builds the separate count for the executor.
+`ModelQuery#readColumns(SelectField)` is marked the same way: the executor finds by it the to-many join a selected
+column, expression or window is read through (R-PAG-13, R-EXE-04).
 
 The custom-operator members (D-167, M29) are `@Incubating` through 1.0: `FilterOperator`, `OperatorRenderer`,
 `OperatorContext` and `OperatorFeature`, `Filters.op` and `Having.op` in their three forms (R-FLT-20),

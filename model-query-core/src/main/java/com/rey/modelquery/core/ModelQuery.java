@@ -234,7 +234,7 @@ public final class ModelQuery<E, K, M> {
         // Even a CASE over an empty in declares reads the executor later resolves (R-PAG-13).
         var skippable = new HashSet<>(candidates);
         var declared = new HashSet<ColumnField<?, ?, ?>>();
-        fields.forEach(field -> readColumns(field, declared));
+        fields.forEach(field -> declared.addAll(readColumns(field)));
         for (ColumnField<?, ?, ?> column : declared) {
             TableField<?, ?> read = EntityJoin.entityJoinOf(column.table());
             if (read != null) {
@@ -1618,7 +1618,7 @@ public final class ModelQuery<E, K, M> {
         // Every column the selection and order read, inside an expression or a window too, in content's order, so an
         // or(...) filter reuses the INNER join they make as it does in content (R-FLT-10).
         var columns = new LinkedHashSet<ColumnField<?, ?, ?>>();
-        counted.forEach(field -> readColumns(field, columns));
+        counted.forEach(field -> columns.addAll(readColumns(field)));
         for (ColumnField<?, ?, ?> column : columns) {
             TableField<?, ?> rowChanging = rowChangingPath(column.table());
             if (rowChanging.parent() != null) {
@@ -1662,17 +1662,23 @@ public final class ModelQuery<E, K, M> {
 
     /**
      * The columns {@code field} reads in the enclosing statement: a column itself, an expression's operands at any
-     * depth (a correlated value's lifted outer columns, not its inner ones), and a window's argument, partition and
-     * order keys; an aggregate reads none in an ungrouped statement.
+     * depth (a correlated value's lifted outer columns, not its inner ones), and a window's argument, fallback,
+     * partition and order keys; an aggregate reads none in an ungrouped statement. The executor finds a selection
+     * read through a to-many join by it (R-PAG-13, R-EXE-04).
      */
-    private static void readColumns(SelectField<?, ?> field, Set<ColumnField<?, ?, ?>> columns) {
+    @EngineFacing
+    @Incubating
+    public static List<? extends ColumnField<?, ?, ?>> readColumns(SelectField<?, ?> field) {
         if (field instanceof ColumnField<?, ?, ?> column) {
-            columns.add(column.liftedFrom().orElse(column));
-        } else if (field instanceof ExpressionField<?, ?> expression) {
-            columns.addAll(expression.columns());
-        } else if (field instanceof WindowField<?, ?> window) {
-            window.readFields().forEach(read -> readColumns(read, columns));
+            return List.of(column.liftedFrom().orElse(column));
         }
+        if (field instanceof ExpressionField<?, ?> expression) {
+            return expression.columns();
+        }
+        if (field instanceof WindowField<?, ?> window) {
+            return window.readFields().stream().flatMap(read -> readColumns(read).stream()).distinct().toList();
+        }
+        return List.of();
     }
 
     private static boolean toMany(From<?, ?> from) {

@@ -582,6 +582,23 @@ class WindowFieldTest {
         assertThat(byKey.orderedColumns()).containsExactly(ID);
     }
 
+    /** The columns the executor looks for a to-many join on, each operand's once (R-PAG-13). */
+    @Test
+    void ac_pag_27_a_window_reads_its_argument_default_partition_and_order_keys_and_an_aggregate_reads_none() {
+        var plain = ColumnField.of(Source.class, ROOT, "plain", String.class);
+        var lag = WindowField.of(Source.class, LAG, String.class, STATUS, List.of(ID, Expr.concat(STATUS, "!")),
+                List.of(PLACED_AT.asc()), NONE);
+
+        assertThat(readColumns(lag)).containsExactly(STATUS, ID, PLACED_AT);
+        assertThat(readColumns(lag.withFallback(plain))).containsExactly(STATUS, plain, ID, PLACED_AT);
+        assertThat(readColumns(WindowField.of(Source.class, SUM, BigDecimal.class, Agg.sum(TOTAL), List.of(STATUS),
+                List.of(), NONE))).containsExactly(STATUS);
+    }
+
+    private static List<ColumnField<?, ?, ?>> readColumns(SelectField<?, ?> field) {
+        return List.copyOf(ModelQuery.readColumns(field));
+    }
+
     @Test
     void r_gen_38_a_window_constant_names_itself_by_the_property_it_was_named_with() {
         WindowField<Source, Long> unnamed = WindowField.of(Source.class, ROW_NUMBER, Long.class, null, List.of(STATUS),
