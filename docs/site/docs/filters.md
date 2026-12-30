@@ -243,6 +243,37 @@ export need no de-duplication, which makes it the preferred form for "has a chil
 `inner` must sit on the given path or below it.
 See [Sub-queries and expressions](subqueries-expressions.md#exists-and-notexists).
 
+## Custom predicates
+
+`add` takes a predicate you build with the Criteria API. Read every column and table through the callback's `ctx`.
+That shares the query's joins and tells the engine which ones the predicate needs. Here `REFERRED_NAME` is a column
+of an entity join:
+
+```java
+.where(f -> f.add((ctx, cb) -> cb.like(REFERRED_NAME.expression(ctx), "An%")))
+```
+
+Don't search the provider's joins for a table. JPA's `getJoins()` lists relationship joins only, and which ones exist
+depends on what was read before. Hibernate's own `getSqmJoins()` also lists entity joins, but since 0.21.1 the engine
+leaves out an [entity join nothing reads](source-models.md#joining-an-entity), and a search does not count as a read.
+A filter that applies only when it finds the join then silently stops applying:
+
+```java
+.where(f -> f.add((ctx, cb) -> {
+    for (var join : ((SqmFrom<?, ?>) ROOT.resolve(ctx)).getSqmJoins()) {
+        if (join.getJavaType() == CustomerEntity.class) {
+            return cb.like(join.get("name"), "An%");
+        }
+    }
+    return cb.conjunction(); // no filter, and no error
+}))
+```
+
+If existing code must search, resolve the join first with `referred.root().resolve(ctx)`, where `referred` is the
+`EntityJoin`. That keeps it. Throw when an expected join is missing instead of returning `cb.conjunction()`. The same
+rules apply to `Agg.of` and `on(...)` callbacks. A callback can run more than once per statement, so keep it free of
+side effects. Prefer the typed filters where one fits, since they always read through the context.
+
 ## Sub-selects
 
 `in` and `notIn` also take a `SubSelect` — one column of another root with its own filters — instead of a list:

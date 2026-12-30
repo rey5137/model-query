@@ -4492,6 +4492,10 @@ On Hibernate 6.6, reading some of the joins misses the 5% limit: 1 of 2 costs 12
 5 to 9% more, 10 to 37 µs per page. Without entity joins a page costs 1 to 3 µs more on both lines, at or just over the
 2% limit. Reading all or none of 14 is faster on both lines, and so is 13 of 14 on 7.4. The user accepted the
 cost (2026-12-31) instead of memoizing reads.
+
+A query using `Filters.add` or `Agg.of` does not keep its unread entity joins (user decision, 2026-12-31). On Hibernate
+6.6 and 7.4 `getJoins()` lists no entity join, so only a callback searching `getSqmJoins()` can miss one
+(`UnreadEntityJoinTest`). The changelog and the filters page tell callers to read through the context.
 → R-SRC-24, R-SRC-25, R-SRC-28, R-QRY-09, R-EXE-05, R-EXE-18, AC-SRC-54, AC-SRC-60, AC-SRC-93..96, `api/12`.
 
 ## 2. Open questions

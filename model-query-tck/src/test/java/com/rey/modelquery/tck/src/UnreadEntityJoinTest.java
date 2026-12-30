@@ -15,6 +15,7 @@ import com.rey.modelquery.core.EntityJoin;
 import com.rey.modelquery.core.ExportOptions;
 import com.rey.modelquery.core.Expr;
 import com.rey.modelquery.core.Filters;
+import com.rey.modelquery.core.JoinContext;
 import com.rey.modelquery.core.KeyGroups;
 import com.rey.modelquery.core.KeysetSpec;
 import com.rey.modelquery.core.Limit;
@@ -46,11 +47,15 @@ import jakarta.persistence.Id;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
+import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.JoinType;
+import jakarta.persistence.criteria.Predicate;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.hibernate.query.sqm.tree.from.SqmFrom;
@@ -402,6 +407,53 @@ class UnreadEntityJoinTest {
                     assertThat(x.count(customized)).isEqualTo(rows.size());
                     assertThat(sql).singleElement().asString().contains("link_id");
                 }
+            });
+        }
+    }
+
+    /** The "Custom predicates" section of the filters page: a search of the provider's joins is not a read (D-437). */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("targets")
+    void ac_src_94_a_custom_predicate_keeps_an_entity_join_only_by_resolving_it(TckTarget target)
+            throws SQLException {
+        var sql = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = KeyJoinFixture.factory(scratch.database(), statement -> {
+                    sql.add(statement);
+                    return statement;
+                }, Node.class)) {
+            factory.inTransaction(session -> nodes().forEach(session::persist));
+            factory.inTransaction(session -> {
+                var x = ModelQueryExecutor.create(session, Node.class, ModelQueryConfig.defaults());
+                var link = link("target", JoinKind.LEFT, ROOT);
+                var name = code(link.root());
+                BiFunction<JoinContext, CriteriaBuilder, Predicate> search = (ctx, cb) -> {
+                    for (var join : ((SqmFrom<?, ?>) ROOT.resolve(ctx)).getSqmJoins()) {
+                        if (join.getJavaType() == Node.class) {
+                            return cb.like(join.get("code"), "n1%");
+                        }
+                    }
+                    return cb.conjunction();
+                };
+                var base = ModelQuery.builder(ROOT, row -> new View(row.get(ID), null))
+                        .joinEntity(link).select(SelectSet.of(ID)).orderBy(ID.asc());
+                var expected = x.list(base.where(f -> f.eq(name, "n1")).build(), Limit.unlimited());
+                assertThat(expected).isNotEmpty().hasSizeLessThan(KEYS.size());
+                List<UnaryOperator<Filters<View>>> resolving = List.of(
+                        f -> f.add((ctx, cb) -> cb.like(name.expression(ctx), "n1%")),
+                        f -> f.add((ctx, cb) -> {
+                            assertThat(link.root().resolve(ctx)).isNotNull();
+                            assertThat(ROOT.resolve(ctx).getJoins()).isEmpty(); // JPA lists relationship joins only
+                            return search.apply(ctx, cb);
+                        }));
+                for (var filter : resolving) {
+                    var query = base.where(filter).build();
+                    assertThat(x.list(query, Limit.unlimited())).isEqualTo(expected);
+                    assertThat(x.count(query)).isEqualTo(expected.size());
+                }
+                sql.clear();
+                assertThat(x.list(base.where(f -> f.add(search)).build(), Limit.unlimited())).hasSize(KEYS.size());
+                assertThat(sql).singleElement().asString().doesNotContain("link_id");
             });
         }
     }

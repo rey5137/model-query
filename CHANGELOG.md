@@ -12,6 +12,11 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 stay the same while every `TRUST` key is unique, but SQL text changes and some reads are newly refused. Read both
 sections below before upgrading. There is no setting that restores the old SQL.
 
+**Check before upgrading:** look for `Filters.add`, `Agg.of` and `on(...)` callbacks that call Hibernate's
+`getSqmJoins()`. If such a filter applies only when it finds an entity join, it can silently stop applying, because the
+search does not keep the join. Read the column through the context instead, for example `NAME.expression(ctx)`. JPA's
+`getJoins()` never listed entity joins, so code using it is unaffected. See "Custom predicates" on the filters page.
+
 ### Changed
 
 - **Unread entity joins are left out.** A top-level query omits a `LEFT` entity join by id or `TRUST` key when nothing
@@ -25,9 +30,8 @@ sections below before upgrading. There is no setting that restores the old SQL.
   in the count's own `FROM` keeps all selected and sorted columns (R-EXE-05).
 - If a `TRUST` key has duplicates, rows can now depend on the fetch plan and a total can be smaller than its list.
   `TrustedKeyAudit.FIRST_USE` still reports the duplicate, even when the SQL omits the join.
-- Callbacks such as `Filters.add`, `Agg.of` and `on(...)` can run more than once per statement, so keep them free of
-  side effects. Resolve columns through the context: searching the provider's joins does not keep an entity join, and
-  a filter that applies only when it finds one can silently stop applying.
+- `Filters.add`, `Agg.of` and `on(...)` callbacks can run more than once per statement, so keep them free of side
+  effects.
 - Bind limits, cursor preflight and key chunk sizes use the shorter statement.
 - Omitting an entity join builds the statement twice in memory. On Hibernate 6.6 a page with its total took 0.01 to
   0.04 ms longer when only some joins were read. With none of 14 joins read it was faster on 6.6 and 7.4.
