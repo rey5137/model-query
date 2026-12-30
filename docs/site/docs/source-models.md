@@ -853,6 +853,10 @@ var query = ModelQuery.builder(ORDERS, row -> new Row(row.get(ID), row.get(name)
   or anchoring another required join on the customer.
   An inline total shares the joins of the statement that carries it. Bind limits, cursor preflight and key
   chunk sizes reflect the SQL that runs, so an omitted join's `when` value costs no bind.
+- **What it costs.** To omit an entity join, the engine builds the statement twice in memory; the database still
+  runs it once. In a benchmark of a 50-row page with its total, this added up to 0.04 ms on Hibernate 6.6 when only
+  some joins were read. With none of 14 joins read, the page was faster on both Hibernate lines. Skipping a
+  relationship join in a count normally needs no second build.
 - **Join placement.** Column-anchored joins attach to the statement root after the joined sources and their
   entity joins. An INNER entity join drops outer rows from content and count alike. An INNER one
   whose anchor or `when` column reads through a `joinFilter` join is `MQ1912`, so declare it `LEFT`. Grouped queries

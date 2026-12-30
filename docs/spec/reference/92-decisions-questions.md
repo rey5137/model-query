@@ -4484,7 +4484,14 @@ totals, refusals and SQL, `GeneratedChildEntityJoinTest` checks child SQL and `K
 duplicates and audits. AC-SRC-59/63/71 compare against native SQL in `ColumnEntityJoinExecutionTest` and
 `KeyJoinExecutionTest` on Hibernate 6.6 and 7.4.
 `UnreadToOneJoinTest` and `UnreadEntityJoinTest` check Criteria joins alongside count SQL on both lines.
-`CountPathTest` checks join order, callbacks and mapping refusals.
+`CountPathTest` checks join order, callbacks and mapping refusals. The reference is the same definition with a
+no-op customizer, which keeps every join.
+
+`UnreadJoinBenchmark` compares a 50-row page with its total against 0.21.0 (`docs/plan/unread-joins-benchmark.md`).
+On Hibernate 6.6, reading some of the joins misses the 5% limit: 1 of 2 costs 12 to 15% more and 13 of 14 costs
+5 to 9% more, 10 to 37 µs per page. Without entity joins a page costs 1 to 3 µs more on both lines, at or just over the
+2% limit. Reading all or none of 14 is faster on both lines, and so is 13 of 14 on 7.4. The user accepted the
+cost (2026-12-31) instead of memoizing reads.
 → R-SRC-24, R-SRC-25, R-SRC-28, R-QRY-09, R-EXE-05, R-EXE-18, AC-SRC-54, AC-SRC-60, AC-SRC-93..96, `api/12`.
 
 ## 2. Open questions

@@ -33,3 +33,18 @@ beat. Ranked by leverage. Cost: **S** local, **M** several components, **L** a s
 
 - Grouped keyset paging is not wholly missing: a direct grouped query refuses it (R-AGG-10, R-PAG-12), but a grouped
   source with a proven unique group key already pages by key (AC-SRC-03). An RFC on it must name the remaining gap.
+
+## From the 0.21.1 unread-join work (2026-12-31)
+
+**Create an entity join on its first read** (D-437, R-SRC-24). Today the engine builds the statement once to learn
+which entity joins are read, then again without the unread ones. An internal holder could keep the join's definition
+and create the provider's join, after any join it is anchored on, when a table or column first resolves through it.
+One build would then be enough, and filter callbacks would run fewer times. No public API changes. Consider it after
+0.22.0, if the second build proves to matter: it costs at most about 0.04 ms per page
+([benchmark](unread-joins-benchmark.md)). Cost / risk: M / high. An RFC must settle:
+
+- **Join order.** SQL would follow the order of first reads instead of registration, even when every join is read.
+- **Late joins.** Row counting and the semi-join split inspect the joins that exist at that point. A join created
+  afterwards must not escape them, or totals can be wrong.
+- **Checks.** Validation that runs when a join is created must still run for a join nobody reads.
+- **Joins that never wait.** `INNER`, `CHECK`, filtered and path-anchored joins are still created up front.

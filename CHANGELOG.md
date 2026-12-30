@@ -6,7 +6,37 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-31
+
+0.21.1 leaves joins that nothing reads out of the SQL, in content and in totals (D-437). No API is removed and rows
+stay the same while every `TRUST` key is unique, but SQL text changes and some reads are newly refused. Read both
+sections below before upgrading. There is no setting that restores the old SQL.
+
+### Changed
+
+- **Unread entity joins are left out.** A top-level query omits a `LEFT` entity join by id or `TRUST` key when nothing
+  reads it and no kept join needs it. `INNER` and `CHECK` joins stay, and so do joins with a `joinFilter` or with an
+  anchor or `when` on a relationship path. A customizer, lock, source, joined source or treated path keeps every join,
+  as do child statements (R-SRC-24).
+- **Separate totals leave out more.** An ungrouped count also omits an entity join that only plain selected or sorted
+  columns read. The same goes for `LEFT` to-one relationship paths, so count SQL changes for queries that select or
+  sort by such a column, on Hibernate mostly in table aliases. A path with an alias, `on(...)` or an active
+  `joinFilter` stays. `Filters.add` anywhere in `where` keeps every relationship path, and a `RIGHT` association join
+  in the count's own `FROM` keeps all selected and sorted columns (R-EXE-05).
+- If a `TRUST` key has duplicates, rows can now depend on the fetch plan and a total can be smaller than its list.
+  `TrustedKeyAudit.FIRST_USE` still reports the duplicate, even when the SQL omits the join.
+- Callbacks such as `Filters.add`, `Agg.of` and `on(...)` can run more than once per statement, so keep them free of
+  side effects. Resolve columns through the context: searching the provider's joins does not keep an entity join, and
+  a filter that applies only when it finds one can silently stop applying.
+- Bind limits, cursor preflight and key chunk sizes use the shorter statement.
+- Omitting an entity join builds the statement twice in memory. On Hibernate 6.6 a page with its total took 0.01 to
+  0.04 ms longer when only some joins were read. With none of 14 joins read it was faster on 6.6 and 7.4.
+
 ### Fixed
+
+- A selected window that reads a to-many path now counts as reading it. Keyset, primary-key-first and offset-export
+  reads refuse it with `MQ2204`. `list` with fetch-plan work, `byKeys` and `one` refuse it with `MQ2213`. The totals of
+  such queries count rows instead of roots.
 
 - `outer.column(...)` over a `joinEntity` join's own column, or over a joined source's column, is now `MQ1311` where it
   is written. An entity join's column failed with a `ClassCastException` on Hibernate 6.6 when the joined entity was the
