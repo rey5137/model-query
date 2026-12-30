@@ -10,6 +10,7 @@ import com.rey.modelquery.core.InsertColumns;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelDelete;
 import com.rey.modelquery.core.ModelInsert;
+import com.rey.modelquery.core.ModelPersist;
 import com.rey.modelquery.core.ModelQuery;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.ModelUpdate;
@@ -132,6 +133,29 @@ class JoinedTargetWriteTest {
             new Mapping<>(FilteredByCode.class, Filtered.class, "mq_jt_flt_code", false, new Filtered(10L, 20L, true)),
             new Mapping<>(FilteredByTable.class, Filtered.class, "mq_jt_flt_table", true,
                     new Filtered(10L, 20L, true)));
+
+    @TckTest
+    void ac_err_06_a_to_one_join_table_is_named_in_the_refusal(TckDatabase db) {
+        try (InsertProbes p = open(db)) {
+            var root = TableField.root(SoftByTable.class);
+            var id = ColumnField.of(Row.class, root, "id", Long.class);
+            var target = InsertColumns.<Row, SoftByTable>of(root).addKey(id, Row::id);
+            var insert = ValuesInsert.builder(target, Long.class, List.of(new Row(3L))).build();
+            refused(p, SoftByTable.class, x -> x.insert(insert), MqCode.MQ1805, "a to-one's @JoinTable",
+                    "use persist(...)");
+            p.factory().inTransaction(em -> {
+                var soft = em.find(Soft.class, 10L);
+                var columns = target.add(ColumnField.of(Row.class, root, "status", String.class), r -> "NEW")
+                        .add(ColumnField.of(Row.class, root, "target", Soft.class), r -> soft)
+                        .add(ColumnField.of(Row.class, root, "spot.target", Soft.class), r -> soft);
+                var x = ModelQueryExecutor.create(em, SoftByTable.class, ModelQueryConfig.defaults());
+                assertThat(x.persist(ModelPersist.of(columns, Long.class, new Row(3L)))).isEqualTo(3L);
+            });
+            assertThat(p.rows("select id, status from mq_jt_soft_table")).containsExactly("3|NEW");
+            assertThat(p.rows("select root_id, target_id from mq_jt_soft_table_t")).containsExactly("3|10");
+            assertThat(p.rows("select root_id, spot_id from mq_jt_soft_table_s")).containsExactly("3|10");
+        }
+    }
 
     // ---- AC-WRT-58: the key references another column, or is in a join table
 

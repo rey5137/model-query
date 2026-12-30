@@ -12,6 +12,8 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Added (incubating)
 
+- Providers can report mapping facts for writes with `ProviderSupport.writeTraits` (default empty).
+
 - Providers can report a to-one's key storage with `ProviderSupport.foreignKeyMapping` (default empty).
 - `FilterMatchers` covers every `Filters` operator: `distinctFrom`, `notDistinctFrom`, `distinctFromColumn`,
   `notDistinctFromColumn`, `ofType` and `notOfType` are new.
@@ -31,6 +33,14 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
   [JSON output](docs/site/docs/json-output.md) for the supported serializers and access requirements.
 
 ### Changed
+
+- **Breaking change** — Bulk inserts, insert-selects and upserts into a `TABLE_PER_CLASS` parent with
+  subclasses now fail before SQL with `MQ1805`. Hibernate can report success and store only the id.
+  Use `persist` for a concrete parent, or insert a concrete leaf if that is the intended entity.
+  An abstract target now fails with `MQ1805` for inserts and `persist` under every inheritance strategy.
+  This includes abstract roots with `@DiscriminatorFormula` even when the values would select a concrete subclass.
+  Insert a concrete subclass written through one table or use `persist` on the concrete subclass.
+  For `doUpdate`, update the concrete subclass first and insert or persist it if no row changed.
 
 - **Breaking change** — Unsafe to-one values now fail before SQL with `MQ1004`, `MQ1801` or `MQ1804`.
   This includes composite keys inside JSON or other documents. SQL struct members remain writable.

@@ -48,7 +48,7 @@
                     "AC-WRT-60", "AC-FLT-52",
                     "AC-FLT-63", "AC-COL-79", "AC-ERR-03", "AC-QA-15",
                     "AC-COL-80", "AC-COL-81", "AC-ERR-04", "AC-ERR-05", "AC-QA-16", "AC-QA-17",
-                    "AC-WRT-61", "AC-WRT-62"] }
+                    "AC-WRT-61", "AC-WRT-62", "AC-WRT-65", "AC-INS-43", "AC-VND-33", "AC-ERR-06"] }
   },
   "build_proven": {
     "AC-REL-01": "The build produces exactly the modules in delivery/61 section 1 and 'mvnw verify' is green: proven by the CI build job, which fails otherwise.",

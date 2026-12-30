@@ -67,6 +67,7 @@ both inheritance.VariantEntities$OptionalPremium.owner MQ1805
 both inheritance.VariantEntities$RequiredCard.owner MQ1805
 both inheritance.VariantEntities$RequiredPremium.owner MQ1805
 both secondary.CardExtraEntity.holder MQ1805
+both src.AgreeEntities$Post.next MQ1805
 both src.ElementExistsTest$Route.legs.destination MQ1002
 both src.ElementExistsTest$Route.legs.origin MQ1002
 both src.EntityJoinExecutionTest$AssociationNode.node bulk MQ1605
@@ -88,6 +89,7 @@ both src.RightJoinSubtypeTest$Hub.onward MQ1805
 both src.RightJoinSubtypeTest$Node.next MQ1805
 both src.RightJoinSubtypeTest$Port.next MQ1805
 both src.RightJoinSubtypeTest$Port.onward MQ1805
+both src.TreatedColumnTest$Zone.next MQ1805
 both vnd.ins.InsMapsIdEntity.parent bulk MQ1001
 both wrt.AssociationPathWriteTest$Bill.byCode MQ1801
 both wrt.AssociationPathWriteTest$Bill.ghost MQ1801

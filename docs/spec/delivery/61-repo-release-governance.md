@@ -137,6 +137,9 @@ incubating through 1.0: the option name, the annotations and their placement may
 override the method answers `UNKNOWN`, so a write of a to-one id is `MQ1004` until the provider supports it.
 `ProviderSupport.foreignKeyMapping` and `ForeignKeyLookup.mapping` (D-434) are incubating on the same
 terms. Both default to `Optional.empty()`, so existing providers and lookup lambdas remain compatible.
+`ProviderSupport.writeTraits`, `WriteTrait` and its kind enum (D-435, 0.22.0) are incubating on the
+same terms. New kinds may be added in a minor release. Existing providers inherit the default
+`Optional.empty()` (no answer).
 `ModelQueryExecutor.byKeys(q, keys)` (D-126, 0.8.0) is abstract and `@Incubating` the same way, for the same reason:
 a default built on `list` would need the IN filter and the chunking the executor moves in (`engine/20` R-EXE-13). The
 only implementations are `DefaultModelQueryExecutor` and `ModelQueryRepositoryFragment`. A class that implements

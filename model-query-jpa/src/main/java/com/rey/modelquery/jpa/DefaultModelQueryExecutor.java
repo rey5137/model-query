@@ -71,6 +71,7 @@ import com.rey.modelquery.core.SourceRenderer;
 import com.rey.modelquery.core.SourceQuery;
 import com.rey.modelquery.core.WindowField;
 import com.rey.modelquery.core.WindowSpec;
+import com.rey.modelquery.core.WriteGate;
 import com.rey.modelquery.jpa.spi.ConflictClause;
 import com.rey.modelquery.jpa.spi.EntityWriteSupport;
 import com.rey.modelquery.jpa.spi.InsertSupport;
@@ -2441,6 +2442,10 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         Set<String> set = u.assignments().stream().map(assignment -> assignment.column().name())
                 .collect(Collectors.toSet());
         List<WriteAssignments.Written> added = assignments.execution().values(WriteKind.UPDATE, set);
+        var paths = new HashSet<String>();
+        u.assignments().forEach(a -> paths.add(a.column().identityPath()));
+        added.forEach(a -> paths.add(a.path()));
+        checkWriteTraits(u.entityMode() ? WriteGate.Form.UPDATE_ENTITIES : WriteGate.Form.UPDATE, paths);
         if (u.entityMode()) {
             return updateEntities(u, added); // never a returning write: it refused throughEntities() already
         }
@@ -2734,6 +2739,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         if (d.writesNothing()) {
             return 0;
         }
+        checkWriteTraits(d.entityMode() ? WriteGate.Form.DELETE_ENTITIES : WriteGate.Form.DELETE, Set.of());
         return d.entityMode() ? deleteEntities(d) : deleteRows(d, returning);
     }
 
@@ -3245,6 +3251,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 values.add(written.value());
             }
         }
+        checkWriteTraits(WriteGate.Form.PERSIST, attributes);
         E entity = PersistedEntity.create(em, em.getMetamodel().entity(rootEntity), attributes, values);
         LOG.log(DEBUG, () -> "persist " + p);
         em.persist(entity);
@@ -3293,9 +3300,18 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             computed = i.computedValues(em.getMetamodel(), renderOptions);
             InsertChecks.checkComputedRendered(i, computed.keySet(), support, em.getEntityManagerFactory());
         }
+        List<String> updated = conflictUpdates(i) ? assignments.paths(WriteKind.UPDATE) : List.of();
+        var paths = new HashSet<>(i.writtenPaths());
+        paths.addAll(assignments.paths(WriteKind.INSERT));
+        paths.addAll(updated);
+        WriteGate.Form form = i.conflictSkips() ? WriteGate.Form.DO_NOTHING
+                : conflictUpdates(i) ? WriteGate.Form.DO_UPDATE
+                : i.sourceEntity().isPresent() ? WriteGate.Form.SELECT : WriteGate.Form.VALUES;
+        Runnable gate = () -> checkWriteTraits(form, paths);
         checkWriteOnce(i, metamodel -> {
             EntityManagerFactory emf = em.getEntityManagerFactory();
             i.checkMetamodel(metamodel);
+            gate.run();
             InsertChecks.checkTarget(i, insertTarget(support), i.sourceEntity().isPresent(),
                     i.writesId(metamodel));
             // A to-one written by an id its foreign key does not hold (D-422), and one the doUpdate where reads by its
@@ -3308,7 +3324,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             if (i.chunkOptions().isPresent() && i.sourceEntity().isPresent()) {
                 checkNoOverlap(i, selected(i, metamodel), metamodel);
             }
-        });
+        }, gate);
         // Each run, not once per factory: the option and the profile are this executor's, and another executor on
         // the same factory may run i too. A form the vendor takes at all is checked before what its key columns mean
         // (R-WRT-52), so a conflict arbiter or a constraint name the profile refuses is refused as such.
@@ -3325,12 +3341,18 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             InsertChecks.checkConflictTarget(i, i.conflictKeys(),
                     vendor.profile().conflictTargetHonoured() || i.conflictAnyUniqueKey());
         }
-        List<String> updated = conflictUpdates(i) ? assignments.paths(WriteKind.UPDATE) : List.of();
         InsertChecks.checkConflictWhere(i, i.conflictWhereReadsAssigned(em.getMetamodel(), updated,
                 foreignKeys()), conflictUpdateWhereOnAssignedColumns,
                 vendor.profile().conflictWhereSeesEarlierAssignments());
         i.checkForeignKeyValues(em.getMetamodel(), foreignKeys(), this::suppliesKey);
         return computed;
+    }
+
+    /** Even a cached definition asks once per execution. No provider answer adds no refusal (D-435). */
+    private void checkWriteTraits(WriteGate.Form form, Collection<String> paths) {
+        vendor.providerSupport()
+                .flatMap(provider -> provider.writeTraits(em.getEntityManagerFactory(), rootEntity, Set.copyOf(paths)))
+                .ifPresent(traits -> WriteGate.check(rootEntity, form, traits));
     }
 
     /** Whether {@code i} has a {@code doUpdate} clause, which applies the {@code UPDATE} write assignments. */
@@ -3824,10 +3846,17 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
 
     /** Runs {@code check} the first time {@code definition} runs on this executor's factory, before any statement. */
     private void checkWriteOnce(Object definition, Consumer<Metamodel> check) {
+        checkWriteOnce(definition, check, () -> {});
+    }
+
+    /** On a repeat insert the gate still runs, in place of the checks that surrounded it (R-WRT-54). */
+    private void checkWriteOnce(Object definition, Consumer<Metamodel> check, Runnable onRepeat) {
         checkTreats(definition);
         Set<Object> checked = WRITES_CHECKED.computeIfAbsent(em.getEntityManagerFactory(),
                 factory -> Collections.newSetFromMap(Collections.synchronizedMap(new WeakHashMap<>())));
-        if (!checked.contains(definition)) {
+        if (checked.contains(definition)) {
+            onRepeat.run();
+        } else {
             check.accept(em.getMetamodel());
             checked.add(definition); // only once it passed, so a check that threw runs again next time
         }

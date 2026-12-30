@@ -4,6 +4,7 @@ import com.rey.modelquery.annotations.JoinKind;
 import com.rey.modelquery.core.ConstantRenderer;
 import com.rey.modelquery.core.EntityJoinRenderer;
 import com.rey.modelquery.core.ForeignKeyMapping;
+import com.rey.modelquery.core.WriteTrait;
 import com.rey.modelquery.core.NullPrecedence;
 import com.rey.modelquery.core.NullPrecedenceRenderer;
 import com.rey.modelquery.core.SequenceRenderer;
@@ -60,6 +61,11 @@ public class NoSourceProviderSupport implements ProviderSupport {
     public Optional<ForeignKeyMapping> foreignKeyMapping(EntityManagerFactory emf, Class<?> entity,
             String toOne) {
         return hibernate.foreignKeyMapping(emf, entity, toOne);
+    }
+
+    @Override
+    public Optional<List<WriteTrait>> writeTraits(EntityManagerFactory emf, Class<?> entity, Set<String> paths) {
+        return hibernate.writeTraits(emf, entity, paths);
     }
 
     @Override

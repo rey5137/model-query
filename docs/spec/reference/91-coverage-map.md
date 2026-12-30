@@ -174,6 +174,7 @@ RFC 0004 (rey5137/model-query#29) is mapped the same way, by its own sections, a
 | M52.37 (D-433) | Physical foreign key width, AC-VND-31 | `vendor/40` R-VND-13 |
 | M52.47 (D-433) | Copies of a to-one, AC-WRT-63 (core `OneForeignKeyTest`, `DiagnosticRowsTest`, jpa `ForeignKeyColumnExecutionTest`, TCK `TypeVariableWriteTest`, `ForeignKeyCopyWidthTest`, `ForeignKeyColumnCountTest`) | `api/14` R-WRT-14, R-WRT-34 |
 | M52.48 (D-434) | To-one values and mapping, AC-WRT-64, AC-VND-32 (TCK `OrdinaryValueTest`, `ValueKeyTest`, `SpecialValueTest`, `AggregateValueTest`, `NestedKeyTest`, `ForeignKeyColumnCountTest`, `TypeVariableWriteTest`) | `api/14` R-WRT-14, R-WRT-30, R-WRT-34, `vendor/40` R-VND-13 |
+| M52.54 (D-435) | The write gate, AC-WRT-65, AC-VND-33, AC-INS-43, AC-ERR-06 (core `WriteGateTest`, TCK `MultiTableInsertTest`, `WriteTraitsTest`) | INV-11, `api/14` R-WRT-54, `vendor/40` R-VND-13, R-ERR-07 |
 | M52.44 (D-432) | AC-COL-80–81, AC-ERR-04–05, AC-QA-16–17 | R-COL-35, R-VND-26, R-ERR-06, R-QA-19 |
 | M52.40 (D-427) | Multi-table deletes, AC-WRT-61 (TCK `OwnCollectionDeleteTest`) | `api/14` R-WRT-11, R-WRT-17 |
 | M52.42 (D-428) | Restrictions, AC-WRT-62 (TCK `RestrictedDeleteTest`) | `api/14` R-WRT-11, `vendor/40` R-VND-13 |

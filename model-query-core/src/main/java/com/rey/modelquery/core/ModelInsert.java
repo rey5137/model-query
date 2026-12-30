@@ -1185,6 +1185,17 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
         return columns;
     }
 
+    /** All named target attributes, including conflict assignments (R-WRT-54). */
+    @EngineFacing
+    public Set<String> writtenPaths() {
+        var paths = new HashSet<String>();
+        writtenColumns().forEach(column -> paths.add(column.identityPath()));
+        if (ownAssignments != null) {
+            conflictAssigned(definition.conflict()).forEach(column -> paths.add(column.identityPath()));
+        }
+        return Set.copyOf(paths);
+    }
+
     /** The {@code set} constants, in the order set. */
     private List<Assignment.Value<?, ?>> valueConstants() {
         var values = new ArrayList<Assignment.Value<?, ?>>();

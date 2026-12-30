@@ -19,6 +19,7 @@ import com.rey.modelquery.core.SourceRenderer;
 import com.rey.modelquery.core.SubqueryRenderer;
 import com.rey.modelquery.core.TreatRenderer;
 import com.rey.modelquery.core.UniqueKey;
+import com.rey.modelquery.core.WriteTrait;
 import com.rey.modelquery.jpa.spi.DatabaseVendor;
 import com.rey.modelquery.jpa.spi.EntityWriteSupport;
 import com.rey.modelquery.jpa.spi.ForeignKeyColumn;
@@ -348,6 +349,12 @@ public final class HibernateProviderSupport implements ProviderSupport {
     public Optional<ForeignKeyMapping> foreignKeyMapping(EntityManagerFactory emf, Class<?> entity,
             String toOne) {
         return sessionFactory(emf).flatMap(sf -> HibernateForeignKeys.mapping(sf, entity, toOne));
+    }
+
+    /** The target's write mapping, read once per factory and entity (R-VND-13). */
+    @Override
+    public Optional<List<WriteTrait>> writeTraits(EntityManagerFactory emf, Class<?> entity, Set<String> paths) {
+        return sessionFactory(emf).flatMap(sf -> HibernateWriteTraits.of(sf, entity));
     }
 
     /** The query spaces of {@code entity} and its subtypes in {@code sf}, as {@link #normalised} names. */

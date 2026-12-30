@@ -8,9 +8,10 @@ import java.util.Objects;
  * What an {@link InsertSupport} reports of an insert's root entity (R-VND-14, D-117).
  *
  * @param id how the provider generates the root's id
- * @param unsupportedMappings each mapping of the root that no bulk insert writes, such as {@code JOINED} inheritance,
- *     a {@code @SecondaryTable}, a composite id with generated parts or {@code @MapsId}, described for the message
- *     that refuses it ({@code MQ1805}); empty when there is none
+ * @param unsupportedMappings mappings described for {@code MQ1805}, empty when none applies. Hibernate reports
+ *     a composite id with generated parts, {@code @MapsId} and, until M52.58, {@code JOINED} and secondary
+ *     or join tables for providers delegating insert support alone. {@link ProviderSupport#writeTraits} reports
+ *     abstract targets and roots written through several tables first.
  * @implSpec R-VND-14, D-116, D-117
  */
 @Incubating

@@ -1,6 +1,7 @@
 package com.rey.modelquery.tck.wrt;
 
 import com.rey.modelquery.core.ForeignKeyMapping;
+import com.rey.modelquery.core.WriteTrait;
 import com.rey.modelquery.hibernate.HibernateProviderSupport;
 import com.rey.modelquery.jpa.spi.DatabaseVendor;
 import com.rey.modelquery.jpa.spi.InsertSupport;
@@ -16,6 +17,7 @@ import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /**
@@ -38,6 +40,11 @@ public final class NoTablesProviderSupport implements ProviderSupport {
     public Optional<ForeignKeyMapping> foreignKeyMapping(EntityManagerFactory emf, Class<?> entity,
             String toOne) {
         return hibernate.foreignKeyMapping(emf, entity, toOne);
+    }
+
+    @Override
+    public Optional<List<WriteTrait>> writeTraits(EntityManagerFactory emf, Class<?> entity, Set<String> paths) {
+        return hibernate.writeTraits(emf, entity, paths);
     }
 
     @Override

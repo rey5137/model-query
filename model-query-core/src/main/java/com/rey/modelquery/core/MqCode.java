@@ -439,8 +439,10 @@ public enum MqCode {
     MQ1804("A conflict clause names columns, assignments or filters it cannot apply"),
 
     /**
-     * A generator outside R-WRT-26's allowlist, a {@code JOINED} or {@code @SecondaryTable} root, a composite id with
-     * generated parts, or {@code @MapsId}, on an insert's first execution (R-WRT-26, D-116).
+     * An unsupported generator, generated composite id part or {@code @MapsId} (R-WRT-26), or a constructor-only
+     * embeddable under {@code persist} (R-WRT-39). Also an abstract target, including under {@code persist}, or a
+     * bulk insert into a root written through several tables, including a {@code TABLE_PER_CLASS} parent,
+     * {@code JOINED}, a secondary table or a to-one join table (R-WRT-54).
      */
     MQ1805("The insert's root has a generator or a mapping the insert cannot write"),
 

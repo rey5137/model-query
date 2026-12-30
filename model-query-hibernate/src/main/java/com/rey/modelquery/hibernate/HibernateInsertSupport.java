@@ -103,6 +103,7 @@ final class HibernateInsertSupport implements InsertSupport {
     public InsertTarget target(EntityManagerFactory emf, Class<?> entity) {
         EntityPersister persister = persister(emf.unwrap(SessionFactoryImplementor.class), entity);
         List<String> unsupported = new ArrayList<>();
+        // Until M52.58, keep both checks for providers that delegate inserts but inherit writeTraits.
         if (persister instanceof JoinedSubclassEntityPersister) {
             unsupported.add("JOINED inheritance");
         } else if (persister instanceof AbstractEntityPersister tables && tables.getTableNames().length > 1) {

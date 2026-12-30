@@ -137,6 +137,39 @@ gets that from Hibernate itself on a plain `delete`, which flags the rows and le
 
 A bulk write affects exactly the rows the equivalent read returns (D-17). The rules below are how.
 
+**R-WRT-54** *(INV-11, D-435)* **A write promises what it names.** Each named attribute is stored as the
+mapping stores it, in rows the entity can address, and a row the write creates is one the mapping could
+have created. What the mapping does besides is skipped and listed in the guide.
+
+Before a flush, key draw or statement, the executor asks for the target's mapping facts once and
+passes them to one gate in `core` (R-VND-13). For inserts, run it after metamodel validation and
+immediately before the target checks. A refusal of the root takes precedence over advice about the
+generator or id, overlap, conflict or to-one values. Other forms reach the gate after their existing
+checks. Keep all metamodel, value and type checks. Ask once per execution, including a cached write
+or one returning rows or keys, regardless of row or chunk count. A dry run uses the same gate.
+
+For each reported kind and write form the table says to run, refuse with a diagnostic, or run with a
+side effect named in the guide. A missing entry refuses the write. A test requires an explicit entry
+for every pair. Neither the provider version nor the database selects an entry.
+
+| Write form | Root written through several tables | Abstract target |
+|---|---|---|
+| Bulk update | Run | Run |
+| Bulk delete | Run | Run |
+| Update `throughEntities()` | Run | Run |
+| Delete `throughEntities()` | Run | Run |
+| Insert-values, including `insertReturningKeys` | Refuse (`MQ1805`, R-ERR-07) | Refuse (`MQ1805`, R-ERR-07) |
+| Insert-select, including `chunked` | Refuse (`MQ1805`, R-ERR-07) | Refuse (`MQ1805`, R-ERR-07) |
+| Insert with `doUpdate` | Refuse (`MQ1805`, R-ERR-07) | Refuse (`MQ1805`, R-ERR-07) |
+| Insert with `doNothing` | Refuse (`MQ1805`, R-ERR-07) | Refuse (`MQ1805`, R-ERR-07) |
+| `persist` | Run | Refuse (`MQ1805`, R-ERR-07) |
+
+An abstract target is refused for creation under every inheritance strategy. Report that reason
+first even when the mapping also writes several tables, regardless of the order of the facts.
+The target alone determines this refusal, even if a conflict would skip the row. A concrete
+`TABLE_PER_CLASS` entity with subclasses is included even where a particular insert would store the
+right values. A concrete leaf written through one table is eligible (R-WRT-26).
+
 **R-WRT-10** **Bulk writes never join.** `CriteriaUpdate` and `CriteriaDelete` have a root and no joins. A filter tree
 that needs no join renders directly. If any predicate in the tree needs a join, the **whole tree** renders inside one
 correlated sub-query over the root, built with the same `JoinContext` as the read path:
@@ -526,6 +559,21 @@ public interface ModelQueryExecutor<E> {
 | AC-WRT-62 | Refuse a repeated mapping sub-query before a multi-table bulk delete (D-428). |
 | AC-WRT-63 | On both Hibernate lines, a bulk update or conflict update copying a to-one as one expression needs a reported width of one. Refuse several columns or no answer before any statement with `MQ1609` or `MQ1804` respectively, after existing expression errors. Check `@Any`, generic and nested composite ids, shared keys, `Object` columns and overrides in both directions by stored columns. Check copies by id and split assignments separately. Values and nulls follow AC-WRT-64. Exercise the suggested rewrites (R-WRT-14, R-WRT-34, D-433). |
 | AC-WRT-64 | Write every local key column or refuse before SQL (R-WRT-14, R-WRT-30, R-WRT-34, D-434). |
+| AC-WRT-65 | Check every kind and write form and compare stored rows with native SQL (R-WRT-54, D-435). |
+
+For AC-WRT-65, require a complete table. On Hibernate 6.6 and 7.4 with H2, PostgreSQL and MySQL,
+check insert-values, `insertReturningKeys`, plain and chunked insert-select and both conflict actions
+with a missing and an existing row. For a concrete `TABLE_PER_CLASS` parent and middle class with
+subclasses, a `JOINED` root and leaf and a root with a secondary table, expect `MQ1805`, no flush,
+no statement and unchanged rows. Check all these forms on the concrete single-table leaf against
+native SQL. Check `persist` of parent and leaf, bulk and entity updates and deletes of the parent
+including subclass rows, and an ordinary `SINGLE_TABLE` hierarchy the same way.
+For abstract `SINGLE_TABLE`, `JOINED` and `TABLE_PER_CLASS` roots, check the same refusals plus
+`persist`, with no flush, no statement and unchanged rows. Check the concrete subclass rewrite
+and both routes for updating and deleting through the abstract root against native SQL. Check a
+to-one join table and that root refusals precede id, overlap, conflict and to-one diagnostics.
+Read every table after persisting roots with a secondary or to-one join table. Check the `doUpdate`
+rewrite on a concrete subclass for a missing and an existing row.
 
 For AC-WRT-64, on both lines check the SQL and native keys for ordinary and generic ids, overrides,
 parts in parent tables, shared columns in primary and secondary tables, aggregates and alternate keys.
@@ -638,9 +686,10 @@ other generator, or an unsupported root, throws `MQ1805` naming the generator cl
 - **Insert-select:** assigned (mapped from the source), `IDENTITY`, and a sequence over a physical sequence with
   increment 1. Rows of a select cannot be pre-generated: a pooled sequence runs a statement per row (except one CTE on
   PostgreSQL), Hibernate rejects a table or UUID generator, and any sequence on MySQL writes wrong keys on 6.6.
-- **Either:** a `JOINED` root, a `@SecondaryTable`, a composite id with generated parts, and `@MapsId` in either form
-  (D-116) are `MQ1805`, as is a subclass of `SequenceStyleGenerator`: an insert-select reads the sequence inside the
-  statement, so the subclass's own key code would never run (D-117).
+- **Either:** a composite id with generated parts and `@MapsId` in either form (D-116) are `MQ1805`, as is a
+  subclass of `SequenceStyleGenerator`. An insert-select reads the sequence inside the statement, so
+  the subclass's own key code would never run (D-117). R-WRT-54 first refuses an abstract target or a
+  target written through several tables with `MQ1805` on each execution.
 
 ### 10.3 Insert-select
 

@@ -146,7 +146,7 @@ For `MQ1325` or `MQ1108`, [match the message to a working query](filters.md#cust
 | `MQ1802` | Insert: the model names a generated id, lacks an id that has no generator, a `setExpression` writes the id, or a row has a `null` assigned id; `persist` names a generated id (where the provider reports the generator) or part of a composite id. |
 | `MQ1803` | Insert: a `null` row. |
 | `MQ1804` | [Unsafe to-one value](#writing-a-to-one-by-value). Invalid conflict clause, unsupported filter or unsafe key copy. **Fix** Check the conflict columns and filter below or [bind the parent with `set`](inserts.md#when-a-parent-key-cannot-be-copied). |
-| `MQ1805` | Insert: a generator that is not supported for the call (a pooled sequence or a table or UUID generator on an insert-select), a `JOINED` or `@SecondaryTable` root, a composite id with generated parts, `@MapsId`, or a constructor-only embeddable under `persist`. |
+| `MQ1805` | Unsupported generator or mapping, abstract target or multi-table insert. See below. |
 | `MQ1806` | Insert: a `chunked` insert-select whose source and target overlap, or whose tables the provider cannot name, or whose source joins through a link or collection table (`@ManyToMany`, `@ElementCollection`, a `@OneToMany` over a join table). |
 | `MQ1807` | Insert: keys requested for an `IDENTITY` or assigned id, or a key type that is not the id's type. |
 | `MQ1808` | Insert: two rows of one insert-values call with a conflict clause share a conflict-key tuple. |
@@ -163,6 +163,13 @@ For `MQ1325` or `MQ1108`, [match the message to a working query](filters.md#cust
 | `MQ1910` | A `joinSource` binding refused when the query is built, before any statement: its `SourceJoin` pairs miss a key field of the source, name a field that is not a key field or pair one twice; the source is not unique (a set operation, a plain `recursive(...)` source or an ungrouped source over one; the message names `tree(...)` when it recurses); one join is bound twice, by name; a source of another model is bound through a raw type; the joined chains walk more than one recursive source; a hand-written `on(...)` pair has a converted source key field or differing attribute types, or its columns are not [stored alike](filters.md#columns-stored-alike); an outer column is read through a `treat`; or an outer column reads an entity join the query does not bind, one anchored on a joined source, another joined source's columns, or, for an `INNER` source, a `LEFT` entity join; at first resolution, an outer column read through a to-many path, which would repeat an outer row. See [Joining a source](source-models.md#joining-a-source). |
 | `MQ1911` | Invalid hand-written entity join; see the checks below. |
 | `MQ1912` | Invalid request-bound join filter; see the checks below. |
+
+For `MQ1805`, choose a concrete subclass when the target is abstract, including for `persist`.
+For a [multi-table insert](inserts.md#when-an-insert-would-lose-values) (`JOINED`, `@SecondaryTable`,
+a to-one join table or a `TABLE_PER_CLASS` parent), use `persist` on a concrete entity. A concrete leaf
+written through one table also accepts a bulk insert. Other causes include a generator the call cannot
+use (a pooled sequence or a table or UUID generator on an insert-select), a composite id with generated
+parts, `@MapsId` or a constructor-only embeddable under `persist`.
 
 For `MQ1512`, bind the named param on the builder that reads it. Use `ModelQuery.Builder#bind` for a root query
 and `SourceQuery.Builder#bind` for each source body or set-operation branch. A query's key groups can supply a

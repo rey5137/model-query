@@ -28,6 +28,69 @@ converter and are always bind parameters.
 A screen that also reads the row can skip the second model: see
 [One model for reading and creating](models.md#one-model-for-reading-and-creating).
 
+## When an insert would lose values
+
+A bulk insert into a concrete `TABLE_PER_CLASS` parent with subclasses can report one row and
+store only its id. For example, Hibernate 7.4 on H2 and MySQL stored null for both `code` and
+`description` in the following parent row. Model Query refuses the insert with `MQ1805` before
+flushing, on every database. The same check covers insert-select and both conflict actions,
+even if the row already exists.
+
+Here `PARENT` and `LEAF` are insert columns for the same row model on the parent and a concrete leaf.
+
+```java
+var row = new Row(1L, "A", "first");
+var insert = ValuesInsert.builder(PARENT, Long.class, List.of(row)).build();
+```
+
+=== "Plain JPA"
+
+    ```java
+    parents.insert(insert); // MQ1805
+    ```
+
+=== "Spring repository"
+
+    ```java
+    parentRepository.insert(insert); // MQ1805
+    ```
+
+To store a concrete parent, use `persist`. If the intended entity is a leaf written through one table,
+insert that leaf directly. These examples store two distinct rows.
+
+=== "Plain JPA"
+
+    ```java
+    Long key = parents.persist(ModelPersist.of(PARENT, Long.class, row));
+    var leaf = new Row(2L, "B", "second");
+    leaves.insert(ValuesInsert.builder(LEAF, Long.class, List.of(leaf)).build());
+    ```
+
+=== "Spring repository"
+
+    ```java
+    Long key = parentRepository.persist(ModelPersist.of(PARENT, Long.class, row));
+    var leaf = new Row(2L, "B", "second");
+    leafRepository.insert(ValuesInsert.builder(LEAF, Long.class, List.of(leaf)).build());
+    ```
+
+For a concrete entity written through several tables (`JOINED`, a secondary table or a to-one
+join table), use `persist`. A bulk insert writes the attributes you name and skips entity callbacks
+and cascades.
+
+An abstract class cannot have instances. Both `insert` and `persist` refuse it with `MQ1805`,
+even in a `SINGLE_TABLE` hierarchy. An abstract root with `@DiscriminatorFormula` is also refused
+because the row's values determine which concrete subclass owns it, even when the insert would work.
+Choose the concrete subclass that should own the row.
+Insert that subclass if it writes one table, or call `persist` on that subclass if it writes several.
+
+Hibernate 6.6 and 7.4 fail on `doUpdate` for a `SINGLE_TABLE` subclass. Update the concrete subclass
+by key first. If no row changed, insert the new row or use `persist` on the subclass. This takes
+two statements for a missing row, so concurrent writers can race to insert it.
+
+Tests in `MultiTableInsertTest` cover all three inheritance strategies and both rewrites, including
+`MultiTableInsertTest.ac_wrt_65_persist_the_parent_or_insert_the_leaf_to_store_every_named_value`.
+
 ## Insert-select
 
 `ModelInsert.select(columns, sourceRoot)` maps source columns, which may sit on joins and to-many paths, onto the

@@ -139,6 +139,8 @@ and incubating (D-135): the option name, the set of annotations and where they g
 method answers `UNKNOWN`, so a bulk write of a to-one's id is refused with `MQ1004`.
 `ProviderSupport.foreignKeyMapping` and `ForeignKeyLookup.mapping` are also incubating (D-434).
 Both return an empty `Optional<ForeignKeyMapping>` by default.
+`ProviderSupport.writeTraits`, `WriteTrait` and `WriteTrait.Kind` are incubating (D-435). New kinds may be added
+in a minor release. The default empty optional means the provider gives no answer.
 
 The portability module is new in 0.9.0 and incubating (D-133, D-139): `model-query-portability` with `Target` (`Target.of`)
 and `PortabilityCheck` and the kinds of result it reports, and `ProviderSupport#offlineProperties(DatabaseVendor)` in

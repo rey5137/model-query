@@ -15,6 +15,7 @@ import com.rey.modelquery.core.SourceRenderer;
 import com.rey.modelquery.core.SubqueryRenderer;
 import com.rey.modelquery.core.TreatRenderer;
 import com.rey.modelquery.core.UniqueKey;
+import com.rey.modelquery.core.WriteTrait;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.TypedQuery;
@@ -229,6 +230,16 @@ public interface ProviderSupport {
     @Incubating
     default Optional<ForeignKeyMapping> foreignKeyMapping(EntityManagerFactory emf, Class<?> entity,
             String toOne) {
+        return Optional.empty();
+    }
+
+    /**
+     * Mapping facts for the target and written paths, including root facts for an empty set (R-VND-13).
+     * Called once per write, for inserts after metamodel validation and before the target checks (R-WRT-54).
+     * An empty optional means no answer. A present empty list reports no traits.
+     */
+    @Incubating
+    default Optional<List<WriteTrait>> writeTraits(EntityManagerFactory emf, Class<?> entity, Set<String> paths) {
         return Optional.empty();
     }
 

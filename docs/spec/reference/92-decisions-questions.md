@@ -6259,6 +6259,47 @@ of `find` in the same transaction. Otherwise bind every key column in native SQL
 The checks leave `persist` with `insertable = false` and single-key inserts inside JSON unchanged.
 R-WRT-14, R-WRT-30, R-WRT-34, R-VND-13, AC-WRT-64, AC-VND-32.
 
+**D-435 — Ask for mapping facts once per write (M52.54, 2026-12-30).**
+An insert into a concrete `TABLE_PER_CLASS` parent with subclasses reported one row but stored only
+the id. Both named nullable columns were null on H2 and MySQL with Hibernate 7.4. PostgreSQL on 7.4
+and all three databases on 6.6 stored both values. `MultiTableInsertTest` checks the provider's
+count and reads the stored columns over JDBC on both lines.
+
+- A write promises what it names (INV-11, R-WRT-54). Keep the existing metamodel, value and type
+  checks. Ask once per write before a flush, key draw or statement. For inserts ask after metamodel
+  validation, immediately before checking the target, including on a repeat execution where the
+  surrounding checks are cached. Advice about ids, overlap, conflicts or to-one values cannot fix
+  a refused root. Other forms ask after their existing checks.
+  Cache the reading per factory and entity. One table in `core` decides for every kind and form.
+  An unlisted pair is refused. Keep the same entries across databases and provider versions.
+- Use a list of traits so a new kind needs no new SPI method or record component. A present empty
+  list reports no traits. Until M52.58, no answer preserves the existing write behaviour and adds
+  no refusal. Existing providers inherit that default (R-VND-13). Keep the original `JOINED` and
+  table-name checks in `InsertTarget.unsupportedMappings` until M52.58 for providers that delegate
+  inserts alone. When both report the mapping, the gate's message wins (`InsertVendorFactsTest`
+  and `WriteTraitsTest` on both Hibernate lines).
+- Ask `AbstractEntityPersister.isMultiTable()` on 6.6 and `AbstractEntityPersister.hasMultipleTables()`
+  on 7.4 in the Hibernate module. This includes `JOINED`, a single-table mapping spanning several tables and an
+  abstract `TABLE_PER_CLASS` entity or one with subclasses.
+- Refuse bulk inserts and both conflict actions on these targets with `MQ1805`. This deliberately
+  gives up correct inserts into concrete parents on some databases. Use `persist` for a concrete parent,
+  or insert a concrete leaf when that is the intended type. `MultiTableInsertTest` exercises both.
+  For a secondary table or a to-one join table, the table-count answer does not distinguish the two.
+  Name both possibilities (see `JoinedTargetWriteTest` on 6.6 and 7.4).
+- Require both `AbstractEntityPersister.isAbstract()` and an abstract Java class on 6.6 and 7.4.
+  A concrete class marked abstract in `hbm.xml` can still be persisted and loaded (`WriteTraitsTest`).
+  Refuse all inserts and `persist` on an abstract target with `MQ1805`. Give this reason
+  first even if the root also writes several tables. Insert a concrete subclass written through one
+  table or use `persist` on the concrete subclass. `MultiTableInsertTest` checks all three inheritance
+  strategies and both rewrites on both lines. Updates and deletes by either route keep running.
+  An abstract root with `@DiscriminatorFormula` stays refused even when a given row would work,
+  because its values determine which concrete class owns it.
+- For `doUpdate`, update the concrete subclass first, then insert or persist it if no row changed
+  (`MultiTableInsertTest`). On Hibernate 6.6 and 7.4, `BaseSqmToSqlAstConverter.visitConflictClause`
+  supplies no predicate consumer for the discriminator of a `SINGLE_TABLE` subclass.
+
+R-WRT-26, R-WRT-54, R-ERR-07, AC-WRT-65, AC-VND-33, AC-INS-43, AC-ERR-06.
+
 ## 2. Open questions
 
 **Q-1 — Project name and coordinates.** Resolved by D-77.

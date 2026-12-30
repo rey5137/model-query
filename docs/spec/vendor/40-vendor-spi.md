@@ -63,6 +63,12 @@ public interface ProviderSupport {                             // what a persist
             String toOne) {
         return Optional.empty();                              // R-VND-13, D-434
     }
+
+    @Incubating
+    default Optional<List<WriteTrait>> writeTraits(EntityManagerFactory emf, Class<?> entity,
+            Set<String> paths) {
+        return Optional.empty();                              // R-VND-13, D-435
+    }
 }
 ```
 
@@ -194,6 +200,22 @@ A column in a `JOINED` parent qualifies below the first to-one. Do not
 follow another key into its id, a non-id reference or a required join (`ForeignKeyColumnCountTest`,
 `NestedKeyTest`).
 
+`ProviderSupport.writeTraits(emf, entity, paths)` is asked once per write for the target entity and
+the attribute paths it writes. For inserts this follows metamodel validation and precedes the target,
+overlap, conflict and to-one checks. Other forms ask after their existing checks. Report root facts
+even for an empty set of paths. The default
+`Optional.empty()` means no answer. A present empty list means the provider checked and found no
+traits to report. The provider caches the mapping facts per factory and entity, so a repeated write
+needs no new mapping read (D-435).
+
+Each `WriteTrait` carries a kind (an enum in `core`), a path (empty for the root) and detail for the
+diagnostic. The provider describes the mapping. R-WRT-54 decides which writes can run.
+For the root written through several tables, the Hibernate module asks the entity persister's
+`isMultiTable()` on 6.6 or `hasMultipleTables()` on 7.4. It reports enough detail to distinguish
+a `TABLE_PER_CLASS` parent from a `JOINED`, secondary-table or to-one join-table mapping for R-ERR-07.
+Independently, report an abstract target only when the persister's `isAbstract()` is true and the
+Java class is abstract on both lines. An XML mapping alone can mark a concrete class abstract.
+
 **R-VND-14** Bulk inserts split the database facts from the provider mechanism as R-VND-12 does (D-117).
 `ProviderSupport#inserts()` returns an `Optional<InsertSupport>`, empty by default; `InsertSupport` lives in `jpa.spi`
 and uses `jakarta.persistence` types only (INV-7):
@@ -217,8 +239,12 @@ default <E> Query insertValues(EntityManager em, Class<E> entity, List<String> a
 ```
 
 `IdGeneration` is sealed: `Assigned`, `Identity`, `Sequence(boolean physical, int increment)`, `Table`, `Uuid` and
-`Other(String generatorClass)`. `unsupportedMappings` names each mapping of the root no bulk insert writes (`JOINED`
-inheritance, a `@SecondaryTable`, a composite id with generated parts, `@MapsId`). `ConflictClause<E>` carries
+`Other(String generatorClass)`. `unsupportedMappings` reports a composite id with generated parts or
+`@MapsId`. Until M52.58 it also keeps the original `JOINED` and multiple-table-name checks for
+providers that delegate insert support without forwarding `writeTraits`. The latter check reports
+`a @SecondaryTable` even for a join table. R-VND-13 reports abstract targets and roots written
+through several tables first, so its diagnostic takes precedence when the provider answers (D-435).
+`ConflictClause<E>` carries
 `keyAttributes()`, `doNothing()` and `Optional<Predicate> update(Root<E> target, Root<E> excluded, CriteriaBuilder,
 ConflictClause.Assignments assign)`, where `Assignments` takes `value(Path<?>, Object)`, a value the implementation
 binds as the path's type, and `expression(Path<?>, Expression<?>)`. Under inline value handling (R-VND-28, D-179) the predicate `update` returns may hold criteria parameters the engine binds on the `Query` that `insertValues` returns, so the implementation renders it into that same statement, not into native SQL text, and calls `update` once per `insertValues` call, using that call's predicate. `insertSelect` binds each of `constants`, the
@@ -1031,7 +1057,7 @@ explicitly (`likeIgnoreCase`, `nullsFirst`), and the library renders it the same
 | AC-VND-08 | On PostgreSQL, the profile's fetch size reaches the streamed statement through `model-query-hibernate`'s `resultStream`, so the driver reads by cursor; without a `ProviderSupport` it reads the result at once (R-VND-12). |
 | AC-VND-09 | With no `ProviderSupport`, `stream` logs one `WARN` per factory however many streams run; with one, none, and `resultStream` receives the size the profile chose: the configured size, or `Integer.MIN_VALUE` for MySQL row-by-row (R-VND-12). |
 | AC-VND-10 | `model-query-hibernate`'s `tablesOf` reports every table reading an entity touches, unquoted and qualified with the default schema: a joined subclass's supertable, which a second entity on it shares, a secondary table and a table-per-class parent's subclass tables; the same for two entities on one table; and none for a type that is not an entity (R-VND-13). |
-| AC-VND-11 | `model-query-hibernate`'s `InsertSupport` reports each D-116 probe root's generator (assigned, `IDENTITY`, a sequence with its increment and whether a database sequence backs it, table, UUID, an `@IdClass` with no generated part as assigned) and its unsupported mappings (`JOINED`, `@SecondaryTable`, `@MapsId`, a generated composite part); draws distinct keys from a pooled sequence, a table and a UUID generator and refuses `IDENTITY`; reports `doNothingRendered` true on Hibernate 7 and on 6.x except on H2; and counts the version seed as one bind per row, on every Tier-1 vendor (R-VND-14). |
+| AC-VND-11 | Check the insert support on every Tier-1 vendor (R-VND-14, D-116). |
 | AC-VND-12 | `maxValuesRows()` defaults to 1,000, `conflictTargetHonoured()` to false and `conflictWhereSeesEarlierAssignments()` to true, `ProviderSupport#inserts()` to empty; the built-in profiles carry `vendor/41` §2's values (R-VND-14). |
 | AC-VND-13 | `LockSupport.rendered` is per dialect on both Hibernate lines (H2's `NO_WAIT`/`SKIP_LOCKED` refused on 6.6, allowed only for `exclusive()` on 7.x); a lock with no `locks()`, an unrendered wait, or a multi-table root is `MQ4010`; `apply` sets the lock mode, the Hibernate timeout hint and `followOnLocking=false` (R-VND-15, `engine/20` R-EXE-14). |
 | AC-VND-14 | `ProviderSupport#returning()` and `VendorProfile#returning(WriteStatement)` default to empty, so a write whose factory has neither is `MQ4011` at method entry; the built-in H2 profile reports `DELTA_TABLE` and PostgreSQL `SUFFIX` for update and delete, MySQL nothing; `model-query-hibernate`'s `ReturningSupport.rendered` is true on both Hibernate lines for a single-table entity and false for a `@SecondaryTable` root, the statement-aware overload delegates by default and Hibernate refuses deletes for soft delete or a separate collection table anywhere in the hierarchy but allows a plain `mappedBy` one-to-many, and `rows` returns the columns of a changed row as a read tuple holds them; the translated SQL per line and dialect is `vendor/41` §7's (R-VND-17, R-WRT-50). |
@@ -1051,6 +1077,22 @@ explicitly (`likeIgnoreCase`, `nullsFirst`), and the library renders it the same
 | AC-VND-30 | On both lines, a mapping file's plain hierarchy is admitted as the annotated one; its null or not-null discriminator value is refused; its secondary table and its forced discriminator are a variant on `SINGLE_TABLE` and refused on `JOINED`; a to-one's join table, in a file or annotated, leaves a `JOINED` hierarchy admitted with its rows unless it has a secondary table too; its subtype restriction fails bootstrap on 7.4 and is dropped by 6.6 (R-VND-26, D-399). Tests: `ac_vnd_30_*`. |
 | AC-VND-31 | On both lines the width agrees with physical keys and is empty where unproven (R-VND-13, D-433). |
 | AC-VND-32 | Report key storage and detect a join inside the key on both lines (R-VND-13, D-434). |
+| AC-VND-33 | Ask for write traits once per write and reuse the mapping facts (R-VND-13, D-435). |
+
+For AC-VND-33, count calls with a stub for every R-WRT-54 form, including repeated writes and writes
+with several chunks, `insertReturningKeys` and all three forms returning rows. Distinguish a provider
+inheriting the default from one reporting an empty list. Persist and read back a concrete Java
+class marked abstract in an XML mapping.
+On both Hibernate lines check the root trait against the persister and verify reuse per factory and entity.
+
+For AC-VND-11, Hibernate's `InsertSupport` reports each probe root's generator (assigned, `IDENTITY`,
+a sequence with its increment and whether a database sequence backs it, table, UUID, an `@IdClass`
+with no generated part as assigned) and unsupported mappings (`@MapsId`, a generated composite part,
+a `JOINED` root and leaf and a secondary table). A provider delegating only insert support still
+refuses `JOINED` and secondary-table inserts before any flush or statement until M52.58.
+It draws distinct keys from a pooled sequence, a table and a UUID generator and refuses `IDENTITY`.
+It reports `doNothingRendered` true on Hibernate 7 and on 6.x except on H2, and counts the version
+seed as one bind per row. Also check `JOINED` and `@SecondaryTable` through AC-VND-33.
 
 For AC-VND-32, check a nested always-joined target with `NestedKeyTest`, ownership and primary key references
 with `SpecialValueTest` and member counts inside JSON and struct columns with `AggregateValueTest`.
