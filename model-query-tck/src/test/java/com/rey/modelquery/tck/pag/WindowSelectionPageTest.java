@@ -9,9 +9,11 @@ import com.rey.modelquery.annotations.WindowFunction;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.Correlated;
 import com.rey.modelquery.core.CountMode;
+import com.rey.modelquery.core.Enricher;
 import com.rey.modelquery.core.EntityJoin;
 import com.rey.modelquery.core.ExportOptions;
 import com.rey.modelquery.core.Expr;
+import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.KeysetSpec;
 import com.rey.modelquery.core.Limit;
 import com.rey.modelquery.core.ModelQuery;
@@ -232,7 +234,7 @@ class WindowSelectionPageTest {
         });
     }
 
-    /** {@code byKeys} and {@code one} refuse the repeated key as they do under a selected column (R-PAG-26). */
+    /** Fetch work, byKeys and one all need a unique key (R-PAG-26). */
     @ParameterizedTest(name = "{0}")
     @MethodSource("targets")
     void ac_pag_27_a_key_repeated_by_a_window_s_to_many_join_is_refused_as_a_selected_column_s(TckTarget target)
@@ -244,9 +246,15 @@ class WindowSelectionPageTest {
             var softly = new SoftAssertions();
             fields.forEach((label, field) -> {
                 var query = selecting(field, false).build();
+                var plan = FetchPlan.of(query.select()).enrich(Enricher.of(rows -> {
+                    throw new AssertionError("repeated keys must be refused before enrichment");
+                }));
+                var enriched = selecting(field, false).fetch(plan).build();
                 for (ThrowingCallable call : List.<ThrowingCallable>of(() -> x.byKeys(query, List.of(1L)),
-                        () -> x.one(query, 1L))) {
-                    softly.assertThatThrownBy(call).as(label).isInstanceOf(ModelQueryExecutionException.class)
+                        () -> x.one(query, 1L), () -> x.list(enriched, Limit.unlimited()))) {
+                    softly.assertThatThrownBy(call).as(label)
+                            .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                    e -> assertThat(e.code()).isEqualTo(MqCode.MQ2213))
                             .hasMessageStartingWith("MQ2213: ");
                 }
             });

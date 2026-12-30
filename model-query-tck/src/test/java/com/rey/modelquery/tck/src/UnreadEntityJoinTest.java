@@ -27,11 +27,13 @@ import com.rey.modelquery.core.PageSpec;
 import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.PrimaryKeyFirst;
 import com.rey.modelquery.core.QueryParam;
+import com.rey.modelquery.core.RenderOptions;
 import com.rey.modelquery.core.SelectField;
 import com.rey.modelquery.core.SelectSet;
 import com.rey.modelquery.core.SubSelect;
 import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.core.WindowField;
+import com.rey.modelquery.hibernate.HibernateProviderSupport;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
 import com.rey.modelquery.tck.fch.FetchTestSupport;
@@ -51,6 +53,7 @@ import java.util.List;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import org.hibernate.query.sqm.tree.from.SqmFrom;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -242,7 +245,7 @@ class UnreadEntityJoinTest {
         int links() {
             return switch (this) {
                 case ANCHOR -> 2;
-                case WHERE, OR, NOT, NOT_EXISTS, EXPRESSION, WINDOW, LEFT, INNER, FILTERED -> 1;
+                case WHERE, OR, NOT, NOT_EXISTS, EXPRESSION, WINDOW, INNER, FILTERED -> 1;
                 default -> 0;
             };
         }
@@ -285,8 +288,8 @@ class UnreadEntityJoinTest {
             case EXPRESSION -> Expr.concat(name, "!");
             case WINDOW -> WindowField.of(View.class, WindowFunction.ROW_NUMBER, Long.class, null,
                     List.of(name), List.of(ID.asc()), WindowFrame.NONE);
-            case LEFT, INNER -> code(TableField.join(table, "parent",
-                    test == CountCase.LEFT ? JoinType.LEFT : JoinType.INNER)).named("parentCode");
+            case LEFT -> minimal ? null : code(TableField.join(table, "parent", JoinType.LEFT)).named("parentCode");
+            case INNER -> code(TableField.join(table, "parent", JoinType.INNER)).named("parentCode");
             case CHILD_ROWS -> code(CHILDREN).named("childCode");
             default -> null;
         };
@@ -351,6 +354,58 @@ class UnreadEntityJoinTest {
         }
     }
 
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("targets")
+    void ac_src_96_a_left_path_below_an_entity_join_leaves_only_the_joins_the_count_reads(TckTarget target)
+            throws SQLException {
+        var sql = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = KeyJoinFixture.factory(scratch.database(), statement -> {
+                    sql.add(statement);
+                    return statement;
+                }, Node.class)) {
+            factory.inTransaction(session -> nodes().forEach(session::persist));
+            factory.inTransaction(session -> {
+                var x = ModelQueryExecutor.create(session, Node.class, ModelQueryConfig.defaults());
+                var options = RenderOptions.portable().withMetamodel(factory.getMetamodel())
+                        .withEntityJoinRenderer(new HibernateProviderSupport().entityJoins().orElseThrow());
+                var link = link("target", JoinKind.LEFT, ROOT);
+                var parent = code(TableField.join(link.root(), "parent", JoinType.LEFT)).named("parentCode");
+                for (boolean filtered : List.of(false, true)) {
+                    var builder = ModelQuery.builder(ROOT, row -> new View(null, row.get(parent)))
+                            .joinEntity(link).select(SelectSet.of(parent)).orderBy(parent.asc());
+                    if (filtered) {
+                        builder = builder.where(f -> f.eq(parent, "n1"));
+                    }
+                    var query = builder.build();
+                    var count = query.buildCount(factory.getCriteriaBuilder(), options);
+                    assertThat(count.selection().fields()).isEmpty();
+                    assertThat(count.query().getOrderList()).isEmpty();
+                    var root = (SqmFrom<?, ?>) count.query().getRoots().iterator().next();
+                    assertThat(root.getSqmJoins()).hasSize(filtered ? 1 : 0);
+                    if (filtered) {
+                        assertThat(root.getSqmJoins().get(0).getJoins())
+                                .extracting(join -> join.getJoinType() + " " + join.getAttribute().getName())
+                                .containsOnly("LEFT parent");
+                    }
+                    sql.clear();
+                    var rows = x.list(query, Limit.unlimited());
+                    assertThat(rows).hasSize(filtered ? 1 : 5);
+                    assertThat(sql).singleElement().asString().contains("link_id", "parent_id");
+                    sql.clear();
+                    assertThat(x.count(query)).isEqualTo(rows.size());
+                    assertThat(sql).singleElement();
+                    assertThat(LINK.matcher(sql.get(0)).results().count()).isEqualTo(filtered ? 1 : 0);
+                    assertThat(sql.get(0).split("parent_id", -1)).hasSize(filtered ? 2 : 1);
+                    sql.clear();
+                    var customized = builder.customize((spec, ctx, criteria, cb, phase) -> { }).build();
+                    assertThat(x.count(customized)).isEqualTo(rows.size());
+                    assertThat(sql).singleElement().asString().contains("link_id");
+                }
+            });
+        }
+    }
+
     private static void checkCount(ModelQueryExecutor<Node> x, List<String> sql, CountCase test, long expected) {
         var query = counted(test, Plan.CONTENT);
         sql.clear();
@@ -371,7 +426,6 @@ class UnreadEntityJoinTest {
         switch (test) {
             case SEMI -> assertThat(count).contains("exists(", "parent_id");
             case CHILD_ROWS -> assertThat(count).contains("parent_id").doesNotContain("exists(");
-            // Hibernate omits the unread LEFT relationship below the retained entity join (D-315).
             case LEFT -> assertThat(count).doesNotContain("parent_id");
             case INNER -> assertThat(count).contains("parent_id");
             case NOT_EXISTS -> assertThat(count).contains("parent_id").containsPattern("not[ (]+exists");
@@ -504,7 +558,7 @@ class UnreadEntityJoinTest {
         }
         int expected = plan == Plan.CUSTOMIZED ? shape.chain().size() + 1
                 : reader.reads() ? shape.chain().size() : shape.mandatory();
-        boolean plain = reader == Reader.SELECT || reader == Reader.ORDER;
+        boolean plain = reader == Reader.SELECT || reader == Reader.ORDER || reader == Reader.LEFT;
         int counted = plan != Plan.CUSTOMIZED && plain ? shape.mandatory() : expected;
         assertThat(sql).as(label).isNotEmpty().allSatisfy(statement ->
                 assertThat(LINK.matcher(statement).results().count()).as("%s: %s", label, statement)

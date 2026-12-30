@@ -20,7 +20,9 @@ import jakarta.persistence.criteria.Root;
 import jakarta.persistence.criteria.Selection;
 import jakarta.persistence.criteria.Subquery;
 import jakarta.persistence.metamodel.EntityType;
+import jakarta.persistence.metamodel.ManagedType;
 import jakarta.persistence.metamodel.PluralAttribute;
+import jakarta.persistence.metamodel.SingularAttribute;
 import jakarta.persistence.metamodel.Type;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -29,6 +31,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -125,6 +128,7 @@ public final class ModelQuery<E, K, M> {
     /** What {@code MODEL} and {@code MODEL_BY_KEYS} select, and what {@code PRIMARY_KEY} selects; fixed per query. */
     private final List<SelectField<M, ?>> modelColumns;
     private final StatementFields<M> contentFields;
+    private final Set<ColumnField<?, ?, ?>> countCandidates;
     private final StatementFields<M> countFields;
     private final RowSelection keySelection;
     private final Function<Row, M> mapping = this::toModel;
@@ -199,30 +203,101 @@ public final class ModelQuery<E, K, M> {
                 Optional.ofNullable(primaryKey), List.copyOf(orderBy), keyset, List.copyOf(groupBy), grouped);
         this.modelColumns = List.copyOf(selected());
         this.keySelection = primaryKey == null ? null : RowSelection.of(primaryKey.columns());
-        Set<JoinKey> candidates = findSkippableJoins();
+        boolean eligible = customizer == null && lock == null && source == null && joinedSources.isEmpty();
+        Set<JoinKey> candidates = eligible ? findSkippableJoins() : Set.of();
+        Set<ColumnField<?, ?, ?>> drops = eligible && !grouped ? countCandidates(candidates) : Set.of();
+        if ((!candidates.isEmpty() || !drops.isEmpty()) && TreatChecks.treated(this)) {
+            candidates = Set.of();
+            drops = Set.of();
+        }
         this.contentFields = statementFields(modelColumns, orderBy, candidates);
-        this.countFields = countFields(candidates);
+        this.countCandidates = drops;
+        this.countFields = countFields(drops, candidates);
     }
 
     private record StatementFields<M>(RowSelection selection, List<OrderField<M, ?>> orders, Set<JoinKey> skippable) {}
 
-    private StatementFields<M> countFields(Set<JoinKey> candidates) {
-        if (grouped || candidates.isEmpty()) {
-            return contentFields;
-        }
+    private Set<ColumnField<?, ?, ?>> countCandidates(Set<JoinKey> candidates) {
+        // Filters.add can inspect joins already made by the selection or order (R-EXE-05).
+        boolean keepPaths = hasCustomPredicate(conditions.where());
         // The model selection includes every order field, key and presence column (R-QRY-04).
-        var retained = modelColumns.stream().filter(field -> !dropFromCount(field, candidates)).toList();
-        if (retained.size() == modelColumns.size()) {
+        // Equal columns can carry different on(...) conditions. Check each occurrence.
+        Set<ColumnField<?, ?, ?>> drops = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (var field : modelColumns) {
+            if (field instanceof ColumnField<?, ?, ?> column && column.liftedFrom().isEmpty()
+                    && (!keepPaths || column.table().parent() == null)
+                    && leftPath(column.table(), candidates)) {
+                drops.add(column);
+            }
+        }
+        return Collections.unmodifiableSet(drops);
+    }
+
+    private static boolean hasCustomPredicate(List<Condition> terms) {
+        for (var term : terms) {
+            if ((term.kind() == Condition.Kind.CUSTOM && !term.isolated())
+                    || hasCustomPredicate(term.children())
+                    || term.subSelect().map(sub -> hasCustomPredicate(sub.conditions())).orElse(false)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean leftPath(TableField<?, ?> table, Set<JoinKey> candidates) {
+        TableField<?, ?> node = table;
+        while (node.parent() != null) {
+            if (node.key().type() != JoinType.LEFT || !node.key().alias().isEmpty() || node.hasCondition()
+                    || joinFilters.containsKey(node)) {
+                return false;
+            }
+            node = node.parent();
+        }
+        return node.isJoinedEntity() ? candidates.contains(node.key())
+                : table.parent() != null && !node.isSource() && node.rootEntity().isAssignableFrom(root.rootEntity());
+    }
+
+    private StatementFields<M> countFields(Set<ColumnField<?, ?, ?>> drops, Set<JoinKey> candidates) {
+        if (drops.isEmpty()) {
             return contentFields;
         }
-        var orders = orderBy.stream().filter(order -> !dropFromCount(order.column(), candidates)).toList();
+        var retained = modelColumns.stream().filter(field -> !drops.contains(field)).toList();
+        var orders = orderBy.stream().filter(order -> !drops.contains(order.column())).toList();
         return statementFields(retained, orders, candidates);
     }
 
-    /** Only the join's own plain columns: a path below it can change the number of rows (R-EXE-05). */
-    private static boolean dropFromCount(SelectField<?, ?> field, Set<JoinKey> candidates) {
-        return field instanceof ColumnField<?, ?, ?> column && column.liftedFrom().isEmpty()
-                && candidates.contains(column.table().key());
+    /** Keep any path or leaf the statement's mappings cannot prove safe to skip (R-EXE-05). */
+    private StatementFields<M> mappedCountFields(Root<E> from, JoinContext joins) {
+        Set<ColumnField<?, ?, ?>> dropped = null;
+        for (var column : countCandidates) {
+            var table = column.table();
+            if (!joins.omitsEntityJoin(table.key().root())
+                    && !column.plainAttribute(toOneTarget(table, from.getModel(), joins))) {
+                if (dropped == null) {
+                    dropped = Collections.newSetFromMap(new IdentityHashMap<>());
+                    dropped.addAll(countCandidates);
+                }
+                dropped.remove(column);
+            }
+        }
+        return dropped == null ? countFields : countFields(dropped, countFields.skippable());
+    }
+
+    private static ManagedType<?> toOneTarget(TableField<?, ?> table, EntityType<?> root, JoinContext joins) {
+        if (table.parent() == null) {
+            return table.isJoinedEntity() ? joins.joinedEntityType(table) : root;
+        }
+        var parent = toOneTarget(table.parent(), root, joins);
+        if (parent == null) {
+            return null;
+        }
+        try {
+            var attribute = parent.getAttribute(table.key().attribute());
+            return attribute instanceof SingularAttribute<?, ?> single && single.isAssociation()
+                    && single.getType() instanceof ManagedType<?> target ? target : null;
+        } catch (IllegalArgumentException e) {
+            return null; // Let normal path resolution diagnose an unmapped step.
+        }
     }
 
     private StatementFields<M> statementFields(List<SelectField<M, ?>> fields, List<OrderField<M, ?>> orders,
@@ -250,8 +325,7 @@ public final class ModelQuery<E, K, M> {
      * join, a lock, a source or joined source, or a treated node.
      */
     private Set<JoinKey> findSkippableJoins() {
-        if (entityJoins.isEmpty() || customizer != null || lock != null || source != null
-                || !joinedSources.isEmpty()) {
+        if (entityJoins.isEmpty()) {
             return Set.of();
         }
         var skippable = new HashSet<JoinKey>();
@@ -261,7 +335,7 @@ public final class ModelQuery<E, K, M> {
             }
         }
         joinFilters.keySet().forEach(filtered -> skippable.remove(filtered.key()));
-        return skippable.isEmpty() || TreatChecks.treated(this) ? Set.of() : Set.copyOf(skippable);
+        return Set.copyOf(skippable);
     }
 
     /**
@@ -911,6 +985,12 @@ public final class ModelQuery<E, K, M> {
                     new Walk(statement.checks(), source, null));
         }
         BuiltQuery<M> built = assembleEntity(cb, phase, options, fields, associationKey, parentKey, ranked, Set.of());
+        if (fields != contentFields && built.joins().hasRightJoin()) {
+            // A RIGHT association join in the count statement's own FROM clause (not one inside a sub-select)
+            // can change the rows when a LEFT join moves across it (R-EXE-05).
+            fields = contentFields;
+            built = assembleEntity(cb, phase, options, fields, null, null, null, Set.of());
+        }
         if (associationKey != null || parentKey != null || ranked != null || fields.skippable().isEmpty()) {
             return built;
         }
@@ -940,6 +1020,9 @@ public final class ModelQuery<E, K, M> {
             joins.omitEntityJoins(modelName(), omitted);
         }
         Walk walk = joinSources(query, joins, from, from, fields.skippable());
+        if (fields != contentFields) {
+            fields = mappedCountFields(from, joins);
+        }
         return assemble(query, joins, phase, null, List.of(), walk, false, fields);
     }
 

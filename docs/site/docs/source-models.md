@@ -842,11 +842,15 @@ var query = ModelQuery.builder(ORDERS, row -> new Row(row.get(ID), row.get(name)
   joined source or treated node keeps all joins, as do child statements.
   This applies to content and its count, both primary-key-first steps, keyset pages, `byKeys` rounds, single-row
   calls, export pages, streams and fetch parents. SQL can vary with the fetch plan and filter values.
-  The engine builds a statement twice only when it omits a join. Resolve a table or column through the context
-  to read it. Walking the provider's joins does not keep one.
+  Resolve a table or column through the context to read it. Walking the provider's joins does not keep one.
 - **Separate totals.** If you select or sort by a joined customer's name, an ungrouped count can omit that
-  customer's join under the same conditions. Filtering by the name keeps the join. So does using it in an
-  expression or window, following a path below the customer, or anchoring another required join on the customer.
+  customer's join under the same conditions. This also works for the customer's region name if each step
+  below the customer is a `LEFT` to-one without an alias, `on(...)` or active `joinFilter`. A `Filters.add`
+  anywhere in `where` keeps the path to the region because the callback can inspect the joins. Columns
+  directly on the customer still qualify for omission under the same entity join rule. A `RIGHT`
+  association join in the count statement's own `FROM` clause (not one inside a sub-select) keeps the
+  original columns. Filtering by the name keeps the join. So does using it in an expression or window,
+  or anchoring another required join on the customer.
   An inline total shares the joins of the statement that carries it. Bind limits, cursor preflight and key
   chunk sizes reflect the SQL that runs, so an omitted join's `when` value costs no bind.
 - **Join placement.** Column-anchored joins attach to the statement root after the joined sources and their

@@ -438,6 +438,33 @@ public sealed class ColumnField<M, T, C> implements ScalarField<M, C> permits Or
         return path;
     }
 
+    /** A count can skip only a known, readable leaf that needs no association or element resolution. */
+    boolean plainAttribute(ManagedType<?> owner) {
+        if (owner == null || attribute.equals(ELEMENT)) {
+            return false;
+        }
+        String[] segments = attribute.split("\\.", -1);
+        for (int i = 0; i < segments.length; i++) {
+            Attribute<?, ?> found;
+            try {
+                found = owner.getAttribute(segments[i]);
+            } catch (IllegalArgumentException e) {
+                return false; // Leave diagnostics to path(JoinContext).
+            }
+            if (!(found instanceof SingularAttribute<?, ?> single) || single.isAssociation()) {
+                return false;
+            }
+            if (i == segments.length - 1) {
+                return single.getJavaType() != null && reads(attributeType, single.getJavaType());
+            }
+            if (!(single.getType() instanceof ManagedType<?> embedded)) {
+                return false;
+            }
+            owner = embedded;
+        }
+        return false;
+    }
+
     /** Whether this column reads {@code idName}, the id, of a plain query root over exactly {@code entity}. */
     private boolean readsRootId(Class<?> entity, String idName) {
         return liftedFrom == null && attribute.equals(idName) && table.isPlainRootOf(entity);

@@ -34,17 +34,19 @@ skipped. A fetch plan runs on the content only, after the `NO_COUNT` probe row i
 (`api/15` R-FCH-09).
 
 **R-EXE-15** *(D-177, `@Incubating`)* `CountMode.INLINE_COUNT` is a request about *how* to count, not *whether*: its
-`Slice` reports the same total and `hasNext` as `COUNT`'s, always (R-EXE-02's guarantees unchanged). It is opt-in and
+`Slice` reports the same total and `hasNext` as `COUNT`'s under the key guarantees of R-SRC-28. It is opt-in and
 never a default; the Spring Data repository default stays `COUNT`, and `ModelPage` reads `Slice.total` unchanged. The
 window counts the whole result before the page's `LIMIT`, so the database can't stop early: on a large, unselective
 result `COUNT` can be faster. The user chooses the mode; there is no automatic performance fallback.
 
 The window is `count(1) over ()`, rendered through `SourceRenderer#window(cb, WindowSpec(COUNT, cb.literal(1), [], [],
 NONE))` (`api/17` R-SRC-04) and gated by `ProviderSupport#inlineCounts(emf)` and a source renderer (`vendor/40`
-R-VND-27). The page statement carries it only when it returns exactly the rows `COUNT` counts: when the `Counting` that
-`page` builds for `COUNT` (after the customizer, so a customizer's `distinct()` or to-many join is seen) is the content
-statement itself with its selection replaced by `count(root)` or `count(1)`, or is the database-side count of its
-groups (R-EXE-03). A grouped outer query over a plain chain also admits the window when the provider supplies a
+R-VND-27). The page statement can carry the window when its rows before pagination have the same multiplicity
+as the rows or groups counted by `COUNT`. Determine this after the customizer so its `distinct()` or to-many
+join is seen. A separate count can have a different `FROM` clause under R-EXE-05. Omitting an unread join
+preserves multiplicity under R-SRC-28's uniqueness promise. If a trusted key has duplicates, the window can
+count repeated content rows that the separate count never joins. For groups, use the database-side count
+of groups (R-EXE-03). A grouped outer query over a plain chain also admits the window when the provider supplies a
 grouped count via `countQuery()` (D-299). The content statement retains every CTE even though the separate count
 reads the groups client-side. A grouped outer query over a single source root falls back to the separate
 streamed count (D-307).
@@ -59,10 +61,10 @@ The fallback reads the total from `COUNT`'s statements. It applies:
    `GROUPED_COUNT` treat site), conservatively, even where the content statement would count correctly; an ungrouped
    query over a source carrying checks falls back too, since `COUNT`'s one row reads the checks where an empty page
    leaves them unread (R-SRC-08);
-4. where `COUNT`'s statement is not the content statement with its selection replaced: `count(distinct root)` over a
-   to-many join that no selected column reads, a customizer's or one a shape R-EXE-16 excludes keeps (a filter's
-   own renders as a semi-join, which `COUNT` counts by `count(root)`) (R-EXE-04), a treated, ungrouped root, which `COUNT` counts on a
-   freshly built statement (R-EXE-05, D-154), and a primary-key-first page whose step-1 key query carries a to-many
+4. where equal row multiplicity is unproven. This includes `count(distinct root)` over a to-many join that
+   no selected column reads, added by a customizer or retained because R-EXE-16 excludes the shape. A filter-only
+   semi-join still allows `count(root)` (R-EXE-04). It also includes a treated, ungrouped root, which `COUNT` counts
+   on a fresh statement (R-EXE-05, D-154), and a primary-key-first page whose step-1 key query carries a to-many
    join (a customizer's `LEFT` join in the `PRIMARY_KEY` phase alone, which R-PAG-15 admits), which repeats keys
    `COUNT` counts once;
 5. on a page past the end: no row, offset above 0.
@@ -190,10 +192,20 @@ source that carries checks selects them beside what it counts, on its own statem
 `count(*)` on Hibernate, where the root is eligible, else `count(root.<id>)`; a source root counts `count(1)`.
 
 *(D-437)* For a separate count of an ungrouped entity query without a treat, lock, customizer or joined source,
-first remove from the model selection and order each plain `ColumnField` directly on an entity join eligible for
-omission under R-SRC-24. This includes implicit columns. Keep lifted columns, expressions, windows, aggregates and
-every path below the join. Apply R-SRC-24 again to these reads, the predicates and the dependencies of retained
-joins. The count can therefore omit a join that content reads only to project or sort by its own columns.
+shorten the model selection and order only where resolving a plain `ColumnField` (including an implicit one)
+would add only unread joins. The column must be directly on an entity join eligible under R-SRC-24 or reached
+from one or the query root through `LEFT` to-one steps with no active `joinFilter`, `on(...)` or alias at any
+step. If `where` contains `Filters.add` at any depth, including inside `or`, `not`, `exists` or a sub-select,
+keep every column reached through a relationship. The callback can inspect joins made by earlier reads.
+Columns directly on an entity join still follow R-SRC-24. An isolated predicate has its own root.
+Check the mappings on each build, including the leaf. It must be a singular non-association attribute
+of a type the column can read, including through embedded values and ids. If any check is inconclusive,
+resolve the column normally, preserving all refusals. Keep root columns, lifted columns, expressions,
+windows and aggregates. A `RIGHT` association join in the count statement's own `FROM` clause (not one inside
+a sub-select) requires the full selection and order to preserve join order. This includes association joins
+made by callbacks. Rebuild with those lists if necessary. Otherwise only
+omitting an entity join requires another build. Predicates resolve their paths as in R-FLT-10. Apply R-SRC-24
+to the remaining reads and the dependencies of retained joins.
 An empty selection needs no model mapping. R-EXE-16 uses the remaining fields, R-EXE-04 counts rows when one
 reads through a collection, and R-AGG-19 uses the count statement's own joins. An inline total uses its host
 statement's joins. Grouped and source counts keep their existing builds.
@@ -208,7 +220,8 @@ rows when a selected column is read through one, as R-EXE-04). A treated column 
 absent from it. The customizer runs on it as on `MODEL`. A grouped query keeps its count of groups. A direct `count(q)` on a query with an `orderBy` logs one `WARNING`
 per definition (D-201), `<Model>: count(query) ignores the query's orderBy`; the count `page` runs for its total logs
 nothing, since `page` uses the order (D-126). `count` refuses a locked query with `MQ2211` (R-EXE-14): a count returns
-no row to lock. An unread to-one `LEFT` join stays in the Criteria statement of the count and is omitted from the SQL by the provider; an `INNER` one stays (D-315).
+no row to lock. The ordinary count omits eligible unread paths from Criteria itself. The primary-key-first key
+step still relies on the provider to omit its unread to-one `LEFT` join from SQL (D-315).
 
 ## 4. Limits and validation
 

@@ -14,6 +14,7 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.ManyToOne;
+import jakarta.persistence.MappedSuperclass;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.JoinType;
@@ -23,6 +24,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
@@ -50,6 +54,10 @@ class NeededEntityJoinsTest {
         @Id
         Long id;
         Long repId;
+        @ManyToOne
+        Region parent;
+        @OneToMany(mappedBy = "region")
+        List<Invoice> invoices;
     }
 
     @Entity(name = "NjInvoice")
@@ -103,7 +111,27 @@ class NeededEntityJoinsTest {
         List<Line> lines;
     }
 
+    @MappedSuperclass
+    static class Identified<K> {
+        @Id
+        K id;
+        Long code;
+    }
+
+    @Entity(name = "NjNode")
+    static class Node extends Identified<Long> {
+        @ManyToOne
+        Node parent;
+    }
+
     record View(Long id) {}
+
+    private static final TableField<Node, Node> NODES = TableField.root(Node.class);
+    private static final TableField<Node, Node> PARENT = TableField.join(NODES, "parent", JoinType.LEFT);
+    private static final ColumnField<View, Node, Long> PARENT_CODE =
+            ColumnField.of(View.class, PARENT, "code", Long.class);
+    private static final ModelQuery<Node, Object, View> NODE_QUERY =
+            ModelQuery.builder(NODES, r -> new View(r.get(PARENT_CODE))).select(SelectSet.of(PARENT_CODE)).build();
 
     record Keys(Long id) {}
 
@@ -146,7 +174,7 @@ class NeededEntityJoinsTest {
         var configuration = new Configuration()
                 .setProperty(AvailableSettings.JAKARTA_JDBC_URL, "jdbc:h2:mem:needed-entity-joins")
                 .setProperty(AvailableSettings.HBM2DDL_AUTO, "create-drop");
-        List.of(Region.class, Invoice.class, CreditNote.class, Line.class, Team.class, Rep.class)
+        List.of(Region.class, Invoice.class, CreditNote.class, Line.class, Team.class, Rep.class, Node.class)
                 .forEach(configuration::addAnnotatedClass);
         factory = configuration.buildSessionFactory();
         var provider = new HibernateProviderSupport();
@@ -411,6 +439,222 @@ class NeededEntityJoinsTest {
     }
 
     @Test
+    void ac_src_96_a_generic_superclass_id_preserves_the_content_type_check() {
+        // Both Hibernate lines expose the inherited K as Object, even for Node extends Identified<Long>.
+        var id = ColumnField.of(View.class, PARENT, "id", Long.class);
+        var query = ModelQuery.builder(NODES, r -> new View(r.get(id))).select(SelectSet.of(id)).build();
+        var cb = factory.getCriteriaBuilder();
+        assertThatThrownBy(() -> query.buildQuery(cb, Phase.MODEL, options))
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        refused -> assertThat(refused.code()).isEqualTo(MqCode.MQ1001));
+        assertThatThrownBy(() -> query.buildCount(cb, options))
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        refused -> assertThat(refused.code()).isEqualTo(MqCode.MQ1001));
+    }
+
+    @Test
+    void ac_src_96_a_shared_definition_uses_each_builds_metamodel_concurrently() throws Exception {
+        try (var other = new Configuration().addAnnotatedClass(Node.class)
+                .setProperty(AvailableSettings.JAKARTA_JDBC_URL, "jdbc:h2:mem:needed-other")
+                .buildSessionFactory()) {
+            var start = new CyclicBarrier(2);
+            var pool = Executors.newFixedThreadPool(2);
+            try {
+                var builds = List.of(factory, other).stream().map(sf -> pool.submit(() -> {
+                    var cb = sf.getCriteriaBuilder();
+                    var rendering = RenderOptions.portable().withMetamodel(sf.getMetamodel());
+                    start.await(10, TimeUnit.SECONDS);
+                    var count = NODE_QUERY.buildCount(cb, rendering);
+                    assertThat(count.selection().fields()).isEmpty();
+                    assertThat(count.query().getRoots()).singleElement().satisfies(root -> {
+                        assertThat(root.getModel()).isSameAs(sf.getMetamodel().entity(Node.class));
+                        assertThat(root.getJoins()).isEmpty();
+                    });
+                    assertThat(NODE_QUERY.buildQuery(cb, Phase.MODEL, rendering).joins().root().getJoins()).hasSize(1);
+                    return null;
+                })).toList();
+                for (var build : builds) {
+                    build.get(20, TimeUnit.SECONDS);
+                }
+            } finally {
+                pool.shutdownNow();
+            }
+        }
+    }
+
+    @Test
+    void ac_src_96_a_superclass_path_can_leave_a_subclass_count() {
+        var query = ModelQuery.builder(TableField.root(CreditNote.class), row -> new View(null))
+                .select(SelectSet.of(REGION_REP_ID)).build();
+        var count = query.buildCount(factory.getCriteriaBuilder(), options);
+        assertThat(count.selection().fields()).isEmpty();
+        assertThat(count.joins().root().getJoins()).isEmpty();
+    }
+
+    @Test
+    void ac_src_96_aliases_conditions_and_association_leaves_keep_their_reads() {
+        var alias = REGION.as("x");
+        var below = TableField.<Region, Region>join(alias, "parent", JoinType.LEFT);
+        for (var column : List.of(REGION_REP_ID.withTable(View.class, alias),
+                REGION_REP_ID.withTable(View.class, below), ColumnField.of(View.class, REGION, "parent", Long.class))) {
+            var query = ModelQuery.builder(ROOT, row -> new View(null)).select(SelectSet.of(column)).build();
+            assertThat(query.buildCount(factory.getCriteriaBuilder(), options).selection().fields())
+                    .containsExactly(column);
+        }
+    }
+
+    @Test
+    void ac_src_96_only_left_to_ones_leave_the_count_even_without_entity_joins() {
+        var query = ModelQuery.builder(ROOT, row -> new View(null)).select(SelectSet.of(REGION_REP_ID))
+                .orderBy(REGION_REP_ID.asc()).build();
+        var count = query.buildCount(factory.getCriteriaBuilder(), RenderOptions.portable());
+        assertThat(count.selection().fields()).isEmpty();
+        assertThat(count.query().getOrderList()).isEmpty();
+        assertThat(count.query().getRoots()).singleElement().satisfies(root -> assertThat(root.getJoins()).isEmpty());
+        assertThat(build(query, Phase.MODEL).joins().root().getJoins()).hasSize(1);
+    }
+
+    @Test
+    void ac_src_96_a_custom_predicate_keeps_an_order_only_path_in_one_build() {
+        var builds = new ArrayList<JoinContext>();
+        var query = base().orderBy(REGION_REP_ID.asc()).where(f -> f.add((joins, cb) -> {
+            if (joins.statement() instanceof CriteriaQuery<?>) {
+                builds.add(joins);
+            }
+            return cb.conjunction();
+        })).build();
+        assertThat(builds).isEmpty();
+        var count = query.buildCount(factory.getCriteriaBuilder(), RenderOptions.portable());
+        assertThat(builds).containsExactly(count.joins());
+        assertThat(count.selection().fields()).contains(REGION_REP_ID);
+        assertThat(count.query().getOrderList()).hasSize(1);
+        assertThat(count.joins().root().getJoins()).hasSize(1);
+    }
+
+    @Test
+    void ac_src_96_nested_custom_predicates_keep_paths_but_not_direct_entity_columns() {
+        var team = teamName(A, JoinType.LEFT);
+        var selected = base().joinEntity(A).joinEntity(B_ON_A)
+                .select(SelectSet.of(REGION_REP_ID, team, name(B_ON_A)));
+        UnaryOperator<Filters<View>> custom = f -> f.add("custom", (joins, cb) -> cb.conjunction());
+        var sub = SubSelect.of(ID).where(custom);
+        for (var query : List.of(selected.where(f -> f.not(custom)).build(),
+                selected.where(f -> f.exists(LINES, custom)).build(), selected.where(f -> f.in(ID, sub)).build())) {
+            var count = query.buildCount(factory.getCriteriaBuilder(), options);
+            assertThat(count.selection().fields()).containsExactly(REGION_REP_ID, team, ID);
+            assertThat(needed(count)).containsExactly("a");
+        }
+    }
+
+    @Test
+    void ac_src_96_an_isolated_predicate_cannot_inspect_the_outer_joins() {
+        var query = base().select(SelectSet.of(REGION_REP_ID))
+                .where(f -> f.isolated("isolated", ROOT, (root, cb) -> cb.conjunction())).build();
+        var count = query.buildCount(factory.getCriteriaBuilder(), options);
+        assertThat(count.selection().fields()).containsExactly(ID);
+        assertThat(count.joins().root().getJoins()).isEmpty();
+    }
+
+    @Test
+    void ac_src_96_a_collection_anywhere_in_a_left_path_keeps_the_path_and_order() {
+        TableField<Line, Invoice> invoice = TableField.join(LINES, "invoice", JoinType.LEFT);
+        var number = ColumnField.of(View.class, invoice, "repId", Long.class).named("lineRep");
+        var query = base().joinEntity(A).select(SelectSet.of(REGION_REP_ID, ITEM, teamName(A, JoinType.LEFT)))
+                .orderBy(number.asc(), REGION_REP_ID.asc()).build();
+        var portable = RenderOptions.portable().withEntityJoinRenderer(
+                new HibernateProviderSupport().entityJoins().orElseThrow());
+        for (var rendering : List.of(portable, options)) {
+            var count = query.buildCount(factory.getCriteriaBuilder(), rendering);
+            assertThat(needed(count)).isEmpty();
+            assertThat(count.selection().fields()).containsExactly(ITEM, ID, number);
+            assertThat(count.query().getOrderList()).hasSize(1);
+            assertThat(count.joins().root().getJoins()).singleElement().satisfies(join -> {
+                assertThat(join.getAttribute().getName()).isEqualTo("lines");
+                assertThat(join.getJoins()).hasSize(1);
+            });
+        }
+    }
+
+    @Test
+    void ac_src_96_a_collection_below_a_to_one_keeps_both_steps() {
+        TableField<Region, Invoice> invoices = TableField.join(REGION, "invoices", JoinType.LEFT);
+        var number = ColumnField.of(View.class, invoices, "repId", Long.class);
+        var query = base().select(SelectSet.of(number)).build();
+        var count = query.buildCount(factory.getCriteriaBuilder(), RenderOptions.portable());
+        assertThat(count.selection().fields()).containsExactly(number, ID);
+        assertThat(count.joins().root().getJoins()).singleElement().satisfies(region ->
+                assertThat(region.getJoins()).singleElement().satisfies(join ->
+                        assertThat(join.getAttribute().getName()).isEqualTo("invoices")));
+    }
+
+    @Test
+    void ac_src_96_inner_or_right_steps_and_ineligible_entity_joins_keep_their_left_descendants() {
+        for (var type : List.of(JoinType.INNER, JoinType.RIGHT)) {
+            TableField<Invoice, Region> other = TableField.join(ROOT, "region", type);
+            TableField<Region, Region> parent = TableField.join(other, "parent", JoinType.LEFT);
+            var id = ColumnField.of(View.class, parent, "id", Long.class).named("otherId");
+            var query = base().select(SelectSet.of(REGION_REP_ID, id, teamName(A_INNER, JoinType.LEFT)))
+                    .joinEntity(A_INNER).build();
+            var count = query.buildCount(factory.getCriteriaBuilder(), options);
+            assertThat(needed(count)).containsExactly("a");
+            var fields = count.selection().fields();
+            var joins = count.joins().root().getJoins();
+            assertThat(joins).anyMatch(join -> join.getJoinType() == type);
+            if (type == JoinType.RIGHT) {
+                assertThat(fields).containsExactly(REGION_REP_ID, id, teamName(A_INNER, JoinType.LEFT), ID);
+                assertThat(joins).anyMatch(join -> join.getJoinType() == JoinType.LEFT);
+            } else {
+                assertThat(fields).containsExactly(id, teamName(A_INNER, JoinType.LEFT), ID);
+                assertThat(joins).noneMatch(join -> join.getJoinType() == JoinType.LEFT);
+            }
+        }
+    }
+
+    @Test
+    void ac_src_96_only_an_active_join_filter_keeps_the_left_path() {
+        TableField<Region, Region> parent = TableField.join(REGION, "parent", JoinType.LEFT);
+        var id = ColumnField.of(View.class, parent, "id", Long.class).named("parentId");
+        for (var value : List.of(Optional.of(1L), Optional.<Long>empty())) {
+            var query = base().select(SelectSet.of(id))
+                    .joinFilter(REGION, f -> f.eq(REGION_REP_ID, value)).build();
+            var count = query.buildCount(factory.getCriteriaBuilder(), options);
+            assertThat(count.joins().root().getJoins()).hasSize(value.isPresent() ? 1 : 0);
+            assertThat(count.selection().fields().contains(id)).isEqualTo(value.isPresent());
+        }
+    }
+
+    @Test
+    void ac_src_96_the_definition_gates_apply_without_an_entity_join() {
+        var treated = ColumnField.of(View.class, ROOT.treat(CreditNote.class), "reason", String.class);
+        var sourceId = ColumnField.of(Keys.class, ROOT, "id", Long.class).named("id");
+        var source = SourceQuery.builder(Keys.class, ROOT, SelectSet.of(sourceId), PrimaryKey.of(sourceId)).build();
+        SourceJoin<View, Keys> keys = SourceJoin.of("keys", Keys.class, JoinKind.LEFT,
+                List.of(SourceJoin.on(ID, sourceId)));
+        var selected = SelectSet.of(REGION_REP_ID);
+        var queries = List.of(
+                base().select(selected).customize((spec, ctx, criteria, cb, phase) -> { }).build(),
+                base().select(selected).lock(RowLock.exclusive()).build(),
+                base().select(selected).joinSource(keys, source).build(),
+                base().select(SelectSet.of(REGION_REP_ID, treated)).build(),
+                ModelQuery.builder(ROOT, row -> new View(null)).select(selected).groupBy(REGION_REP_ID).build());
+        for (var query : queries) {
+            var count = query.buildCount(factory.getCriteriaBuilder(), options);
+            assertThat(count.selection().fields()).contains(REGION_REP_ID);
+            assertThat(count.joins().root().getJoins()).anyMatch(join -> Region.class.equals(join.getJavaType()));
+        }
+    }
+
+    @Test
+    void ac_src_96_a_window_keeps_its_left_path_even_when_the_plain_column_leaves() {
+        var window = WindowField.of(View.class, WindowFunction.ROW_NUMBER,
+                Long.class, null, List.of(REGION_REP_ID), List.of(ID.asc()), WindowFrame.NONE);
+        var query = base().select(SelectSet.of(REGION_REP_ID, window)).build();
+        var count = query.buildCount(factory.getCriteriaBuilder(), options);
+        assertThat(count.selection().fields()).containsExactly(window, ID);
+        assertThat(count.joins().root().getJoins()).hasSize(1);
+    }
+
+    @Test
     void ac_src_94_only_the_customized_statement_keeps_the_unread_chain() {
         var query = base().joinEntity(A).joinEntity(B_ON_A);
         var reduced = build(query.build(), Phase.MODEL);
@@ -493,6 +737,9 @@ class NeededEntityJoinsTest {
 
         assertThatThrownBy(() -> build(query, Phase.MODEL)).isInstanceOfSatisfying(ModelQueryDefinitionException.class,
                 refused -> assertThat(refused.code()).isEqualTo(MqCode.MQ1911));
+        assertThatThrownBy(() -> query.buildCount(factory.getCriteriaBuilder(), options))
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        refused -> assertThat(refused.code()).isEqualTo(MqCode.MQ1911));
     }
 
     @Test

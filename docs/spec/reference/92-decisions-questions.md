@@ -4142,14 +4142,14 @@ Database-specific selection and join-presence behaviour stays covered by the Tie
 → R-QA-08, AC-QA-02, AC-INS-30, D-310, D-311.
 
 **D-315 — Candidate #11 (join elimination beyond counts) is closed without an RFC (2026-12-18).**
-An ordinary to-one join is created only when a selected column, order, group key or filter reads it. Two statements
-still carry one nothing in them reads: the ordinary count (R-EXE-05) and the primary-key-first key step (R-QRY-09),
-which resolve every model column for their joins. Both keep an unread to-one `LEFT` join in the Criteria statement,
-and Hibernate 6.6 and 7.4 omit it from the SQL on H2, PostgreSQL and MySQL. The library relies on that, and AC-EXE-31
-pins it, so a provider that ever renders the join fails the test. If one does, the fix is a library-side drop under
-RFC 0028 Part C's proof rule (`rfc/0028-grouped-counts-in-the-database.md`), not an RFC. An `INNER` to-one join stays
-in the count, since it can change the rows. Entity joins follow R-SRC-24 (D-193, amended by D-437).
-→ R-EXE-05, R-QRY-09, AC-EXE-31.
+An ordinary to-one join is created only when a selected column, order, group key or filter reads it. The
+primary-key-first key step (R-QRY-09) resolves every model column for its joins, so its Criteria statement
+still carries an unread to-one `LEFT` join. Hibernate 6.6 and 7.4 omit it from SQL on H2, PostgreSQL and MySQL.
+AC-EXE-31 in `UnreadToOneJoinTest` pins that behaviour. Should a provider render it, the library can drop it
+under RFC 0028 Part C's proof rule (`rfc/0028-grouped-counts-in-the-database.md`).
+As amended by D-437, the ordinary count drops eligible unread to-one paths from Criteria itself (AC-SRC-96).
+An `INNER` to-one join stays in the count because it can change the rows. Entity joins follow R-SRC-24.
+→ R-EXE-05, R-QRY-09, AC-EXE-31, AC-SRC-96.
 
 **D-316 — RFC 0037 scope: Specifications and request-parameter filters (2026-12-18, user decision).**
 Part A adapts a Spring Data `Specification<E>` (and Spring Data 4.0's `PredicateSpecification<E>`) to a `Filters`
@@ -4450,16 +4450,28 @@ a source. A hand-written correlated load returned the matched and unmatched line
 On a top-level statement of a query with no customizer, lock, source root, joined source or treat, a `LEFT`
 entity join by id or `TRUST` key with no `joinFilter` and with anchors and `when` directly on the root or on
 entity joins is created only when read or needed by a kept join. A read resolves a table or column through
-the context. As with a relationship join, a callback enumerating the provider's joins does not keep one.
-The engine learns the reads by building the statement and builds again only when a join is omitted. A request
-for an omitted join is an `IllegalStateException` naming the model and join. Every registered join is checked
+the context. A callback enumerating the provider's joins does not keep an entity join.
+The engine learns reads by building the statement and rebuilds to omit joins. A request for an omitted join
+is an `IllegalStateException` naming the model and join. Every registered join is checked
 and `FIRST_USE` audits every registered trusted key. Duplicate trusted keys can make rows depend on the fetch
 plan (R-SRC-28). Under the uniqueness promise the rows are unchanged and no API is removed, so the owner
 approved the SQL change in a patch release.
 
-For a separate ordinary count, drop plain columns directly on eligible entity joins from the selection and order
-before learning reads. Keep lifted columns, expressions, windows, aggregates and all paths below a join. Predicates
-and retained joins still keep their dependencies. The shortened selection may be empty. The count's own statement
+For a separate ordinary count, shorten the selection and order before learning reads. One rule covers both
+kinds of join. Drop a plain column only when resolution adds just unread joins. It must sit on an eligible
+entity join or follow only `LEFT` to-one steps from one or the root, with no alias, `on(...)` or active
+`joinFilter` on any step. Verify every step and a readable singular non-association leaf against the metamodel
+on each build (INV-9). Otherwise resolve normally to preserve callbacks and refusals. A `RIGHT` association
+join in the count statement's own `FROM` clause (not one inside a sub-select) can make join order significant,
+so rebuild with the original lists if shortened.
+
+A `Filters.add` predicate can inspect existing Criteria joins and create a different join if one is missing.
+Scan the recorded `where` conditions once at construction, including nested groups, `exists` and sub-selects.
+If any uses `add`, keep all relationship columns in selection and order. This also preserves the paths seen
+by a callback adding a `RIGHT` entity join in either filter order (`CountPathTest`, Hibernate 6.6 and 7.4).
+An isolated predicate sees its own root. Direct columns on an eligible entity join still follow AC-SRC-95.
+Keep lifted columns, expressions, windows and aggregates. Predicates and retained joins still keep their
+dependencies. The shortened selection may be empty. The count's own statement
 determines semi-joins, row multiplicity and row-count eligibility. A duplicate trusted key can therefore repeat a
 list row while its separate total counts the root once. Inline totals use the joins of the statement carrying them.
 Each key-group round learns its own reads. Bind limits, cursor preflight and key chunk sizes use the statement
@@ -4471,7 +4483,9 @@ with INV-9. Keep `CHECK`, filtered and path-anchored joins and all joins on trea
 totals, refusals and SQL, `GeneratedChildEntityJoinTest` checks child SQL and `KeyJoinExecutionTest` checks
 duplicates and audits. AC-SRC-59/63/71 compare against native SQL in `ColumnEntityJoinExecutionTest` and
 `KeyJoinExecutionTest` on Hibernate 6.6 and 7.4.
-→ R-SRC-24, R-SRC-25, R-SRC-28, R-QRY-09, R-EXE-05, R-EXE-18, AC-SRC-54, AC-SRC-60, AC-SRC-93..95, `api/12`.
+`UnreadToOneJoinTest` and `UnreadEntityJoinTest` check Criteria joins alongside count SQL on both lines.
+`CountPathTest` checks join order, callbacks and mapping refusals.
+→ R-SRC-24, R-SRC-25, R-SRC-28, R-QRY-09, R-EXE-05, R-EXE-18, AC-SRC-54, AC-SRC-60, AC-SRC-93..96, `api/12`.
 
 ## 2. Open questions
 

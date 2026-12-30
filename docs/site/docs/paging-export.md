@@ -31,6 +31,16 @@ count was skipped. A `PageSpec` with a non-positive size fails with `MQ2001`, an
 
 ### Choosing a count mode
 
+For an ungrouped entity query, a separate count can skip a relationship used only to select or sort by a
+plain column, such as a customer's name. Each step from the root or an eligible entity join must be a
+`LEFT` to-one without an alias, `on(...)` or active `joinFilter`. A collection can repeat rows, so its join
+stays. Filters, expressions and windows still get the joins they need. If you use `Filters.add` anywhere
+in `where`, even inside `or`, `not` or `exists`, the count keeps all relationship paths because the callback
+can inspect existing joins. It can still skip columns directly on eligible entity joins.
+A `RIGHT` association join in the count statement's own `FROM` clause (not one inside a sub-select)
+disables this optimization. So does a customizer, lock, joined source or treated path. The same column
+mapping checks still apply.
+
 `CountMode.INLINE_COUNT` requests the exact total and `hasNext` from the page statement itself via a
 `count(1) over ()` window function, avoiding a separate count query where possible (`R-EXE-15`, `@Incubating`). It
 is opt-in and never a default; Spring Data repositories default to `COUNT`.

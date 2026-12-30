@@ -748,7 +748,8 @@ column-anchored join.
   the separate root-id count keep every join.
 - **Reads and builds.** Resolving a table or column through the context reads its entity join. Merely enumerating
   provider joins does not. Selected, key, order and group columns count even where an expression folds away.
-  A separate ordinary count starts with the shorter selection and order of R-EXE-05.
+  A separate ordinary count can shorten the selection and order under R-EXE-05. A `RIGHT` association join
+  in the count statement's own `FROM` clause (not one inside a sub-select) requires the original lists.
   Each build starts with every registration and runs all checks. If it can omit a join, it builds once more with
   just the kept joins in registration order. Asking for an omitted join then raises `IllegalStateException`
   naming the model and join. A new statement learns its own reads, including each key-group round.
@@ -1027,7 +1028,7 @@ returns a smaller total (R-EXE-05). `FIRST_USE` checks the registration in both 
 | AC-SRC-60 | An `INNER` column-anchored join drops unmatched rows, including rows whose `LEFT` anchor path is unmatched, in content and totals; it stays in every R-SRC-24 statement, while an unread `LEFT` join follows D-437 (list, count, counted page, primary-key-first, keyset pages, `byKeys`, `one`, export, stream); keyset over a nullable joined column with `nullsLast` loses no row; `count` and a counted page of a grouped query with an `INNER` column-anchored join return the group count from the provider's count copy, which keeps the join (R-SRC-25, D-197). |
 | AC-SRC-61 | `MQ1911` at build for mixed anchor kinds, reversed chains, treated, converted, lifted and source anchors and a source-rooted query, and at first resolution for a to-many or id-form anchor and the id rules, before SQL; `MQ1912` for an `INNER` join anchored through a `joinFilter` join; `MQ2211` for a lock; `MQ1604`, `MQ1801` and `MQ1003` for the writes, and `MQ1809` for a `persist` returning a query with `joinEntity(...)`, naming the clause, before any statement; a generated or hand-written `through` child load keeps the join and returns the rows its anchors match (R-SRC-25). |
 | AC-SRC-62 | `when` turns the matches of other owner types into NULL columns, as the native `ON ... and o.status = 'PAID'` does; it binds as `?` with the same SQL on each run; a second term, a converted or off-root column and a null, mistyped or unbindable value are `MQ1911` (R-SRC-25). |
-| AC-SRC-63 | Two- and three-join chains, each join column-anchored on the one before, in every allowed `LEFT` / `INNER` mix (`LL`, `IL`, `II`, `LLL`, `ILL`, `IIL`, `III`), read the native SQL's rows and `count` equals them, on every Tier-1 vendor and both Hibernate lines; the joins render in creation order with each `ON` reading the join before it, in content and count; a `joinFilter` on the first join renders in its `ON` and the joins after it miss with it; keyset pages over a chain lose and repeat no row; an anchor on a to-one path below an earlier entity join reads the native SQL's rows (R-SRC-25, D-215). |
+| AC-SRC-63 | Chain rows and totals match native SQL. Retained joins follow creation order (R-SRC-25, D-215). |
 | AC-SRC-64 | `MQ1911` at build, before any statement and naming both joins: a chain bound in reverse order (not `MQ1003`), an anchor or `when` column reading a later, unbound or its own join, an `INNER` join reading a `LEFT` one directly or through a to-one path below it (`LI`, `LLI`, `LIL`), a join anchored on a source-anchored entity join, and a treated node below an entity join; `MQ1911` at `when` for a source-anchored join's `when` column reading an entity join (R-SRC-25, D-215). |
 | AC-SRC-65 | `MQ1912`'s and the other join-filter messages name the join (`join 'referrer' (LEFT)`, `joined entity 'first'`, `joined source 'sales'`, `root Day`, a `.treat(...)` suffix), never a `JoinKey[...]` record (R-SRC-25, D-215). |
 | AC-SRC-66 | A joined source anchored on a column-anchored entity join reads the native SQL's rows on every Tier-1 vendor and both Hibernate lines: `LEFT` on `LEFT`; `INNER` on `INNER` in content, count, page total and export; an anchor on a to-one path below a two-join chain; an entity join anchored on that source after it; a `tree(...)` source walking once with its guards in its `ON`; grouped by a source column with `Agg.count` over it and a client-side group count; a `LEFT` source that misses where a `joinFilter` on the entity join blanks its anchor. Content, count, offset, primary-key-first and keyset pages, `byKeys`, `one` and every export page create the entity join before the source, whatever the binding order, and no existing SQL snapshot changes (R-SRC-21, R-SRC-24, R-SRC-25, D-218). |
@@ -1049,6 +1050,7 @@ returns a smaller total (R-EXE-05). `FIRST_USE` checks the registration in both 
 | AC-SRC-93 | A build learns which entity joins its statement needs (R-SRC-24/25). |
 | AC-SRC-94 | Top-level content omits unread entity joins under R-SRC-24, preserves rows and totals under valid keys, and still audits every registered trusted join (D-437). |
 | AC-SRC-95 | Separate counts omit eligible entity joins after dropping plain fields (R-EXE-05, D-437). |
+| AC-SRC-96 | Separate counts omit eligible to-one paths unless `where` uses `Filters.add` (R-EXE-05, D-315, D-437). |
 
 - **AC-SRC-07** Each operator renders the SQL written, pinned per vendor. For equal rows with a NULL non-key
   column, `union` keeps one, `unionAll` both, `intersect` one and `except` neither. Direct `count` equals the list
@@ -1065,6 +1067,14 @@ returns a smaller total (R-EXE-05). `FIRST_USE` checks the registration in both 
   `MQ4015`). PostgreSQL and MySQL read it. Check each target and MySQL's `maxDepth` 999 ceiling with
   `PortabilityCheck`. A joined grouped source over a `recursive(...)` walk aggregates levels 0 to `maxDepth`
   with its filter in the grouped body and raises `MQ2701` and `MQ2702`. A second walk raises `MQ1910`.
+
+- **AC-SRC-63** Compare two- and three-join chains in every allowed mix (`LL`, `IL`, `II`, `LLL`, `ILL`, `IIL`,
+  `III`) on every Tier-1 vendor and both Hibernate lines. Content matches native SQL and the separate total
+  equals its row count. Check creation order and the column anchor in each retained link's `ON` in both
+  statements. Content reads the whole chain. The count omits the projection-only `LEFT` suffix, including
+  the whole chain for `LL` and `LLL`. A `joinFilter` on the first join renders in its `ON` and the joins after
+  it miss with it. Keyset pages lose and repeat no row. An anchor on a to-one path below an earlier entity
+  join reads the native SQL's rows.
 
 Compare AC-SRC-77..80 with independently ordered SQL on both Hibernate lines and each Tier-1 vendor. Exercise
 each admitted R-SRC-12 read, including offset pages with and without counts, the inline request, streams, every
@@ -1119,6 +1129,28 @@ export page, keyed lookups, each `byKeys` chunk and both directions of keyset an
   the join, a dependent join and a filtered join. Two matching children count once for a filter-only semi-join
   beside an unmatched join and twice when selected. A duplicate trusted match can make the total smaller than
   the list and fails `FIRST_USE` with `MQ2213`. At the bind limit only the retained `when` raises `MQ1307`.
+
+- AC-SRC-96 checks totals on H2, PostgreSQL and MySQL with Hibernate 6.6 and 7.4. Compare with the unlimited
+  list when counting rows and with a no-op customizer where it preserves row counting (R-AGG-19). Check Criteria
+  and SQL joins from the root and below an eligible entity join. Cover selection, order, an empty projection,
+  joined ids, embedded ids, null and missing targets
+  (`@NotFound`), inverse one-to-one, expressions and windows. Exercise the same path in WHERE, OR, NOT,
+  EXISTS and `joinFilter`, both `LEFT` and `INNER` uses, and the split between a collection semi-join and
+  selected children that repeat a root (R-FLT-10, R-EXE-04/16). `NeededEntityJoinsTest` checks path eligibility
+  and builds, including paths from a superclass root and a generic mapped superclass with two concurrent
+  metamodels. With `Filters.add` anywhere in `where`, keep all relationship columns, including order-only
+  reads and paths below entity joins. Check nested `not`, `exists` and sub-selects, and that AC-SRC-95
+  still applies to direct entity columns. In `CountPathTest`, a callback reuses an existing `LEFT` join or
+  creates an `INNER` one. Both directly and inside `or`, check the `LEFT` join, unlimited rows, separate total,
+  first `COUNT` page rows and total, and `INLINE_COUNT` total.
+  `UnreadToOneJoinTest` and `UnreadEntityJoinTest` check totals and joins. `CountPathTest` checks
+  that a `RIGHT` association join in the count statement's own `FROM` clause (not one inside a sub-select)
+  preserves the original field order, including in a page count. Check both filter orders for a callback's
+  `RIGHT` entity join. Keep aliased steps and `on(...)` callbacks, including their descendants and their joins.
+  When a callback adds a `LEFT` collection join that no selected column reads, check the distinct root count
+  (R-EXE-04) even if the unlimited list repeats roots.
+  Preserve `MQ1101` and `MQ1102`. Only skip verified singular leaves. Check `MQ1001` and `MQ1002` on both
+  relationship and entity joins, including unknown attributes, wrong types and invalid element reads.
 
 AC-SRC-05 includes `LAG` and `LEAD` with offsets, current-row terms and literal fallbacks for `Integer`, `Long`,
 `Boolean`, `BigDecimal` and `String`. An existing row's null stays null. With only the original renderer hook,

@@ -481,11 +481,18 @@ class ColumnEntityJoinExecutionTest {
                 counts.add(x.count(query));
             }
         }));
+        assertThat(sql).hasSize(2 * mixes.size());
         for (int i = 0; i < mixes.size(); i++) {
             JoinKind[] kinds = mixes.get(i);
             assertThat(text(read.get(i), kinds.length)).as(List.of(kinds).toString())
                     .containsExactlyElementsOf(SourceJoinExecutionTest.rows(db, nativeChain("", kinds)));
             assertThat(counts.get(i)).as(List.of(kinds).toString()).isEqualTo(read.get(i).size());
+            assertChain(sql.get(2 * i), kinds, kinds.length);
+            String count = sql.get(2 * i + 1);
+            assertThat(count).contains("count(");
+            // The only legal LEFT links form a suffix, read solely by the projection.
+            int retained = List.of(kinds).indexOf(left);
+            assertChain(count, kinds, retained < 0 ? kinds.length : retained);
         }
         // Each link misses somewhere: LEFT keeps all 41 orders, an INNER first join 14, an INNER third fewer still.
         assertThat(read.get(3)).hasSize(41)
@@ -494,16 +501,19 @@ class ColumnEntityJoinExecutionTest {
                 .anySatisfy(r -> assertThat(r.referred()).isNull());
         assertThat(read.get(4)).hasSize(14).anySatisfy(r -> assertThat(r.twinReferred()).isNull());
         assertThat(read.get(6)).isNotEmpty().hasSizeLessThan(14);
-        // The joins render in creation order, each ON reading the join before it, and the count keeps them all.
-        List<String> last = sql.subList(sql.size() - 2, sql.size());
-        assertThat(last.get(1)).contains("count(");
-        assertThat(last).allSatisfy(statement -> {
-            String root = group(statement, "from orders (\\w+)");
-            String referred = group(statement, "join customers (\\w+) on \\1\\.id=" + root + "\\.referrer_id");
-            String twin = group(statement, "join orders (\\w+) on \\1\\.id=" + referred + "\\.id");
-            assertThat(statement).containsPattern("join customers " + referred + " on .* join orders " + twin
-                    + " on .* join customers (\\w+) on \\1\\.id=" + twin + "\\.referrer_id");
-        });
+    }
+
+    private static void assertChain(String statement, JoinKind[] kinds, int retained) {
+        String previous = group(statement, "from orders (\\w+)");
+        assertThat(matches(statement, " join ")).as(statement).isEqualTo(retained);
+        var links = Pattern.compile("(left )?join (\\w+) (\\w+) on \\3\\.id=(\\w+\\.\\w+)").matcher(statement);
+        for (int i = 0; i < retained; i++) {
+            assertThat(links.find()).as(statement).isTrue();
+            assertThat(links.group(1) != null).as(statement).isEqualTo(kinds[i] == JoinKind.LEFT);
+            assertThat(links.group(2)).isEqualTo(i == 1 ? "orders" : "customers");
+            assertThat(links.group(4)).isEqualTo(previous + (i == 1 ? ".id" : ".referrer_id"));
+            previous = links.group(3);
+        }
     }
 
     @TckTest

@@ -911,6 +911,30 @@ public final class JoinContext {
         return inner;
     }
 
+    /** Check this FROM clause's association joins, including those made by callbacks or below entity joins. */
+    boolean hasRightJoin() {
+        return hasRightJoin(root) || joinedSources.values().stream().anyMatch(joined -> hasRightJoin(joined.join()));
+    }
+
+    private static boolean hasRightJoin(From<?, ?> from) {
+        for (var join : from.getJoins()) {
+            if (join.getJoinType() == JoinType.RIGHT || hasRightJoin(join)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Inspect a candidate count path without recording a read that would keep the join (R-EXE-05). */
+    EntityType<?> joinedEntityType(TableField<?, ?> table) {
+        var joined = joinedSources.get(table.key());
+        if (joined == null) {
+            return null;
+        }
+        return renderOptions.metamodel().<EntityType<?>>map(model -> model.entity(table.rootEntity()))
+                .orElseGet(() -> RowCounts.entityOf(joined.join()));
+    }
+
     /** Resolves a registered entity join, never falling back to the statement root (R-SRC-23). */
     From<?, ?> joinedEntity(JoinKey key, String owner) {
         if (omitsEntityJoin(key)) {
