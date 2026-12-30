@@ -5,8 +5,10 @@ import static jakarta.persistence.criteria.JoinType.LEFT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
+import com.rey.modelquery.annotations.JoinKind;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.Correlated;
+import com.rey.modelquery.core.EntityJoin;
 import com.rey.modelquery.core.ExpressionField;
 import com.rey.modelquery.core.FetchPlan;
 import com.rey.modelquery.core.Limit;
@@ -92,6 +94,30 @@ class LiftedColumnTest {
             assertThat(executor.list(nullValue, Limit.unlimited())).extracting(Row::id).isEqualTo(absent);
             assertThat(executor.list(innerNotExists, Limit.unlimited())).extracting(Row::id).isEqualTo(missing);
         }));
+    }
+
+    /** An entity join's own column does not lift (AC-FLT-15); a to-one path below the same join does. */
+    @TckTest
+    void ac_flt_28_a_to_one_path_below_an_entity_join_lifts(TckDatabase db) throws SQLException {
+        var copy = EntityJoin.of("copy", OrderEntity.class, JoinKind.LEFT, List.of(EntityJoin.on(ID, "id")));
+        var name = ColumnField.of(Row.class,
+                TableField.<OrderEntity, CustomerEntity>join(copy.root(), "referrer", LEFT), "name", String.class);
+        String from = "select o.id from orders o left join orders p on p.id=o.id "
+                + "left join customers r on r.id=p.referrer_id where o.id<=12 and ";
+        var expected = ids(db, from + MATCH + " order by o.id");
+        var absent = ids(db, from + "not " + MATCH + " order by o.id");
+        assertThat(expected).isNotEmpty();
+        assertThat(absent).isNotEmpty();
+        withExecutor(JoinTestSupport.dataSource(db), OrderEntity.class, executor -> {
+            var exists = selecting(ID).joinEntity(copy).where(f -> f.lte(ID, 12L).exists(CUSTOMERS_100,
+                    (s, outer) -> s.compare(CUSTOMER_NAME, Op.EQ, outer.column(name)))).build();
+            var notExists = selecting(ID).joinEntity(copy).where(f -> f.lte(ID, 12L).notExists(CUSTOMERS_100,
+                    (s, outer) -> s.compare(CUSTOMER_NAME, Op.EQ, outer.column(name)))).build();
+            assertThat(executor.list(exists, Limit.unlimited())).extracting(Row::id).isEqualTo(expected);
+            assertThat(executor.count(exists)).isEqualTo(expected.size());
+            assertThat(executor.list(notExists, Limit.unlimited())).extracting(Row::id).isEqualTo(absent);
+            assertThat(executor.count(notExists)).isEqualTo(absent.size());
+        });
     }
 
     // AC-FLT-28

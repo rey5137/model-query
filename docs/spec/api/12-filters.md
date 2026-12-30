@@ -305,8 +305,10 @@ nested `exists(path, …)` inside the correlation may use it (exempt from `MQ130
 ```
 
 - The lifted column may sit on the outer root or a to-one join path below it (R-FLT-27, D-150), a `through` child's
-  join included as a base (D-100). A path starting at another root is `MQ1311` at definition; cardinality is checked
-  at first resolution.
+  join included as a base (D-100). A path starting at another root is `MQ1311` at definition, and so is an entity
+  join's own column or a joined source's, which no sub-query can correlate portably: lift a column of the root. A to-one
+  path below an entity join lifts in a `Correlated` column, and in `exists`/`notExists` when the joined entity is the
+  root's type. Cardinality is checked at first resolution.
 - The correlation must record at least one lifted column, else `MQ1309`, so R-FLT-01 skipping never empties it.
 - A lifted column resolved outside the correlation it was made in, or lifted through two sub-select levels, throws
   `MQ1310`.
@@ -583,7 +585,7 @@ collection means "none"; negation includes NULLs; `like` input is escaped; long 
 | AC-FLT-12 | `in(col, sub)` returns the rows whose column is among the sub-select's filtered values; an empty sub-select returns none; a sub-select over the outer root's own entity works (R-FLT-15, R-FLT-16, D-112). |
 | AC-FLT-13 | `notIn(col, sub)` keeps the rows whose column is NULL, is not emptied by a NULL value of the sub-select, and returns every row for an empty sub-select (R-FLT-16). |
 | AC-FLT-14 | `exists` and `notExists` over an entity with no association to the outer root, correlated on an outer-root column; an `or` mixing an inner and a lifted condition matches through either branch; a `through` child's query correlates to its join (R-FLT-17). |
-| AC-FLT-15 | Sub-select typing and refusals, including a to-many lifted path (R-FLT-15..17, R-FLT-27). |
+| AC-FLT-15 | Sub-select typing and refusals, including a to-many lifted path and an entity join's or joined source's own column (R-FLT-15..17, R-FLT-27). |
 | AC-FLT-16 | With `in(sub)` and `exists(sub, …)`, `count` equals the list size, and keyset page, primary-key-first and export visit every row once; a bulk delete whose sub-select reads its target runs key-first on MySQL (R-FLT-12, R-WRT-11, INV-4). |
 | AC-FLT-17 | Every operator, value and `Optional` form, over an expression operand, and `compare` between an expression and a column, return on every Tier-1 vendor the rows the same predicate written over a column computed in a view or in Java returns. `ne` and `notIn` over a nullable expression include its NULL rows. A skipped filter over an expression adds no join (R-FLT-18, R-FLT-04, R-FLT-03). |
 | AC-FLT-18 | An expression over a column outside the `exists` path throws `MQ1302`. One in a sub-select's `where` over another root throws `MQ1003`. A correlation whose only lifted column sits inside an expression is not `MQ1309` (R-FLT-18). |
@@ -596,7 +598,7 @@ collection means "none"; negation includes NULLs; `like` input is escaped; long 
 | AC-FLT-25 | Inspection and matching: inspection records `OPERATOR` with the operator, column and unprepared value; `FilterMatchers.op` matches it, and a different operator with the same name doesn't; two queries sharing the constant are equal; `toString` prints no value (`api/16` R-INS-13). |
 | AC-FLT-26 | `not(op(...))` and `op(...)` both drop rows whose column is NULL (R-FLT-22); `Having.op` filters groups; any `op` in an arbiter's `where` is `MQ1804` naming the operator at `build()`, a value-form `op` in a conflict update's `where` is `MQ1804` naming the operator on first execution, and a field-form one runs there; an `op` in `Expr.cases().when(...)` is `MQ1505` (R-FLT-22, `api/14` R-WRT-34, R-WRT-52, `api/10` R-COL-17). |
 | AC-FLT-27 | Compile failures (P-2, as AC-FLT-15 and AC-FLT-20 have): a value of the wrong type; a field of another model; a `FilterOperator<String, String>` on an `Integer` column (R-FLT-20). |
-| AC-FLT-28 | Lifted to-one paths in exists/notExists (R-FLT-27). |
+| AC-FLT-28 | Lifted to-one paths in exists/notExists, also below an entity join of the root's type (R-FLT-27). |
 | AC-FLT-29 | Lifted to-one paths in correlated columns and count statements (R-FLT-27, R-EXE-05). |
 | AC-FLT-30 | Per strategy, `ofType` keeps a grandchild and an `orm.xml` subtype, accepts an abstract type, skips on an empty `Optional` and keeps no row for an empty collection; beside a treated read in one statement it runs, except on 6.6 `JOINED`, whose preflight refuses it (`MQ4016`) (R-FLT-28, D-158). |
 | AC-FLT-31 | Per strategy, `notOfType` includes the rows of an absent LEFT join and, on `SINGLE_TABLE`, of a discriminator value no entity maps, which `ofType` drops and `typeOf` fails on; an empty collection keeps every row (R-FLT-28). |

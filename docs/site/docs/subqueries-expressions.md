@@ -340,7 +340,10 @@ var query = ModelQuery.builder(root, row -> new OrderCounts(row.get(id), row.get
 
 The lambda must lift an outer column with `outer.column(...)`. A lifted column may follow a to-one path on the
 outer root, including a joined column with an `on(...)` condition; the outer join context preserves that condition.
-A lifted to-many path is refused with `MQ1311`. A source may be the outer root, but cannot root the sub-select.
+A lifted to-many path is refused with `MQ1311`, and so is an entity join's own column or a joined source's: lift a
+column of the outer root instead. A to-one path below an entity join lifts in a `Correlated` column, and in `exists`
+and `notExists` when the joined entity is the root's own type. A source may be the outer root, but cannot root the
+sub-select.
 
 ### First value and refusals
 

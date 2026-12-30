@@ -70,7 +70,7 @@ throws when it affects no rows (see [Bulk writes](bulk-writes.md)).
 | `MQ1308` | A value cannot be converted to its column's attribute type, for example an `Instant` beyond the range of `Timestamp`; `persist` setting a primitive attribute to `null`. |
 | `MQ1309` | A sub-select `exists` or `notExists` lifts no outer column, or a correlated child lifts no parent column when the plan is built. |
 | `MQ1310` | An `Outer.column` is resolved outside its correlation or lifted through two sub-select levels. |
-| `MQ1311` | A lifted path starts at another root at definition time or crosses a to-many join at first resolution. |
+| `MQ1311` | A lifted path starts at another root or is an entity join's own column or a joined source's, at definition time, or crosses a to-many join at first resolution. |
 | `MQ1313` | A custom operator renderer or preparation returned null or threw; see below. |
 | `MQ1315` | Invalid full-text configuration identifier at the factory call; see below. |
 | `MQ1316` | A wrapped filter needs the statement's own entity root and a supported render site. |

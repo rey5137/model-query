@@ -249,7 +249,7 @@ public sealed interface Filters<M> permits FilterGroup {
      * @throws ModelQueryDefinitionException {@code MQ1309} when the correlation lifts no outer column
      * @throws ModelQueryDefinitionException {@code MQ1310} for a lifted column resolved outside its correlation
      * @throws ModelQueryDefinitionException {@code MQ1311} for an outer column that is not on the outer root or a
-     *         to-one path from it
+     *         to-one path from it, or that is a joined source's column or an entity join's own, not one below it
      * @throws ModelQueryDefinitionException {@code MQ1909} for a sub-select rooted at a source
      */
     <S> Filters<M> exists(SubSelect<S, ?> rows, BiFunction<Filters<S>, Outer<M, S>, Filters<S>> correlation);

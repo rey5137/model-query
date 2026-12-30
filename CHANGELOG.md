@@ -6,6 +6,13 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ## [Unreleased]
 
+### Fixed
+
+- `outer.column(...)` over a `joinEntity` join's own column, or over a joined source's column, is now `MQ1311` where it
+  is written. An entity join's column failed with a `ClassCastException` on Hibernate 6.6 when the joined entity was the
+  query's own root type or the lift sat in a `Correlated` column. On 7.4 it ran unchecked, and is refused there too. A
+  joined source's column in a `Correlated` column failed on both. Lift a column of the query's root instead.
+
 ## [0.21.0] - 2026-12-21
 
 0.21.0 adds isolated Criteria and Spring Data filters with request binding (RFC 0037, M46), a GraphQL adapter

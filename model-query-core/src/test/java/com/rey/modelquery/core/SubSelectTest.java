@@ -3,6 +3,7 @@ package com.rey.modelquery.core;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.rey.modelquery.annotations.JoinKind;
 import com.rey.modelquery.core.Condition.Kind;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
@@ -16,6 +17,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.function.BiFunction;
 import java.util.function.UnaryOperator;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -218,6 +220,64 @@ class SubSelectTest {
         assertThatThrownBy(() -> Outer.reference(Outer.reference(NAME)))
                 .isInstanceOf(ModelQueryDefinitionException.class)
                 .hasMessageContaining("MQ1310");
+    }
+
+    /** An entity join of the outer query's own root type, whose own row no sub-query can correlate portably. */
+    @Test
+    void ac_flt_15_an_entity_join_s_own_column_is_mq1311_where_it_is_lifted() {
+        TableField<Order, Order> copy = EntityJoin.of("copy", Order.class, JoinKind.LEFT,
+                List.of(EntityJoin.on(ID, "id"))).root();
+        var outer = new Outer<OrderView, RefundView>(Order.class);
+        var own = ColumnField.of(OrderView.class, copy, "id", Long.class);
+        for (ThrowingCallable lift : List.<ThrowingCallable>of(() -> outer.column(own),
+                () -> new Outer<OrderView, RefundView>(null).column(own), () -> Outer.reference(own),
+                () -> FilterGroup.<OrderView, RefundView>collectCorrelation(SubSelect.of(REFUND_ORDER),
+                        (s, o) -> s.compare(REFUND_ORDER, Op.EQ, o.column(own)), Order.class))) {
+            assertThatThrownBy(lift).isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                    e -> assertThat(e.code()).isEqualTo(MqCode.MQ1311))
+                    .hasMessageContaining("joined entity 'copy' (Order)")
+                    .hasMessageContaining("lift a column of a to-one path below the entity join");
+        }
+        // A correlated child's lift is refused by its plan, with the plan's own code (R-FCH-25).
+        assertThat(new Outer<OrderView, RefundView>(Order.class, true).column(own).isLifted()).isTrue();
+    }
+
+    /** A correlated column knows no outer root to compare with, so the joined source itself is what is refused. */
+    @Test
+    void ac_flt_15_a_joined_source_s_column_is_mq1311_where_it_is_lifted() {
+        var key = REFUND_ORDER.named("orderId");
+        var joined = SourceJoin.of("refunds", RefundView.class, JoinKind.LEFT, List.of(SourceJoin.on(ID, key)));
+        var own = ColumnField.over(OrderView.class, joined.root(), key);
+        for (ThrowingCallable lift : List.<ThrowingCallable>of(
+                () -> new Outer<OrderView, RefundView>(null).column(own), () -> Outer.reference(own),
+                () -> Correlated.count(OrderView.class, SubSelect.of(REFUND_ORDER),
+                        (s, o) -> s.compare(REFUND_ORDER, Op.EQ, o.column(own))))) {
+            assertThatThrownBy(lift).isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                    e -> assertThat(e.code()).isEqualTo(MqCode.MQ1311))
+                    .hasMessageContaining("a sub-query cannot correlate a joined source");
+        }
+    }
+
+    /** The mapping tells a to-one from an embeddable, and both correlate, so neither is refused. */
+    @Test
+    void ac_flt_15_a_path_below_an_entity_join_lifts() {
+        TableField<Order, Order> copy = EntityJoin.of("copy", Order.class, JoinKind.LEFT,
+                List.of(EntityJoin.on(ID, "id"))).root();
+        var below = ColumnField.of(OrderView.class, TableField.join(copy, "customer", JoinType.LEFT), "id",
+                Long.class);
+        assertThat(Outer.referenced(new Outer<OrderView, RefundView>(Order.class).column(below))).contains(below);
+        assertThat(Outer.referenced(Outer.reference(below))).contains(below);
+    }
+
+    /** An entity join of another type starts at another root, as it did before (R-FLT-17). */
+    @Test
+    void ac_flt_15_an_entity_join_of_another_type_is_mq1311() {
+        var joined = EntityJoin.of("refund", Refund.class, JoinKind.LEFT, List.of(EntityJoin.on(ID, "id")));
+        var own = ColumnField.of(OrderView.class, joined.root(), "id", Long.class);
+        assertThatThrownBy(() -> new Outer<OrderView, RefundView>(Order.class).column(own))
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ1311))
+                .hasMessageContaining("not on the outer query's root Order");
     }
 
     @Test
