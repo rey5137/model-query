@@ -1024,6 +1024,7 @@ Duplicate trusted keys can duplicate or skip rows.
 | AC-SRC-79 | Fetch children, join and enrich both chain parents below. Streams refuse the plan with `MQ2605`. |
 | AC-SRC-80 | Traverse grouped and discriminated source keys and check NULL handling below (D-298, D-300..D-302). |
 | AC-SRC-81 | Keyed reads follow uniqueness and projection equivalence (R-SRC-05/06/09/16/21, D-309). |
+| AC-SRC-93 | A build learns which entity joins its statement needs, and still renders every one (R-SRC-24/25). |
 
 - **AC-SRC-07** Each operator renders the SQL written, pinned per vendor. For equal rows with a NULL non-key
   column, `union` keeps one, `unionAll` both, `intersect` one and `except` neither. Direct `count` equals the list
@@ -1070,6 +1071,16 @@ export page, keyed lookups, each `byKeys` chunk and both directions of keyset an
   ungrouped source, including an inner `intersect`. Equal suffixes retain uniqueness. Identical `random`
   projections give a non-unique result and `MQ1901` for keyset. A CASE with a `coalesce` condition retains
   uniqueness, while an opaque function in the condition rules it out.
+- AC-SRC-93 compares what a build learnt with a set written by hand, for each join (by id, by a `TRUST` and a
+  `CHECK` key, `INNER`, with `when`, with a `joinFilter(...)`, anchored on a to-one path, in chains of two and three)
+  and each reader (none, a selected column, an expression, a window, a `LEFT` and an `INNER` to-one below the join, an
+  order, a filter, one inside `or`, `not` and `exists`, one beside a to-many filter, a group key, an aggregate and a
+  `having`), in every phase. A statement needs the joins it reads, each `INNER`, `CHECK`, filtered or path-anchored
+  join, and every join one of those is anchored on. A query with a customizer, a lock, a joined source or a treated
+  node needs every join, as a child statement and a root-id count do. A second build whose filter reads another column
+  learns anew. A join that a selected, order or group column declares is needed even when the column renders nothing,
+  as in a `CASE` over an empty `in` or `notIn`. A read is a resolution through a table or column: a callback that only
+  walks the provider's join tree (`From#getJoins()`, treated branches) does not keep the join it finds.
 
 AC-SRC-05 includes `LAG` and `LEAD` with offsets, current-row terms and literal fallbacks for `Integer`, `Long`,
 `Boolean`, `BigDecimal` and `String`. An existing row's null stays null. With only the original renderer hook,

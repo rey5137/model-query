@@ -138,6 +138,8 @@ public final class ModelQuery<E, K, M> {
     /** The sources this query joins, in binding order; empty for most queries (R-SRC-21). */
     private final List<JoinedSource> joinedSources;
     private final List<EntityJoin<M, ?>> entityJoins;
+    /** The entity joins, by table key, that a statement needs only when it reads them; fixed per query (AC-SRC-93). */
+    private final Set<JoinKey> skippableJoins;
     private final Map<TableField<?, ?>, List<Filter>> joinFilters;
     /** The value each {@link QueryParam} is bound to, by param identity: this request's (R-COL-40, INV-9). */
     private final Map<QueryParam<?>, Object> bindings;
@@ -199,6 +201,37 @@ public final class ModelQuery<E, K, M> {
         this.modelColumns = List.copyOf(selected());
         this.modelSelection = RowSelection.of(modelColumns);
         this.keySelection = primaryKey == null ? null : RowSelection.of(primaryKey.columns());
+        this.skippableJoins = findSkippableJoins();
+    }
+
+    /**
+     * The entity joins that are {@link EntityJoin#inertWhenUnread() inert when unread} and take no
+     * {@code joinFilter(...)}, which content must apply (D-194). None for a query with a customizer, which may read any
+     * join, a lock, a source or joined source, or a treated node. Nor is one that a selected, order or group column
+     * declares: rendering may leave such a column out, as a {@code CASE} over an empty {@code in} does, but the
+     * executor still resolves it on the built statement (R-PAG-13).
+     */
+    private Set<JoinKey> findSkippableJoins() {
+        if (entityJoins.isEmpty() || customizer != null || lock != null || source != null
+                || !joinedSources.isEmpty()) {
+            return Set.of();
+        }
+        var skippable = new HashSet<JoinKey>();
+        for (EntityJoin<M, ?> join : entityJoins) {
+            if (join.inertWhenUnread()) {
+                skippable.add(join.root().key());
+            }
+        }
+        joinFilters.keySet().forEach(filtered -> skippable.remove(filtered.key()));
+        var declared = new HashSet<ColumnField<?, ?, ?>>();
+        modelColumns.forEach(field -> readColumns(field, declared));
+        for (ColumnField<?, ?, ?> column : declared) {
+            TableField<?, ?> read = EntityJoin.entityJoinOf(column.table());
+            if (read != null) {
+                skippable.remove(read.key());
+            }
+        }
+        return skippable.isEmpty() || TreatChecks.treated(this) ? Set.of() : Set.copyOf(skippable);
     }
 
     /**
@@ -850,7 +883,32 @@ public final class ModelQuery<E, K, M> {
         JoinContext joins = JoinContext.readOf(from, cb, query, options);
         joins.keyByAssociation(associationKey, parentKey);
         joins.rankedKey(ranked);
-        return assemble(query, joins, phase, null, List.of(), joinSources(query, joins, from, from));
+        BuiltQuery<M> built = assemble(query, joins, phase, null, List.of(), joinSources(query, joins, from, from));
+        if (associationKey == null && parentKey == null && ranked == null && !skippableJoins.isEmpty()) {
+            joins.needsEntityJoins(neededJoins(joins.entityJoinReads()));
+        }
+        return built;
+    }
+
+    /**
+     * The entity joins a statement of this query needs when it reads {@code reads}: those, each join that is not
+     * skippable, and every join one of them is anchored on. A join is anchored only on joins bound before it (D-215),
+     * so one walk from the last to the first closes the set. What a filter reads can change with its values, so each
+     * build learns its own reads (AC-SRC-93, INV-9).
+     */
+    private Set<JoinKey> neededJoins(Set<JoinKey> reads) {
+        var needed = new HashSet<JoinKey>(reads);
+        for (int i = entityJoins.size() - 1; i >= 0; i--) {
+            EntityJoin<M, ?> join = entityJoins.get(i);
+            JoinKey key = join.root().key();
+            if (!skippableJoins.contains(key)) {
+                needed.add(key);
+            }
+            if (needed.contains(key)) {
+                needed.addAll(join.anchorJoins());
+            }
+        }
+        return needed;
     }
 
     /**
@@ -893,7 +951,10 @@ public final class ModelQuery<E, K, M> {
         // Column-anchored joins come after the joined sources, in registration order; each anchor's to-one joins are
         // made first, so the ON reads only tables before it, an earlier entity join's included (R-SRC-25, D-215).
         for (EntityJoin<M, ?> entityJoin : entityJoins) {
-            if (!entityJoin.anchoredOnSource()) {
+            if (skippableJoins.contains(entityJoin.root().key())) {
+                joins.withoutEntityJoinReads(
+                        () -> joinEntity(entityJoin, entityJoinRenderer(options), statementRoot, joins));
+            } else if (!entityJoin.anchoredOnSource()) {
                 joinEntity(entityJoin, entityJoinRenderer(options), statementRoot, joins);
             }
         }

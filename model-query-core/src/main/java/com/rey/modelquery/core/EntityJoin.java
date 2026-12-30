@@ -10,6 +10,7 @@ import jakarta.persistence.metamodel.ManagedType;
 import jakarta.persistence.metamodel.Metamodel;
 import jakarta.persistence.metamodel.SingularAttribute;
 import jakarta.persistence.metamodel.Type;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -486,6 +487,47 @@ public final class EntityJoin<M, E> {
         }
     }
 
+    /** The root of the entity join {@code table} is or sits below, or {@code null} when it sits on none (D-215). */
+    static TableField<?, ?> entityJoinOf(TableField<?, ?> table) {
+        TableField<?, ?> node = table;
+        while (node != null && !node.isJoinedEntity()) {
+            node = node.parent();
+        }
+        return node;
+    }
+
+    /** The tables the ON reads besides the target: each anchor's, and the {@code when} column's (R-SRC-25). */
+    private List<TableField<?, ?>> anchorTables() {
+        var tables = new ArrayList<TableField<?, ?>>();
+        pairs.forEach(pair -> tables.add(pair.anchor().table()));
+        if (when != null) {
+            tables.add(when.column().table());
+        }
+        return tables;
+    }
+
+    /** The entity joins this join is anchored on, by table key: the ones its ON can't be rendered without (D-215). */
+    Set<JoinKey> anchorJoins() {
+        var keys = new HashSet<JoinKey>();
+        for (TableField<?, ?> table : anchorTables()) {
+            TableField<?, ?> read = entityJoinOf(table);
+            if (read != null) {
+                keys.add(read.key());
+            }
+        }
+        return keys;
+    }
+
+    /**
+     * Whether the join, unread, changes neither the rows nor the other joins of a statement: a {@code LEFT} join that
+     * matches at most one row by the target's id or by a {@code TRUST} key, which has no guard, whose anchors and
+     * {@code when} column sit on the root or on an entity join itself, so no to-one join is made for them.
+     */
+    boolean inertWhenUnread() {
+        return kind == JoinKind.LEFT && (!isKeyJoin() || keyValidation == KeyJoinValidation.TRUST)
+                && anchorTables().stream().allMatch(table -> table.parent() == null && !table.isJoinedSource());
+    }
+
     /**
      * {@code MQ1911} unless {@code column}, an anchor or the {@code when} column of {@code join}, reads no entity join,
      * or one bound before {@code join} in {@code joins} that is itself column-anchored and, under an {@code INNER}
@@ -495,10 +537,7 @@ public final class EntityJoin<M, E> {
      */
     private static void checkChain(String where, EntityJoin<?, ?> join, ColumnField<?, ?, ?> column,
             List<? extends EntityJoin<?, ?>> joins) {
-        TableField<?, ?> read = column.table();
-        while (read != null && !read.isJoinedEntity()) {
-            read = read.parent();
-        }
+        TableField<?, ?> read = entityJoinOf(column.table());
         if (read == null) {
             return;
         }

@@ -36,6 +36,7 @@ import java.util.TreeSet;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * Per-query join state: caches the joins created for one Criteria query by {@link JoinKey}. The only mutable holder
@@ -89,6 +90,11 @@ public final class JoinContext {
         boolean customCriteria;
         boolean wrappedFilter;
         boolean writeWhere;
+        /**
+         * The entity joins this build read, by table key. A semi-join's sub-query and a probe have a state of their
+         * own but share this set, so a read made anywhere in the build is seen (AC-SRC-93).
+         */
+        Set<JoinKey> entityJoinReads = new HashSet<>();
     }
 
     private final StatementState statementState;
@@ -115,6 +121,8 @@ public final class JoinContext {
      * nested contexts, as {@link #parameters} is, so a sub-query reads the statement's join.
      */
     private final Map<JoinKey, JoinedSource> joinedSources;
+    /** The entity joins this statement needs, once its build learnt them; {@code null} when it needs every one. */
+    private Set<JoinKey> neededEntityJoins;
 
     @Incubating
     private final List<TrustedKey> trustedKeys = new ArrayList<>();
@@ -898,6 +906,7 @@ public final class JoinContext {
 
     private JoinContext keyGuardContext(EntityJoin<?, ?> join, Root<?> target, Subquery<?> subquery) {
         var inner = JoinContext.of(target, cb, subquery, renderOptions);
+        inner.statementState.entityJoinReads = statementState.entityJoinReads;
         inner.joinEntity(join.root().key(), target, target, false, null);
         return inner;
     }
@@ -909,7 +918,41 @@ public final class JoinContext {
             throw new ModelQueryDefinitionException(MqCode.MQ1003, owner + ": the query binds no entity joined as '"
                     + key.alias() + "'; bind it with joinEntity(...)");
         }
+        statementState.entityJoinReads.add(key);
         return joined.join();
+    }
+
+    /** The entity joins this build read so far, in whichever of its contexts (AC-SRC-93). */
+    Set<JoinKey> entityJoinReads() {
+        return Collections.unmodifiableSet(statementState.entityJoinReads);
+    }
+
+    /**
+     * Runs {@code create}, which makes an entity join the statement may not need, without counting what its anchors
+     * read: they are needed only when that join is (AC-SRC-93).
+     */
+    void withoutEntityJoinReads(Runnable create) {
+        Set<JoinKey> reads = statementState.entityJoinReads;
+        statementState.entityJoinReads = new HashSet<>();
+        try {
+            create.run();
+        } finally {
+            statementState.entityJoinReads = reads;
+        }
+    }
+
+    /** Records {@code needed}, the entity joins this statement's build learnt that it needs (AC-SRC-93). */
+    void needsEntityJoins(Set<JoinKey> needed) {
+        neededEntityJoins = Set.copyOf(needed);
+    }
+
+    /** The entity joins this statement needs: every one it made, unless its build learnt fewer (AC-SRC-93). */
+    Set<JoinKey> neededEntityJoins() {
+        if (neededEntityJoins != null) {
+            return neededEntityJoins;
+        }
+        return joinedSources.entrySet().stream().filter(joined -> joined.getValue().entity()).map(Map.Entry::getKey)
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     /** Whether this statement registered the node as an entity join (R-AGG-19). */
@@ -960,10 +1003,12 @@ public final class JoinContext {
 
     /**
      * Makes the joined sources of {@code statement} readable here, a context of its own over a second root of the same
-     * statement, such as a semi-join's sub-query, which reads the statement's joins (R-SRC-21).
+     * statement, such as a semi-join's sub-query, which reads the statement's joins (R-SRC-21), and counts what it
+     * reads of them as read by {@code statement} (AC-SRC-93).
      */
     void adoptJoinedSources(JoinContext statement) {
         joinedSources.putAll(statement.joinedSources);
+        statementState.entityJoinReads = statement.statementState.entityJoinReads;
     }
 
     /**
