@@ -844,6 +844,11 @@ var query = ModelQuery.builder(ORDERS, row -> new Row(row.get(ID), row.get(name)
   calls, export pages, streams and fetch parents. SQL can vary with the fetch plan and filter values.
   The engine builds a statement twice only when it omits a join. Resolve a table or column through the context
   to read it. Walking the provider's joins does not keep one.
+- **Separate totals.** If you select or sort by a joined customer's name, an ungrouped count can omit that
+  customer's join under the same conditions. Filtering by the name keeps the join. So does using it in an
+  expression or window, following a path below the customer, or anchoring another required join on the customer.
+  An inline total shares the joins of the statement that carries it. Bind limits, cursor preflight and key
+  chunk sizes reflect the SQL that runs, so an omitted join's `when` value costs no bind.
 - **Join placement.** Column-anchored joins attach to the statement root after the joined sources and their
   entity joins. An INNER entity join drops outer rows from content and count alike. An INNER one
   whose anchor or `when` column reads through a `joinFilter` join is `MQ1912`, so declare it `LEFT`. Grouped queries
@@ -956,6 +961,9 @@ only its `CHECK` joins. First resolution logs one `WARN` per join definition ins
 factories, with the model, join and key attributes.
 A duplicate target key can repeat or skip rows. If the engine omits an unread join, its duplicates no longer
 repeat the outer row, so breaking the uniqueness promise can change results with the fetch plan.
+For example, selecting a name from two matching targets returns two rows for one outer row. A separate count
+that omits the join counts that row once, so the total can be smaller than the list. `FIRST_USE` catches
+the duplicate with `MQ2213` even when the count omits the join.
 Inspection records the mode and evidence separately, for example
 `DECLARED, TRUST (unguarded)`.
 

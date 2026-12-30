@@ -90,7 +90,17 @@ class KeyJoinJdbcCallsTest {
                 assertThat(executor.page(CHECKED, page, CountMode.NO_COUNT).content()).isEqualTo(warmed);
                 assertThat(executor.count(CHECKED)).isEqualTo(2);
                 assertThat(jdbc.calls).containsExactlyElementsOf(trustedCalls);
-                assertThat(jdbc.preparedSql).containsExactlyElementsOf(trustedSql);
+                // The proof elides the check, but only TRUST can leave the join out of the count (R-EXE-05).
+                assertThat(trustedSql.get(1)).startsWith("select count(").doesNotContain("join mq_skus");
+                assertThat(jdbc.preparedSql).hasSize(2).startsWith(trustedSql.get(0));
+                assertThat(jdbc.preparedSql.get(1)).startsWith(trustedSql.get(1) + " left join mq_skus ")
+                        .containsPattern(" on (\\w+)\\.code=\\w+\\.sku_code$");
+
+                jdbc.clear();
+                assertThat(executor.count(KeyJoinProofTest.customized(KeyJoinValidation.TRUST))).isEqualTo(2);
+                assertThat(executor.count(KeyJoinProofTest.customized(KeyJoinValidation.CHECK))).isEqualTo(2);
+                assertThat(jdbc.preparedSql).hasSize(2);
+                assertThat(jdbc.preparedSql.get(0)).contains("left join mq_skus ").isEqualTo(jdbc.preparedSql.get(1));
             });
         }
     }

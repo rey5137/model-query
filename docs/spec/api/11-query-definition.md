@@ -129,8 +129,10 @@ hatch sets.
 
 **R-QRY-09** The three phases must stay consistent: a predicate that narrows `MODEL` but not `PRIMARY_KEY` makes
 primary-key-first paging return rows the caller filtered out. Every phase has the same joins, predicate, grouping and
-ordering (D-26), except that each phase applies R-SRC-24 to its own entity-join reads. The key step still
-resolves the model selection for its joins even though it selects only keys. A customizer that adds a predicate or an
+ordering (D-26), except that each phase applies R-SRC-24 to its own entity-join reads (D-437). The key step still
+resolves the model selection for its joins even though it selects only keys. AC-QRY-09 includes a nullable join
+made only by the selection and checks that every phase returns the same keys in the same order.
+A customizer that adds a predicate or an
 INNER join in only some phases logs a warning naming the phases, once per definition, when it is first executed
 (D-21): the queries one builder builds through `bind` alone are one definition (`api/10` R-COL-40, D-201), and each
 `keyGroups(...)` call, a builder change as any other but `bind`, makes another, even with the same `KeyGroups`
@@ -218,7 +220,7 @@ plans and enrichers on `list`, `page`, `export`, `one`, `first` and `byKeys`, an
 | AC-QRY-06 | A customizer adding a predicate only in `Phase.MODEL` logs a warning naming the phase (R-QRY-09). |
 | AC-QRY-07 | Every row of §5 is covered by a test that omits exactly that part (R-QRY-02). |
 | AC-QRY-08 | `builder` on a join throws `MQ1203`; `whenOffsetAbove` with a negative offset throws `MQ1204`; the `PRIMARY_KEY` phase of a query without a primary key throws `MQ2203` (R-QRY-02, R-QRY-03). |
-| AC-QRY-09 | Every phase of a query with a primary key renders the same joins, predicate and ordering, including a nullable join made only by the selection, and returns the same keys in the same order (R-QRY-09, D-26). |
+| AC-QRY-09 | Phases agree on predicates, order, keys and all joins except D-437 omissions (R-QRY-09, D-26). |
 | AC-QRY-10 | A customizer that adds a `GROUP BY` or changes the `ORDER BY` throws `MQ1205` naming the model and the phase, on a grouped query and on one without a primary key too; replacing a recursive/tree source selection and dropping any check column also throws `MQ1205` before any statement runs (R-QRY-11, D-147). |
 | AC-QRY-11 | `build()` with a primary-key column of array type throws `MQ1206` naming the column (R-QRY-12). |
 | AC-QRY-12 | `build()` of a `keyset()` query ordered by a `Float` or `Double` column, or keyed by one, throws `MQ1207` naming the column; the same query without `keyset()` builds (R-QRY-13). |

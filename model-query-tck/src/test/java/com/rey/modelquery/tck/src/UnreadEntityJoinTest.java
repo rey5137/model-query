@@ -29,10 +29,12 @@ import com.rey.modelquery.core.PrimaryKeyFirst;
 import com.rey.modelquery.core.QueryParam;
 import com.rey.modelquery.core.SelectField;
 import com.rey.modelquery.core.SelectSet;
+import com.rey.modelquery.core.SubSelect;
 import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.core.WindowField;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
+import com.rey.modelquery.tck.fch.FetchTestSupport;
 import com.rey.modelquery.tck.harness.DifferentialDatabases;
 import com.rey.modelquery.tck.harness.TckTarget;
 import jakarta.persistence.Column;
@@ -215,14 +217,7 @@ class UnreadEntityJoinTest {
                     statements.add(sql);
                     return sql;
                 }, Node.class)) {
-            factory.inTransaction(session -> {
-                var root = new Node(1L, 2L, null);
-                session.persist(root);
-                session.persist(new Node(2L, 1L, root));
-                session.persist(new Node(3L, 1L, root));
-                session.persist(new Node(4L, 99L, null));
-                session.persist(new Node(5L, null, root));
-            });
+            factory.inTransaction(session -> nodes().forEach(session::persist));
             factory.inTransaction(session -> {
                 var executor = ModelQueryExecutor.create(session, Node.class, ModelQueryConfig.defaults());
                 for (var shape : shapes()) {
@@ -230,6 +225,206 @@ class UnreadEntityJoinTest {
                         compare(executor, statements, shape, reader);
                     }
                 }
+            });
+        }
+    }
+
+    private static List<Node> nodes() {
+        var root = new Node(1L, 2L, null);
+        return List.of(root, new Node(2L, 1L, root), new Node(3L, 1L, root),
+                new Node(4L, 99L, null), new Node(5L, null, root));
+    }
+
+    private enum CountCase {
+        SELECT, ORDER, BOTH, ONLY_JOINED, PRESENCE, TWO_STEP, TRUST, SEMI, CHILD_ROWS,
+        WHERE, OR, NOT, NOT_EXISTS, EXPRESSION, WINDOW, LEFT, INNER, FILTERED, ANCHOR;
+
+        int links() {
+            return switch (this) {
+                case ANCHOR -> 2;
+                case WHERE, OR, NOT, NOT_EXISTS, EXPRESSION, WINDOW, LEFT, INNER, FILTERED -> 1;
+                default -> 0;
+            };
+        }
+
+        long rows(List<Node> nodes) {
+            var matching = nodes.stream().filter(n -> n.parent != null && (n.id == 2 || n.id == 3)).toList();
+            if (this == SEMI) {
+                return matching.stream().map(n -> n.parent).distinct().count();
+            }
+            if (this == CHILD_ROWS) {
+                return matching.size();
+            }
+            return nodes.stream().filter(n -> {
+                var target = nodes.stream().filter(t -> t.id.equals(n.linkId)).findFirst().orElse(null);
+                return switch (this) {
+                    case WHERE -> target != null && target.code.equals("n1");
+                    case OR -> n.id == 4 || target != null && target.code.equals("n1");
+                    case NOT -> target != null && !target.code.equals("n2");
+                    case NOT_EXISTS -> target == null || target.parent == null;
+                    case INNER -> target != null && target.parent != null;
+                    case ANCHOR -> target != null && Long.valueOf(2).equals(target.linkId);
+                    default -> true;
+                };
+            }).count();
+        }
+    }
+
+    private static ModelQuery<Node, ?, View> counted(CountCase test, Plan plan) {
+        var left = link("target", JoinKind.LEFT, ROOT);
+        var join = switch (test) {
+            case TRUST -> key(KeyJoinValidation.TRUST);
+            case SEMI, CHILD_ROWS -> left.when(ID, 2L);
+            default -> left;
+        };
+        var table = join.root();
+        var name = code(table).named("targetCode");
+        var next = link("next", JoinKind.LEFT, table);
+        boolean minimal = plan == Plan.MINIMAL;
+        SelectField<View, ?> value = switch (test) {
+            case EXPRESSION -> Expr.concat(name, "!");
+            case WINDOW -> WindowField.of(View.class, WindowFunction.ROW_NUMBER, Long.class, null,
+                    List.of(name), List.of(ID.asc()), WindowFrame.NONE);
+            case LEFT, INNER -> code(TableField.join(table, "parent",
+                    test == CountCase.LEFT ? JoinType.LEFT : JoinType.INNER)).named("parentCode");
+            case CHILD_ROWS -> code(CHILDREN).named("childCode");
+            default -> null;
+        };
+        var plain = test == CountCase.PRESENCE ? code(table.presentBy(PrimaryKey.of(ID))).named("present") : name;
+        boolean onlyJoined = !minimal && (test == CountCase.ONLY_JOINED || test == CountCase.PRESENCE
+                || test == CountCase.TWO_STEP);
+        boolean selected = !minimal && test != CountCase.ORDER || test == CountCase.FILTERED;
+        var fields = onlyJoined ? SelectSet.of(plain)
+                : value == null ? (selected ? SelectSet.of(ID, plain) : SelectSet.of(ID))
+                : selected ? SelectSet.of(ID, plain, value) : SelectSet.of(ID, value);
+        var query = ModelQuery.builder(ROOT, row -> new View(
+                onlyJoined && test != CountCase.TWO_STEP ? null : row.get(ID),
+                selected ? row.get(plain) : null)).select(fields);
+        if (!minimal || test.links() > 0) {
+            query = query.joinEntity(join);
+        }
+        if (test == CountCase.ANCHOR) {
+            query = query.joinEntity(next);
+        }
+        if (test == CountCase.FILTERED) {
+            query = query.joinFilter(join, f -> f.ne(name, "n2"));
+        }
+        if (!minimal && (test == CountCase.ORDER || test == CountCase.BOTH)) {
+            query = query.orderBy(name.asc().nullsLast());
+        }
+        if (plan == Plan.CUSTOMIZED) {
+            query = query.customize((spec, ctx, criteria, cb, phase) -> { });
+        }
+        if (test == CountCase.TWO_STEP) {
+            return query.primaryKey(PrimaryKey.of(ID)).orderBy(CODE.asc())
+                    .primaryKeyFirst(PrimaryKeyFirst.whenOffsetAbove(0)).build();
+        }
+        return query.where(f -> switch (test) {
+            case WHERE -> f.eq(name, "n1");
+            case OR -> f.or(o -> o.eq(ID, 4L), o -> o.eq(name, "n1"));
+            case NOT -> f.not(o -> o.eq(name, "n2"));
+            case NOT_EXISTS -> f.notExists(SubSelect.of(ID), (s, outer) -> s.compare(CODE, Op.EQ,
+                    outer.column(code(TableField.join(table, "parent", JoinType.LEFT)))));
+            case ANCHOR -> f.eq(code(next.root()), "n2");
+            case SEMI, CHILD_ROWS -> f.in(code(CHILDREN), List.of("n2", "n3"));
+            default -> f;
+        }).build();
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("targets")
+    void ac_src_95_ordinary_count_matches_the_rows_and_the_minimal_statement(TckTarget target) throws SQLException {
+        var sql = new ArrayList<String>();
+        var nodes = nodes();
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = KeyJoinFixture.factory(scratch.database(), statement -> {
+                    sql.add(statement);
+                    return statement;
+                }, Node.class)) {
+            factory.inTransaction(session -> nodes.forEach(session::persist));
+            factory.inTransaction(session -> {
+                var x = ModelQueryExecutor.create(session, Node.class, ModelQueryConfig.defaults());
+                for (var test : CountCase.values()) {
+                    checkCount(x, sql, test, test.rows(nodes));
+                }
+            });
+        }
+    }
+
+    private static void checkCount(ModelQueryExecutor<Node> x, List<String> sql, CountCase test, long expected) {
+        var query = counted(test, Plan.CONTENT);
+        sql.clear();
+        var rows = x.list(query, Limit.unlimited());
+        assertThat(rows).as(test.name()).hasSize((int) expected);
+        assertThat(sql).as(test.name()).singleElement();
+        int registered = test == CountCase.ANCHOR ? 2 : 1;
+        assertThat(LINK.matcher(sql.get(0)).results().count()).as(test.name()).isEqualTo(registered);
+        if (test == CountCase.SEMI || test == CountCase.CHILD_ROWS) {
+            assertThat(rows).extracting(View::value).containsOnlyNulls();
+        }
+        sql.clear();
+        long total = x.count(query);
+        assertThat(total).as(test.name()).isEqualTo(rows.size()).isEqualTo(expected);
+        assertThat(sql).as(test.name()).singleElement().asString().startsWith("select count(*)");
+        String count = sql.get(0);
+        assertThat(LINK.matcher(count).results().count()).as("%s: %s", test, count).isEqualTo(test.links());
+        switch (test) {
+            case SEMI -> assertThat(count).contains("exists(", "parent_id");
+            case CHILD_ROWS -> assertThat(count).contains("parent_id").doesNotContain("exists(");
+            // Hibernate omits the unread LEFT relationship below the retained entity join (D-315).
+            case LEFT -> assertThat(count).doesNotContain("parent_id");
+            case INNER -> assertThat(count).contains("parent_id");
+            case NOT_EXISTS -> assertThat(count).contains("parent_id").containsPattern("not[ (]+exists");
+            default -> { }
+        }
+        sql.clear();
+        assertThat(x.count(counted(test, Plan.MINIMAL))).as(test.name()).isEqualTo(expected);
+        assertThat(sql).as(test.name()).containsExactly(count);
+        sql.clear();
+        assertThat(x.count(counted(test, Plan.CUSTOMIZED))).as(test.name()).isEqualTo(expected);
+        assertThat(sql).as(test.name()).singleElement().asString().contains("join mq_join_reads")
+                .doesNotContain("count(*)");
+        assertThat(LINK.matcher(sql.get(0)).results().count()).as(test.name()).isEqualTo(registered);
+        if (test == CountCase.TWO_STEP) {
+            sql.clear();
+            var page = x.page(query, PageSpec.ofOffset(1, 2), CountMode.COUNT);
+            assertThat(page.total()).hasValue(expected);
+            assertThat(page.content()).containsExactlyElementsOf(rows.subList(1, 3));
+            assertThat(sql).hasSize(3).containsOnlyOnce(count);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("targets")
+    void ac_src_95_only_a_rendered_when_uses_the_last_bind(TckTarget target) throws SQLException {
+        var sql = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = KeyJoinFixture.factory(scratch.database(), statement -> {
+                    sql.add(statement);
+                    return statement;
+                }, Node.class)) {
+            var nodes = nodes();
+            factory.inTransaction(session -> nodes.forEach(session::persist));
+            var profile = FetchTestSupport.limited(scratch.database(), 1024, 1);
+            var config = ModelQueryConfig.defaults().vendorProfiles(List.of(profile));
+            factory.inTransaction(session -> {
+                var x = ModelQueryExecutor.create(session, Node.class, config);
+                var join = link("target", JoinKind.LEFT, ROOT).when(ID, 2L);
+                var builder = ModelQuery.builder(ROOT, row -> new View(row.get(ID), null))
+                        .joinEntity(join).where(f -> f.eq(ID, 2L));
+                var unread = builder.select(SelectSet.of(ID)).build();
+                var selected = builder.select(SelectSet.of(ID, code(join.root()))).build();
+                long expected = nodes.stream().filter(n -> n.id == 2).count();
+                sql.clear();
+                var rows = x.list(unread, Limit.unlimited());
+                assertThat(rows).hasSize((int) expected);
+                assertThat(x.count(selected)).isEqualTo(rows.size()).isEqualTo(expected);
+                assertThat(sql).hasSize(2).allSatisfy(statement -> assertThat(statement).doesNotContain("join "));
+                sql.clear();
+                assertThatThrownBy(() -> x.list(selected, Limit.unlimited()))
+                        .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                                e -> assertThat(e.code()).isEqualTo(MqCode.MQ1307));
+                assertThat(sql).isEmpty();
             });
         }
     }
@@ -309,9 +504,11 @@ class UnreadEntityJoinTest {
         }
         int expected = plan == Plan.CUSTOMIZED ? shape.chain().size() + 1
                 : reader.reads() ? shape.chain().size() : shape.mandatory();
+        boolean plain = reader == Reader.SELECT || reader == Reader.ORDER;
+        int counted = plan != Plan.CUSTOMIZED && plain ? shape.mandatory() : expected;
         assertThat(sql).as(label).isNotEmpty().allSatisfy(statement ->
                 assertThat(LINK.matcher(statement).results().count()).as("%s: %s", label, statement)
-                        .isEqualTo(expected));
+                        .isEqualTo(statement.startsWith("select count(") ? counted : expected));
         return new Run(results, List.copyOf(sql));
     }
 }

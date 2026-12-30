@@ -254,6 +254,9 @@ methods (`vendor/40` R-VND-26) are `@Incubating` the same way: `TreatRenderer`, 
 `#checkFetch(CriteriaBuilder, RenderOptions)`, `#checkReturning(CriteriaBuilder, RenderOptions)` and
 `BuiltQuery#expectedNarrowings()` are `@EngineFacing`, so they are not API.
 
+`ModelQuery#buildCount(CriteriaBuilder, RenderOptions)` (D-437, R-EXE-05) is `@EngineFacing` and
+`@Incubating` through 1.0. It builds the separate count for the executor.
+
 The custom-operator members (D-167, M29) are `@Incubating` through 1.0: `FilterOperator`, `OperatorRenderer`,
 `OperatorContext` and `OperatorFeature`, `Filters.op` and `Having.op` in their three forms (R-FLT-20),
 `Condition.Kind#OPERATOR` and `Condition#operator()`, `FilterMatchers.op` (R-INS-13), `MqCode.MQ1313` and `MQ1315`,

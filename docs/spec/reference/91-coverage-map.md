@@ -160,3 +160,4 @@ RFC 0004 (rey5137/model-query#29) is mapped the same way, by its own sections, a
 | RFC 0037 | Part B request filters, AC-FLT-40 and AC-FLT-41 (TCK `RequestFiltersTest`, Tier 1 on both Hibernate lines), AC-FLT-42 and AC-FLT-43 (JPA) | `api/12` R-FLT-30, R-FLT-31 |
 | D-193, D-215 | The entity joins a statement needs, learnt from its build, AC-SRC-93 (`NeededEntityJoinsTest`, both Hibernate lines) | `api/17` R-SRC-24, R-SRC-25 |
 | D-437 | Omission of unread entity joins and audit of registered keys, AC-SRC-94 | `api/17` R-SRC-24/25/28, `api/11` R-QRY-09, `api/12` |
+| D-437 | Separate totals and bind limits, AC-SRC-95 | `engine/20` R-EXE-05/18, `api/17` R-SRC-24/25/28 |

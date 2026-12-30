@@ -583,6 +583,86 @@ class KeyJoinExecutionTest {
         });
     }
 
+    private enum EmptyRead {
+        LIST, INLINE, CHECK_BOUNDED, CHECK_UNLIMITED
+    }
+
+    static Stream<Arguments> emptyReads() {
+        // A plain list of no columns renders an empty select list, which not every database accepts: H2 does.
+        return Stream.concat(Stream.of(Arguments.of(TckTarget.h2(), EmptyRead.LIST)),
+                targets().flatMap(target -> Stream.of(EmptyRead.values()).filter(read -> read != EmptyRead.LIST)
+                        .map(read -> Arguments.of(target, read))));
+    }
+
+    @ParameterizedTest(name = "{0} {1}")
+    @MethodSource("emptyReads")
+    void ac_src_95_empty_content_projection_never_loads_entities(TckTarget target, EmptyRead read) throws SQLException {
+        var statements = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = recordingFactory(scratch.database(), statements)) {
+            seed(factory);
+            var stats = factory.getStatistics();
+            stats.setStatisticsEnabled(true);
+            var builder = ModelQuery.builder(LINES, row -> new Row(null, null, null)).select(SelectSet.of());
+            if (read == EmptyRead.CHECK_BOUNDED || read == EmptyRead.CHECK_UNLIMITED) {
+                builder = builder.joinEntity(byTargetName(KeyJoinValidation.CHECK));
+            }
+            var query = builder.build();
+            factory.inSession(session -> {
+                var executor = ModelQueryExecutor.create(session, OrderLine.class, ModelQueryConfig.defaults());
+                statements.clear();
+                switch (read) {
+                    case LIST, CHECK_UNLIMITED -> assertThat(executor.list(query, Limit.unlimited())).hasSize(5);
+                    case CHECK_BOUNDED -> assertThat(executor.list(query, Limit.of(2))).hasSize(2);
+                    case INLINE -> {
+                        var page = executor.page(query, PageSpec.of(0, 2), CountMode.INLINE_COUNT);
+                        assertThat(page.content()).hasSize(2);
+                        assertThat(page.total()).hasValue(5);
+                        assertThat(statements).singleElement().asString().contains("count(1) over()");
+                    }
+                }
+                assertThat(stats.getEntityLoadCount()).isZero();
+            });
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("targets")
+    void ac_src_95_a_read_trusted_duplicate_repeats_the_row_but_first_use_refuses_the_count(TckTarget target)
+            throws SQLException {
+        var statements = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = recordingFactory(scratch.database(), statements)) {
+            seed(factory);
+            duplicateTargetNames(factory);
+            var builder = queryBuilder(byTargetName(KeyJoinValidation.TRUST)).where(f -> f.eq(ID, 2L));
+            var query = builder.build();
+            var all = builder.customize((spec, ctx, criteria, cb, phase) -> { }).build();
+            var matches = List.of(new Row(2L, 103L, "stored:B"), new Row(2L, 104L, "stored:B"));
+            long roots = matches.stream().map(Row::id).distinct().count();
+            factory.inSession(session -> {
+                var defaults = ModelQueryConfig.defaults();
+                var executor = ModelQueryExecutor.create(session, OrderLine.class, defaults);
+                var rows = executor.list(query, Limit.unlimited());
+                assertThat(rows).containsExactlyInAnyOrderElementsOf(matches);
+                statements.clear();
+                assertThat(executor.count(query)).isEqualTo(roots).isLessThan(rows.size());
+                assertThat(statements).singleElement().asString().doesNotContain("join mq_skus");
+                assertThat(executor.count(all)).isEqualTo(rows.size()).isEqualTo(matches.size());
+                var audited = ModelQueryExecutor.create(session, OrderLine.class,
+                        defaults.trustedKeyAudit(TrustedKeyAudit.FIRST_USE));
+                statements.clear();
+                assertThatThrownBy(() -> audited.count(query))
+                        .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                e -> assertThat(e.code()).isEqualTo(MqCode.MQ2213));
+                assertThatThrownBy(() -> audited.list(query, Limit.unlimited()))
+                        .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                e -> assertThat(e.code()).isEqualTo(MqCode.MQ2213));
+                assertThat(statements).singleElement().asString().contains("mq_skus").doesNotContain("mq_sku_order");
+            });
+        }
+    }
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("targets")
     void ac_src_94_an_unread_trusted_key_cannot_repeat_rows_but_first_use_still_checks_it(TckTarget target)

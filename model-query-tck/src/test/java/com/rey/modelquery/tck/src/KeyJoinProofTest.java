@@ -192,7 +192,11 @@ class KeyJoinProofTest {
                         }
                     });
                     var executor = ModelQueryExecutor.create(session, OrderLine.class, ModelQueryConfig.defaults());
-                    assertThat(executor.count(TRUSTED)).isEqualTo(3);
+                    // The shadow breaks TRUST: the selected join repeats a row that the ordinary count skips.
+                    assertThat(executor.list(TRUSTED, Limit.unlimited())).containsExactlyInAnyOrder(
+                            new Row(1L, 10L), new Row(1L, 30L), new Row(2L, null));
+                    assertThat(executor.count(TRUSTED)).isEqualTo(2);
+                    assertThat(executor.count(customized(KeyJoinValidation.TRUST))).isEqualTo(3);
                     var exported = new ArrayList<Row>();
                     String catalog = KeyJoinDatabases.uniqueIndexCatalog(target);
                     jdbc.clear();
@@ -260,6 +264,10 @@ class KeyJoinProofTest {
 
     private static ModelQuery<OrderLine, Long, Row> query(String attribute, KeyJoinValidation validation) {
         return queryBuilder(attribute, validation, false).build();
+    }
+
+    static ModelQuery<OrderLine, Long, Row> customized(KeyJoinValidation validation) {
+        return queryBuilder("code", validation, false).customize((spec, ctx, criteria, cb, phase) -> { }).build();
     }
 
     static ModelQuery.Builder<OrderLine, Long, Row> queryBuilder(String attribute, KeyJoinValidation validation,

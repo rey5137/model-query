@@ -188,6 +188,16 @@ A correlated value used in WHERE remains in the count, and lifted joins needed o
 source that carries checks selects them beside what it counts, on its own statement or on the group rows it counts
 (R-SRC-08, RFC 0014 §3). *(D-185)* Its selection counts the root as `api/13` R-AGG-19 says: the row count,
 `count(*)` on Hibernate, where the root is eligible, else `count(root.<id>)`; a source root counts `count(1)`.
+
+*(D-437)* For a separate count of an ungrouped entity query without a treat, lock, customizer or joined source,
+first remove from the model selection and order each plain `ColumnField` directly on an entity join eligible for
+omission under R-SRC-24. This includes implicit columns. Keep lifted columns, expressions, windows, aggregates and
+every path below the join. Apply R-SRC-24 again to these reads, the predicates and the dependencies of retained
+joins. The count can therefore omit a join that content reads only to project or sort by its own columns.
+An empty selection needs no model mapping. R-EXE-16 uses the remaining fields, R-EXE-04 counts rows when one
+reads through a collection, and R-AGG-19 uses the count statement's own joins. An inline total uses its host
+statement's joins. Grouped and source counts keep their existing builds.
+
 *(D-154)* A count over an ungrouped entity-rooted statement with a treated node
 (`api/10` R-COL-35) is not the content statement with its selection replaced, which loses the rows a select-only or
 order-only treat narrows away: it is built fresh from the definition, with the `where` predicates and the path of
@@ -342,7 +352,8 @@ R-COL-40), and `ModelQuery#keyGroups()` (`@EngineFacing`) hands it to the engine
   keeps caller order per chunk. An unlocked call runs per group.
 - **Rounds.** Each group is split into R-EXE-13's chunks, whose size counts the statement's own binds, the group's
   params once each, within `maxInListSize()` and `maxBindParameters()`; each round renders `key IN (…)` and the
-  query's filter with the group's values bound, so there is one statement text per definition and `IN` length. Each
+  query's filter with the group's values bound. There is one statement text per definition and `IN` length
+  except that the entity joins omitted under R-SRC-24 can differ from round to round (D-437). Each
   distinct value is in exactly one round. `MQ2213`, `MQ2003` and `MQ2005` apply per row as in R-EXE-13, the map stays
   in the keys' first-occurrence order, the fetch plan still runs once over every row, and the ignored-`orderBy`
   warning (D-201) is unchanged. There is no cap on the number of groups.

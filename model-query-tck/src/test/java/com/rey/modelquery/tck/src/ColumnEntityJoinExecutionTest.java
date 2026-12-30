@@ -206,9 +206,20 @@ class ColumnEntityJoinExecutionTest {
             }
             x.stream(plain, Limit.unlimited(), stream -> assertThat(stream.count()).isEqualTo(14L));
         }));
-        // The INNER join and the selected LEFT manager join are on every statement; the referrer path joins only
-        // where its name is selected, since Hibernate reads referrer.id alone as the foreign key.
-        assertThat(sql).hasSizeGreaterThan(15).allSatisfy(statement -> {
+        // The two ordinary counts drop the manager. The customized count keeps content's joins (R-EXE-05).
+        var customized = rows(MANAGER, inner).customize((spec, ctx, criteria, cb, phase) -> { }).build();
+        List<String> reference = SqlSnapshots.capture(db, ds -> withExecutor(ds, x ->
+                assertThat(x.count(customized)).isEqualTo(14L)));
+        assertThat(reference).singleElement().asString().contains("count(");
+        assertThat(sql).hasSizeGreaterThan(15).filteredOn(statement -> statement.contains("count("))
+                .hasSize(2).allSatisfy(statement -> {
+                    assertThat(SourceJoinExecutionTest.occurrences(statement, "join customers")).isOne();
+                    assertThat(statement).doesNotContain("left join customers");
+                });
+        // Hibernate reads referrer.id alone as the foreign key.
+        var retained = new ArrayList<>(reference);
+        sql.stream().filter(statement -> !statement.contains("count(")).forEach(retained::add);
+        assertThat(retained).allSatisfy(statement -> {
             String root = group(statement, "from orders (\\w+)");
             int left = SourceJoinExecutionTest.occurrences(statement, "left join customers");
             assertThat(SourceJoinExecutionTest.occurrences(statement, "join customers") - left).as(statement)

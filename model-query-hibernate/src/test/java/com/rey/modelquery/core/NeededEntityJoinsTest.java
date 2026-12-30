@@ -385,6 +385,32 @@ class NeededEntityJoinsTest {
     }
 
     @Test
+    void ac_src_95_count_drops_plain_fields_even_when_the_selection_becomes_empty() {
+        var name = name(B_ON_A);
+        var query = ModelQuery.builder(ROOT, row -> new View(null)).joinEntity(A).joinEntity(B_ON_A)
+                .select(SelectSet.of(name)).orderBy(name.asc()).build();
+        var count = query.buildCount(factory.getCriteriaBuilder(), options);
+        assertThat(count.selection().fields()).isEmpty();
+        assertThat(count.query().getOrderList()).isEmpty();
+        assertThat(needed(count)).isEmpty();
+        assertThat(needed(query)).containsExactlyInAnyOrder("a", "b");
+    }
+
+    @Test
+    void ac_src_95_count_keeps_the_key_and_the_joins_its_remaining_fields_declare() {
+        var name = name(A);
+        var expression = Expr.cases(View.class, String.class)
+                .when(f -> f.in(name, List.of()), REP_CODE).otherwise("none");
+        var query = base().joinEntity(A).joinEntity(B_ON_A).select(SelectSet.of(expression, name(B_ON_A)))
+                .orderBy(name.asc(), ID.asc()).build();
+        var count = query.buildCount(factory.getCriteriaBuilder(), options);
+        assertThat(count.selection().fields()).containsExactly(expression, ID);
+        assertThat(count.query().getOrderList()).hasSize(1);
+        assertThat(needed(count)).containsExactly("a");
+        name.path(count.joins());
+    }
+
+    @Test
     void ac_src_94_only_the_customized_statement_keeps_the_unread_chain() {
         var query = base().joinEntity(A).joinEntity(B_ON_A);
         var reduced = build(query.build(), Phase.MODEL);

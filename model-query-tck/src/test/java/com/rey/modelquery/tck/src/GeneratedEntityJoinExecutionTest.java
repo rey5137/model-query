@@ -208,9 +208,11 @@ class GeneratedEntityJoinExecutionTest {
     @TckTest
     void ac_gen_47_generated_entity_joins_anchored_on_earlier_joins_match_native_sql(TckDatabase db)
             throws SQLException {
-        var query = QChainedEntityJoinDetail.query().select(QChainedEntityJoinDetail.ALL)
+        var builder = QChainedEntityJoinDetail.query().select(QChainedEntityJoinDetail.ALL)
                 .where(f -> f.gte(QChainedEntityJoinDetail.ID, 990L).lte(QChainedEntityJoinDetail.ID, 1030L))
-                .orderBy(QChainedEntityJoinDetail.ID.asc()).build();
+                .orderBy(QChainedEntityJoinDetail.ID.asc());
+        var query = builder.build();
+        var customized = builder.customize((spec, ctx, criteria, cb, phase) -> { }).build();
         List<ChainedEntityJoinDetail> rows = new ArrayList<>();
         List<Long> count = new ArrayList<>();
         List<String> sql = SqlSnapshots.capture(db, ds -> {
@@ -219,6 +221,7 @@ class GeneratedEntityJoinExecutionTest {
                     var executor = ModelQueryExecutor.create(em, OrderEntity.class, ModelQueryConfig.defaults());
                     rows.addAll(executor.list(query, Limit.unlimited()));
                     count.add(executor.count(query));
+                    count.add(executor.count(customized));
                 });
             }
         });
@@ -240,9 +243,15 @@ class GeneratedEntityJoinExecutionTest {
                     assertThat(r.twinReferredName()).isNull();
                 })
                 .anySatisfy(r -> assertThat(r.referredName()).isNull());
-        assertThat(count).containsExactly(41L);
+        assertThat(count).containsExactly(41L, 41L);
+        assertThat(sql).hasSize(3);
+        // Only the path-anchored twinCustomer and its anchors remain in the ordinary count.
+        assertThat(sql.get(1)).contains("count(")
+                .containsPattern("join customers \\w+ on .* join orders \\w+ on .* "
+                        + "join customers \\w+ on .*customer_id");
+        assertThat(SourceJoinExecutionTest.occurrences(sql.get(1), "join customers")).isEqualTo(2);
         // The joins render in declaration order: each ON reads only a table joined before it.
-        assertThat(sql).hasSize(2).allSatisfy(statement -> assertThat(statement)
+        assertThat(List.of(sql.get(0), sql.get(2))).allSatisfy(statement -> assertThat(statement)
                 .containsPattern("join customers \\w+ on .* join orders \\w+ on .* join customers \\w+ on .* "
                         + "join customers \\w+ on "));
     }

@@ -4456,13 +4456,22 @@ for an omitted join is an `IllegalStateException` naming the model and join. Eve
 and `FIRST_USE` audits every registered trusted key. Duplicate trusted keys can make rows depend on the fetch
 plan (R-SRC-28). Under the uniqueness promise the rows are unchanged and no API is removed, so the owner
 approved the SQL change in a patch release.
+
+For a separate ordinary count, drop plain columns directly on eligible entity joins from the selection and order
+before learning reads. Keep lifted columns, expressions, windows, aggregates and all paths below a join. Predicates
+and retained joins still keep their dependencies. The shortened selection may be empty. The count's own statement
+determines semi-joins, row multiplicity and row-count eligibility. A duplicate trusted key can therefore repeat a
+list row while its separate total counts the root once. Inline totals use the joins of the statement carrying them.
+Each key-group round learns its own reads. Bind limits, cursor preflight and key chunk sizes use the statement
+that runs. Omitting a bound `when` with its join can let a statement fit that otherwise raises `MQ1307`.
+
 Creating joins on first read would change every registry reader. Memoizing reads on the definition conflicts
 with INV-9. Keep `CHECK`, filtered and path-anchored joins and all joins on treated, source and child statements.
 `NeededEntityJoinsTest` checks the reads, rebuilds and refusal. `UnreadEntityJoinTest` compares ordered rows,
 totals, refusals and SQL, `GeneratedChildEntityJoinTest` checks child SQL and `KeyJoinExecutionTest` checks
 duplicates and audits. AC-SRC-59/63/71 compare against native SQL in `ColumnEntityJoinExecutionTest` and
 `KeyJoinExecutionTest` on Hibernate 6.6 and 7.4.
-→ R-SRC-24, R-SRC-25, R-SRC-28, R-QRY-09, AC-SRC-54, AC-SRC-60, AC-SRC-93, AC-SRC-94, `api/12`.
+→ R-SRC-24, R-SRC-25, R-SRC-28, R-QRY-09, R-EXE-05, R-EXE-18, AC-SRC-54, AC-SRC-60, AC-SRC-93..95, `api/12`.
 
 ## 2. Open questions
 

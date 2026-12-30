@@ -5934,14 +5934,14 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 && options.sourceRenderer().orElse(null) instanceof GatedSources sources) {
             options = options.withSourceRenderer(sources.observingChains(chains::add));
         }
-        BuiltQuery<M> built = q.buildQuery(cb, Phase.MODEL, options);
+        BuiltQuery<M> built = !q.isGrouped() && q.source().isEmpty()
+                ? q.buildCount(cb, options) : q.buildQuery(cb, Phase.MODEL, options);
         CriteriaQuery<Tuple> query = built.query();
         query.orderBy(List.<Order>of()); // the count needs no order (R-EXE-05)
         if (q.isGrouped()) {
             return groupCounting(q, built, clientSide, chains.stream().anyMatch(root -> root == query));
         }
-        // Every predicate and join stays, since one can change the number of rows; only the selection is replaced.
-        // This drops select-only correlated sub-queries but keeps those in WHERE (R-EXE-05).
+        // Replace the retained selection, keeping every row-changing join and correlated predicate (R-EXE-05).
         From<?, ?> root = query.getRoots().iterator().next();
         // A source's root is the CTE's, whose derived model part has no identifying parts to count or expand, so the
         // rows are counted by a constant (R-SRC-12); a source root has no to-many join, which needs no dedup.

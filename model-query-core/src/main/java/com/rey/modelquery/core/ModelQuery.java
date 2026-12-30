@@ -124,7 +124,8 @@ public final class ModelQuery<E, K, M> {
     private final List<ColumnField<M, ?, ?>> needed;
     /** What {@code MODEL} and {@code MODEL_BY_KEYS} select, and what {@code PRIMARY_KEY} selects; fixed per query. */
     private final List<SelectField<M, ?>> modelColumns;
-    private final RowSelection modelSelection;
+    private final StatementFields<M> contentFields;
+    private final StatementFields<M> countFields;
     private final RowSelection keySelection;
     private final Function<Row, M> mapping = this::toModel;
     /** The builder this query was built from, which {@link #orderedBy} re-orders and builds again. */
@@ -138,8 +139,6 @@ public final class ModelQuery<E, K, M> {
     /** The sources this query joins, in binding order; empty for most queries (R-SRC-21). */
     private final List<JoinedSource> joinedSources;
     private final List<EntityJoin<M, ?>> entityJoins;
-    /** The entity joins, by table key, that a statement needs only when it reads them; fixed per query (AC-SRC-93). */
-    private final Set<JoinKey> skippableJoins;
     private final Map<TableField<?, ?>, List<Filter>> joinFilters;
     /** The value each {@link QueryParam} is bound to, by param identity: this request's (R-COL-40, INV-9). */
     private final Map<QueryParam<?>, Object> bindings;
@@ -199,17 +198,56 @@ public final class ModelQuery<E, K, M> {
         this.spec = new Spec(root.rootEntity(), List.copyOf(columns.fields()),
                 Optional.ofNullable(primaryKey), List.copyOf(orderBy), keyset, List.copyOf(groupBy), grouped);
         this.modelColumns = List.copyOf(selected());
-        this.modelSelection = RowSelection.of(modelColumns);
         this.keySelection = primaryKey == null ? null : RowSelection.of(primaryKey.columns());
-        this.skippableJoins = findSkippableJoins();
+        Set<JoinKey> candidates = findSkippableJoins();
+        this.contentFields = statementFields(modelColumns, orderBy, candidates);
+        this.countFields = countFields(candidates);
+    }
+
+    private record StatementFields<M>(RowSelection selection, List<OrderField<M, ?>> orders, Set<JoinKey> skippable) {}
+
+    private StatementFields<M> countFields(Set<JoinKey> candidates) {
+        if (grouped || candidates.isEmpty()) {
+            return contentFields;
+        }
+        // The model selection includes every order field, key and presence column (R-QRY-04).
+        var retained = modelColumns.stream().filter(field -> !dropFromCount(field, candidates)).toList();
+        if (retained.size() == modelColumns.size()) {
+            return contentFields;
+        }
+        var orders = orderBy.stream().filter(order -> !dropFromCount(order.column(), candidates)).toList();
+        return statementFields(retained, orders, candidates);
+    }
+
+    /** Only the join's own plain columns: a path below it can change the number of rows (R-EXE-05). */
+    private static boolean dropFromCount(SelectField<?, ?> field, Set<JoinKey> candidates) {
+        return field instanceof ColumnField<?, ?, ?> column && column.liftedFrom().isEmpty()
+                && candidates.contains(column.table().key());
+    }
+
+    private StatementFields<M> statementFields(List<SelectField<M, ?>> fields, List<OrderField<M, ?>> orders,
+            Set<JoinKey> candidates) {
+        RowSelection selection = RowSelection.of(fields);
+        if (candidates.isEmpty()) {
+            return new StatementFields<>(selection, orders, Set.of());
+        }
+        // Even a CASE over an empty in declares reads the executor later resolves (R-PAG-13).
+        var skippable = new HashSet<>(candidates);
+        var declared = new HashSet<ColumnField<?, ?, ?>>();
+        fields.forEach(field -> readColumns(field, declared));
+        for (ColumnField<?, ?, ?> column : declared) {
+            TableField<?, ?> read = EntityJoin.entityJoinOf(column.table());
+            if (read != null) {
+                skippable.remove(read.key());
+            }
+        }
+        return new StatementFields<>(selection, orders, Set.copyOf(skippable));
     }
 
     /**
      * The entity joins that are {@link EntityJoin#inertWhenUnread() inert when unread} and take no
      * {@code joinFilter(...)}, which content must apply (D-194). None for a query with a customizer, which may read any
-     * join, a lock, a source or joined source, or a treated node. Nor is one that a selected, order or group column
-     * declares: rendering may leave such a column out, as a {@code CASE} over an empty {@code in} does, but the
-     * executor still resolves it on the built statement (R-PAG-13).
+     * join, a lock, a source or joined source, or a treated node.
      */
     private Set<JoinKey> findSkippableJoins() {
         if (entityJoins.isEmpty() || customizer != null || lock != null || source != null
@@ -223,14 +261,6 @@ public final class ModelQuery<E, K, M> {
             }
         }
         joinFilters.keySet().forEach(filtered -> skippable.remove(filtered.key()));
-        var declared = new HashSet<ColumnField<?, ?, ?>>();
-        modelColumns.forEach(field -> readColumns(field, declared));
-        for (ColumnField<?, ?, ?> column : declared) {
-            TableField<?, ?> read = EntityJoin.entityJoinOf(column.table());
-            if (read != null) {
-                skippable.remove(read.key());
-            }
-        }
         return skippable.isEmpty() || TreatChecks.treated(this) ? Set.of() : Set.copyOf(skippable);
     }
 
@@ -617,7 +647,8 @@ public final class ModelQuery<E, K, M> {
     BuiltQuery<M> buildQuery(CriteriaBuilder cb, Phase phase, RenderOptions options,
             Map<QueryParam<?>, Object> perRound, ColumnField<?, ?, ?> associationKey, ColumnField<?, ?, ?> parentKey,
             ChildLoad<?, M> ranked) {
-        BuiltQuery<M> built = assemble(cb, phase, options, perRound, associationKey, parentKey, ranked);
+        BuiltQuery<M> built = assemble(cb, phase, options, perRound, associationKey, parentKey, ranked,
+                contentFields);
         if (customizer != null) {
             customize(built, cb, phase);
         }
@@ -742,7 +773,7 @@ public final class ModelQuery<E, K, M> {
         }
         Expression<?> key = parentKey.path(parent);
         JoinContext child = parent.rootedAt(join, root.rootEntity());
-        Walk walk = joinSources(query, child, join, from);
+        Walk walk = joinSources(query, child, join, from, contentFields.skippable());
         BuiltQuery<M> built = assemble(query, child, Phase.MODEL, key, List.of(), walk);
         if (element) {
             List<String> extra = new ArrayList<>();
@@ -830,8 +861,8 @@ public final class ModelQuery<E, K, M> {
     private BuiltQuery<M> assembleCorrelatedChild(CriteriaQuery<Tuple> query, JoinContext child, Root<E> childRoot,
             Expression<?> key, BiFunction<JoinContext, Boolean, List<Predicate>> render,
             BiConsumer<Subquery<Integer>, JoinContext> probe) {
-        Walk walk = joinSources(query, child, childRoot, childRoot);
-        BuiltQuery<M> built = assemble(query, child, Phase.MODEL, key, List.of(), walk, true);
+        Walk walk = joinSources(query, child, childRoot, childRoot, contentFields.skippable());
+        BuiltQuery<M> built = assemble(query, child, Phase.MODEL, key, List.of(), walk, true, contentFields);
         if (customizer != null) {
             customize(built, child.cb(), Phase.MODEL);
         }
@@ -862,46 +893,54 @@ public final class ModelQuery<E, K, M> {
 
     /** Selection, predicate, grouping and ordering of {@code phase}, before any customizer runs. */
     private BuiltQuery<M> assemble(CriteriaBuilder cb, Phase phase, RenderOptions given) {
-        return assemble(cb, phase, given, Map.of(), null, null, null);
+        return assemble(cb, phase, given, Map.of(), null, null, null, contentFields);
     }
 
     private BuiltQuery<M> assemble(CriteriaBuilder cb, Phase phase, RenderOptions given,
             Map<QueryParam<?>, Object> perRound, ColumnField<?, ?, ?> associationKey, ColumnField<?, ?, ?> parentKey,
-            ChildLoad<?, M> ranked) {
+            ChildLoad<?, M> ranked, StatementFields<M> fields) {
         RenderOptions options = bound(given, perRound);
         if (phase == Phase.PRIMARY_KEY && primaryKey == null) {
             throw new ModelQueryExecutionException(MqCode.MQ2203, modelName() + ": phase PRIMARY_KEY needs a primary "
                     + "key, and " + (grouped ? "a grouped query has none (R-AGG-09)" : "primaryKey(...) was not set"));
         }
-        CriteriaQuery<Tuple> query = cb.createTupleQuery();
         if (source != null) {
+            CriteriaQuery<Tuple> query = cb.createTupleQuery();
             SourceStatement statement = sourceStatement(query, cb, options);
             return assemble(query, statement.joins(), phase, null, statement.guards(),
                     new Walk(statement.checks(), source, null));
         }
+        BuiltQuery<M> built = assembleEntity(cb, phase, options, fields, associationKey, parentKey, ranked, Set.of());
+        if (associationKey != null || parentKey != null || ranked != null || fields.skippable().isEmpty()) {
+            return built;
+        }
+        var omitted = new HashSet<>(fields.skippable());
+        omitted.removeAll(neededJoins(built.joins().entityJoinReads(), fields.skippable()));
+        if (omitted.isEmpty()) {
+            return built;
+        }
+        // Rebuild from the same options, with no paths, parameters or checks from the first tree (D-437).
+        BuiltQuery<M> reduced = assembleEntity(cb, phase, options, fields, null, null, null, omitted);
+        if (options.metamodel().isEmpty()) {
+            // Without a metamodel only the first build resolved every registered key (R-SRC-28).
+            reduced.joins().adoptTrustedKeys(built.joins());
+        }
+        return reduced;
+    }
+
+    private BuiltQuery<M> assembleEntity(CriteriaBuilder cb, Phase phase, RenderOptions options,
+            StatementFields<M> fields, ColumnField<?, ?, ?> associationKey, ColumnField<?, ?, ?> parentKey,
+            ChildLoad<?, M> ranked, Set<JoinKey> omitted) {
+        CriteriaQuery<Tuple> query = cb.createTupleQuery();
         Root<E> from = query.from(root.rootEntity());
         JoinContext joins = JoinContext.readOf(from, cb, query, options);
         joins.keyByAssociation(associationKey, parentKey);
         joins.rankedKey(ranked);
-        BuiltQuery<M> built = assemble(query, joins, phase, null, List.of(), joinSources(query, joins, from, from));
-        if (associationKey == null && parentKey == null && ranked == null && !skippableJoins.isEmpty()) {
-            var omitted = new HashSet<>(skippableJoins);
-            omitted.removeAll(neededJoins(joins.entityJoinReads()));
-            if (!omitted.isEmpty()) {
-                // Rebuild from the same options, with no paths, parameters or checks from the first tree (D-437).
-                CriteriaQuery<Tuple> reduced = cb.createTupleQuery();
-                Root<E> rootNode = reduced.from(root.rootEntity());
-                JoinContext kept = JoinContext.readOf(rootNode, cb, reduced, options);
-                kept.omitEntityJoins(modelName(), omitted);
-                Walk walk = joinSources(reduced, kept, rootNode, rootNode);
-                if (options.metamodel().isEmpty()) {
-                    // Without a metamodel only the first build resolved every registered key (R-SRC-28).
-                    kept.adoptTrustedKeys(joins);
-                }
-                return assemble(reduced, kept, phase, null, List.of(), walk);
-            }
+        if (!omitted.isEmpty()) {
+            joins.omitEntityJoins(modelName(), omitted);
         }
-        return built;
+        Walk walk = joinSources(query, joins, from, from, fields.skippable());
+        return assemble(query, joins, phase, null, List.of(), walk, false, fields);
     }
 
     /**
@@ -910,7 +949,7 @@ public final class ModelQuery<E, K, M> {
      * so one walk from the last to the first closes the set. What a filter reads can change with its values, so each
      * build learns its own reads (AC-SRC-93, INV-9).
      */
-    private Set<JoinKey> neededJoins(Set<JoinKey> reads) {
+    private Set<JoinKey> neededJoins(Set<JoinKey> reads, Set<JoinKey> skippableJoins) {
         var needed = new HashSet<JoinKey>(reads);
         for (int i = entityJoins.size() - 1; i >= 0; i--) {
             EntityJoin<M, ?> join = entityJoins.get(i);
@@ -939,7 +978,8 @@ public final class ModelQuery<E, K, M> {
      * @throws ModelQueryConfigurationException {@code MQ4014} when no {@link SourceRenderer} is configured, or the
      *     provider's renderer joins no CTE
      */
-    private Walk joinSources(CriteriaQuery<Tuple> query, JoinContext joins, From<?, ?> outer, Root<?> statementRoot) {
+    private Walk joinSources(CriteriaQuery<Tuple> query, JoinContext joins, From<?, ?> outer, Root<?> statementRoot,
+            Set<JoinKey> skippableJoins) {
         joins.joinFilters(joinFilters);
         if (joinedSources.isEmpty() && entityJoins.isEmpty()) {
             return Walk.NONE;
@@ -1335,7 +1375,7 @@ public final class ModelQuery<E, K, M> {
      */
     private BuiltQuery<M> assemble(CriteriaQuery<Tuple> query, JoinContext joins, Phase phase,
             Expression<?> parentKey, List<Predicate> guards, Walk walk) {
-        return assemble(query, joins, phase, parentKey, guards, walk, false);
+        return assemble(query, joins, phase, parentKey, guards, walk, false, contentFields);
     }
 
     /**
@@ -1344,7 +1384,8 @@ public final class ModelQuery<E, K, M> {
      * correlation's joins first (R-FCH-25).
      */
     private BuiltQuery<M> assemble(CriteriaQuery<Tuple> query, JoinContext joins, Phase phase,
-            Expression<?> parentKey, List<Predicate> guards, Walk walk, boolean correlatedChild) {
+            Expression<?> parentKey, List<Predicate> guards, Walk walk, boolean correlatedChild,
+            StatementFields<M> fields) {
         joins.joinFilters(joinFilters);
         List<Selection<?>> checks = walk.checks();
         CriteriaBuilder cb = joins.cb();
@@ -1359,7 +1400,7 @@ public final class ModelQuery<E, K, M> {
             modelColumns.forEach(column -> column.expression(joins));
             selection = keySelection;
         } else {
-            selection = modelSelection;
+            selection = fields.selection();
         }
         List<Selection<?>> selections = new ArrayList<>(selection.selections(joins));
         if (parentKey != null && !correlatedChild) {
@@ -1370,9 +1411,12 @@ public final class ModelQuery<E, K, M> {
         if (parentKey != null && correlatedChild) {
             selections.add(parentKey.alias(BuiltQuery.PARENT_KEY));
         }
-        query.multiselect(selections);
+        // An empty content projection must stay explicit or the provider can select the whole entity (INV-2).
+        if (fields == contentFields || !selections.isEmpty()) {
+            query.multiselect(selections);
+        }
         List<Order> orders = new ArrayList<>();
-        for (OrderField<M, ?> order : orderBy) {
+        for (OrderField<M, ?> order : fields.orders()) {
             orders.addAll(order.toOrders(joins, cb, !groupBy.isEmpty()));
         }
         if (!orders.isEmpty()) {
@@ -1526,6 +1570,20 @@ public final class ModelQuery<E, K, M> {
     }
 
     /**
+     * Builds the ordinary count's statement before the executor replaces its selection (R-EXE-05). Only the
+     * retained fields resolve joins and participate in the semi-join and row-count decisions (R-EXE-16, R-EXE-04).
+     */
+    @EngineFacing
+    @Incubating
+    public BuiltQuery<M> buildCount(CriteriaBuilder cb, RenderOptions options) {
+        if (countFields == contentFields) {
+            return buildQuery(cb, Phase.MODEL, options);
+        }
+        return assemble(Objects.requireNonNull(cb, "cb"), Phase.MODEL, Objects.requireNonNull(options, "options"),
+                Map.of(), null, null, null, countFields);
+    }
+
+    /**
      * The fresh count of a statement with a treated node (R-COL-35, R-EXE-05): {@code count(root.<id>)} over the
      * query's {@code where} and the joins that can change its row count, with no selection and no order. A treated
      * column that is only selected or ordered is absent, since resolving it could narrow the root to its subtype: the
@@ -1552,7 +1610,7 @@ public final class ModelQuery<E, K, M> {
         CriteriaQuery<Tuple> query = cb.createTupleQuery();
         Root<E> from = query.from(root.rootEntity());
         JoinContext joins = JoinContext.readOf(from, cb, query, bound(options));
-        Walk walk = joinSources(query, joins, from, from);
+        Walk walk = joinSources(query, joins, from, from, contentFields.skippable());
         Path<?> id = from.get(TreatChecks.rootId(from.getModel(), modelName()));
         boolean readsToMany = false;
         var counted = new ArrayList<SelectField<M, ?>>(modelColumns);
@@ -1902,7 +1960,7 @@ public final class ModelQuery<E, K, M> {
 
     /** The row selection this query maps from. */
     RowSelection modelSelection() {
-        return modelSelection;
+        return contentFields.selection();
     }
 
     /** The mapping function from a row to a model instance. */
@@ -1917,7 +1975,7 @@ public final class ModelQuery<E, K, M> {
     @EngineFacing
     public Row returningRow(Function<String, Object> attributeValues) {
         Objects.requireNonNull(attributeValues, "attributeValues");
-        return modelSelection.row(column -> attributeValues.apply(((ColumnField<?, ?, ?>) column).path()));
+        return contentFields.selection().row(column -> attributeValues.apply(((ColumnField<?, ?, ?>) column).path()));
     }
 
     /**
