@@ -15,6 +15,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToMany;
+import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.JoinType;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -31,6 +32,7 @@ import org.hibernate.SessionFactory;
 import org.hibernate.cfg.AvailableSettings;
 import org.hibernate.cfg.Configuration;
 import org.hibernate.query.sqm.tree.from.SqmFrom;
+import org.hibernate.resource.jdbc.spi.StatementInspector;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -383,16 +385,79 @@ class NeededEntityJoinsTest {
     }
 
     @Test
-    void ac_src_93_every_registered_join_is_still_rendered() {
-        var query = base().joinEntity(A).joinEntity(B_ON_A).build();
-        var built = build(query, Phase.MODEL);
+    void ac_src_94_only_the_customized_statement_keeps_the_unread_chain() {
+        var query = base().joinEntity(A).joinEntity(B_ON_A);
+        var reduced = build(query.build(), Phase.MODEL);
+        assertThat(needed(reduced)).isEmpty();
+        assertThat(((SqmFrom<?, ?>) reduced.joins().root()).getSqmJoins()).isEmpty();
 
-        assertThat(needed(built)).isEmpty();
+        var built = build(query.customize((spec, ctx, criteria, cb, phase) -> { }).build(), Phase.MODEL);
         var root = built.joins().root();
         for (EntityJoin<View, Rep> join : List.of(A, B_ON_A)) {
             assertThat(built.joins().joinedEntity(join.root().key(), "test")).isNotSameAs(root);
         }
         assertThat(((SqmFrom<?, ?>) root).getSqmJoins()).hasSize(2);
+    }
+
+    @Test
+    void ac_src_94_only_an_omission_rebuilds_and_a_new_read_names_the_model_and_join() {
+        var builds = new ArrayList<JoinContext>();
+        var query = base().joinEntity(A).where(f -> f.add((joins, cb) -> {
+            if (joins.statement() instanceof CriteriaQuery<?>) {
+                builds.add(joins);
+                return cb.equal(name(A).path(joins), "x");
+            }
+            return cb.conjunction();
+        })).build();
+        assertThat(build(query, Phase.MODEL).joins()).isSameAs(builds.get(0));
+        assertThat(builds).hasSize(1);
+
+        builds.clear();
+        var enumerated = new ArrayList<Integer>();
+        var changing = base().joinEntity(A).where(f -> f.add((joins, cb) -> {
+            if (joins.statement() instanceof CriteriaQuery<?>) {
+                enumerated.add(((SqmFrom<?, ?>) joins.root()).getSqmJoins().size());
+                builds.add(joins);
+                if (builds.size() == 2) {
+                    return cb.equal(name(A).path(joins), "x");
+                }
+            }
+            return cb.conjunction();
+        })).build();
+        assertThatThrownBy(() -> build(changing, Phase.MODEL)).isExactlyInstanceOf(IllegalStateException.class)
+                .hasMessage("View: read omitted entity join 'a'");
+        assertThat(enumerated).containsExactly(1, 0);
+    }
+
+    @Test
+    void ac_src_94_a_read_only_in_the_first_build_keeps_its_join() {
+        var builds = new ArrayList<JoinContext>();
+        var query = base().joinEntity(A).joinEntity(B_ON_A).where(f -> f.add((joins, cb) -> {
+            if (joins.statement() instanceof CriteriaQuery<?>) {
+                builds.add(joins);
+                if (builds.size() == 1) {
+                    return cb.equal(name(A).path(joins), "x");
+                }
+            }
+            return cb.conjunction();
+        })).build();
+        var built = build(query, Phase.MODEL);
+        assertThat(builds).hasSize(2);
+        assertThat(built.joins()).isSameAs(builds.get(1)).isNotSameAs(builds.get(0));
+        assertThat(needed(built)).containsExactly("a");
+    }
+
+    @Test
+    void ac_src_94_without_a_metamodel_the_rebuilt_statement_still_audits_every_trusted_key_once() {
+        var second = byCode("second", JoinKind.LEFT, KeyJoinValidation.TRUST, REP_CODE);
+        var query = base().joinEntity(A_TRUST).joinEntity(second).select(SelectSet.of(ID, name(second))).build();
+        var portable = RenderOptions.portable().withEntityJoinRenderer(
+                new HibernateProviderSupport().entityJoins().orElseThrow());
+        for (var rendering : List.of(portable, options)) {
+            var built = query.buildQuery(factory.getCriteriaBuilder(), Phase.MODEL, rendering);
+            assertThat(needed(built)).containsExactly("second");
+            assertThat(built.trustedKeys()).extracting(key -> key.join().name()).containsExactly("a", "second");
+        }
     }
 
     @Test
@@ -450,6 +515,18 @@ class NeededEntityJoinsTest {
                 "treat", joins.apply(base()).select(SelectSet.of(ID, treated)));
         assertSoftly(softly -> gated.forEach((gate, query) -> softly.assertThat(needed(query.build())).as(gate)
                 .containsExactlyInAnyOrder("a", "b")));
+        gated.forEach((gate, query) -> {
+            var sql = new ArrayList<String>();
+            StatementInspector inspector = statement -> {
+                sql.add(statement);
+                return statement;
+            };
+            try (var session = factory.withOptions().statementInspector(inspector).openSession()) {
+                session.createQuery(build(query.build(), Phase.MODEL).query()).getResultList();
+            }
+            assertThat(sql).as(gate).singleElement().satisfies(statement ->
+                    assertThat(statement.split("join NjRep ")).as(statement).hasSize(3));
+        });
         assertThat(needed(joins.apply(base()).build().withLock(RowLock.shared()))).containsExactlyInAnyOrder("a", "b");
     }
 

@@ -206,7 +206,7 @@ class ColumnEntityJoinExecutionTest {
             }
             x.stream(plain, Limit.unlimited(), stream -> assertThat(stream.count()).isEqualTo(14L));
         }));
-        // The INNER join and the unread LEFT manager join are on every statement; the referrer path joins only
+        // The INNER join and the selected LEFT manager join are on every statement; the referrer path joins only
         // where its name is selected, since Hibernate reads referrer.id alone as the foreign key.
         assertThat(sql).hasSizeGreaterThan(15).allSatisfy(statement -> {
             String root = group(statement, "from orders (\\w+)");
@@ -311,6 +311,8 @@ class ColumnEntityJoinExecutionTest {
         var locked = ModelQuery.builder(ORDERS, row -> new Row(row.get(ID), row.get(NAME), null)).joinEntity(MANAGER)
                 .select(SelectSet.of(ID, NAME)).primaryKey(PrimaryKey.of(ID)).build()
                 .withLock(RowLock.exclusive(RowLock.Wait.SKIP_LOCKED));
+        var unread = ModelQuery.builder(ORDERS, row -> new Row(row.get(ID), null, null)).joinEntity(MANAGER)
+                .select(SelectSet.of(ID)).primaryKey(PrimaryKey.of(ID)).build().withLock(RowLock.exclusive());
         var delete = ModelDelete.builder(ORDERS).primaryKey(PrimaryKey.of(ID))
                 .where(f -> f.eq(NAME, "Customer 0990")).build();
         var update = ModelUpdate.builder(ORDERS).primaryKey(PrimaryKey.of(ID)).set(STATUS, "PAID")
@@ -319,6 +321,9 @@ class ColumnEntityJoinExecutionTest {
             try (SessionFactory sf = JoinTestSupport.sessionFactory(ds)) {
                 sf.inTransaction(em -> {
                     var x = ModelQueryExecutor.create(em, OrderEntity.class, ModelQueryConfig.defaults());
+                    assertThatThrownBy(() -> x.list(unread, Limit.unlimited()))
+                            .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                    e -> assertThat(e.code()).isEqualTo(MqCode.MQ2211));
                     assertThatThrownBy(() -> x.list(locked, Limit.unlimited()))
                             .isInstanceOfSatisfying(ModelQueryExecutionException.class,
                                     e -> assertThat(e.code()).isEqualTo(MqCode.MQ2211));

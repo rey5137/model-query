@@ -732,13 +732,25 @@ else that identity, wrapped in `coalesce(<count>, 0)` so empty input returns 0 o
 `firstBy` may read a joined-entity column and returns one value per group. Nullable joined order keys follow the
 existing keyset rules, including `nullsLast`.
 
-**R-SRC-24** *(D-193, D-218, `@Incubating`)* **Entity-join rendering.** On every statement R-SRC-22 names, the engine
-creates each entity join immediately after its anchor source join, including joins no selected column reads.
+**R-SRC-24** *(D-193, D-218, D-437, `@Incubating`)* **Entity-join rendering.** On every statement R-SRC-22 names,
+the engine creates each source-anchored entity join immediately after its anchor source join, even if unread.
 The provider attaches it to the statement's ROOT, never to the CTE join. Content, count, both primary-key-first
 steps, keyset pages, `byKeys`, both `one` calls, every export page, streams, fetch-parent reads and through-child
 loads all retain it. An INNER entity join therefore filters rows in content and totals alike. A grouped query
 that joins a source and an entity takes D-192's client-side group count, with no warning; R-SRC-25 covers a
 column-anchored join.
+
+- **Unread joins** *(D-437)*. On a top-level statement without a customizer, lock, source root, joined source or
+  treated node, the engine omits an unread column-anchored `LEFT` entity join by id or `TRUST` key. The join must have
+  no effective `joinFilter`, and its anchors and `when` must lie directly on the root or on entity joins. It stays
+  if the statement reads it or a kept join depends on it, transitively. All other entity joins stay, including
+  `CHECK`, `INNER`, filtered and path-anchored joins. Keyed, ranked, through and correlated child statements and
+  the separate root-id count keep every join.
+- **Reads and builds.** Resolving a table or column through the context reads its entity join. Merely enumerating
+  provider joins does not. Selected, key, order and group columns count even where an expression folds away.
+  Each build starts with every registration and runs all checks. If it can omit a join, it builds once more with
+  just the kept joins in registration order. Asking for an omitted join then raises `IllegalStateException`
+  naming the model and join. A new statement learns its own reads, including each key-group round.
 
 - **Three phases** *(D-218)*. Each statement creates its joins in three phases, each in registration order: (1) the
   joined sources read only through the root and its to-one paths, each followed by the entity joins anchored on it;
@@ -796,11 +808,12 @@ pairs may span several of them.
   not of the column's boxed attribute type, or of a type R-COL-18 does not bind (an enum, `Optional`, a collection, an
   array, `Date`, `Calendar`, an entity), is `MQ1911`.
 - **Rendering.** On every statement R-SRC-24 names, after the joined sources and their entity joins, the engine
-  creates each column-anchored join in registration order (R-SRC-24 phase 2); the joined sources anchored on one
+  creates retained column-anchored joins in registration order (R-SRC-24 phase 2); the joined sources anchored on one
   follow in phase 3 (D-218). Each anchor's and the `when` column's own to-one joins
-  resolve first, so the `ON` reads only tables before it, a chained join's earlier entity join included; a `count`
-  keeps every join of a chain. Hibernate may read a to-one path's id as the foreign key and
-  leave that path's join out. The join goes through `EntityJoinRenderer` as R-SRC-24 says (`MQ4014` unchanged).
+  resolve first, so the `ON` reads only tables before it, including the previous link of a chain. Content and
+  its count retain the chain up to the last needed link (R-SRC-24). Hibernate may read a to-one path's id as the
+  foreign key and leave that path's join out. The join goes through `EntityJoinRenderer` as R-SRC-24 says
+  (`MQ4014` unchanged).
 - **Join kind and filters.** Under `LEFT` an orphan anchor reads NULL columns and keeps the row. `INNER` drops
   unmatched rows, including rows whose anchor is NULL because its own `LEFT` path was unmatched, in content and
   totals. An `INNER` join whose anchor or `when` column reads through a `joinFilter` join (R-COL-39) is `MQ1912` at
@@ -915,14 +928,16 @@ Reads outside a transaction keep the check and cache nothing. A reference switch
 uniqueness value. Resolution looks up the key and records its origin when known. Missing evidence is allowed.
 The rules for valid pairs and anchors still apply (R-SRC-26, R-PROC-46). A statement with only trusted key joins
 has the SQL shape of an id join, apart from the paired columns. A mixed statement checks only its `CHECK` joins.
-Duplicate trusted keys can duplicate or skip rows.
+Duplicate trusted keys can duplicate or skip rows when the join is rendered. An unread join omitted under
+R-SRC-24 cannot repeat a row, so violating the promise can make results depend on the fetch plan.
 
 - **Warning and inspection.** First resolution logs one `WARN` per join definition instance, including when the
   instance is reused across factories. The warning names the model, join and key attributes and says
   “a duplicate key duplicates or skips rows; no key check”. Inspection shows uniqueness and validation separately,
   for example `DECLARED, TRUST (unguarded)`.
 - **First-use audit.** `ModelQueryConfig#trustedKeyAudit(TrustedKeyAudit)` defaults to `NONE`. `FIRST_USE`
-  scans each trusted join before a model statement carrying it, after any statement-check support preflight.
+  scans each trusted join before a model statement of a definition that registers it, even if omitted from the
+  SQL, after any statement-check support preflight.
   It groups the target by the paired attributes, excluding rows with any null key part, applies the effective
   bound target-side `joinFilter` with the join's comparison, and fetches at most one group with a count above one.
   The scan covers the whole filtered target even when the join has a `when`. The answer is cached per persistence
@@ -996,13 +1011,13 @@ Duplicate trusted keys can duplicate or skip rows.
 | AC-SRC-51 | A hand-written `on(...)` pair whose source key field has a converter, or whose outer column and key differ in boxed attribute type (a converted outer column, `Long` against `Integer`), is `MQ1910` before any statement; `int` against `Integer` is accepted (R-SRC-21, D-191). |
 | AC-SRC-52 | `count` and a counted page of a grouped query that joins a source return the number of groups on every vendor and Hibernate line, counted client-side with no warning (R-SRC-22, `engine/20` R-EXE-03, D-192). |
 | AC-SRC-53 | On Tier 1, a LEFT entity join matches native SQL; unmatched source and entity rows yield null joined columns; two names joining the same entity remain independent; to-one paths below the entity retain their declared join kind (R-SRC-23). The processor-generated form is covered by `GeneratedEntityJoinExecutionTest.ac_src_53_ac_proc_48_generated_left_entity_joins_match_native_sql`. |
-| AC-SRC-54 | Entity joins, including unused ones, occur after their anchor source join in every R-SRC-22 statement, including fetch-parent reads and hand-written through-child loads with source anchors (R-SRC-24). |
+| AC-SRC-54 | Source-anchored entity joins, including unused ones, occur after their anchor source join in every R-SRC-22 statement, including fetch-parent reads and hand-written through-child loads with source anchors (R-SRC-24). |
 | AC-SRC-55 | INNER entity joins drop missing entity and LEFT-source rows in content and totals; nullable joined keyset ordering with `nullsLast` loses no row under the existing cursor rules; an unmatched LEFT entity count is 0 (R-SRC-23, R-SRC-24). |
 | AC-SRC-56 | Hand-written forms raise `MQ1911` at build or first resolution as R-SRC-23 specifies, and an unregistered joined-entity column is `MQ1003`; an entity class the render options' metamodel rejects as unmapped is `MQ1911` (without a metamodel the renderer or provider decides). **M33.2 covered by `EntityJoinChecksTest.ac_src_56_*` and `JoinEntityModelTest.ac_proc_48_*` (AC-PROC-48):** processor `MQ3046` cases: partial or extra id pair, non-id or association id, converted field, boxed-type mismatch, unknown join or field, `source` not a joined source, to-many path, nested `@Join`, joined-column `@PrimaryKey`, `@SourceModel`, duplicate name shared with source joins, unknown `entityJoin` member, `treat` combined with `entityJoin`, and a `source` that names no `@JoinSource`, once per join. Joined-entity aggregate MQ3046 cases are covered by AC-PROC-50: unknown `entityJoin` and nonempty `entityJoin` combined with an expression (R-PROC-47, D-202). |
 | AC-SRC-57 | Lock `MQ1903` and child-model `MQ3039` remain unchanged; entity joins to `@IdClass` and `@EmbeddedId` targets match every id attribute (R-SRC-23, R-SRC-24). |
 | AC-SRC-58 | Missing `entityJoins()` is `MQ4014` before SQL, after vendor `MQ4015` and SourceRenderer `MQ4014`, reported per PortabilityCheck target. LEFT entity and descendant counts use the first id attribute on both Hibernate lines, including composite ids; eligible INNER entity joins use `count(*)` (R-AGG-19, AC-AGG-31); `on` is called once per entity join, and a renderer breaking that is `MQ4014` (AC-VND-22); `firstBy` returns one value per group (R-SRC-24, R-AGG-19, R-VND-32). |
 | AC-SRC-59 | A `LEFT` entity join anchored on a root column, and one on a to-one path's column, match native SQL on Tier 1 and both Hibernate lines; orphan anchors read NULL and keep the row; two joins of one entity stay apart; a non-id anchor on a to-one path renders that path's join before the entity join, whose `ON` reads it; a vendor without `SourceFeature.CTE` renders it (R-SRC-25, D-197). |
-| AC-SRC-60 | An `INNER` column-anchored join drops unmatched rows, including rows whose `LEFT` anchor path is unmatched, in content and totals; it and an unread `LEFT` join are in every R-SRC-24 statement (list, count, counted page, primary-key-first, keyset pages, `byKeys`, `one`, export, stream); keyset over a nullable joined column with `nullsLast` loses no row; `count` and a counted page of a grouped query with an `INNER` column-anchored join return the group count from the provider's count copy, which keeps the join (R-SRC-25, D-197). |
+| AC-SRC-60 | An `INNER` column-anchored join drops unmatched rows, including rows whose `LEFT` anchor path is unmatched, in content and totals; it stays in every R-SRC-24 statement, while an unread `LEFT` join follows D-437 (list, count, counted page, primary-key-first, keyset pages, `byKeys`, `one`, export, stream); keyset over a nullable joined column with `nullsLast` loses no row; `count` and a counted page of a grouped query with an `INNER` column-anchored join return the group count from the provider's count copy, which keeps the join (R-SRC-25, D-197). |
 | AC-SRC-61 | `MQ1911` at build for mixed anchor kinds, reversed chains, treated, converted, lifted and source anchors and a source-rooted query, and at first resolution for a to-many or id-form anchor and the id rules, before SQL; `MQ1912` for an `INNER` join anchored through a `joinFilter` join; `MQ2211` for a lock; `MQ1604`, `MQ1801` and `MQ1003` for the writes, and `MQ1809` for a `persist` returning a query with `joinEntity(...)`, naming the clause, before any statement; a generated or hand-written `through` child load keeps the join and returns the rows its anchors match (R-SRC-25). |
 | AC-SRC-62 | `when` turns the matches of other owner types into NULL columns, as the native `ON ... and o.status = 'PAID'` does; it binds as `?` with the same SQL on each run; a second term, a converted or off-root column and a null, mistyped or unbindable value are `MQ1911` (R-SRC-25). |
 | AC-SRC-63 | Two- and three-join chains, each join column-anchored on the one before, in every allowed `LEFT` / `INNER` mix (`LL`, `IL`, `II`, `LLL`, `ILL`, `IIL`, `III`), read the native SQL's rows and `count` equals them, on every Tier-1 vendor and both Hibernate lines; the joins render in creation order with each `ON` reading the join before it, in content and count; a `joinFilter` on the first join renders in its `ON` and the joins after it miss with it; keyset pages over a chain lose and repeat no row; an anchor on a to-one path below an earlier entity join reads the native SQL's rows (R-SRC-25, D-215). |
@@ -1024,7 +1039,8 @@ Duplicate trusted keys can duplicate or skip rows.
 | AC-SRC-79 | Fetch children, join and enrich both chain parents below. Streams refuse the plan with `MQ2605`. |
 | AC-SRC-80 | Traverse grouped and discriminated source keys and check NULL handling below (D-298, D-300..D-302). |
 | AC-SRC-81 | Keyed reads follow uniqueness and projection equivalence (R-SRC-05/06/09/16/21, D-309). |
-| AC-SRC-93 | A build learns which entity joins its statement needs, and still renders every one (R-SRC-24/25). |
+| AC-SRC-93 | A build learns which entity joins its statement needs (R-SRC-24/25). |
+| AC-SRC-94 | Top-level content omits unread entity joins under R-SRC-24, preserves rows and totals under valid keys, and still audits every registered trusted join (D-437). |
 
 - **AC-SRC-07** Each operator renders the SQL written, pinned per vendor. For equal rows with a NULL non-key
   column, `union` keeps one, `unionAll` both, `intersect` one and `except` neither. Direct `count` equals the list
@@ -1081,6 +1097,12 @@ export page, keyed lookups, each `byKeys` chunk and both directions of keyset an
   learns anew. A join that a selected, order or group column declares is needed even when the column renders nothing,
   as in a `CASE` over an empty `in` or `notIn`. A read is a resolution through a table or column: a callback that only
   walks the provider's join tree (`From#getJoins()`, treated branches) does not keep the join it finds.
+
+- AC-SRC-94 compares ordered rows, totals and refusals with the same query with a no-op customizer, checks totals
+  against unlimited lists and compares SQL with the definition registering only the needed joins. AC-SRC-59,
+  AC-SRC-63 and AC-SRC-71 supply native SQL comparisons. An omitted trusted join with duplicate targets leaves
+  rows unrepeated and still fails `FIRST_USE` with `MQ2213`. A filter reading less on the second build leaves
+  the first build's required joins in place. Reading an omitted join instead raises the R-SRC-24 refusal.
 
 AC-SRC-05 includes `LAG` and `LEAD` with offsets, current-row terms and literal fallbacks for `Integer`, `Long`,
 `Boolean`, `BigDecimal` and `String`. An existing row's null stays null. With only the original renderer hook,

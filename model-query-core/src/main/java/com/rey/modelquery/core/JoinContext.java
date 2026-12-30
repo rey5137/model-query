@@ -95,6 +95,8 @@ public final class JoinContext {
          * own but share this set, so a read made anywhere in the build is seen (AC-SRC-93).
          */
         Set<JoinKey> entityJoinReads = new HashSet<>();
+        Set<JoinKey> omittedEntityJoins = Set.of();
+        String omittingModel;
     }
 
     private final StatementState statementState;
@@ -121,8 +123,6 @@ public final class JoinContext {
      * nested contexts, as {@link #parameters} is, so a sub-query reads the statement's join.
      */
     private final Map<JoinKey, JoinedSource> joinedSources;
-    /** The entity joins this statement needs, once its build learnt them; {@code null} when it needs every one. */
-    private Set<JoinKey> neededEntityJoins;
 
     @Incubating
     private final List<TrustedKey> trustedKeys = new ArrayList<>();
@@ -906,13 +906,17 @@ public final class JoinContext {
 
     private JoinContext keyGuardContext(EntityJoin<?, ?> join, Root<?> target, Subquery<?> subquery) {
         var inner = JoinContext.of(target, cb, subquery, renderOptions);
-        inner.statementState.entityJoinReads = statementState.entityJoinReads;
+        inner.shareEntityJoins(this);
         inner.joinEntity(join.root().key(), target, target, false, null);
         return inner;
     }
 
     /** Resolves a registered entity join, never falling back to the statement root (R-SRC-23). */
     From<?, ?> joinedEntity(JoinKey key, String owner) {
+        if (omitsEntityJoin(key)) {
+            throw new IllegalStateException(statementState.omittingModel + ": read omitted entity join '"
+                    + key.alias() + "'");
+        }
         JoinedSource joined = joinedSources.get(key);
         if (joined == null) {
             throw new ModelQueryDefinitionException(MqCode.MQ1003, owner + ": the query binds no entity joined as '"
@@ -941,16 +945,23 @@ public final class JoinContext {
         }
     }
 
-    /** Records {@code needed}, the entity joins this statement's build learnt that it needs (AC-SRC-93). */
-    void needsEntityJoins(Set<JoinKey> needed) {
-        neededEntityJoins = Set.copyOf(needed);
+    void omitEntityJoins(String model, Set<JoinKey> omitted) {
+        statementState.omittingModel = model;
+        statementState.omittedEntityJoins = Set.copyOf(omitted);
     }
 
-    /** The entity joins this statement needs: every one it made, unless its build learnt fewer (AC-SRC-93). */
+    boolean omitsEntityJoin(JoinKey key) {
+        return statementState.omittedEntityJoins.contains(key);
+    }
+
+    @Incubating
+    void adoptTrustedKeys(JoinContext first) {
+        trustedKeys.clear();
+        trustedKeys.addAll(first.trustedKeys);
+    }
+
+    /** For AC-SRC-93 tests: the keys of the entity joins actually registered on the built statement. */
     Set<JoinKey> neededEntityJoins() {
-        if (neededEntityJoins != null) {
-            return neededEntityJoins;
-        }
         return joinedSources.entrySet().stream().filter(joined -> joined.getValue().entity()).map(Map.Entry::getKey)
                 .collect(Collectors.toUnmodifiableSet());
     }
@@ -1008,7 +1019,13 @@ public final class JoinContext {
      */
     void adoptJoinedSources(JoinContext statement) {
         joinedSources.putAll(statement.joinedSources);
+        shareEntityJoins(statement);
+    }
+
+    private void shareEntityJoins(JoinContext statement) {
         statementState.entityJoinReads = statement.statementState.entityJoinReads;
+        statementState.omittedEntityJoins = statement.statementState.omittedEntityJoins;
+        statementState.omittingModel = statement.statementState.omittingModel;
     }
 
     /**

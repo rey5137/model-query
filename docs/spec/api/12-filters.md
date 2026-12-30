@@ -19,6 +19,10 @@ value has two overloads:
   or while a nested operator runs, throws `MQ1303` (D-23).
 - `(column, Optional<? extends C> value)` — `Optional.empty()` skips the filter, and no join is created for it.
 
+The builder records the filter definition once. A filter callback that renders a predicate may be called more
+than once per statement, including during a probe or a rebuild (R-SRC-24). It must depend only on its context
+and captured values.
+
 Only the value-form signatures are listed below; each has an `Optional` twin.
 
 ```java

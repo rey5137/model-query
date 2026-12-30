@@ -836,10 +836,16 @@ var query = ModelQuery.builder(ORDERS, row -> new Row(row.get(ID), row.get(name)
   definitions fail with [`MQ1911`](diagnostics.md), at build or first resolution before SQL; an entity class the render
   options' metamodel rejects as unmapped is `MQ1911` too (without a metamodel, the provider decides). A column over an entity join the query does not bind is `MQ1003`.
   A cursor over an entity-join column carries the join in its identity path, so it cannot collide with a root attribute.
-- **Root-anchored in every statement.** The engine creates each entity join immediately after the joined sources and
-  their entity joins, attached to the statement's root. This includes unused joins, content and count, both
-  primary-key-first steps, keyset pages, `byKeys`, both `one` calls, export pages, streams, fetch-parent reads and
-  through-child loads. An INNER entity join therefore drops outer rows from content and count alike; an INNER one
+- **Which joins appear in SQL?** A top-level query can omit a `LEFT` entity join by id or `TRUST` key when
+  nothing reads it and no retained join needs it. Its anchors and `when` must be directly on the root or on
+  entity joins. A to-one path in either, a `joinFilter`, or `CHECK` keeps the join. A customizer, lock, source,
+  joined source or treated node keeps all joins, as do child statements.
+  This applies to content and its count, both primary-key-first steps, keyset pages, `byKeys` rounds, single-row
+  calls, export pages, streams and fetch parents. SQL can vary with the fetch plan and filter values.
+  The engine builds a statement twice only when it omits a join. Resolve a table or column through the context
+  to read it. Walking the provider's joins does not keep one.
+- **Join placement.** Column-anchored joins attach to the statement root after the joined sources and their
+  entity joins. An INNER entity join drops outer rows from content and count alike. An INNER one
   whose anchor or `when` column reads through a `joinFilter` join is `MQ1912`, so declare it `LEFT`. Grouped queries
   with column-anchored entity joins count their groups through the provider's copy, which keeps the join; one that
   joins a source still counts client-side. A count of a joined entity or a descendant follows R-AGG-19: an eligible
@@ -948,14 +954,17 @@ still requires valid pairs and anchors (R-SRC-28). It renders the same SQL shape
 columns in the `ON`, omitting both the row guard and the statement check. A statement with both modes validates
 only its `CHECK` joins. First resolution logs one `WARN` per join definition instance, even when shared across
 factories, with the model, join and key attributes.
-Duplicate target keys can duplicate or skip rows. Inspection records the mode and evidence separately, for example
+A duplicate target key can repeat or skip rows. If the engine omits an unread join, its duplicates no longer
+repeat the outer row, so breaking the uniqueness promise can change results with the fetch plan.
+Inspection records the mode and evidence separately, for example
 `DECLARED, TRUST (unguarded)`.
 
 To audit trusted joins, set `ModelQueryConfig#trustedKeyAudit(TrustedKeyAudit.FIRST_USE)` in plain JPA or
 [`modelquery.entity-joins.trusted-key-audit=first-use` in the Spring starter](spring.md#properties). The default is
-`NONE`. Before the first statement carrying a trusted join, after support preflight, the audit scans the entire
-target with the bound target-side filter, ignoring `when` and rows with NULL key parts. The audit caches clean or
-duplicate results per factory, definition instance and bound target filter. A duplicate raises `MQ2213` with the
+`NONE`. Before the first statement of a definition registering a trusted join, even when the SQL omits it, the
+audit runs after support preflight. It scans the entire target with the bound target-side filter, ignoring `when`
+and rows with NULL key parts. The audit caches clean or duplicate results per factory,
+definition instance and bound target filter. A duplicate raises `MQ2213` with the
 join, key attributes and duplicate tuple, including when a later read uses the cached result. Later writes can
 invalidate a clean result. The scan uses a separate entity manager and one extra connection for its statement.
 With resource-local transactions it sees committed data outside the caller's transaction. Under JTA it joins the

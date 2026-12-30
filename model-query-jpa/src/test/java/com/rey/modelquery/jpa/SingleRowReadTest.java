@@ -243,7 +243,8 @@ class SingleRowReadTest {
                     return node;
                 }
             });
-            var built = rows(new AtomicInteger()).joinEntity(inner).joinEntity(left).build()
+            var built = rows(new AtomicInteger()).joinEntity(inner).joinEntity(left)
+                    .customize((spec, ctx, criteria, builder, phase) -> { }).build()
                     .buildQuery(cb, Phase.MODEL, options);
             // c is a nullable=false column: only the LEFT record makes it NULL-able.
             assertThat(DefaultModelQueryExecutor.mayBeNull(innerC, built.joins())).isFalse();

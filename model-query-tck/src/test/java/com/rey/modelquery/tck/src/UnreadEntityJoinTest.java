@@ -1,0 +1,317 @@
+package com.rey.modelquery.tck.src;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.rey.modelquery.annotations.JoinKind;
+import com.rey.modelquery.annotations.KeyJoinValidation;
+import com.rey.modelquery.annotations.Uniqueness;
+import com.rey.modelquery.annotations.WindowFrame;
+import com.rey.modelquery.annotations.WindowFunction;
+import com.rey.modelquery.core.Agg;
+import com.rey.modelquery.core.ColumnField;
+import com.rey.modelquery.core.CountMode;
+import com.rey.modelquery.core.EntityJoin;
+import com.rey.modelquery.core.ExportOptions;
+import com.rey.modelquery.core.Expr;
+import com.rey.modelquery.core.Filters;
+import com.rey.modelquery.core.KeyGroups;
+import com.rey.modelquery.core.KeysetSpec;
+import com.rey.modelquery.core.Limit;
+import com.rey.modelquery.core.ModelQuery;
+import com.rey.modelquery.core.ModelQueryDefinitionException;
+import com.rey.modelquery.core.MqCode;
+import com.rey.modelquery.core.Op;
+import com.rey.modelquery.core.OrderedColumnField;
+import com.rey.modelquery.core.PageSpec;
+import com.rey.modelquery.core.PrimaryKey;
+import com.rey.modelquery.core.PrimaryKeyFirst;
+import com.rey.modelquery.core.QueryParam;
+import com.rey.modelquery.core.SelectField;
+import com.rey.modelquery.core.SelectSet;
+import com.rey.modelquery.core.TableField;
+import com.rey.modelquery.core.WindowField;
+import com.rey.modelquery.jpa.ModelQueryConfig;
+import com.rey.modelquery.jpa.ModelQueryExecutor;
+import com.rey.modelquery.tck.harness.DifferentialDatabases;
+import com.rey.modelquery.tck.harness.TckTarget;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.Id;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.OneToMany;
+import jakarta.persistence.Table;
+import jakarta.persistence.criteria.JoinType;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Function;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+
+/** AC-SRC-94. Each definition also registers an unread sibling, so even a read of the last link tests a rebuild. */
+class UnreadEntityJoinTest {
+    @Entity(name = "JoinReadNode")
+    @Table(name = "mq_join_reads")
+    static class Node {
+        @Id
+        Long id;
+        @Column(unique = true)
+        String code;
+        @Column(name = "link_id")
+        Long linkId;
+        @Column(name = "link_code")
+        String linkCode;
+        @ManyToOne(fetch = FetchType.LAZY)
+        Node parent;
+        @OneToMany(mappedBy = "parent")
+        List<Node> children;
+
+        Node() {}
+
+        Node(long id, Long link, Node parent) {
+            this.id = id;
+            this.code = "n" + id;
+            this.linkId = link;
+            this.linkCode = link == null ? null : "n" + link;
+            this.parent = parent;
+        }
+    }
+
+    record View(Long id, Object value) {}
+
+    private static final TableField<Node, Node> ROOT = TableField.root(Node.class);
+    private static final OrderedColumnField<View, Node, Long> ID = ColumnField.of(View.class, ROOT, "id", Long.class);
+    private static final OrderedColumnField<View, Node, String> CODE = code(ROOT);
+    private static final TableField<Node, Node> CHILDREN = TableField.join(ROOT, "children", JoinType.LEFT);
+    private static final QueryParam<Long> LOWER = QueryParam.of("lower", Long.class);
+    private static final List<Long> KEYS = List.of(1L, 2L, 3L, 4L, 5L);
+    // Relationship joins read parent_id. Only an entity join compares link_id or link_code.
+    private static final Pattern LINK = Pattern.compile("join mq_join_reads \\w+ on [^ ]*\\.link_(id|code)\\b");
+
+    private static OrderedColumnField<View, Node, String> code(TableField<Node, Node> table) {
+        return ColumnField.of(View.class, table, "code", String.class);
+    }
+
+    private static EntityJoin<View, Node> link(String name, JoinKind kind, TableField<Node, Node> table) {
+        return EntityJoin.of(name, Node.class, kind,
+                List.of(EntityJoin.on(ColumnField.of(View.class, table, "linkId", Long.class), "id")));
+    }
+
+    private static EntityJoin<View, Node> key(KeyJoinValidation validation) {
+        return EntityJoin.ofKey("target", Node.class, JoinKind.LEFT, Uniqueness.DECLARED, validation,
+                List.of(EntityJoin.onKey(ColumnField.of(View.class, ROOT, "linkCode", String.class), "code")));
+    }
+
+    record Shape(String name, int mandatory, List<EntityJoin<View, Node>> chain) {
+        EntityJoin<View, Node> target() {
+            return chain.get(chain.size() - 1);
+        }
+    }
+
+    private static List<Shape> shapes() {
+        var left = link("target", JoinKind.LEFT, ROOT);
+        var inner = link("target", JoinKind.INNER, ROOT);
+        var next = link("next", JoinKind.LEFT, left.root());
+        var last = link("last", JoinKind.LEFT, next.root());
+        return List.of(new Shape("id", 0, List.of(left)),
+                new Shape("trust", 0, List.of(key(KeyJoinValidation.TRUST))),
+                new Shape("check", 1, List.of(key(KeyJoinValidation.CHECK))),
+                new Shape("inner", 1, List.of(inner)),
+                new Shape("when", 0, List.of(left.when(ID, 2L))),
+                new Shape("filtered", 1, List.of(left)),
+                new Shape("LL", 0, List.of(left, next)),
+                new Shape("IL", 1, List.of(inner, next)),
+                new Shape("LLL", 0, List.of(left, next, last)),
+                new Shape("path", 1, List.of(link("target", JoinKind.LEFT,
+                        TableField.join(ROOT, "parent", JoinType.LEFT)))));
+    }
+
+    enum Reader {
+        NONE, SELECT, EXPRESSION, EMPTY_IN, WINDOW, LEFT, INNER, MANY, ORDER, WHERE, OR, NOT, EXISTS, SEMI,
+        GROUP, AGGREGATE, HAVING, GROUP_ROOT;
+
+        boolean reads() {
+            return this != NONE && this != GROUP_ROOT;
+        }
+
+        Filters<View> filter(Filters<View> f, OrderedColumnField<View, Node, String> name) {
+            return switch (this) {
+                case WHERE -> f.eq(name, "n1");
+                case OR -> f.or(o -> o.eq(ID, 3L), o -> o.eq(name, "n1"));
+                case NOT -> f.not(n -> n.eq(name, "n2"));
+                case EXISTS -> f.exists(CHILDREN, child -> child.add((joins, cb) ->
+                        cb.equal(name.path(joins), "n2")));
+                case SEMI -> f.ne(code(CHILDREN), "missing").eq(name, "n2");
+                default -> f;
+            };
+        }
+    }
+
+    enum Plan {
+        CONTENT, CUSTOMIZED, MINIMAL
+    }
+
+    private static ModelQuery.Builder<Node, Long, View> definition(Shape shape, Reader reader, Plan plan,
+            boolean rounds) {
+        var target = shape.target();
+        var name = code(target.root()).named("targetCode");
+        SelectField<View, ?> value = switch (reader) {
+            case SELECT, GROUP -> name;
+            case EXPRESSION -> Expr.concat(name, "!");
+            case EMPTY_IN -> Expr.cases(View.class, String.class)
+                    .when(f -> f.in(name, List.of()), CODE).otherwise("none");
+            case WINDOW -> WindowField.of(View.class, WindowFunction.ROW_NUMBER, Long.class, null,
+                    List.of(name), List.of(ID.asc()), WindowFrame.NONE);
+            case LEFT, INNER -> code(TableField.join(target.root(), "parent",
+                    reader == Reader.LEFT ? JoinType.LEFT : JoinType.INNER)).named("parentCode");
+            case MANY -> code(TableField.join(target.root(), "children", JoinType.LEFT)).named("childCode");
+            case AGGREGATE -> Agg.max(name);
+            default -> null;
+        };
+        var query = ModelQuery.builder(ROOT, row -> new View(row.get(ID), value == null ? null : row.get(value)))
+                .select(value == null ? SelectSet.of(ID) : SelectSet.of(ID, value))
+                .primaryKey(PrimaryKey.of(ID)).orderBy(ID.asc())
+                .where(f -> reader.filter(rounds ? f.compare(ID, Op.GTE, Expr.param(LOWER)) : f,
+                        name));
+        int length = plan == Plan.MINIMAL && !reader.reads() ? shape.mandatory() : shape.chain().size();
+        for (var join : shape.chain().subList(0, length)) {
+            query = query.joinEntity(join);
+        }
+        if (plan != Plan.MINIMAL) {
+            query = query.joinEntity(link("spare", JoinKind.LEFT, ROOT));
+        }
+        if (shape.name().equals("filtered")) {
+            query = query.joinFilter(target, f -> f.ne(name, "n2"));
+        }
+        if (plan == Plan.CUSTOMIZED) {
+            query = query.customize((spec, ctx, criteria, cb, phase) -> { });
+        }
+        if (reader == Reader.ORDER) {
+            query = query.orderBy(name.asc().nullsLast(), ID.asc());
+        }
+        return switch (reader) {
+            case GROUP -> query.groupBy(ID, name);
+            case GROUP_ROOT, AGGREGATE -> query.groupBy(ID);
+            case HAVING -> query.groupBy(ID).having(h -> h.eq(Agg.max(name), "n1"));
+            default -> query;
+        };
+    }
+
+    static Stream<TckTarget> targets() {
+        return KeyJoinFixture.targets();
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("targets")
+    void ac_src_94_content_matches_all_joins_and_sql_matches_only_the_needed_registrations(TckTarget target)
+            throws SQLException {
+        var statements = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = KeyJoinFixture.factory(scratch.database(), sql -> {
+                    statements.add(sql);
+                    return sql;
+                }, Node.class)) {
+            factory.inTransaction(session -> {
+                var root = new Node(1L, 2L, null);
+                session.persist(root);
+                session.persist(new Node(2L, 1L, root));
+                session.persist(new Node(3L, 1L, root));
+                session.persist(new Node(4L, 99L, null));
+                session.persist(new Node(5L, null, root));
+            });
+            factory.inTransaction(session -> {
+                var executor = ModelQueryExecutor.create(session, Node.class, ModelQueryConfig.defaults());
+                for (var shape : shapes()) {
+                    for (var reader : Reader.values()) {
+                        compare(executor, statements, shape, reader);
+                    }
+                }
+            });
+        }
+    }
+
+    private static void compare(ModelQueryExecutor<Node> executor, List<String> statements, Shape shape,
+            Reader reader) {
+        String label = shape.name() + " / " + reader;
+        if (reader == Reader.MANY || reader == Reader.INNER && shape.name().equals("filtered")) {
+            var code = reader == Reader.MANY ? MqCode.MQ1911 : MqCode.MQ1912;
+            for (var plan : Plan.values()) {
+                statements.clear();
+                assertThatThrownBy(() -> executor.list(definition(shape, reader, plan, false).build(),
+                        Limit.unlimited())).as(label).isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                                e -> assertThat(e.code()).isEqualTo(code));
+                assertThat(statements).isEmpty();
+            }
+            return;
+        }
+        var content = run(executor, statements, shape, reader, Plan.CONTENT);
+        var customized = run(executor, statements, shape, reader, Plan.CUSTOMIZED);
+        var minimal = run(executor, statements, shape, reader, Plan.MINIMAL);
+        assertThat(content.results()).as(label).isEqualTo(customized.results()).isEqualTo(minimal.results());
+        assertThat(content.sql()).as(label).containsExactlyElementsOf(minimal.sql());
+    }
+
+    record Run(List<Object> results, List<String> sql) {}
+
+    private static Run run(ModelQueryExecutor<Node> x, List<String> sql, Shape shape, Reader reader, Plan plan) {
+        String label = shape.name() + " / " + reader + " / " + plan;
+        sql.clear();
+        var builder = definition(shape, reader, plan, false);
+        var query = builder.build();
+        var results = new ArrayList<Object>();
+        var rows = x.list(query, Limit.unlimited());
+        results.add(rows);
+        results.add(x.first(query));
+        for (var mode : List.of(CountMode.COUNT, CountMode.INLINE_COUNT)) {
+            int start = sql.size();
+            var page = x.page(query, PageSpec.of(0, 3), mode);
+            if (mode == CountMode.INLINE_COUNT && reader == Reader.NONE && plan == Plan.CONTENT) {
+                assertThat(sql.subList(start, sql.size())).as(label).singleElement()
+                        .asString().contains("count(1) over()");
+            }
+            assertThat(page.total()).as(label).hasValue(rows.size());
+            results.add(page.content());
+            results.add(page.total());
+        }
+        results.add(x.stream(query, Limit.unlimited(), Stream::toList));
+        if (!query.isGrouped()) {
+            results.add(x.one(query, 2L));
+            var twoStep = builder.primaryKeyFirst(PrimaryKeyFirst.whenOffsetAbove(0)).build();
+            results.add(x.page(twoStep, PageSpec.ofOffset(1, 2), CountMode.NO_COUNT).content());
+            var keyed = builder.keyset().build();
+            var visited = new ArrayList<View>();
+            var next = KeysetSpec.first(2);
+            for (int page = 0; page <= KEYS.size(); page++) {
+                var slice = x.page(keyed, next);
+                visited.addAll(slice.content());
+                if (!slice.hasNext()) {
+                    break;
+                }
+                next = KeysetSpec.after(slice.nextCursor().orElseThrow(), 2);
+            }
+            assertThat(visited).as(label).extracting(View::id)
+                    .containsExactlyElementsOf(rows.stream().map(View::id).toList());
+            results.add(visited);
+            var exported = new ArrayList<View>();
+            x.export(query, ExportOptions.of(2), Function.identity(), exported::add);
+            assertThat(exported).as(label).extracting(View::id)
+                    .containsExactlyElementsOf(rows.stream().map(View::id).toList());
+            results.add(exported);
+            var groups = KeyGroups.by(Long.class, id -> id <= 2 ? 1L : 3L).bind(LOWER, id -> id).assumeInRange();
+            var groupedKeys = definition(shape, reader, plan, true).keyGroups(groups).build();
+            int start = sql.size();
+            results.add(new ArrayList<>(x.byKeys(groupedKeys, KEYS).entrySet()));
+            assertThat(sql.size() - start).as(label).isEqualTo(2);
+        }
+        int expected = plan == Plan.CUSTOMIZED ? shape.chain().size() + 1
+                : reader.reads() ? shape.chain().size() : shape.mandatory();
+        assertThat(sql).as(label).isNotEmpty().allSatisfy(statement ->
+                assertThat(LINK.matcher(statement).results().count()).as("%s: %s", label, statement)
+                        .isEqualTo(expected));
+        return new Run(results, List.copyOf(sql));
+    }
+}

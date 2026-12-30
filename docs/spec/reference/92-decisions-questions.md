@@ -4148,7 +4148,7 @@ which resolve every model column for their joins. Both keep an unread to-one `LE
 and Hibernate 6.6 and 7.4 omit it from the SQL on H2, PostgreSQL and MySQL. The library relies on that, and AC-EXE-31
 pins it, so a provider that ever renders the join fails the test. If one does, the fix is a library-side drop under
 RFC 0028 Part C's proof rule (`rfc/0028-grouped-counts-in-the-database.md`), not an RFC. An `INNER` to-one join stays
-in the count, since it can change the rows. Entity joins stay rendered on purpose (R-SRC-24, D-193).
+in the count, since it can change the rows. Entity joins follow R-SRC-24 (D-193, amended by D-437).
 → R-EXE-05, R-QRY-09, AC-EXE-31.
 
 **D-316 — RFC 0037 scope: Specifications and request-parameter filters (2026-12-18, user decision).**
@@ -4445,6 +4445,24 @@ Generated correlated children with entity joins remain `MQ3039`, as do all gener
 a source. A hand-written correlated load returned the matched and unmatched lines of a left entity join on H2
 (AC-PROC-73). Keep that behavior and add no runtime refusal for either kind.
 → `api/15`, `api/17` R-SRC-24/25/27, `processor/30` R-PROC-39/44, `processor/32` AC-PROC-52/71–73.
+
+**D-437 — Omit unread entity joins (0.21.1, 2026-12-30, user decision, amends D-193 and D-315).**
+On a top-level statement of a query with no customizer, lock, source root, joined source or treat, a `LEFT`
+entity join by id or `TRUST` key with no `joinFilter` and with anchors and `when` directly on the root or on
+entity joins is created only when read or needed by a kept join. A read resolves a table or column through
+the context. As with a relationship join, a callback enumerating the provider's joins does not keep one.
+The engine learns the reads by building the statement and builds again only when a join is omitted. A request
+for an omitted join is an `IllegalStateException` naming the model and join. Every registered join is checked
+and `FIRST_USE` audits every registered trusted key. Duplicate trusted keys can make rows depend on the fetch
+plan (R-SRC-28). Under the uniqueness promise the rows are unchanged and no API is removed, so the owner
+approved the SQL change in a patch release.
+Creating joins on first read would change every registry reader. Memoizing reads on the definition conflicts
+with INV-9. Keep `CHECK`, filtered and path-anchored joins and all joins on treated, source and child statements.
+`NeededEntityJoinsTest` checks the reads, rebuilds and refusal. `UnreadEntityJoinTest` compares ordered rows,
+totals, refusals and SQL, `GeneratedChildEntityJoinTest` checks child SQL and `KeyJoinExecutionTest` checks
+duplicates and audits. AC-SRC-59/63/71 compare against native SQL in `ColumnEntityJoinExecutionTest` and
+`KeyJoinExecutionTest` on Hibernate 6.6 and 7.4.
+→ R-SRC-24, R-SRC-25, R-SRC-28, R-QRY-09, AC-SRC-54, AC-SRC-60, AC-SRC-93, AC-SRC-94, `api/12`.
 
 ## 2. Open questions
 

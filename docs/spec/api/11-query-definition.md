@@ -128,8 +128,9 @@ cannot be read through `Row` (D-115 reverses D-27). The Javadoc says so explicit
 hatch sets.
 
 **R-QRY-09** The three phases must stay consistent: a predicate that narrows `MODEL` but not `PRIMARY_KEY` makes
-primary-key-first paging return rows the caller filtered out. The engine builds every phase with the same joins,
-predicate, grouping and ordering, and only the SELECT list differs (D-26). A customizer that adds a predicate or an
+primary-key-first paging return rows the caller filtered out. Every phase has the same joins, predicate, grouping and
+ordering (D-26), except that each phase applies R-SRC-24 to its own entity-join reads. The key step still
+resolves the model selection for its joins even though it selects only keys. A customizer that adds a predicate or an
 INNER join in only some phases logs a warning naming the phases, once per definition, when it is first executed
 (D-21): the queries one builder builds through `bind` alone are one definition (`api/10` R-COL-40, D-201), and each
 `keyGroups(...)` call, a builder change as any other but `bind`, makes another, even with the same `KeyGroups`

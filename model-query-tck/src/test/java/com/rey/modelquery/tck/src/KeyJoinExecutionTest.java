@@ -585,6 +585,40 @@ class KeyJoinExecutionTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("targets")
+    void ac_src_94_an_unread_trusted_key_cannot_repeat_rows_but_first_use_still_checks_it(TckTarget target)
+            throws SQLException {
+        var statements = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = recordingFactory(scratch.database(), statements)) {
+            seed(factory);
+            duplicateTargetNames(factory);
+            var join = byTargetName(KeyJoinValidation.TRUST);
+            var builder = ModelQuery.builder(LINES, row -> new Row(row.get(ID), null, null))
+                    .joinEntity(join).select(SelectSet.of(ID)).where(f -> f.eq(ID, 2L));
+            var query = builder.build();
+            var all = builder.customize((spec, ctx, criteria, cb, phase) -> { }).build();
+            factory.inSession(session -> {
+                var defaults = ModelQueryConfig.defaults();
+                var executor = ModelQueryExecutor.create(session, OrderLine.class, defaults);
+                statements.clear();
+                assertThat(executor.list(query, Limit.unlimited())).extracting(Row::id).containsExactly(2L);
+                assertThat(statements).singleElement().asString().doesNotContain("join mq_skus");
+                assertThat(executor.list(all, Limit.unlimited())).extracting(Row::id).containsExactly(2L, 2L);
+                var audited = ModelQueryExecutor.create(session, OrderLine.class,
+                        defaults.trustedKeyAudit(TrustedKeyAudit.FIRST_USE));
+                statements.clear();
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    assertThatThrownBy(() -> audited.list(query, Limit.unlimited()))
+                            .isInstanceOfSatisfying(ModelQueryExecutionException.class,
+                                    e -> assertThat(e.code()).isEqualTo(MqCode.MQ2213));
+                }
+                assertThat(statements).singleElement().asString().contains("mq_skus").doesNotContain("mq_sku_order");
+            });
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("targets")
     void ac_src_73_unbounded_reads_check_an_empty_payload_before_mapping(TckTarget target) throws SQLException {
         var statements = new ArrayList<String>();
         try (var scratch = DifferentialDatabases.open(target);

@@ -374,6 +374,44 @@ public class GeneratedChildEntityJoinTest {
         }
     }
 
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("com.rey.modelquery.tck.src.KeyJoinFixture#targets")
+    void ac_src_94_child_statements_keep_the_unselected_detail_join(TckTarget target) throws SQLException {
+        var statements = new ArrayList<String>();
+        try (var scratch = DifferentialDatabases.open(target);
+                var factory = KeyJoinFixture.factory(scratch.database(), sql -> {
+                    statements.add(sql);
+                    return sql;
+                }, Order.class, OrderLine.class, Detail.class, CheckedDetail.class)) {
+            seedOrders(factory);
+            var parent = FetchPlan.of(SelectSet.of(QJoinedOrder.ID));
+            var ids = FetchPlan.of(SelectSet.of(QTrustedLine.ID));
+            var keyed = parent.child(QJoinedOrder.LINES, ids);
+            var through = parent.child(QJoinedOrder.LINKED, ids);
+            var ranked = parent.child(QJoinedOrder.LINES, ids,
+                    q -> q.orderBy(QTrustedLine.ID.desc()).firstPerParent(2));
+            var correlated = parent.child(correlatedLines(), ids,
+                    (f, outer) -> f.compare(QTrustedLine.ORDER_ID, Op.EQ, outer.column(QJoinedOrder.ID)),
+                    q -> q.unbounded());
+            factory.inTransaction(session -> {
+                var executor = ModelQueryExecutor.create(session, Order.class, ModelQueryConfig.defaults());
+                for (var plan : List.of(keyed, through, ranked, correlated)) {
+                    statements.clear();
+                    var query = QJoinedOrder.query().fetch(plan).build();
+                    assertThat(executor.list(query, Limit.unlimited())).hasSize(2).allSatisfy(order -> {
+                        var lines = plan == through ? order.linked() : order.lines();
+                        assertThat(lines).hasSize(plan == ranked ? 2 : 3)
+                                .allSatisfy(line -> assertThat(line.detailId()).isNull());
+                    });
+                    assertThat(statements).hasSize(2);
+                    String child = statements.get(1);
+                    assertThat(SourceJoinExecutionTest.occurrences(child, "join mq_details"))
+                            .as(child).isEqualTo(plan == ranked ? 2 : 1);
+                }
+            });
+        }
+    }
+
     private static CorrelatedChildField<JoinedOrder, TrustedLine> correlatedLines() {
         return new CorrelatedChildField<>() {
             @Override

@@ -885,7 +885,21 @@ public final class ModelQuery<E, K, M> {
         joins.rankedKey(ranked);
         BuiltQuery<M> built = assemble(query, joins, phase, null, List.of(), joinSources(query, joins, from, from));
         if (associationKey == null && parentKey == null && ranked == null && !skippableJoins.isEmpty()) {
-            joins.needsEntityJoins(neededJoins(joins.entityJoinReads()));
+            var omitted = new HashSet<>(skippableJoins);
+            omitted.removeAll(neededJoins(joins.entityJoinReads()));
+            if (!omitted.isEmpty()) {
+                // Rebuild from the same options, with no paths, parameters or checks from the first tree (D-437).
+                CriteriaQuery<Tuple> reduced = cb.createTupleQuery();
+                Root<E> rootNode = reduced.from(root.rootEntity());
+                JoinContext kept = JoinContext.readOf(rootNode, cb, reduced, options);
+                kept.omitEntityJoins(modelName(), omitted);
+                Walk walk = joinSources(reduced, kept, rootNode, rootNode);
+                if (options.metamodel().isEmpty()) {
+                    // Without a metamodel only the first build resolved every registered key (R-SRC-28).
+                    kept.adoptTrustedKeys(joins);
+                }
+                return assemble(reduced, kept, phase, null, List.of(), walk);
+            }
         }
         return built;
     }
@@ -951,6 +965,9 @@ public final class ModelQuery<E, K, M> {
         // Column-anchored joins come after the joined sources, in registration order; each anchor's to-one joins are
         // made first, so the ON reads only tables before it, an earlier entity join's included (R-SRC-25, D-215).
         for (EntityJoin<M, ?> entityJoin : entityJoins) {
+            if (joins.omitsEntityJoin(entityJoin.root().key())) {
+                continue;
+            }
             if (skippableJoins.contains(entityJoin.root().key())) {
                 joins.withoutEntityJoinReads(
                         () -> joinEntity(entityJoin, entityJoinRenderer(options), statementRoot, joins));
