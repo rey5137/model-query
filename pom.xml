@@ -173,6 +173,10 @@
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-failsafe-plugin</artifactId>
                     <version>${maven-surefire-plugin.version}</version>
+                    <configuration>
+                        <!-- With more forks the plugin scans for tests in Maven's own JVM, which has no audit agent. -->
+                        <forkCount>1</forkCount>
+                    </configuration>
                 </plugin>
                 <plugin>
                     <groupId>org.pitest</groupId>
