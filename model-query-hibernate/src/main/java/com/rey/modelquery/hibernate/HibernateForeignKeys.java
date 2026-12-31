@@ -130,7 +130,7 @@ final class HibernateForeignKeys {
         return matches[0];
     }
 
-    private record Path(EntityAssociationMapping association, EntityPersister persister, String table, String below,
+    record Path(EntityAssociationMapping association, EntityPersister persister, String table, String below,
             Storage storage) {}
 
     /** Even an inverse one-to-one can have KEY nature. Its key table belongs to the other side. */
@@ -156,7 +156,7 @@ final class HibernateForeignKeys {
         return association.getSideNature() == ForeignKeyDescriptor.Nature.KEY;
     }
 
-    private static Path find(SessionFactoryImplementor sf, Class<?> entity, String toOne) {
+    static Path find(SessionFactoryImplementor sf, Class<?> entity, String toOne) {
         return find(sf.getMappingMetamodel().findEntityDescriptor(entity), toOne);
     }
 

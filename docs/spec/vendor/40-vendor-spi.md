@@ -69,6 +69,11 @@ public interface ProviderSupport {                             // what a persist
             Set<String> paths) {
         return Optional.empty();                              // R-VND-13, D-435
     }
+
+    @Incubating
+    default Optional<ForeignKeyValues> foreignKeyValues(EntityManager em) {
+        return Optional.empty();                              // R-VND-13, D-436
+    }
 }
 ```
 
@@ -215,6 +220,17 @@ For the root written through several tables, the Hibernate module asks the entit
 a `TABLE_PER_CLASS` parent from a `JOINED`, secondary-table or to-one join-table mapping for R-ERR-07.
 Independently, report an abstract target only when the persister's `isAbstract()` is true and the
 Java class is abstract on both lines. An XML mapping alone can mark a concrete class abstract.
+
+`ProviderSupport.foreignKeyValues(em)` supplies an execution-local reader for R-WRT-55 (D-436).
+`missingKeyAttributes(entity, toOne, value)` uses the provider's key binding path without loading a
+primary-key or `@Any` proxy, resolving unmapped subclasses through their nearest mapped entity and
+naming embedded id parts by full path (`id.p`). An absent reader or an empty optional is no answer and
+never a reason to refuse (R-WRT-55). A present empty set confirms the instance supplies the whole key.
+Never cache an instance answer.
+
+`referencedAttributes(entity, toOne)` names the target's attributes the foreign key references, by full
+path, for the message that refuses a value that is no entity. An empty optional is no answer. A present
+empty set is a discriminated association.
 
 **R-VND-14** Bulk inserts split the database facts from the provider mechanism as R-VND-12 does (D-117).
 `ProviderSupport#inserts()` returns an `Optional<InsertSupport>`, empty by default; `InsertSupport` lives in `jpa.spi`
@@ -1078,6 +1094,7 @@ explicitly (`likeIgnoreCase`, `nullsFirst`), and the library renders it the same
 | AC-VND-31 | On both lines the width agrees with physical keys and is empty where unproven (R-VND-13, D-433). |
 | AC-VND-32 | Report key storage and detect a join inside the key on both lines (R-VND-13, D-434). |
 | AC-VND-33 | Ask for write traits once per write and reuse the mapping facts (R-VND-13, D-435). |
+| AC-VND-34 | Check proxy access, including primitive fields, against the bound key on each line (D-436). |
 
 For AC-VND-33, count calls with a stub for every R-WRT-54 form, including repeated writes and writes
 with several chunks, `insertReturningKeys` and all three forms returning rows. Distinguish a provider

@@ -4,6 +4,7 @@ import com.rey.modelquery.annotations.JoinKind;
 import com.rey.modelquery.core.ConstantRenderer;
 import com.rey.modelquery.core.EntityJoinRenderer;
 import com.rey.modelquery.core.ForeignKeyMapping;
+import com.rey.modelquery.core.ForeignKeyValues;
 import com.rey.modelquery.core.WriteTrait;
 import com.rey.modelquery.core.NullPrecedence;
 import com.rey.modelquery.core.NullPrecedenceRenderer;
@@ -16,6 +17,7 @@ import com.rey.modelquery.jpa.spi.InsertSupport;
 import com.rey.modelquery.jpa.spi.LockSupport;
 import com.rey.modelquery.jpa.spi.ProviderSupport;
 import com.rey.modelquery.jpa.spi.ReturningSupport;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Tuple;
 import jakarta.persistence.TypedQuery;
@@ -61,6 +63,11 @@ public class NoSourceProviderSupport implements ProviderSupport {
     public Optional<ForeignKeyMapping> foreignKeyMapping(EntityManagerFactory emf, Class<?> entity,
             String toOne) {
         return hibernate.foreignKeyMapping(emf, entity, toOne);
+    }
+
+    @Override
+    public Optional<ForeignKeyValues> foreignKeyValues(EntityManager em) {
+        return hibernate.foreignKeyValues(em);
     }
 
     @Override

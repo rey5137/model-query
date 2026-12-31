@@ -1,6 +1,7 @@
 package com.rey.modelquery.core;
 
 import com.rey.modelquery.annotations.Incubating;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.Tuple;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
@@ -816,40 +817,86 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
         }
     }
 
-    /** Preflight every affected value before the first chunk. Most keys need no row access at all. */
+    /** The columns and assignments worth visiting. This plan holds neither the definition nor the metamodel. */
     @EngineFacing
-    public void checkForeignKeyValues(Metamodel model, ForeignKeyLookup lookup,
-            java.util.function.BiPredicate<Class<?>, Object> loaded) {
+    public static final class ValueColumns {
+        private final Map<Integer, List<InsertMetamodel.EntityValue>> columns = new LinkedHashMap<>();
+        private final Map<Integer, List<InsertMetamodel.EntityValue>> constants = new LinkedHashMap<>();
+        private final Map<Integer, List<InsertMetamodel.EntityValue>> conflictValues = new LinkedHashMap<>();
+
+        private ValueColumns() {}
+    }
+
+    /** Plan the value walks once per definition and factory. */
+    @EngineFacing
+    public ValueColumns valueColumns(Metamodel model, ForeignKeyLookup lookup) {
+        var plan = new ValueColumns();
         EntityType<E> entity = model.entity(rootEntity());
-        if (sourceEntity().isEmpty()) {
+        List<Class<?>> types = InsertMetamodel.entityTypes(model);
+        if (sourceEntity().isEmpty() && rowCount() > 0) {
             var columns = definition.columns().columns();
             for (int i = 0; i < columns.size(); i++) {
-                var column = columns.get(i);
-                if (InsertMetamodel.readsEntity(entity, column, lookup)) {
-                    for (var row : requireValues()) {
-                        if (row.get(i) != null) {
-                            InsertMetamodel.checkEntity(model, entity, column, attributeValue(column, row.get(i)),
-                                    MqCode.MQ1801, loaded);
-                        }
-                    }
+                var parts = InsertMetamodel.entities(model, entity, columns.get(i), MqCode.MQ1801, lookup, types);
+                if (!parts.isEmpty()) {
+                    plan.columns.put(i, parts);
                 }
             }
         }
         var constants = valueConstants();
         for (int i = 0; i < constants.size(); i++) {
-            var column = constants.get(i).column();
-            if (InsertMetamodel.readsEntity(entity, column, lookup)) {
-                InsertMetamodel.checkEntity(model, entity, column, constantValues().get(i), MqCode.MQ1801, loaded);
+            var parts = InsertMetamodel.entities(model, entity, constants.get(i).column(), MqCode.MQ1801, lookup,
+                    types);
+            if (!parts.isEmpty()) {
+                plan.constants.put(i, parts);
             }
         }
         if (conflictUpdate() != null) {
-            for (var assignment : conflictUpdate().assignments()) {
-                if (assignment instanceof Assignment.Value<?, ?> value
-                        && InsertMetamodel.readsEntity(entity, value.column(), lookup)) {
-                    InsertMetamodel.checkEntity(model, entity, value.column(),
-                            attributeValue(value.column(), value.value()), MqCode.MQ1804, loaded);
+            var assignments = conflictUpdate().assignments();
+            for (int i = 0; i < assignments.size(); i++) {
+                var assignment = assignments.get(i);
+                if (assignment instanceof Assignment.Value<?, ?> value) {
+                    var parts = InsertMetamodel.entities(model, entity, value.column(), MqCode.MQ1804, lookup, types);
+                    if (!parts.isEmpty()) {
+                        plan.conflictValues.put(i, parts);
+                    }
                 }
             }
+        }
+        return plan;
+    }
+
+    /** Preflight every affected value before the first chunk. Most keys need no row access at all. */
+    @EngineFacing
+    public void checkForeignKeyValues(EntityManager em, ValueColumns plan, ForeignKeyValues values) {
+        plan.columns.forEach((index, parts) -> {
+            var column = definition.columns().columns().get(index);
+            for (var row : requireValues()) {
+                if (row.get(index) != null) {
+                    Object supplied = attributeValue(column, row.get(index));
+                    for (var part : parts) {
+                        part.check(em, column, supplied, MqCode.MQ1801, values);
+                    }
+                }
+            }
+        });
+        var constants = valueConstants();
+        plan.constants.forEach((index, parts) -> {
+            var column = constants.get(index).column();
+            Object supplied = constantValues().get(index);
+            for (var part : parts) {
+                part.check(em, column, supplied, MqCode.MQ1801, values);
+            }
+        });
+        if (conflictUpdate() != null) {
+            var assignments = conflictUpdate().assignments();
+            plan.conflictValues.forEach((index, parts) -> {
+                var value = (Assignment.Value<?, ?>) assignments.get(index);
+                var column = value.column();
+                Object supplied = attributeValue(column, value.value());
+                for (var part : parts) {
+                    part.check(em, column, supplied, MqCode.MQ1804, values);
+                }
+            });
         }
     }
 

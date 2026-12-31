@@ -149,7 +149,7 @@ class ToOneByIdWriteTest {
                     updated(p, target, false);
                 }
                 var bay = BAY.column();
-                refused(p, update(b -> b.set(bay, BAY.value()), false), MqCode.MQ1004, "managed entity loaded by find");
+                changed(p, BAY, BAY.stored(), "complete bay", update(b -> b.set(bay, BAY.value()), false));
                 managedBay(p, false, value -> update(b -> b.set(bay, value), false));
                 managedBay(p, false, value -> update(b -> b.set(new OneChange<>(bay, value)), false));
                 changed(p, BAY, nulls(BAY), "setNull", update(b -> b.setNull(bay), false));
@@ -253,8 +253,7 @@ class ToOneByIdWriteTest {
                     inserted(p, target);
                 }
                 var bay = BAY.column();
-                refused(p, x -> x.insert(rows(KEY).set(bay, BAY.value()).build()), MqCode.MQ1801,
-                        "managed entity loaded by find");
+                added(p, BAY, BAY.stored(), "complete bay", x -> x.insert(rows(KEY).set(bay, BAY.value()).build()));
                 managedBay(p, true, value -> x -> x.insert(rows(KEY.add(bay, r -> value)).build()));
                 managedBay(p, true, value -> x -> x.insert(rows(KEY).set(bay, value).build()));
                 added(p, BAY, Map.of(), "a null column", x -> x.insert(rows(KEY.add(bay, r -> null)).build()));

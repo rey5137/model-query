@@ -288,3 +288,23 @@ joined wrt.ForeignKeyCopyWriteTest$SpecialEmbedSource.filteredSpot.filtered MQ18
 joined wrt.ForeignKeyCopyWriteTest$SpecialEmbedTarget.filteredSpot.filtered MQ1801
 joined wrt.ForeignKeyWriteTest$Ticket.filtered MQ1801
 joined wrt.JoinedTargetWriteTest$FilteredByCode.spot.target MQ1801
+both wrt.HeldValueTest$MapsIdTarget.owner bulk MQ1001
+both wrt.HeldValueTest$GetterPairRow.direct MQ1801
+both wrt.HeldValueTest$FieldCodeRow.direct MQ1801
+both wrt.HeldValueTest$FieldIdParent.id.target bulk MQ1605
+both wrt.HeldValueTest$FieldCodeParent.id.target bulk MQ1605
+both wrt.HeldValueTest$FieldPartParent.id.target bulk MQ1605
+both wrt.HeldValueTest$FieldPairRow.direct MQ1801
+both wrt.HeldValueTest$Owner.free MQ1801
+both wrt.HeldValueTest$PrimitiveParent.id.target bulk MQ1605
+both wrt.HeldObjectColumnTest$Derived.target bulk MQ1605
+both wrt.HeldObjectColumnTest$Parent.id.target bulk MQ1605
+both wrt.HeldValueTest$GetterPairParent.id.target bulk MQ1605
+both wrt.HeldValueTest$FieldPairParent.id.target bulk MQ1605
+both wrt.HeldValueTest$GetterCodeParent.id.target bulk MQ1605
+both wrt.HeldValueTest$GetterPartParent.id.target bulk MQ1605
+both wrt.HeldValueTest$HeldSpecial.keys.optionalTarget MQ1801
+both wrt.HeldValueTest$GetterIdParent.id.target bulk MQ1605
+both wrt.HeldValueTest$DerivedOne.customer bulk MQ1605
+both wrt.HeldValueTest$GetterCodeRow.direct MQ1801
+both wrt.HeldValueTest$HeldSpecial.keys.soft MQ1801

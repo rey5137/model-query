@@ -1,6 +1,7 @@
 package com.rey.modelquery.core;
 
 import com.rey.modelquery.annotations.Incubating;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaUpdate;
 import jakarta.persistence.criteria.Expression;
@@ -22,7 +23,9 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -360,20 +363,48 @@ public final class ModelUpdate<E, M> {
         }
     }
 
-    /** Checks the current persistence context on every execution, even after successful definition checks. */
+    /** The assignments worth inspecting on each execution. Holds neither the definition nor the metamodel. */
     @EngineFacing
-    public void checkForeignKeyValues(Metamodel model, ForeignKeyLookup lookup,
-            java.util.function.BiPredicate<Class<?>, Object> loaded) {
+    public static final class ValueColumns {
+        private final Map<Integer, List<InsertMetamodel.EntityValue>> values = new LinkedHashMap<>();
+
+        private ValueColumns() {}
+    }
+
+    /** Plan the value walks once per definition and factory. */
+    @EngineFacing
+    public ValueColumns valueColumns(Metamodel model, ForeignKeyLookup lookup) {
+        var plan = new ValueColumns();
         if (definition.entityMode()) {
-            return;
+            return plan;
         }
         EntityType<E> entity = model.entity(rootEntity());
-        for (var assignment : definition.assignments()) {
-            if (assignment instanceof Assignment.Value<?, ?> value
-                    && InsertMetamodel.readsEntity(entity, value.column(), lookup)) {
-                InsertMetamodel.checkEntity(model, entity, value.column(), attributeValue(value),
-                        MqCode.MQ1004, loaded);
+        List<Class<?>> types = InsertMetamodel.entityTypes(model);
+        var assignments = definition.assignments();
+        for (int i = 0; i < assignments.size(); i++) {
+            var assignment = assignments.get(i);
+            if (assignment instanceof Assignment.Value<?, ?> value) {
+                var parts = InsertMetamodel.entities(model, entity, value.column(), MqCode.MQ1004, lookup, types);
+                if (!parts.isEmpty()) {
+                    plan.values.put(i, parts);
+                }
             }
+        }
+        return plan;
+    }
+
+    /** Check the supplied instances on every execution, even after successful definition checks. */
+    @EngineFacing
+    public void checkForeignKeyValues(EntityManager em, ValueColumns plan, ForeignKeyValues values) {
+        if (!definition.entityMode()) {
+            var assignments = definition.assignments();
+            plan.values.forEach((index, parts) -> {
+                var value = (Assignment.Value<?, ?>) assignments.get(index);
+                Object supplied = attributeValue(value);
+                for (var part : parts) {
+                    part.check(em, value.column(), supplied, MqCode.MQ1004, values);
+                }
+            });
         }
     }
 
@@ -531,7 +562,8 @@ public final class ModelUpdate<E, M> {
         }
         for (Assignment<M, ?> assignment : definition.assignments()) {
             if (!expression(assignment)) {
-                assign(update, from, ctx, entity, assignment, cb, references);
+                assign(update, from, ctx, entity, assignment, cb, references,
+                        copies != null && !definition.entityMode());
             }
         }
         Optional<SingularAttribute<?, ?>> versionAttribute = WriteRendering.version(entity);
@@ -609,7 +641,8 @@ public final class ModelUpdate<E, M> {
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static <E> void assign(CriteriaUpdate<E> update, Root<E> from, JoinContext ctx, EntityType<E> entity,
-            Assignment<?, ?> assignment, CriteriaBuilder cb, BiFunction<Class<?>, Object, ?> references) {
+            Assignment<?, ?> assignment, CriteriaBuilder cb, BiFunction<Class<?>, Object, ?> references,
+            boolean scratch) {
         ColumnField column = assignment.column();
         EntityType<?> target = toOneTarget(entity, column.name());
         Path path;
@@ -624,9 +657,14 @@ public final class ModelUpdate<E, M> {
             if (target == null) {
                 attribute = InsertMetamodel.storedValue(entity, column.name(), attribute);
                 setBound(update, path, attribute, ctx, column + ": the update assignment under inline value handling");
+            } else if (scratch) {
+                // A scratch render must not touch em.getReference before supplied values have been checked.
+                setTo(update, path, cb.parameter(target.getJavaType()));
             } else {
-                Object reference = byEntity(column, target) ? attribute
-                        : references.apply(target.getJavaType(), attribute);
+                // Only a derived id reports no type. A column of a reported id type holds no entity to bind or check.
+                Object reference = byEntity(column, target) || InsertMetamodel.idType(target) == null
+                        && target.getJavaType().isInstance(attribute) ? attribute
+                                : references.apply(target.getJavaType(), attribute);
                 if (reference == null || !ctx.renderOptions().inlinesValues()) {
                     setValue(update, path, reference);
                 } else {

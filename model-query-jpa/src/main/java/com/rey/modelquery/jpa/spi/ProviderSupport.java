@@ -5,6 +5,7 @@ import com.rey.modelquery.core.AggregateRenderer;
 import com.rey.modelquery.core.ConstantRenderer;
 import com.rey.modelquery.core.EntityJoinRenderer;
 import com.rey.modelquery.core.ForeignKeyMapping;
+import com.rey.modelquery.core.ForeignKeyValues;
 import com.rey.modelquery.core.NullPrecedence;
 import com.rey.modelquery.core.NullPrecedenceRenderer;
 import com.rey.modelquery.core.NullSafeEqualityRenderer;
@@ -230,6 +231,12 @@ public interface ProviderSupport {
     @Incubating
     default Optional<ForeignKeyMapping> foreignKeyMapping(EntityManagerFactory emf, Class<?> entity,
             String toOne) {
+        return Optional.empty();
+    }
+
+    /** The values this provider binds for the write, or empty when it cannot inspect them (R-VND-13). */
+    @Incubating
+    default Optional<ForeignKeyValues> foreignKeyValues(EntityManager em) {
         return Optional.empty();
     }
 

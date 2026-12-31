@@ -151,10 +151,35 @@ ModelUpdate<OrderEntity, OrderPatch> u = QOrderPatch.update(changes)
 
 ### Setting a parent by value
 
-Suppose `spot.parent` stores the parent's region and number. An id alone cannot supply those two attributes
-(`MQ1004`). A detached parent or a reference whose fields are empty can also bind two nulls. For an
-entity-typed column inside the embeddable, use the managed result of `find` in this transaction.
-A managed proxy qualifies only if the entire target uses getters, including inherited and embedded attributes.
+Suppose `spot.parent` stores the parent's region and number. Supply a parent that **holds a value for
+every attribute the key references**. An id alone supplies neither region nor number (`MQ1004`).
+Use `find` or set both attributes on the instance you pass. A complete detached or transient instance
+works, including an unmapped subclass of the target. A null region or number is accepted when
+Hibernate reads it from a loaded, managed parent. On a detached or transient parent it counts as
+missing. The check also applies inside a whole embeddable or id.
+For a column declared `Object`, or any type the parent shares with its id such as `Serializable`, the
+value decides. An entity is checked as above. A value that is no entity is refused when the key has
+several columns that reference attributes other than the id, and otherwise goes to Hibernate as given.
+A missing id fails when the key references the id. A null version does not mean the id is missing.
+If Hibernate treats the instance as unsaved when binding a parameter, use `getReference` for a
+primary key or load the parent with `find`.
+
+**What `setExpression` returns is not checked for the attributes the key references.** An expression that
+returns a parent without its region or number, or another to-one whose key references the parent's id,
+can store a wrong or null key. The same goes for `setExpression` in `doUpdate`. Pass the parent to `set`
+where you can. Otherwise return a value that you know gives those attributes.
+
+For a primary key or `@Any`, `getReference` works without loading the target, including with
+subclasses and when detached. For a single alternate attribute, Hibernate may load the target. When
+Hibernate reads several alternate attributes directly from a proxy, the proxy must be managed and the
+target must use getters throughout, including inherited and embedded attributes. A detached proxy
+cannot supply an unloaded attribute. The check treats a primitive zero as a value. For
+bytecode-enhanced lazy attributes we assume that an attribute reported unloaded is missing.
+
+The check needs `model-query-hibernate`. Without it, or where it cannot read a value, your value goes to the
+provider as given, right or wrong. Only a parent set directly for a key of several such columns must then be
+managed and loaded, as `find` returns it.
+
 For a non-null value at the root, or if all alternate columns resolve to one embedded attribute of the
 target, use a parameterized native update of all key columns. A single top-level alternate column can
 still be set by id. For a single alternate column inside an embeddable, Hibernate may fail before the write.
@@ -168,12 +193,13 @@ Inside JSON or another document, [replace the document](diagnostics.md#the-key-i
 to change a composite key. A single key member keeps the usual checks.
 
 Here `update` selects orders by primary key. The first two calls show separate failures.
+`idOnly` is a parent with only its id set. Run the last two lines to write the full key.
 
 === "Plain JPA"
 
     ```java
     executor.update(update.set(PARENT_ID, 8L).whereKey(7L).build()); // refused
-    executor.update(update.set(PARENT, detached).whereKey(7L).build()); // refused
+    executor.update(update.set(PARENT, idOnly).whereKey(7L).build()); // refused
     var parent = em.find(Parent.class, 8L);
     executor.update(update.set(PARENT, parent).whereKey(7L).build());
     ```
@@ -182,7 +208,7 @@ Here `update` selects orders by primary key. The first two calls show separate f
 
     ```java
     orders.update(update.set(PARENT_ID, 8L).whereKey(7L).build()); // refused
-    orders.update(update.set(PARENT, detached).whereKey(7L).build()); // refused
+    orders.update(update.set(PARENT, idOnly).whereKey(7L).build()); // refused
     var parent = em.find(Parent.class, 8L);
     orders.update(update.set(PARENT, parent).whereKey(7L).build());
     ```
@@ -190,7 +216,7 @@ Here `update` selects orders by primary key. The first two calls show separate f
 A root column that takes only an id needs a [native update](#when-a-parent-key-cannot-be-copied)
 of both stored attributes. `setNull(PARENT)` needs no instance. It still has to clear the whole key.
 See [other value refusals](diagnostics.md#writing-a-to-one-by-value) and
-`ValueKeyTest.ac_wrt_64_non_identifier_keys_read_every_property_before_writing`.
+`ValueKeyTest.ac_wrt_64_non_identifier_keys_read_every_property_before_writing` and `HeldValueWriteTest`.
 
 #### When a parent key cannot be copied
 
@@ -210,9 +236,9 @@ var refused = ModelUpdate.builder(TableField.root(PairHolder.class)).primaryKey(
 Follow the rewrite in the message. A `set` needs a reported width and no intervening to-one. At the root use
 `set(PARENT_ID, new PairKey(1L, 2L))` only when the provider confirms every key column holds the target id.
 Inside an embeddable, the message recommends `set(PARENT, parent)` only if the provider reports the exact
-entity class declared by the column. For a `Pair.class` column, load the target with
-`em.find(Pair.class, new PairKey(1L, 2L))`. An unloaded reference can bind null for a key that uses other
-attributes. If the provider reports a different class, use a parameterized native update of every foreign key column.
+entity class declared by the column. For a `Pair.class` column, pass an instance that holds a value for
+every attribute the key references. Supply the attributes yourself or load the pair with `find`.
+If the provider reports a different class, use a parameterized native update of every foreign key column.
 
 Here the provider sees only the bound of `P`. To change the parent to `(1, 2)`, bind both columns in a native
 update in your transaction. Keep the same row filter and include any version or tenant checks your write needs.

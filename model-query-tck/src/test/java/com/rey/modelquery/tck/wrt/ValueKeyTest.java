@@ -208,10 +208,17 @@ class ValueKeyTest {
                     var update = ModelUpdate.builder(root).primaryKey(PrimaryKey.of(id))
                             .set(agent, value).whereKey(7L).build();
                     sql.clear();
-                    ModelQueryExecutor.create(s, Ticket.class, ModelQueryConfig.defaults()).update(update);
+                    var executor = ModelQueryExecutor.create(s, Ticket.class, ModelQueryConfig.defaults());
+                    if (state.equals("idOnly")) {
+                        assertThatThrownBy(() -> executor.update(update))
+                                .hasMessageContainingAll("MQ1004", "spot.agent", "code", "find", "set code");
+                        assertThat(sql).isEmpty();
+                        value.code = 1L;
+                    }
+                    executor.update(update);
                     assertThat(sql).as(state).anyMatch(q -> q.contains("agent_code="));
                     assertThat(s.createNativeQuery("select agent_code from mq_fk_ticket where id=7", Long.class)
-                            .getSingleResult()).as(state).isEqualTo(state.equals("idOnly") ? null : 1L);
+                            .getSingleResult()).as(state).isEqualTo(1L);
                     tx.rollback();
                 }
             }
@@ -549,10 +556,8 @@ class ValueKeyTest {
                 var detached = s.find(Buyer.class, 8L);
                 s.detach(detached);
                 sql.clear();
-                assertThatThrownBy(() -> executor.update(ModelUpdate.builder(root).primaryKey(PrimaryKey.of(id))
-                        .set(target, detached).whereKey(7L).build()))
-                        .hasMessageContainingAll("MQ1004", "find", "same transaction");
-                assertThat(sql).isEmpty();
+                assertThat(executor.update(ModelUpdate.builder(root).primaryKey(PrimaryKey.of(id))
+                        .set(target, detached).whereKey(7L).build())).isOne();
                 var proxy = s.getReference(Buyer.class, 8L);
                 assertThat(Hibernate.isInitialized(proxy)).isFalse();
                 assertThat(executor.update(ModelUpdate.builder(root).primaryKey(PrimaryKey.of(id))
@@ -594,7 +599,7 @@ class ValueKeyTest {
             var update = ModelUpdate.builder(ROOT).primaryKey(PrimaryKey.of(ID))
                     .set(column, value).whereKey(7L).build();
             sql.clear();
-            boolean allowed = state.equals("managed") || proxy && type == Buyer.class;
+            boolean allowed = !proxy && !state.equals("idOnly") || proxy && type == Buyer.class;
             if (state.equals("missing")) {
                 assertThatThrownBy(() -> executor.update(update)).isInstanceOf(PropertyAccessException.class)
                         .hasMessageContaining("firstCode");
@@ -604,7 +609,7 @@ class ValueKeyTest {
                 assertThat(sql).anyMatch(q -> q.contains(prefix + "a=") && q.contains(prefix + "b="));
             } else {
                 assertThatThrownBy(() -> executor.update(update)).isInstanceOf(ModelQueryDefinitionException.class)
-                        .hasMessageContainingAll("MQ1004", "find", "same transaction", "getReference");
+                        .hasMessageContainingAll("MQ1004", "find", "firstCode", "lastCode");
                 assertThat(sql).isEmpty();
             }
             String read = "select " + prefix + "a," + prefix + "b from mq_vk_orders where id=7";
@@ -633,7 +638,9 @@ class ValueKeyTest {
         sf.inTransaction(s -> {
             var executor = ModelQueryExecutor.create(s, OrderRow.class, ModelQueryConfig.defaults());
             sql.clear();
-            assertThatThrownBy(() -> executor.update(UPDATE)).hasMessageContaining("MQ1004");
+            VALUE.lastCode = null;
+            assertThatThrownBy(() -> executor.update(UPDATE)).hasMessageContainingAll("MQ1004", "lastCode")
+                    .hasMessageNotContaining("firstCode");
             assertThat(sql).isEmpty();
         });
     }

@@ -91,7 +91,7 @@ record KeyPart(String path, List<Member> members) {
         return member.trySetAccessible();
     }
 
-    private static Object read(Member member, Object owner) {
+    static Object read(Member member, Object owner) {
         try {
             return member instanceof Field field ? field.get(owner) : ((Method) member).invoke(owner);
         } catch (InvocationTargetException e) {

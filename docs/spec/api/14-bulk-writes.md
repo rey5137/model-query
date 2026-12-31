@@ -170,6 +170,53 @@ The target alone determines this refusal, even if a conflict would skip the row.
 `TABLE_PER_CLASS` entity with subclasses is included even where a particular insert would store the
 right values. A concrete leaf written through one table is eligible (R-WRT-26).
 
+**R-WRT-55** *(INV-11, D-436)* **Check what the supplied value holds.** After the mapping checks, before a
+flush, key draw or statement, check each non-null entity value against the attributes referenced by its
+foreign key. Check on every execution, across every row before the first chunk, even on a conflict miss.
+Walk through whole embeddables at any depth, including the root's id and a target id supplied as a value.
+Follow the actual value, including subtype members, generic associations and paths through a target id.
+Ask the provider about each non-null association, including those in the key itself (R-VND-13). A
+discriminated association needs an id. Refuse only a value the provider reports as lacking what the key
+references. No answer, for a value or because there is no reader, is no reason to refuse: the value is
+left to the provider. One check then stays, for a to-one the column assigns directly whose key is
+reported to have several columns that reference other attributes than the id. There an id is refused, and
+so is an instance that is not managed and loaded, or a proxy whose target is not mapped on getters throughout.
+
+- A complete detached or transient instance works, including an unmapped subclass resolved through its
+  nearest mapped entity. An id is required only if referenced. Never save an instance to obtain its id.
+  An ordinary reference by id or `@Any` stays unloaded with no select, including with subclasses and
+  when detached. A bulk `set` on a root to-one whose target has a single derived id (`@Id @OneToOne`)
+  checks and binds the supplied instance directly. A primitive zero is a value. A null alternate
+  attribute read from a loaded, managed instance is a real null. On a detached or transient instance
+  it is missing. A null version alone does not invalidate an id the statement binds.
+- A proxy for a single alternate attribute can supply it through its implementation. Where the mapping
+  reads a composite alternate key directly, require a managed proxy and getter access throughout the
+  mapped type, including embedded and inherited attributes. Treat a known unloaded enhanced attribute
+  or an inaccessible detached proxy attribute as missing.
+- A column is open when its declared type admits both the target and its id: `Object`, or a type both
+  share such as `Serializable` or `Comparable`. The value then decides, not the column. Check an
+  entity of the target's type, and a composite id that holds one, as any other. Refuse a value that is
+  not one ("not an entity") only where the key has several columns that do not reference the primary
+  key. Otherwise leave it to the provider unchanged: an id written through such a column keeps running.
+  Check a composite id as well in a column declared by any other type it extends.
+- Where the metamodel reports no type for the target's id (a derived id), nothing stops an unchecked cast
+  from putting the target in a column of the id's type. The value decides there too.
+- A value that is no entity in a column of the target's type, also after an unchecked cast, is left to the
+  provider where the key references only the id, or where a bulk `set` turns it into a reference. Refuse it
+  where the key references another attribute, and name that attribute. Refuse an entity the to-one cannot
+  reference.
+- **What an expression returns is not checked.** A `setExpression`, in a bulk update or a conflict action, can
+  return an entity that lacks an attribute the key references, or another to-one whose key references
+  other attributes, and store a wrong or null key. The caller chooses a result that gives what the
+  assigned key references. The width and mapping checks of R-WRT-14 and R-WRT-51 still apply.
+- A missing value is `MQ1004` for a bulk update, `MQ1801` for insert rows and constants (including
+  insert-select), or `MQ1804` for a conflict action. Name the column, path and full path of each
+  missing attribute (such as `id.p` inside an `@EmbeddedId`). Never print attribute values.
+- Advise only what runs at that place: an instance loaded by `find`, or setting the named attributes.
+  Where an insert or a conflict action assigns the target's id (a root to-one, or an open column that
+  takes the id), the id instead, through a column of the id's type unless the column is open.
+- This rule leaves `persist` and `throughEntities()` to the entity lifecycle.
+
 **R-WRT-10** **Bulk writes never join.** `CriteriaUpdate` and `CriteriaDelete` have a root and no joins. A filter tree
 that needs no join renders directly. If any predicate in the tree needs a join, the **whole tree** renders inside one
 correlated sub-query over the root, built with the same `JoinContext` as the read path:
@@ -319,9 +366,8 @@ and `MQ1804` for a conflict assignment.
 - Count the members of a SQL struct like ordinary key columns. Refuse a key of several members inside
   JSON or any other document, including for NULL. A bulk update also refuses a key sharing any column
   with the row's primary key, including in a secondary table or any table in a `JOINED` hierarchy.
-- For several columns referencing other attributes, a non-null value must be a managed target. Accept a
-  loaded instance of a mapped class or a managed proxy of a target mapped wholly on getters, including
-  inherited and embedded attributes. Use `find` in the same transaction. An id alone cannot supply these values.
+- For several columns referencing other attributes, supply the attributes themselves (R-WRT-55).
+  An id alone cannot supply these values.
   Use an entity-typed column inside an embeddable. At the root, use a parameterized native statement.
   Refuse a non-null value when the provider resolves all those columns to one embedded attribute of the
   target, even for a loaded entity. Recommend a parameterized native statement. A null supplies every column
@@ -560,6 +606,7 @@ public interface ModelQueryExecutor<E> {
 | AC-WRT-63 | On both Hibernate lines, a bulk update or conflict update copying a to-one as one expression needs a reported width of one. Refuse several columns or no answer before any statement with `MQ1609` or `MQ1804` respectively, after existing expression errors. Check `@Any`, generic and nested composite ids, shared keys, `Object` columns and overrides in both directions by stored columns. Check copies by id and split assignments separately. Values and nulls follow AC-WRT-64. Exercise the suggested rewrites (R-WRT-14, R-WRT-34, D-433). |
 | AC-WRT-64 | Write every local key column or refuse before SQL (R-WRT-14, R-WRT-30, R-WRT-34, D-434). |
 | AC-WRT-65 | Check every kind and write form and compare stored rows with native SQL (R-WRT-54, D-435). |
+| AC-WRT-66 | Compare direct and nested keys with native SQL for each state, form and access type (R-WRT-55). |
 
 For AC-WRT-65, require a complete table. On Hibernate 6.6 and 7.4 with H2, PostgreSQL and MySQL,
 check insert-values, `insertReturningKeys`, plain and chunked insert-select and both conflict actions
@@ -777,6 +824,7 @@ empty list). Stages follow D-60: `insert(rows)` returns `ValuesInsert.Rows`, whi
 
 **R-WRT-30** Insert-values rows, `set` constants (including an insert-select's) and a `doUpdate`'s `set` follow
 R-WRT-14 for conversion, the stored type of a `java.util.Date`, binding and the complete key check.
+Apply R-WRT-55 to the values before the first chunk.
 For rows and constants, count key members inside a SQL struct and refuse composite keys inside documents.
 Check insert values even when the conflict action would copy a column or skip the row.
 A `setExpression` value (R-WRT-53) is
@@ -880,7 +928,7 @@ statement, since the provider would render any other attribute of the target as 
   gives one value and is `MQ1804`; the message names those attributes, to assign one by one. By the target's
   `@EmbeddedId` (`part.id`, or `part` by its id's type) both are written, as an embeddable is. A foreign key of several
   columns that reference other attributes than the id has no such paths, so `setFromRow` is `MQ1804` too; `set` and
-  `setNull` follow R-WRT-14. Inside an embeddable supply the managed target found in the same transaction.
+  `setNull` follow R-WRT-14. Inside an embeddable supply a complete target (R-WRT-55).
   For a non-null value at the root or when all alternate columns resolve to one target embeddable,
   use a parameterized native update.
   On both hits and misses, check values inside a SQL struct by member count. Refuse composite keys in documents.

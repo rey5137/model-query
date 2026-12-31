@@ -6259,6 +6259,9 @@ of `find` in the same transaction. Otherwise bind every key column in native SQL
 The checks leave `persist` with `insertable = false` and single-key inserts inside JSON unchanged.
 R-WRT-14, R-WRT-30, R-WRT-34, R-VND-13, AC-WRT-64, AC-VND-32.
 
+*Amended by D-436:* For supplied entities the referenced attributes decide. Where the provider reads a composite
+alternate key directly from a proxy, require management and getter access throughout, at any depth.
+
 **D-435 — Ask for mapping facts once per write (M52.54, 2026-12-30).**
 An insert into a concrete `TABLE_PER_CLASS` parent with subclasses reported one row but stored only
 the id. Both named nullable columns were null on H2 and MySQL with Hibernate 7.4. PostgreSQL on 7.4
@@ -6299,6 +6302,88 @@ count and reads the stored columns over JDBC on both lines.
   supplies no predicate consumer for the discriminator of a `SINGLE_TABLE` subclass.
 
 R-WRT-26, R-WRT-54, R-ERR-07, AC-WRT-65, AC-VND-33, AC-INS-43, AC-ERR-06.
+
+**D-436 — Check the attributes the foreign key reads (M52.55, 2026-12-30).**
+
+R-WRT-55 amends D-434. After checking the mapping, walk the supplied value through embedded attributes
+(including ids) to each outermost to-one. Ask the provider for the missing attributes of that instance.
+Cache the value routes and the mapped entity class list once per definition and factory
+for both `ModelInsert` and `ModelUpdate`. Check the values again on every execution, before the first
+chunk, including conflict actions that might never run. In the H2 matrix (`HeldValueTest`, Hibernate
+6.6.58 and 7.4.14), this refuses 53 previously correct conflict misses per line. The same definition
+can store a wrong key on a hit. Check the action before either outcome. Follow the runtime subtype
+through generic associations, embedded subclasses and target id paths. For a bulk `set` on a root
+to-one whose target has a single derived id (`@Id @OneToOne`), check and bind the supplied entity
+directly instead of calling `em.getReference` on it (which reads null fields from an unloaded proxy).
+Check the id of an `@Any` value. A write is refused only when it is known to store something wrong, so
+no answer from the reader, or no reader, refuses nothing by itself. It falls back to the checks from
+before this decision: the mapping checks, and the managed-instance check for direct assignments of
+multi-column alternate keys, without which an instance with only its id stores nulls
+(`HeldValueWriteTest`, both lines). Entity lifecycle writes keep their existing behaviour.
+
+On Hibernate 6.6.58 and 7.4.14, `SqmUtil` binds an entity parameter using
+`ForeignKeyDescriptor.getAssociationKeyFromSide`. For a to-one within a value,
+`ToOneAttributeMapping.forEachJdbcValue` calls the same operation on the inverse side and visits the
+disassembled JDBC values. Use this latter operation to see the whole key, including a to-one inside an
+id. Name the missing attributes from the target mapping in JDBC order, prefixing real non-virtual
+embedded attributes such as an `@EmbeddedId` (`AggregatedIdentifierMapping`, not `VirtualModelPart`)
+so parts are named by their full path (`id.p`) while synthetic alternate keys
+(`VirtualEmbeddedAttributeMapping`) and non-aggregated ids (`NonAggregatedIdentifierMapping`) keep
+their own names. A detached or transient instance with every referenced attribute set works, even
+without an id if the key references only other attributes. Resolve an unmapped subclass (anonymous or
+user-defined) by walking up to its nearest mapped entity descriptor, and call `em.contains` only when
+a referenced attribute is absent, treating `IllegalArgumentException` as not managed. A primitive zero
+on an ordinary instance is indistinguishable from a deliberate zero and runs. An alternate attribute
+read as null from an initialized managed instance represents the stored null (`HeldValueWriteTest`,
+both lines). On detached and transient instances it counts as missing.
+
+For a primary key or `@Any`, read the identifier with `EntityIdentifierMapping.getIdentifier` or the
+proxy's `LazyInitializer.getInternalIdentifier()`, resolving a proxy's descriptor from
+`LazyInitializer.getEntityName()` rather than `Hibernate.getClassLazy` (which initializes a proxy
+whose entity has subclasses). This answers primary-key and `@Any` references with no select on
+`JOINED`, `SINGLE_TABLE` and `TABLE_PER_CLASS` targets, including detached proxies. A transient-state
+check can reject an id because of a null version, so the version is not asked. A null id
+fails. Hibernate can still reject an ordinary parameter during binding (`SqmUtil`,
+`EntityIdentifierMapping.getIdentifierIfNotUnsaved`). Do not report its id as missing. Apply the
+following access checks again at every association inside a composite key.
+
+- `SimpleForeignKeyDescriptor.getAssociationKeyFromSide` takes the identifier from a proxy without
+  loading it. For an alternate key it reads the implementation. A managed proxy works with either
+  access type and may initialize just as it would at bind time. An inaccessible attribute on a detached
+  proxy counts as missing.
+- For an alternate key with an embeddable target part, `EmbeddedForeignKeyDescriptor.getAssociationKeyFromSide`
+  leaves the entity itself to be read. Proxy fields can still hold null or primitive defaults after loading.
+  Require a managed proxy and getter access throughout for that shape. Treat an enhanced attribute
+  reported unloaded as missing (assumed for bytecode-enhanced lazy attributes).
+- `HeldValueTest` checks the stored keys against native SQL on both lines, including initialized field proxies,
+  primitive fields and nested alternate keys. `ValueKeyTest` covers reuse after an attribute changes.
+
+What a `setExpression` returns is not checked for the attributes the key references. Hibernate chooses the
+columns it takes from an entity or a to-one by the place it has in the expression, and rules that
+predicted this choice missed cases. Asking Hibernate instead is M52.61. Until then every
+expression keeps the checks and the result it had before this decision
+(`HeldObjectColumnTest`, `HeldValueWriteTest`, both lines).
+
+A column whose declared type admits both the target and its id says nothing about its value, so each
+value is read for what it is (`HeldObjectColumnTest`, both lines, `Object`, `Serializable` and
+`Comparable`). An entity of the target's type, or a composite id holding one,
+is checked like any other. A value that is neither is refused only where the key has several columns
+not on the primary key, as before this decision; elsewhere it runs or fails in the provider as it did,
+so a plain id in such a column still writes its to-one. The metamodel can report no id type for a
+derived id. Take its parent's. Hibernate then has no type to reject the target's own entity by in a column of
+the id's type, where an unchecked cast can put it. Walk the target there too and let the value decide.
+
+A value that is no entity can reach a column of the target's type the same way. It fits a key on the id, as Hibernate
+stores it or rejects it, so leave it alone. The same holds in a bulk `set` that turns the value into a
+reference by id, as for a derived id. Where the key references another attribute, Hibernate can store the id in
+its column, so refuse the value and name the attribute (`HeldObjectColumnTest`, both lines).
+
+Advise what runs at that place, not one rewrite for all. A bulk `set` of a root to-one by an entity is
+`MQ1001`, and an insert or a conflict action assigns the id of a root to-one, where an entity
+fails in Hibernate. `HeldValueTest` and `HeldObjectColumnTest` run each advised rewrite in place, at
+the root and in an embeddable: a loaded instance, the named attributes set, or the target's id.
+
+R-WRT-55, R-VND-13, R-ERR-06, AC-WRT-66, AC-VND-34, AC-INS-44, AC-ERR-07.
 
 ## 2. Open questions
 

@@ -6,6 +6,7 @@ import com.rey.modelquery.core.AggregateRenderer;
 import com.rey.modelquery.core.ConstantRenderer;
 import com.rey.modelquery.core.EntityJoinRenderer;
 import com.rey.modelquery.core.ForeignKeyMapping;
+import com.rey.modelquery.core.ForeignKeyValues;
 import com.rey.modelquery.core.ModelQueryConfigurationException;
 import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.MqCode;
@@ -349,6 +350,11 @@ public final class HibernateProviderSupport implements ProviderSupport {
     public Optional<ForeignKeyMapping> foreignKeyMapping(EntityManagerFactory emf, Class<?> entity,
             String toOne) {
         return sessionFactory(emf).flatMap(sf -> HibernateForeignKeys.mapping(sf, entity, toOne));
+    }
+
+    @Override
+    public Optional<ForeignKeyValues> foreignKeyValues(EntityManager em) {
+        return sessionFactory(em.getEntityManagerFactory()).map(sf -> new HibernateForeignKeyValues(sf, em));
     }
 
     /** The target's write mapping, read once per factory and entity (R-VND-13). */

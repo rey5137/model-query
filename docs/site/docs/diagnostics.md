@@ -252,9 +252,9 @@ A conflict update also raises `MQ1804` if it would copy a to-one as one expressi
 provider reports several foreign key columns or gives no count. One key part could be repeated.
 An `@Any` has no reported width. Only a reported width and a path without an intervening to-one can qualify for `set`.
 Use `set(column, id)` only for a bulk update at the root where every id path is proven local.
-Where the column takes an entity, [bind the loaded target entity](inserts.md#when-a-parent-key-cannot-be-copied)
-on an entity-typed column using `find` in this transaction. An unloaded reference can bind null for
-other attributes. For several alternate columns this rewrite requires a to-one inside an embeddable
+Where the column takes an entity, [bind a target](inserts.md#when-a-parent-key-cannot-be-copied)
+that holds a value for every attribute the key references. Use `find` or set the named attributes.
+For several alternate columns this rewrite requires a to-one inside an embeddable
 and fails if all columns resolve to one embedded attribute of the target. In that case
 [set every foreign key column in a parameterized native update](bulk-writes.md#when-a-parent-key-cannot-be-copied).
 
@@ -264,7 +264,9 @@ See [Running queries](queries.md), [Filters](filters.md), [Grouped queries](grou
 ### Writing a to-one by value
 
 Check the operation first. A bulk update reports `MQ1004`, an insert reports `MQ1801` and a conflict
-assignment reports `MQ1804`. The insert can fail before its conflict action. These examples show the
+assignment reports `MQ1804`. Check nested values too. What `setExpression` returns
+[is not checked](bulk-writes.md#setting-a-parent-by-value) for the attributes the key references.
+The insert can fail before its conflict action. These examples show the
 refused call and its replacement as alternatives. Run the replacement in a transaction with your own
 table names, row filters, version checks and tenant restrictions.
 
@@ -278,7 +280,9 @@ table names, row filters, version checks and tenant restrictions.
 | One embedded attribute supplies all alternate columns | For a non-null value, use a parameterized native statement. |
 | The id part … references another attribute than the id | Bind the referenced value in a parameterized native statement. |
 | An id cannot supply other attributes | [Bind the stored pair](bulk-writes.md#setting-a-parent-by-value). |
-| The instance may bind missing values | [Use a managed target](inserts.md#supplying-the-whole-parent-key). |
+| … is not an entity and cannot supply … | [Pass the parent itself](bulk-writes.md#setting-a-parent-by-value), or bind the named attributes in a parameterized native statement. |
+| … holds no value for … | [Use `find` or set the named attributes](inserts.md#supplying-the-whole-parent-key), or give the id if the message says so. |
+| The instance may bind missing values (when the provider cannot read the parent, or without `model-query-hibernate`) | Use a managed parent loaded by `find` in this transaction. |
 | The predicate reads several assigned columns | [Check the filter](inserts.md#conflictupdatewhereonassignedcolumns). |
 
 #### The provider cannot count the key

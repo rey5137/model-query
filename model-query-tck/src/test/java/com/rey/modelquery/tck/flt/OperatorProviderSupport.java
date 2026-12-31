@@ -2,6 +2,7 @@ package com.rey.modelquery.tck.flt;
 
 import com.rey.modelquery.core.ConstantRenderer;
 import com.rey.modelquery.core.ForeignKeyMapping;
+import com.rey.modelquery.core.ForeignKeyValues;
 import com.rey.modelquery.core.WriteTrait;
 import com.rey.modelquery.core.NullOrdering;
 import com.rey.modelquery.core.NullPrecedence;
@@ -23,6 +24,7 @@ import com.rey.modelquery.jpa.spi.ProviderSupport;
 import com.rey.modelquery.jpa.spi.ReturningSupport;
 import com.rey.modelquery.jpa.spi.VendorProfile;
 import com.rey.modelquery.jpa.vendor.VendorResolver;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Query;
 import jakarta.persistence.TypedQuery;
@@ -79,6 +81,11 @@ public final class OperatorProviderSupport implements ProviderSupport {
     public Optional<ForeignKeyMapping> foreignKeyMapping(EntityManagerFactory emf, Class<?> entity,
             String toOne) {
         return hibernate.foreignKeyMapping(emf, entity, toOne);
+    }
+
+    @Override
+    public Optional<ForeignKeyValues> foreignKeyValues(EntityManager em) {
+        return hibernate.foreignKeyValues(em);
     }
 
     @Override

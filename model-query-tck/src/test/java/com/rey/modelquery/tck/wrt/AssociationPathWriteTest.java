@@ -385,7 +385,7 @@ class AssociationPathWriteTest {
             assertThat(p.rows(CRATE_KEYS)).containsExactly("1|1|1|1|1|1|1|1|1");
 
             String row = "select pair_x, pair_y from mq_crate";
-            refused(p, Crate.class, null, null, u -> u.set(pair, two), MqCode.MQ1804, "managed entity loaded by find");
+            writtenCrate(p, null, null, u -> u.set(pair, two), row, "2|3");
             writtenPair(p, value -> u -> u.set(pair, value));
             writtenCrate(p, null, null, u -> u.setNull(pair), row, "null|null");
 

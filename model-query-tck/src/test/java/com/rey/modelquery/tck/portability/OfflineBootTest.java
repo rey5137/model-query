@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.rey.modelquery.core.ForeignKeyMapping;
+import com.rey.modelquery.core.ForeignKeyValues;
 import com.rey.modelquery.core.WriteTrait;
 import com.rey.modelquery.core.ModelQueryConfigurationException;
 import com.rey.modelquery.core.MqCode;
@@ -327,6 +328,11 @@ class OfflineBootTest {
         public Optional<ForeignKeyMapping> foreignKeyMapping(EntityManagerFactory emf, Class<?> entity,
                 String toOne) {
             return hibernate.foreignKeyMapping(emf, entity, toOne);
+        }
+
+        @Override
+        public Optional<ForeignKeyValues> foreignKeyValues(EntityManager em) {
+            return hibernate.foreignKeyValues(em);
         }
 
         @Override

@@ -219,8 +219,19 @@ to write both columns. Use the same typed column in `doUpdate` (`MQ1804`), inclu
     ```
 
 For a key made of several other attributes, use an entity-typed column inside an embeddable.
-Here `PARENT` is declared with `"spot.parent"` and `Parent.class`. Load the parent in this transaction.
-An id-only transient object can silently clear those columns. A detached object also fails the check.
+Here `PARENT` is declared with `"spot.parent"` and `Parent.class`. Pass a parent that **holds a value for
+every attribute the key references**. An instance with only its id set (`idOnly`) lacks the other
+attributes. Use `find` or set those attributes yourself. A complete detached or transient instance works.
+Hibernate accepts a null alternate attribute read from a loaded, managed parent. On a detached or
+transient parent it counts as missing. This applies even inside an embedded id or another whole value.
+An ordinary reference to a primary key needs no load. See the [limits for proxies, primitive zero and
+lazy attributes](bulk-writes.md#setting-a-parent-by-value).
+
+A missing attribute fails with `MQ1801` in a row or constant and `MQ1804` in `doUpdate`. What
+`setExpression` returns [is not checked](bulk-writes.md#setting-a-parent-by-value) for this. For a
+to-one of the root on the parent's id, an insert and `doUpdate` assign the id, so pass the id through
+a column of its type and not a loaded parent. The check runs before SQL even if the incoming row would insert without a conflict. The same definition could
+store the wrong key on a conflict. In the examples below, skip the refused call and run the replacement.
 A null needs no target. For a non-null value at the root, or if all referenced columns resolve to one
 embedded attribute of the target, supply all key columns in a parameterized native statement.
 
@@ -228,7 +239,7 @@ embedded attribute of the target, supply all key columns in a parameterized nati
 
     ```java
     var conflict = rows.onConflict(ID);
-    executor.insert(conflict.doUpdate(u -> u.set(PARENT, detached)).build()); // refused
+    executor.insert(conflict.doUpdate(u -> u.set(PARENT, idOnly)).build()); // refused
     var parent = em.find(Parent.class, 8L);
     executor.insert(conflict.doUpdate(u -> u.set(PARENT, parent)).build());
     ```
@@ -237,13 +248,13 @@ embedded attribute of the target, supply all key columns in a parameterized nati
 
     ```java
     var conflict = rows.onConflict(ID);
-    orders.insert(conflict.doUpdate(u -> u.set(PARENT, detached)).build()); // refused
+    orders.insert(conflict.doUpdate(u -> u.set(PARENT, idOnly)).build()); // refused
     var parent = em.find(Parent.class, 8L);
     orders.insert(conflict.doUpdate(u -> u.set(PARENT, parent)).build());
     ```
 
 See [key checks and native rewrites](diagnostics.md#writing-a-to-one-by-value),
-`OrdinaryValueTest` and `ValueKeyTest`.
+`OrdinaryValueTest`, `ValueKeyTest` and `HeldValueWriteTest`.
 
 ### Returning keys
 
@@ -419,11 +430,10 @@ Use `set` only when the message recommends it. That requires a reported width, n
 column that accepts the entity. For several alternate columns this requires a to-one inside an
 embeddable. If the columns resolve to one embedded attribute of the target, or the to-one is at the root,
 [set every foreign key column in a parameterized native
-update](bulk-writes.md#when-a-parent-key-cannot-be-copied). Use the managed target returned by
-`find` in the same transaction. An
-unloaded reference can bind null for a key that uses other attributes. Declare `PARENT` with `Pair.class`,
-including when the original query used
-`Object.class`. Here `columns` supplies the id and the same `parent` for the incoming row.
+update](bulk-writes.md#when-a-parent-key-cannot-be-copied). Where `set` is supported, pass a target that
+holds a value for every attribute the key references. Use `find` or supply the attributes yourself.
+Declare `PARENT` with `Pair.class`, including when the original query used `Object.class`.
+Here `columns` supplies the id and the same `parent` for the incoming row.
 The assignment applies to every conflict in this call. Group rows by parent when their parents differ.
 
 ```java

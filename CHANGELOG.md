@@ -12,6 +12,7 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Added (incubating)
 
+- Providers can inspect supplied keys with `ProviderSupport.foreignKeyValues` (default empty).
 - Providers can report mapping facts for writes with `ProviderSupport.writeTraits` (default empty).
 
 - Providers can report a to-one's key storage with `ProviderSupport.foreignKeyMapping` (default empty).
@@ -44,7 +45,11 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 - **Breaking change** — Unsafe to-one values now fail before SQL with `MQ1004`, `MQ1801` or `MQ1804`.
   This includes composite keys inside JSON or other documents. SQL struct members remain writable.
-  A value supplying several non-id attributes must be a managed entity, even through a generic column.
+  A supplied entity must hold every attribute the key references, including an id when referenced.
+  A null alternate attribute counts as present on a loaded, managed instance. The check applies
+  inside embeddables and ids and to `doUpdate` even when there is no conflict. Load the target with
+  `find` or supply the missing attributes. Complete detached and fully set transient instances now
+  work for multi-column alternate keys. What a `setExpression` returns is not checked for this.
 - **Breaking change** — Some reads through `treat` now fail with `MQ4016` before SQL. Hibernate can
   hide rows another use of the join needs. Build a correlated to-one read from `next.as("independent")`,
   even on INNER. Outside JOINED, use that independent path for a further join or entity expression

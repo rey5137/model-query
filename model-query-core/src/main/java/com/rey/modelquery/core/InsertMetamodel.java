@@ -1,6 +1,7 @@
 package com.rey.modelquery.core;
 
 import jakarta.persistence.AssociationOverride;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.IdClass;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.OneToOne;
@@ -27,6 +28,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeSet;
@@ -397,35 +399,245 @@ final class InsertMetamodel {
                 : NATIVE_UPDATE;
     }
 
-    /** Only a multi-column reference to other attributes reads the fields of the supplied instance. */
-    static boolean readsEntity(EntityType<?> entity, ColumnField<?, ?, ?> column, ForeignKeyLookup lookup) {
-        return attribute(entity, column.name()) instanceof SingularAttribute<?, ?> association
-                && association.isAssociation()
-                && lookup.mapping(entity.getJavaType(), column.name())
-                        .filter(key -> key.columnCount() > 1 && !key.referencesPrimaryKey()).isPresent();
+    /**
+     * What a column says of its values: {@code open} that one that is no target is given as its id, {@code onlyId} that
+     * its type admits nothing else, {@code idPath} that the statement assigns that id, and {@code reference} that a
+     * bulk update takes the value for an id.
+     */
+    private record Place(boolean open, boolean onlyId, boolean idPath, boolean reference) {}
+
+    /**
+     * A possible route through a supplied value. Subclass members apply only on that branch. {@code direct} says that
+     * the column is itself a to-one of several columns that reference other attributes than the id, and
+     * {@code alternate} that the key is known to reference such an attribute.
+     */
+    record EntityValue(Class<?> owner, KeyPart part, Class<?> target, String display, boolean direct,
+            boolean alternate, List<Class<?>> entities, Place place) {
+
+        void check(EntityManager em, ColumnField<?, ?, ?> column, Object supplied, MqCode code,
+                ForeignKeyValues values) {
+            if (values == null && !direct) {
+                return;
+            }
+            Object value = read(supplied);
+            if (value == null || leftToProvider(value)) {
+                return;
+            }
+            if (direct && place.onlyId && place.reference) {
+                throw onlyAnId(column, code);
+            }
+            Class<?> entity = target.isInstance(value) ? entityClass(value) : null;
+            if (entity == null) {
+                checkNoTarget(em, column, value, code, values);
+                return;
+            }
+            var missing = values == null ? Optional.<Set<String>>empty()
+                    : values.missingKeyAttributes(owner, part.path(), value);
+            if (missing.isEmpty()) {
+                checkUnanswered(em, column, value, entity, code);
+            } else if (!missing.get().isEmpty()) {
+                String names = list(missing.get());
+                throw new ModelQueryDefinitionException(code, column + ": for " + display + ", the given "
+                        + entity.getSimpleName() + " holds no value for " + names + "; " + advice(code, names));
+            }
+        }
+
+        private void checkNoTarget(EntityManager em, ColumnField<?, ?, ?> column, Object value, MqCode code,
+                ForeignKeyValues values) {
+            var references = values == null ? Optional.<Set<String>>empty()
+                    : values.referencedAttributes(owner, part.path());
+            if (references.isEmpty()) {
+                checkUnanswered(em, column, value, null, code);
+            } else if (em.getMetamodel().getEntities().stream().anyMatch(t -> t.getJavaType().isInstance(value))) {
+                throw new ModelQueryDefinitionException(code, column + ": the supplied entity is not one that "
+                        + display + " can reference; " + rewrite(code));
+            } else if (alternate) {
+                throw notEntity(column, code, list(references.get()) + ", which this foreign key references");
+            }
+        }
+
+        /** No answer is no reason to refuse. Only a direct value for several columns keeps the check by its state. */
+        private void checkUnanswered(EntityManager em, ColumnField<?, ?, ?> column, Object value, Class<?> entity,
+                MqCode code) {
+            if (!direct) {
+                return;
+            }
+            if (place.reference) {
+                throw onlyAnId(column, code);
+            }
+            if (entity == null) {
+                throw notEntity(column, code, "the other attributes this foreign key references");
+            }
+            if (!managed(em, value) || !(entity == value.getClass()
+                    ? em.getEntityManagerFactory().getPersistenceUnitUtil().isLoaded(value)
+                    : ForeignKeyValues.propertyAccess(em.getMetamodel().entity(entity), new HashSet<>()))) {
+                throw new ModelQueryDefinitionException(code, column + ": this foreign key reads several "
+                        + "attributes and the supplied instance may bind missing values; " + rewrite(code));
+            }
+        }
+
+        private static ModelQueryDefinitionException onlyAnId(ColumnField<?, ?, ?> column, MqCode code) {
+            return new ModelQueryDefinitionException(code, column + ": an id does not supply the other attributes "
+                    + "this foreign key references; " + rewrite(code));
+        }
+
+        private static ModelQueryDefinitionException notEntity(ColumnField<?, ?, ?> column, MqCode code,
+                String attributes) {
+            return new ModelQueryDefinitionException(code, column + ": the supplied value is not an entity and cannot "
+                    + "supply " + attributes + "; " + rewrite(code));
+        }
+
+        /** An open column admits an id too, refused only where the key needs what no id supplies. */
+        private boolean leftToProvider(Object value) {
+            return place.open && !direct && part.members().isEmpty()
+                    && (!target.isInstance(value) || entityClass(value) == null);
+        }
+
+        private static boolean managed(EntityManager em, Object value) {
+            try {
+                return em.contains(value);
+            } catch (IllegalArgumentException unmapped) {
+                return false;
+            }
+        }
+
+        private Object read(Object value) {
+            for (Member member : part.members()) {
+                if (!member.getDeclaringClass().isInstance(value)) {
+                    return null;
+                }
+                value = KeyPart.read(member, value);
+            }
+            return value;
+        }
+
+        private Class<?> entityClass(Object value) {
+            Class<?> actual = null;
+            for (Class<?> type : entities) {
+                if (type.isInstance(value) && (actual == null || actual.isAssignableFrom(type))) {
+                    actual = type;
+                }
+            }
+            return actual;
+        }
+
+        /** An insert and a conflict action cannot take the entity itself where they assign its id. */
+        private String advice(MqCode code, String names) {
+            return place.idPath && code != MqCode.MQ1004 && part.members().isEmpty()
+                    ? "pass the target's id instead" + (place.open ? "" : ", through a column of the id's type")
+                    : "pass an instance loaded by find or set " + names + " on the instance you pass";
+        }
     }
 
-    static void checkEntity(Metamodel model, EntityType<?> entity, ColumnField<?, ?, ?> column, Object value,
-            MqCode code,
-            java.util.function.BiPredicate<Class<?>, Object> loaded) {
-        if (value == null) {
-            return;
+    private static String list(Set<String> names) {
+        return String.join(", ", new TreeSet<>(names));
+    }
+
+    /** Collect mapped entity classes once per definition and factory so row checks do not copy the set. */
+    static List<Class<?>> entityTypes(Metamodel model) {
+        return model.getEntities().stream().<Class<?>>map(EntityType::getJavaType).toList();
+    }
+
+    static List<EntityValue> entities(Metamodel model, EntityType<?> entity, ColumnField<?, ?, ?> column,
+            MqCode code, ForeignKeyLookup lookup, List<Class<?>> types) {
+        String name = column.name();
+        if (!(attribute(entity, name) instanceof SingularAttribute<?, ?> assigned)) {
+            return List.of();
         }
-        var type = ((SingularAttribute<?, ?>) attribute(entity, column.name())).getType();
-        boolean root = !column.name().contains(".");
-        boolean byId = code == MqCode.MQ1004
-                && type instanceof EntityType<?> target && !ModelUpdate.byEntity(column, target);
-        String advice = byId || root ? rewrite(code) : "pass a managed entity loaded by find in the same "
-                + "transaction, not getReference, or " + rewrite(code);
-        // A type variable bounded by Object admits even an id. contains() rejects non-entities.
-        if (!byId && model.getEntities().stream().noneMatch(t -> t.getJavaType().isInstance(value))) {
-            throw new ModelQueryDefinitionException(code, column + ": the supplied value is not an entity and cannot "
-                    + "supply the other attributes this foreign key references; " + advice);
+        var parts = new ArrayList<EntityValue>();
+        String root = entity.getJavaType().getSimpleName() + ".";
+        boolean direct = assigned.isAssociation() && lookup.mapping(entity.getJavaType(), name)
+                .filter(key -> key.columnCount() > 1 && !key.referencesPrimaryKey()).isPresent();
+        Class<?> declared = column.attributeType();
+        // A type of both the target and its id says nothing of the value: walk both, each value chooses (R-WRT-55).
+        boolean open = open(column, assigned);
+        boolean byId = assigned.isAssociation() && assigned.getType() instanceof IdentifiableType<?>
+                && (open || !holdsEntity(column, assigned));
+        boolean reference = code == MqCode.MQ1004 && assigned.isAssociation()
+                && assigned.getType() instanceof EntityType<?> target && !ModelUpdate.byEntity(column, target);
+        // Nothing reports the type of a derived id, so nothing rejects its entity in a column of an id either.
+        boolean untyped = !direct && (byId || reference) && idType((IdentifiableType<?>) assigned.getType()) == null;
+        var place = new Place(open || untyped, byId && !open, idPath(entity, column), reference);
+        if (!byId || open || untyped) {
+            collect(model, entity, assigned, name, root, List.of(), parts, direct, types, place, lookup);
         }
-        if (byId || !loaded.test(type.getJavaType(), value)) {
-            String reason = byId ? "an id does not supply the other attributes this foreign key references"
-                    : "this foreign key reads several attributes and the supplied instance may bind missing values";
-            throw new ModelQueryDefinitionException(code, column + ": " + reason + "; " + advice);
+        if (byId) {
+            var target = (IdentifiableType<?>) assigned.getType();
+            var id = target.hasSingleIdAttribute() ? singleId(target) : null;
+            if (id != null && (id.getType() instanceof EmbeddableType<?> key
+                    ? key.getJavaType().isAssignableFrom(declared)
+                            || !direct && declared.isAssignableFrom(key.getJavaType())
+                    : id.isAssociation() && (place.open || holdsEntity(column, id)))) {
+                collect(model, entity, id, name + "." + id.getName(), root, List.of(), parts, false, types, place,
+                        lookup);
+            } else if (direct && !open) {
+                collect(model, entity, assigned, name, root, List.of(), parts, true, types, place, lookup);
+            }
+        }
+        return List.copyOf(parts);
+    }
+
+    /** Whether the declared type of {@code column} admits both the target of {@code toOne} and its id. */
+    private static boolean open(ColumnField<?, ?, ?> column, SingularAttribute<?, ?> toOne) {
+        Class<?> declared = column.attributeType();
+        return declared == Object.class || toOne.isAssociation()
+                && toOne.getType() instanceof IdentifiableType<?> target
+                && declared.isAssignableFrom(target.getJavaType()) && admitsId(declared, target);
+    }
+
+    private static boolean admitsId(Class<?> declared, IdentifiableType<?> target) {
+        Class<?> reported = idType(target);
+        Class<?> given = givenIdType(target);
+        if (reported != null && declared.isAssignableFrom(reported)
+                || given != null && declared.isAssignableFrom(given)) {
+            return true;
+        }
+        // The metamodel can report no type for a derived id, which is given as the parent or the parent's own id.
+        var ids = target.getSingularAttributes().stream().filter(SingularAttribute::isId).toList();
+        return ids.size() == 1 && ids.get(0).getType() instanceof IdentifiableType<?> parent
+                && (declared.isAssignableFrom(parent.getJavaType()) || admitsId(declared, parent));
+    }
+
+    /** Whether an insert or a conflict action assigns the id of the to-one {@code column}, which is no entity. */
+    private static boolean idPath(EntityType<?> entity, ColumnField<?, ?, ?> column) {
+        SingularAttribute<?, ?> toOne = toOne(entity, column.name());
+        return toOne != null && !toOneIdPath(entity, column).equals(column.name())
+                && !singleId((IdentifiableType<?>) toOne.getType()).isAssociation();
+    }
+
+    private static boolean association(SingularAttribute<?, ?> attribute) {
+        // A discriminated association may have neither an entity type nor a JPA association kind.
+        return attribute.isAssociation() || attribute.getPersistentAttributeType() == null;
+    }
+
+    private static void collect(Metamodel model, EntityType<?> owner, SingularAttribute<?, ?> attribute,
+            String path, String root, List<Member> members, List<EntityValue> parts, boolean direct,
+            List<Class<?>> types, Place place, ForeignKeyLookup lookup) {
+        if (association(attribute)) {
+            Class<?> target = attribute.getJavaType();
+            List<Class<?>> matching = types.stream()
+                    .filter(type -> target.isAssignableFrom(type) || type.isAssignableFrom(target)).toList();
+            boolean alternate = lookup.mapping(owner.getJavaType(), path).filter(key -> !key.referencesPrimaryKey())
+                    .isPresent();
+            parts.add(new EntityValue(owner.getJavaType(), new KeyPart(path, members), target,
+                    root + path, direct, alternate, matching, place));
+        } else if (attribute.getType() instanceof EmbeddableType<?> embedded) {
+            for (var type : model.getEmbeddables()) {
+                if (!embedded.getJavaType().isAssignableFrom(type.getJavaType())) {
+                    continue;
+                }
+                for (var child : byName(type.getSingularAttributes())) {
+                    if (association(child) || child.getType() instanceof EmbeddableType<?>) {
+                        Member member = KeyPart.embedded(type.getJavaType(), child);
+                        if (member == null) {
+                            throw new ModelQueryDefinitionException(MqCode.MQ1002, "Cannot read " + root + path
+                                    + "." + child.getName() + "; map a readable field or getter");
+                        }
+                        collect(model, owner, child, path + "." + child.getName(), root, KeyPart.then(members, member),
+                                parts, false, types, place, lookup);
+                    }
+                }
+            }
         }
     }
 

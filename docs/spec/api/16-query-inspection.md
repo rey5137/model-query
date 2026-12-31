@@ -680,3 +680,4 @@ that class loader (D-242), so nothing attaches later.
 | AC-INS-41 | On both Hibernate lines with no container: a replayed `byKeys` with key groups or distinct keys that may take a further round, and a `one(q, key)` that may read again, are marked, and the others, duplicated keys among them, are not; the key count is pinned to the executor's round (R-INS-12). |
 | AC-INS-42 | Every `ModelQueryExecutor` method has a replay mark rule, and a method with none fails (R-INS-12). |
 | AC-INS-43 | A dry run of an insert into a multi-table target reports `REFUSED MQ1805` (R-WRT-54, D-435). |
+| AC-INS-44 | A dry run refuses an incomplete entity key before the first statement (R-WRT-55, D-436). |
