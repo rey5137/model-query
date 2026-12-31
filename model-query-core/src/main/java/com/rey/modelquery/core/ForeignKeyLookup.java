@@ -22,6 +22,8 @@ public interface ForeignKeyLookup {
     /**
      * The storage of this to-one, or empty unless every part is known (R-VND-13). With an empty result,
      * {@link Answer#UNKNOWN} from {@link #answer} distinguishes an unanswered path from a known to-one.
+     * Neither case alone refuses a direct value. Keep the check for paths past a to-one (D-438).
+     * A copy as one expression still requires one reported column.
      * Below another to-one, count only a part of its immediate target's own id held on this side.
      * A key within that part's key has no count.
      */

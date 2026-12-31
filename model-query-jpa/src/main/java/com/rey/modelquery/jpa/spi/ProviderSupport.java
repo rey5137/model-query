@@ -215,7 +215,9 @@ public interface ProviderSupport {
     /**
      * The storage of this to-one, or empty unless every fact is known (R-VND-13). An empty result with
      * {@link ForeignKeyColumn#UNKNOWN} from {@link #foreignKeyColumn} means no provider answer. Any other
-     * classification with an empty result identifies a known to-one whose key cannot be established.
+     * classification still applies when the mapping is empty. A missing mapping alone does not refuse a
+     * direct value. Paths past a to-one keep their own checks (D-438). A copy of the association as one
+     * expression still requires one reported column (R-WRT-14).
      * Paths follow {@link #foreignKeyColumn}, including embedded and id attributes and collection elements,
      * but must end at the to-one itself. Below another to-one, only a to-one in its target's id held on this
      * side has a width, that of the requested part alone.
@@ -243,7 +245,8 @@ public interface ProviderSupport {
     /**
      * Mapping facts for the target and written paths, including root facts for an empty set (R-VND-13).
      * Called once per write, for inserts after metamodel validation and before the target checks (R-WRT-54).
-     * An empty optional means no answer. A present empty list reports no traits.
+     * An empty optional means no answer. A present empty list reports no traits. Neither adds a refusal.
+     * An unlisted trait is skipped without affecting the checks of other traits (D-438).
      */
     @Incubating
     default Optional<List<WriteTrait>> writeTraits(EntityManagerFactory emf, Class<?> entity, Set<String> paths) {

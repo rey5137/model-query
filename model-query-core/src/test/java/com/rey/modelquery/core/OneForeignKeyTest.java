@@ -12,6 +12,7 @@ import jakarta.persistence.JoinTable;
 import jakarta.persistence.metamodel.EmbeddableType;
 import jakarta.persistence.metamodel.EntityType;
 import jakarta.persistence.metamodel.Metamodel;
+import jakarta.persistence.metamodel.Attribute;
 import jakarta.persistence.metamodel.SingularAttribute;
 import jakarta.persistence.metamodel.Type;
 import java.lang.reflect.Field;
@@ -483,10 +484,12 @@ class OneForeignKeyTest {
     }
 
     @Test
-    void ac_wrt_57_a_foreign_key_is_copied_only_where_the_provider_or_the_columns_both_name_prove_the_reference()
+    void ac_wrt_57_a_partial_answer_allows_a_copy_unless_the_known_references_disagree()
             throws NoSuchFieldException {
+        var id = attribute("id", Map.of("isId", true, "getPersistentAttributeType",
+                Attribute.PersistentAttributeType.BASIC));
         var unit = fake(EntityType.class, Map.of("getJavaType", Unit.class, "hasSingleIdAttribute", true,
-                "getSingularAttributes", Set.of(attribute("id", Map.of("isId", true)))));
+                "getSingularAttributes", Set.of(id), "getAttribute", id));
         var toOnes = new HashMap<String, Object>();
         for (Field field : ToUnit.class.getDeclaredFields()) {
             toOnes.put(field.getName(), attribute(field.getName(), Map.of("isAssociation", true, "getType", unit,
@@ -508,15 +511,27 @@ class OneForeignKeyTest {
                 mapping("code", "quoted"), mapping("code", "tabled"), mapping("tabled", "tabled"),
                 mapping("partly", "partly"), mapping("unnamed", "unnamed"), mapping("local", "unnamed"))) {
             assertThatThrownBy(() -> InsertMetamodel.checkCopiedForeignKey(sale, sale, mapping, lookup))
-                    .as("%s", mapping).isInstanceOf(ModelQueryDefinitionException.class)
-                    .hasMessageContaining("the engine cannot tell that the foreign keys of Sale.");
-            // Without a provider's answer nothing more is refused than before; one it has for either is held to it
+                    .as("%s", mapping).isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                            e -> assertThat(e.code()).isEqualTo(MqCode.MQ1801))
+                    .hasMessageContainingAll("Sale.", "joins to read the target id through",
+                            mapping.target().name().equals("local")
+                                    ? "LEFT join the source association and map Sale.local.id"
+                                    : "parameterized native insert-select");
+            // With neither answer the provider still handles the copy.
             assertThatCode(() -> InsertMetamodel.checkCopiedForeignKey(sale, sale, mapping,
                     (entity, path) -> ForeignKeyLookup.Answer.UNKNOWN)).doesNotThrowAnyException();
         }
-        assertThatThrownBy(() -> InsertMetamodel.checkCopiedForeignKey(sale, sale, mapping("local", "other"),
-                (entity, path) -> path.startsWith("local") ? ForeignKeyLookup.Answer.LOCAL_COLUMN
-                        : ForeignKeyLookup.Answer.UNKNOWN)).isInstanceOf(ModelQueryDefinitionException.class);
+        ForeignKeyLookup oneNamed = (entity, path) -> path.startsWith("quoted")
+                ? ForeignKeyLookup.Answer.UNKNOWN : ForeignKeyLookup.Answer.JOINS;
+        assertThatThrownBy(() -> InsertMetamodel.checkCopiedForeignKey(sale, sale, mapping("code", "quoted"),
+                oneNamed)).isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ1801));
+        for (String unknown : List.of("local", "other")) {
+            ForeignKeyLookup partial = (entity, path) -> path.startsWith(unknown)
+                    ? ForeignKeyLookup.Answer.UNKNOWN : ForeignKeyLookup.Answer.LOCAL_COLUMN;
+            assertThatCode(() -> InsertMetamodel.checkCopiedForeignKey(sale, sale, mapping("local", "other"),
+                    partial)).doesNotThrowAnyException();
+        }
     }
 
     /** A source of its own class, whose to-ones the provider may answer for apart from {@code Sale}'s. */
@@ -524,8 +539,10 @@ class OneForeignKeyTest {
 
     @Test
     void ac_wrt_58_a_whole_embeddable_is_copied_where_no_answer_contradicts_that_its_to_ones_have_one_mapping() {
+        var id = attribute("id", Map.of("isId", true, "getPersistentAttributeType",
+                Attribute.PersistentAttributeType.BASIC));
         var unit = fake(EntityType.class, Map.of("getJavaType", Unit.class, "hasSingleIdAttribute", true,
-                "getSingularAttributes", Set.of(attribute("id", Map.of("isId", true)))));
+                "getSingularAttributes", Set.of(id), "getAttribute", id));
         var spot = embeddable("spot", attribute("unit", Map.of("isAssociation", true, "getType", unit)));
         var sale = fake(EntityType.class, Map.of("getJavaType", Sale.class, "getAttribute", spot));
         var archive = fake(EntityType.class, Map.of("getJavaType", Archive.class, "getAttribute", spot));
@@ -534,15 +551,30 @@ class OneForeignKeyTest {
         var joins = ForeignKeyLookup.Answer.JOINS;
         var unknown = ForeignKeyLookup.Answer.UNKNOWN;
 
-        for (var same : List.of(List.of(local, parent), List.of(joins, joins), List.of(unknown, unknown))) {
+        for (var same : List.of(List.of(local, parent), List.of(joins, joins), List.of(unknown, unknown),
+                List.of(unknown, local), List.of(local, unknown))) {
             assertThatCode(() -> copySpot(sale, archive, same)).as("%s", same).doesNotThrowAnyException();
         }
-        // As by an override that only a mapping file declares
-        for (var other : List.of(List.of(local, joins), List.of(joins, parent), List.of(unknown, local))) {
+        var joined = ForeignKeyLookup.Answer.TARGET_JOINED;
+        for (var other : List.of(List.of(local, joined), List.of(joined, parent))) {
             assertThatThrownBy(() -> copySpot(sale, archive, other)).as("%s", other)
                     .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
                             e -> assertThat(e.code()).isEqualTo(MqCode.MQ1801))
-                    .hasMessageContaining("the foreign keys of Sale.spot.unit and Archive.spot.unit reference");
+                    .hasMessageContainingAll("always joins the target of "
+                            + (other.get(0) == joined ? "Sale.spot.unit" : "Archive.spot.unit")
+                            + ", or one inside its key", "parameterized native insert-select")
+                    .hasMessageNotContaining("LEFT join");
+        }
+        // As by an override that only a mapping file declares
+        for (var other : List.of(List.of(local, joins), List.of(joins, parent))) {
+            assertThatThrownBy(() -> copySpot(sale, archive, other)).as("%s", other)
+                    .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                            e -> assertThat(e.code()).isEqualTo(MqCode.MQ1801))
+                    .hasMessageContainingAll(other.get(0) == joins ? "Sale.spot.unit" : "Archive.spot.unit",
+                            "joins to read the target id through", other.get(0) == local
+                                    ? "LEFT join the source association and map Sale.spot.unit.id"
+                                    : "parameterized native insert-select")
+                    .hasMessageNotContaining("do not both identify");
         }
     }
 

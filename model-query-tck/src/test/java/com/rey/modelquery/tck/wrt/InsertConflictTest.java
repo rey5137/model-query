@@ -278,7 +278,7 @@ class InsertConflictTest {
                 .onConflict(ID).doNothing().anyUniqueKey().build();
 
         try (InsertProbes p = InsertProbes.open(db)) {
-            NoTablesProviderSupport.serving(UnrenderedDoNothingProviderSupport.class,
+            NoTablesProviderSupport.serving(p.factory(), UnrenderedDoNothingProviderSupport.class,
                     () -> assertRefused(run(p, insert), "does not render doNothing()"));
             assertThat(p.rows(ROWS)).isEqualTo(SEEDED);
         }
@@ -708,7 +708,7 @@ class InsertConflictTest {
         try (InsertProbes p = InsertProbes.withArbiterRoot(db)) {
             List<Outcome> outcomes = new ArrayList<>();
             // The factory resolves its provider support once, so the profile is asked inside, as the stub serves it
-            NoTablesProviderSupport.serving(UnrenderedDoNothingProviderSupport.class, () -> {
+            NoTablesProviderSupport.serving(p.factory(), UnrenderedDoNothingProviderSupport.class, () -> {
                 Assumptions.assumeTrue(arbiterHonoured(p.factory()), "the vendor takes no conflict arbiter (MQ1804)");
                 outcomes.add(runArbiter(p, insert, true));
             });

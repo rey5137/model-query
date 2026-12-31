@@ -449,6 +449,25 @@ class AssociationPathWriteTest {
         return party;
     }
 
+    @TckTest
+    void ac_wrt_67_a_reported_alternate_key_excludes_an_id_even_without_path_answers(TckDatabase db) {
+        try (var p = open(db)) {
+            seed(p);
+            NoTablesProviderSupport.serving(p.factory(), NoTablesProviderSupport.class, () -> {
+                for (boolean hit : List.of(true, false)) {
+                    if (!hit) {
+                        p.jdbc("delete from mq_bill where id=1");
+                    }
+                    String reason = "the foreign key references attributes other than the primary key";
+                    refused(p, u -> u.set(BY_CODE, 2L), MqCode.MQ1804, reason);
+                    refused(p, u -> u.setNull(BY_CODE), MqCode.MQ1804, reason);
+                    assertThat(p.rows("select id,party_code from mq_bill order by id"))
+                            .containsExactlyElementsOf(hit ? List.of("1|3", "9|null") : List.of("9|null"));
+                }
+            });
+        }
+    }
+
     private static InsertProbes open(TckDatabase db) {
         return InsertProbes.withRoots(db, Party.class, Soft.class, Bill.class, Receipt.class, Slip.class, PaySlip.class,
                 Note.class, DebitNote.class, Filtered.class, Tag.class, Pair.class, Lot.class, Shelf.class,

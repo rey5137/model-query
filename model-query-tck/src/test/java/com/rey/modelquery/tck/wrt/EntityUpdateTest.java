@@ -250,7 +250,7 @@ class EntityUpdateTest {
                 .where(f -> f.lte(ID, 2L)).throughEntities().persistenceContext(PersistenceContextMode.KEEP).build();
 
         // Hibernate's ProviderSupport, but with no EntityWriteSupport
-        NoTablesProviderSupport.serving(() -> {
+        NoTablesProviderSupport.booting(() -> {
             try (InsertProbes p = InsertProbes.withEntityWriteRoots(db)) {
                 seed(p, 2, id -> "NEW");
                 assertThatThrownBy(() -> inCommittedTransaction(p, em -> {

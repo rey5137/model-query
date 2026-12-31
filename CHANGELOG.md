@@ -250,20 +250,19 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 - **Breaking:** a write of a column through a collection (`lines.sku`) is now `MQ1002` before any statement. A
   `doUpdate` set the root's own column of the same name, or failed in the database; an insert and `persist` failed with
   an uncoded error.
-- **Breaking:** an insert-select `map` between two to-ones typed as entities is now `MQ1801` unless both foreign keys
-  are proven to reference the same attributes; it could store one's key as the other's. They are where the provider
-  reports that each holds its target's id in its entity's own table or a `JOINED` parent's, or where both name the same
-  `referencedColumnName`s, letter for letter, in their own `@JoinColumn`s. This and the next hold for a source past a
-  to-one or collection join too, an element collection included.
-- **Breaking:** that rule also refuses these sources and targets inside an embeddable, which were copied right: a
-  foreign key in a `@SecondaryTable`, unless both sides name the same columns; a `@JoinTable`, `@JoinFormula` or
-  `@PropertyRef` to-one; one whose `@AssociationOverride` references another column than the id; and two that name one
-  column in another case or with quotes. Name the same columns on both sides, or map a basic attribute of the foreign
-  key's column.
-- **Breaking:** an insert-select `map` of a whole embeddable, an `@EmbeddedId` included, is now `MQ1801` where a to-one
-  in it is not proven to have the same reference on both sides, as with an `@AssociationOverride` on one of them; it
-  could store one's key as the other's. Map its attributes one by one. A `map` of an `@EmbeddedId` to a to-one by that
-  id, or from the id past a join of the to-one, is held to the same for the to-ones in the two ids.
+- **Breaking:** an insert-select `map` between to-ones that fail the reference check raises
+  `MQ1801`. Copying an id into a column that holds a code can select a different row. Map basic
+  columns holding the same key or two associations holding the target id. Matching explicit
+  `referencedColumnName`s also work. Names are compared exactly, including case and quotes.
+  The check applies past joins and inside whole embeddables, including embedded ids. An override
+  can change the reference. Map the attributes individually in that case.
+  Some valid copies still fail, including keys on secondary tables without matching explicit
+  column names. Where the message names a basic attribute the target key references, LEFT join
+  the source association and map that attribute from the joined row. For a key that requires
+  a target join or lacks a single basic attribute, use a parameterized native insert-select
+  that copies all foreign key columns directly.
+  A missing provider answer alone no longer blocks these copies or a direct value assignment.
+  Copies of a to-one as one expression still need one reported column.
 - **Breaking:** a filter of a bulk update, a delete or a `doUpdate` on a to-one to a `@SoftDelete` entity, or on
   Hibernate 7 to an `@SQLRestriction` one, is now `MQ1004`, by its id or its entity, inside an `exists` too, and with
   `throughEntities()` too. The provider joins the target, so `isNull` and others missed the rows whose foreign key is

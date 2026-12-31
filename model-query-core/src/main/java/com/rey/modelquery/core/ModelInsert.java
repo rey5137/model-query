@@ -773,7 +773,7 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
      * @throws ModelQueryDefinitionException {@code MQ1801} for a column, a {@code set} or a {@code setExpression} of a
      *     to-one by its target's id that {@code lookup} reports the root's foreign key does not hold, for one by its
      *     entity whose target the provider joins, and for a {@code map} of a to-one by its entity, or of an
-     *     embeddable that holds one, from one whose foreign key is not proven to reference the same attributes, or by
+     *     embeddable that holds one, whose keys fail the reference check (R-WRT-27, D-438), or by
      *     its entity from one whose target the provider joins; {@code MQ1002} for a conflict update's
      *     assignment to an attribute of a to-one's target that {@code lookup} does not report as held by the root's
      *     foreign key, the target's id excepted where it cannot tell; {@code MQ1804} for one to a to-one by its

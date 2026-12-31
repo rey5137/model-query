@@ -69,7 +69,7 @@ public class WriteTraitsTest {
     @TckTest
     void ac_vnd_33_one_read_per_execution_even_with_several_chunks(TckDatabase db) {
         try (var p = InsertProbes.open(db)) {
-            NoTablesProviderSupport.serving(Counting.class, () -> p.factory().inTransaction(em -> {
+            NoTablesProviderSupport.serving(p.factory(), Counting.class, () -> p.factory().inTransaction(em -> {
                 var x = ModelQueryExecutor.create(em, InsAssignedEntity.class, ModelQueryConfig.defaults());
                 var chunk = ChunkOptions.size(1);
                 var source = TableField.root(InsSourceEntity.class);
@@ -112,7 +112,7 @@ public class WriteTraitsTest {
     @TckTest
     void ac_vnd_33_returning_keys_and_rows_ask_once_per_write(TckDatabase db) {
         try (var p = InsertProbes.open(db)) {
-            NoTablesProviderSupport.serving(Counting.class, () -> p.factory().inTransaction(em -> {
+            NoTablesProviderSupport.serving(p.factory(), Counting.class, () -> p.factory().inTransaction(em -> {
                 var generated = TableField.root(InsSequenceEntity.class);
                 var names = InsertColumns.<Long, InsSequenceEntity>of(generated)
                         .add(ColumnField.of(Long.class, generated, "name", String.class), n -> "row" + n);
@@ -162,7 +162,7 @@ public class WriteTraitsTest {
     void ac_vnd_33_an_older_provider_gives_no_answer_and_the_write_runs(TckDatabase db) {
         try (var p = InsertProbes.open(db)) {
             assertThat(new Legacy().writeTraits(p.factory(), InsAssignedEntity.class, BOTH)).isEmpty();
-            NoTablesProviderSupport.serving(Legacy.class, () -> p.factory().inTransaction(em ->
+            NoTablesProviderSupport.serving(p.factory(), Legacy.class, () -> p.factory().inTransaction(em ->
                     ModelQueryExecutor.create(em, InsAssignedEntity.class, ModelQueryConfig.defaults())
                             .insert(ValuesInsert.builder(COLUMNS, Long.class, List.of(4L)).build())));
             assertThat(p.rows("select id, name from ins_assigned")).containsExactly("4|row4");
@@ -172,7 +172,7 @@ public class WriteTraitsTest {
     @TckTest
     void ac_vnd_11_an_older_provider_still_refuses_unsupported_roots_before_flush(TckDatabase db) {
         try (var p = InsertProbes.withUnsupportedRoots(db)) {
-            NoTablesProviderSupport.serving(Legacy.class, () -> {
+            NoTablesProviderSupport.serving(p.factory(), Legacy.class, () -> {
                 legacyRefusal(p, InsJoinedEntity.class, "JOINED inheritance");
                 legacyRefusal(p, InsSecondaryEntity.class, "a @SecondaryTable");
             });

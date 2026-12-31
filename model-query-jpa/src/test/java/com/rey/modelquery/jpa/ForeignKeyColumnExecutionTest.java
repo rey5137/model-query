@@ -91,7 +91,7 @@ class ForeignKeyColumnExecutionTest {
     }
 
     @Test
-    void ac_wrt_64_no_count_refuses_a_copy_and_values_of_a_known_association() {
+    void ac_wrt_64_without_a_count_values_run_but_a_copy_still_needs_a_width() {
         Answering.answer = ForeignKeyColumn.LOCAL_COLUMN;
         Answering.width = Optional.empty();
         var entity = of(Row.class, PARENTS, "child", LockChildEntity.class);
@@ -112,14 +112,8 @@ class ForeignKeyColumnExecutionTest {
             assertThatThrownBy(() -> executor.insert(insert)).hasMessageContaining("MQ4009");
             ForeignKeyLookup uncounted = (type, path) -> ForeignKeyLookup.Answer.LOCAL_COLUMN;
             var cb = em.getCriteriaBuilder();
-            assertThatThrownBy(() -> insert.checkForeignKeys(cb, RenderOptions.portable(), uncounted))
-                    .hasMessageContainingAll("MQ1801", "number of foreign key columns", "parameterized native insert");
-            assertThatThrownBy(() -> conflict.checkForeignKeys(cb, RenderOptions.portable(), uncounted))
-                    .hasMessageContainingAll("MQ1804", "number of foreign key columns", "parameterized native update");
-            assertThatThrownBy(() -> executor.update(ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID))
-                    .set(CHILD, 1L).all().build())).hasMessageContainingAll("MQ1004", "number of foreign key columns");
-            assertThatThrownBy(() -> executor.update(ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID))
-                    .setNull(CHILD).all().build())).hasMessageContainingAll("MQ1004", "parameterized native update");
+            insert.checkForeignKeys(cb, RenderOptions.portable(), uncounted);
+            conflict.checkForeignKeys(cb, RenderOptions.portable(), uncounted);
         });
         assertThat(SQL).isEmpty();
         inTransaction(answering, em -> {
@@ -132,21 +126,12 @@ class ForeignKeyColumnExecutionTest {
                     .setParameter("child", 1L).setParameter("id", 7L).executeUpdate()).isOne();
             assertChild(em, 1L);
         });
-        Answering.answer = ForeignKeyColumn.UNKNOWN;
-        for (var factory : List.of(answering, silent)) {
-            inTransaction(factory, em -> {
-                seed(em);
-                var executor = ModelQueryExecutor.create(em, LockParentEntity.class, H2);
-                SQL.clear();
-                assertThat(executor.update(ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID))
-                        .set(CHILD, 1L).all().build())).isOne();
-                assertChild(em, 1L);
-                SQL.clear();
-                assertThat(executor.update(ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID))
-                        .setNull(CHILD).all().build())).isOne();
-                assertChild(em, null);
-            });
+        // A known association without a count runs just like one with no answers.
+        for (var answer : List.of(ForeignKeyColumn.LOCAL_COLUMN, ForeignKeyColumn.UNKNOWN)) {
+            Answering.answer = answer;
+            inTransaction(answering, this::writeChild);
         }
+        inTransaction(silent, this::writeChild);
         Answering.answer = ForeignKeyColumn.LOCAL_COLUMN;
         inTransaction(answering, em -> {
             seed(em);
@@ -158,6 +143,19 @@ class ForeignKeyColumnExecutionTest {
             assertThat(SQL).hasSize(1);
             assertChild(em, 1L);
         });
+    }
+
+    private void writeChild(EntityManager em) {
+        seed(em);
+        var executor = ModelQueryExecutor.create(em, LockParentEntity.class, H2);
+        SQL.clear();
+        assertThat(executor.update(ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID))
+                .set(CHILD, 1L).all().build())).isOne();
+        assertChild(em, 1L);
+        SQL.clear();
+        assertThat(executor.update(ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID))
+                .setNull(CHILD).all().build())).isOne();
+        assertChild(em, null);
     }
 
     private void seed(EntityManager em) {

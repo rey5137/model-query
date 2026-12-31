@@ -252,7 +252,7 @@ class HeldValueWriteTest {
     @TckTest
     void ac_vnd_34_no_answer_refuses_only_an_unsafe_value_for_several_alternate_columns(TckDatabase db) {
         for (Class<? extends ProviderSupport> provider : List.of(NoAnswer.class, EmptyAnswers.class)) {
-            NoTablesProviderSupport.serving(provider, () -> {
+            NoTablesProviderSupport.booting(provider, () -> {
                 try (var p = open(db)) {
                     seed(p);
                     p.jdbc("insert into mq_value55_fieldcode(id,fa) values(7,11)");
@@ -310,7 +310,7 @@ class HeldValueWriteTest {
 
     @TckTest
     void ac_vnd_34_basic_and_by_id_rows_never_ask_about_an_instance(TckDatabase db) {
-        NoTablesProviderSupport.serving(NoInstances.class, () -> {
+        NoTablesProviderSupport.booting(NoInstances.class, () -> {
             try (var p = open(db)) {
                 seed(p);
                 p.factory().inTransaction(s -> {

@@ -3,6 +3,7 @@ package com.rey.modelquery.core;
 import com.rey.modelquery.annotations.Incubating;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 /** The decision for each mapping fact and write form, independent of provider and database (R-WRT-54). */
 @EngineFacing
@@ -46,12 +47,16 @@ public final class WriteGate {
         return RULES.getOrDefault(kind, Map.of()).get(form);
     }
 
-    /** Checks all facts before the first flush or statement (R-WRT-54, R-ERR-07). */
+    /** Checks every listed decision before the first flush or statement, skipping gaps (R-WRT-54, R-ERR-07). */
     public static void check(Class<?> entity, Form form, List<WriteTrait> traits) {
+        check(entity, form, traits, kind -> decision(kind, form));
+    }
+
+    static void check(Class<?> entity, Form form, List<WriteTrait> traits,
+            Function<WriteTrait.Kind, Decision> decisions) {
         WriteTrait refused = null;
         for (WriteTrait trait : traits) {
-            Decision decision = decision(trait.kind(), form);
-            if (decision == Decision.RUN || decision == Decision.DOCUMENTED) {
+            if (decisions.apply(trait.kind()) != Decision.REFUSE) {
                 continue;
             }
             // An abstract root cannot be persisted either, regardless of the order of the facts.

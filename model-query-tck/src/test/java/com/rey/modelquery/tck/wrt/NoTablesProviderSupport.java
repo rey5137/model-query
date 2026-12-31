@@ -4,9 +4,11 @@ import com.rey.modelquery.core.ForeignKeyMapping;
 import com.rey.modelquery.core.ForeignKeyValues;
 import com.rey.modelquery.core.WriteTrait;
 import com.rey.modelquery.hibernate.HibernateProviderSupport;
+import com.rey.modelquery.jpa.MysqlStreamingMode;
 import com.rey.modelquery.jpa.spi.DatabaseVendor;
 import com.rey.modelquery.jpa.spi.InsertSupport;
 import com.rey.modelquery.jpa.spi.ProviderSupport;
+import com.rey.modelquery.jpa.vendor.VendorResolver;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.TypedQuery;
@@ -25,7 +27,7 @@ import java.util.stream.Stream;
 /**
  * Hibernate's {@link ProviderSupport} with its insert support, but naming no table for any entity, as a provider
  * without {@code tablesOf} does: a chunked insert-select then cannot tell whether its source and target share a table
- * (spec api/14 R-WRT-28). Found with {@code ServiceLoader} only inside {@link #serving(Runnable)}.
+ * (spec api/14 R-WRT-28). Found with {@code ServiceLoader} only inside {@link #booting(Runnable)}.
  */
 public final class NoTablesProviderSupport implements ProviderSupport {
 
@@ -69,13 +71,25 @@ public final class NoTablesProviderSupport implements ProviderSupport {
         return hibernate.inserts();
     }
 
+    /** A factory caches its first provider even after the context class loader changes. */
+    static void serving(EntityManagerFactory factory, Class<? extends ProviderSupport> support, Runnable work) {
+        booting(support, () -> {
+            var actual = VendorResolver.resolve(factory, Optional.empty(), MysqlStreamingMode.ROW_BY_ROW)
+                    .providerSupport().map(Object::getClass).orElse(null);
+            if (actual != support) {
+                throw new AssertionError("Factory resolved " + actual + " instead of " + support);
+            }
+            work.run();
+        });
+    }
+
     /** Runs {@code work} where this class is the only {@code ProviderSupport} {@code ServiceLoader} finds. */
-    static void serving(Runnable work) {
-        serving(NoTablesProviderSupport.class, work);
+    static void booting(Runnable work) {
+        booting(NoTablesProviderSupport.class, work);
     }
 
     /** Runs {@code work} where {@code support} is the only {@code ProviderSupport} {@code ServiceLoader} finds. */
-    static void serving(Class<? extends ProviderSupport> support, Runnable work) {
+    static void booting(Class<? extends ProviderSupport> support, Runnable work) {
         URL service;
         Path file;
         try {

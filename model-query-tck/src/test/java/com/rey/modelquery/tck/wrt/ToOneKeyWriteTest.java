@@ -190,8 +190,8 @@ class ToOneKeyWriteTest {
     private static void otherAttribute(InsertProbes p, String target, TableField<?, ?> table, String from,
             String owner) {
         refused(p, x -> x.insert(copy(target, table, from, Buyer.class)), MqCode.MQ1801, "Row." + target
-                + ": mapped from Row." + from + ", but the engine cannot tell that the foreign keys of Parcel." + target
-                + " and " + owner + from + " reference the same attributes of Buyer");
+                + ": mapped from Row." + from + ", but the foreign keys of Parcel." + target
+                + " and " + owner + from + " do not both identify the same attributes of Buyer");
     }
 
     /** A treated join, whose subtype the path does not show, takes no part in an insert-select at all (MQ4016). */
@@ -249,12 +249,34 @@ class ToOneKeyWriteTest {
         }
     }
 
-    /**
-     * Where neither tells, a code could be stored as an id, or the reverse: buyer 2 has code 4 and buyer 4 code 1. Some
-     * of these copies would be right, which the mapping does not prove.
-     */
+    /** A secondary table, formula or override can fail the local id check even for two equal references. */
     @TckTest
-    void ac_wrt_57_an_insert_select_from_a_foreign_key_of_no_proven_reference_is_mq1801_both_ways(TckDatabase db) {
+    void ac_wrt_57_a_left_join_reads_the_buyers_id_even_with_a_join_table(TckDatabase db) {
+        try (var p = open(db)) {
+            TableField<Draft, Buyer> buyer = TableField.join(DRAFT, "tabled", JoinType.LEFT);
+            copied(p, copy("place.buyer", buyer, "id", Long.class), "buyer_id", "2", "null", "null");
+        }
+    }
+
+    @TckTest
+    void ac_wrt_67_a_formula_still_reports_a_join_without_a_mapping(TckDatabase db) {
+        try (var p = open(db)) {
+            var id = source(DRAFT, "id", Long.class);
+            var formula = source(DRAFT, "formulaAgent", Long.class);
+            var update = ModelUpdate.builder(DRAFT).primaryKey(PrimaryKey.of(id)).set(formula, 8L).all().build();
+            NoTablesProviderSupport.serving(p.factory(), PartialWriteTest.NoMapping.class, () ->
+                    assertThatThrownBy(() -> p.factory().inTransaction(s ->
+                            ModelQueryExecutor.create(s, Draft.class, ModelQueryConfig.defaults()).update(update)))
+                            .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                                    e -> assertThat(e.code()).isEqualTo(MqCode.MQ1004))
+                            .hasMessageContainingAll("formulaAgent", "joins to read", "parameterized native update"));
+            assertThat(p.rows("select id,h_agent_code from mq_key_draft order by id"))
+                    .containsExactly("5|1", "6|null", "7|null");
+        }
+    }
+
+    @TckTest
+    void ac_wrt_57_an_insert_select_names_the_join_or_reference_mismatch(TckDatabase db) {
         try (InsertProbes p = open(db)) {
             for (TableField<Draft, Draft> table : List.of(DRAFT, ORIGIN)) {
                 for (String target : List.of("place.buyer", "place.named", "place.agent", "place.bearer")) {
@@ -279,9 +301,34 @@ class ToOneKeyWriteTest {
 
     private static <T> void unproven(InsertProbes p, String target, TableField<?, ?> table, String from,
             Class<T> type) {
-        refused(p, x -> x.insert(copy(target, table, from, type)), MqCode.MQ1801, "Row." + target
-                + ": mapped from Row." + from + ", but the engine cannot tell that the foreign keys of Parcel." + target
-                + " and Draft." + from + " reference the same attributes of " + type.getSimpleName());
+        String keys = "the foreign keys of Parcel." + target + " and Draft." + from;
+        String reason = switch (from) {
+            case "secondTray", "hints.tray" -> keys + " do not both identify the same attributes of Tray";
+            case "hints.agent" -> "joins to read the target id through Parcel." + target + " and Draft." + from;
+            case "hints.buyer" -> "joins to read the target id through Parcel." + target;
+            default -> "joins to read the target id through "
+                    + (target.equals("place.agent") || target.equals("place.bearer")
+                            ? "Parcel." + target + " and " : "")
+                    + "Draft." + from;
+        };
+        seed(p);
+        assertThatThrownBy(() -> execute(p, x -> x.insert(copy(target, table, from, type))))
+                .as("%s from %s", target, from).isInstanceOfSatisfying(ModelQueryDefinitionException.class, e -> {
+                    assertThat(e.code()).isEqualTo(MqCode.MQ1801);
+                    assertThat(e.getMessage()).contains("Row." + target + ": mapped from Row." + from, keys, reason);
+                    String part = switch (target) {
+                        case "place.agent", "overridden.agent" -> "code";
+                        case "place.bearer" -> "badge";
+                        case "place.numberedTray" -> "number";
+                        default -> "id";
+                    };
+                    assertThat(e.getMessage()).contains("LEFT join the source association and map Parcel."
+                            + target + "." + part);
+                    if (type != Tray.class) {
+                        assertThat(e.getMessage()).doesNotContain("do not both identify", "map two associations");
+                    }
+                });
+        assertThat(p.statements()).isEmpty();
     }
 
     // ---- AC-WRT-57: a write through a collection

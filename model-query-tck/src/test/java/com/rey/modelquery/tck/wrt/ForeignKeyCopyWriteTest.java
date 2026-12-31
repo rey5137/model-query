@@ -242,6 +242,25 @@ class ForeignKeyCopyWriteTest {
                 .map(id, col(source, "nextId", Long.class)).map(written, col(source, from, type)).all().build();
     }
 
+    @TckTest
+    void ac_wrt_67_an_unanswered_source_still_copies_the_reference_and_the_whole_embeddable(TckDatabase db) {
+        try (InsertProbes p = openEmbeddable(db)) {
+            seedEmbeddable(p);
+            NoTablesProviderSupport.serving(p.factory(), PartialWriteTest.OuterOnly.class, () -> {
+                var one = copy(CopyTarget.class, "spot.payer", PlainSource.class, "spot.payer", Party.class);
+                assertThat(write(p, CopyTarget.class, x -> x.insert(one))).isEqualTo(2);
+                assertThat(p.rows("select id,payer_id from mq_fkc_target order by id"))
+                        .containsExactly("10|1", "11|null");
+
+                p.jdbc("delete from mq_fkc_target");
+                var whole = copy(CopyTarget.class, "spot", PlainSource.class, "spot", Spot.class);
+                assertThat(write(p, CopyTarget.class, x -> x.insert(whole))).isEqualTo(2);
+                assertThat(p.rows("select id,payer_id,agent_code from mq_fkc_target order by id"))
+                        .containsExactly("10|1|2", "11|null|null");
+            });
+        }
+    }
+
     /** The provider reads an embeddable's columns with no join, so a hidden or missing target drops no row. */
     @TckTest
     void ac_wrt_58_a_whole_embeddable_map_copies_the_rows_of_targets_the_provider_joins(TckDatabase db) {

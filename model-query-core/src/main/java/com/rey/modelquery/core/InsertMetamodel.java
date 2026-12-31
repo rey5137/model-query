@@ -294,8 +294,16 @@ final class InsertMetamodel {
         if (parts.isEmpty()) {
             problem = "the declared type supplies no writable key parts";
         } else if (key == null) {
-            if (lookup.answer(root, name) != ForeignKeyLookup.Answer.UNKNOWN) {
-                problem = "the provider cannot establish the number of foreign key columns in the writable table";
+            // Past a to-one Hibernate can write the root's own column instead of the key (D-438).
+            if (!bulk && toOneAbove(entity, name) != null
+                    && lookup.answer(root, name) != ForeignKeyLookup.Answer.UNKNOWN) {
+                problem = "the path crosses a to-one and can write a column of " + root.getSimpleName()
+                        + " outside the foreign key";
+            } else if (bulk && !holdsEntity(column, association) && hasValue.getAsBoolean()
+                    && idAnswers(entity, name, lookup).stream().anyMatch(answer ->
+                            answer == ForeignKeyLookup.Answer.JOINS
+                                    || answer == ForeignKeyLookup.Answer.TARGET_JOINED)) {
+                problem = "the provider joins to read part of the target id";
             }
         } else if (key.storage() == ForeignKeyMapping.Storage.DOCUMENT && key.columnCount() > 1) {
             problem = "assigning several key columns inside a JSON or other document column can corrupt it";
@@ -330,8 +338,11 @@ final class InsertMetamodel {
         if (!parts.isEmpty()) {
             var answer = lookup.answer(owner.getJavaType(), name);
             if (below.isEmpty() ? answer == ForeignKeyLookup.Answer.TARGET_JOINED
-                    : answer != ForeignKeyLookup.Answer.LOCAL_COLUMN) {
+                    : answer != ForeignKeyLookup.Answer.UNKNOWN && answer != ForeignKeyLookup.Answer.LOCAL_COLUMN) {
                 return nonLocal(name);
+            }
+            if (!below.isEmpty() && !key.referencesPrimaryKey()) {
+                return "the foreign key references attributes other than the primary key";
             }
         }
         if (association.getType() instanceof EntityType<?> target) {
@@ -340,8 +351,11 @@ final class InsertMetamodel {
         // A type variable can expose only its mapped superclass. Confirm a scalar leaf on the owner.
         for (String path : below) {
             if (!(association.getType() instanceof IdentifiableType<?> bound) || toOneAbove(bound, path) != null
-                    || !(attribute(bound, path) instanceof SingularAttribute<?, ?> leaf) || leaf.isAssociation()
-                    || lookup.answer(owner.getJavaType(), name + "." + path) != ForeignKeyLookup.Answer.LOCAL_COLUMN) {
+                    || !(attribute(bound, path) instanceof SingularAttribute<?, ?> leaf) || leaf.isAssociation()) {
+                return nonLocal(name + "." + path);
+            }
+            var answer = lookup.answer(owner.getJavaType(), name + "." + path);
+            if (answer != ForeignKeyLookup.Answer.UNKNOWN && answer != ForeignKeyLookup.Answer.LOCAL_COLUMN) {
                 return nonLocal(name + "." + path);
             }
         }
@@ -372,8 +386,11 @@ final class InsertMetamodel {
                         return "the id part " + path + " references another attribute than the id";
                     }
                 }
-                if (!below.isEmpty() && !ID_HELD.contains(lookup.answer(owner.getJavaType(), path))) {
-                    return nonLocal(path);
+                if (!below.isEmpty()) {
+                    var answer = lookup.answer(owner.getJavaType(), path);
+                    if (answer != ForeignKeyLookup.Answer.UNKNOWN && !ID_HELD.contains(answer)) {
+                        return nonLocal(path);
+                    }
                 }
                 if (part.getType() instanceof EntityType<?> target && (key == null || key.referencesPrimaryKey())) {
                     problem = idProblem(target, target, "", below, lookup, hasValue);
@@ -797,8 +814,9 @@ final class InsertMetamodel {
      * Checks that {@code column}, which a write assigns or an insert keys its conflict by, names an attribute of
      * {@code entity}, not one that only a subclass declares, and goes through no collection: its rows are another
      * table's. The provider would write the root's own column of the same name. A path below an embeddable that a type
-     * variable declares is left to the provider, since the metamodel reports the variable's bound; it writes the right
-     * column in an insert, and {@link #checkBelowVariables} checks a conflict update's.
+     * variable declares is left to the provider, since the metamodel reports the variable's bound.
+     * {@link #checkBelowVariables} checks a conflict update. An insert through another to-one can still
+     * write the root's own column (D-438).
      *
      * @throws ModelQueryDefinitionException {@code MQ1002} otherwise (D-422, D-423)
      */
@@ -1122,14 +1140,14 @@ final class InsertMetamodel {
     }
 
     /**
-     * Checks that {@code mapping}, from a to-one by its entity to another, copies the source's foreign key, and that
-     * both are proven to reference the same attributes: the database copies it whatever its values stand for. A
+     * Checks for row loss and conflicting references when copying a to-one by entity. The database copies
+     * the stored key even where it identifies a different target on the other side. A
      * mapping of an embeddable is checked for each to-one below it; the provider reads those with no join. So is one
      * between an {@code @EmbeddedId} and a to-one by that id.
      *
      * @throws ModelQueryDefinitionException {@code MQ1801} for a source whose target the provider joins to read it,
-     *     which would drop each row whose key is {@code null} or of no target ({@link #joinsTarget}), and for two not
-     *     proven so ({@link #sameReference}, {@link #sameMapping}, R-WRT-27, D-422, D-423)
+     *     which would drop each row whose key is {@code null} or of no target ({@link #joinsTarget}), and for
+     *     incompatible keys ({@link #sameReference}, {@link #sameMapping}, R-WRT-27, D-438)
      */
     static void checkCopiedForeignKey(EntityType<?> entity, EntityType<?> source, InsertDraft.Mapped mapping,
             ForeignKeyLookup lookup) {
@@ -1157,7 +1175,7 @@ final class InsertMetamodel {
                 String other = from.path() + below;
                 if (!sameReference(to.entity(), toOne, from.entity(), other, lookup)
                         && !sameMapping(to.entity(), toOne, from.entity(), other, lookup)) {
-                    throw notSameReference(mapping, to.entity(), toOne, from.entity(), other);
+                    throw notSameReference(mapping, to.entity(), toOne, from.entity(), other, lookup);
                 }
             }
             return;
@@ -1175,14 +1193,7 @@ final class InsertMetamodel {
                     + "attribute of the foreign key's own column, where " + read + " has one, copies every row");
         }
         if (!sameReference(entity, name, owner, path, lookup)) {
-            if (idAnswers(entity, name, lookup).contains(ForeignKeyLookup.Answer.TARGET_JOINED)
-                    || idAnswers(owner, path, lookup).contains(ForeignKeyLookup.Answer.TARGET_JOINED)) {
-                throw new ModelQueryDefinitionException(MqCode.MQ1801, mapping.target() + ": mapped from "
-                        + mapping.source() + ", but the provider joins a target inside the key, so the copy cannot "
-                        + "match every local column; use a parameterized native insert-select that copies every "
-                        + "foreign key column directly from the source row");
-            }
-            throw notSameReference(mapping, entity, name, owner, path);
+            throw notSameReference(mapping, entity, name, owner, path, lookup);
         }
     }
 
@@ -1219,14 +1230,49 @@ final class InsertMetamodel {
     }
 
     private static ModelQueryDefinitionException notSameReference(InsertDraft.Mapped mapping, EntityType<?> entity,
-            String toOne, EntityType<?> other, String otherToOne) {
+            String toOne, EntityType<?> other, String otherToOne, ForeignKeyLookup lookup) {
+        String left = entity.getJavaType().getSimpleName() + "." + toOne;
+        String right = other.getJavaType().getSimpleName() + "." + otherToOne;
+        var target = idAnswers(entity, toOne, lookup);
+        var source = idAnswers(other, otherToOne, lookup);
+        boolean leftJoins = target.contains(ForeignKeyLookup.Answer.JOINS);
+        boolean rightJoins = source.contains(ForeignKeyLookup.Answer.JOINS);
+        boolean different = leftJoins && ID_HELD.containsAll(source) && namesAlternate(entity, toOne, lookup)
+                || rightJoins && ID_HELD.containsAll(target) && namesAlternate(other, otherToOne, lookup);
+        String keys = "the foreign keys of " + left + " and " + right;
+        boolean joined = target.contains(ForeignKeyLookup.Answer.TARGET_JOINED)
+                || source.contains(ForeignKeyLookup.Answer.TARGET_JOINED);
+        String reason;
+        if (joined) {
+            reason = keys + " fail the reference check. The provider always joins the target of "
+                    + (target.contains(ForeignKeyLookup.Answer.TARGET_JOINED) ? left : right)
+                    + ", or one inside its key";
+        } else if (different) {
+            reason = keys + " do not both identify the same attributes of "
+                    + valueType(attribute(entity, toOne)).getJavaType().getSimpleName();
+        } else if (leftJoins || rightJoins) {
+            String paths = leftJoins && rightJoins ? left + " and " + right : leftJoins ? left : right;
+            reason = keys + " fail the reference check. The provider joins to read the target id through " + paths;
+        } else {
+            reason = keys + " name different referenced columns";
+        }
+        String advice = "Use a parameterized native insert-select that copies every foreign key column directly "
+                + "from the source row";
+        if (!joined) {
+            List<String> paths = referenced(entity, toOne, lookup);
+            if (paths.size() == 1 && attribute(entity, paths.get(0)) instanceof SingularAttribute<?, ?> part
+                    && part.getPersistentAttributeType() == Attribute.PersistentAttributeType.BASIC) {
+                advice = "LEFT join the source association and map " + entity.getJavaType().getSimpleName() + "."
+                        + paths.get(0) + " from the joined row's " + part.getName();
+            }
+        }
         return new ModelQueryDefinitionException(MqCode.MQ1801, mapping.target() + ": mapped from " + mapping.source()
-                + ", but the engine cannot tell that the foreign keys of " + entity.getJavaType().getSimpleName() + "."
-                + toOne + " and " + other.getJavaType().getSimpleName() + "." + otherToOne + " reference the same "
-                + "attributes of " + valueType(attribute(entity, toOne)).getJavaType().getSimpleName() + ", and the "
-                + "database copies the stored foreign key; it can where each is a column of its entity's own table, or "
-                + "of a JOINED parent's, that holds the id, or names the same referencedColumnName in its own "
-                + "@JoinColumn, or is in one embeddable, copied whole, with no @AssociationOverride of it");
+                + ", but " + reason + ". " + advice);
+    }
+
+    private static boolean namesAlternate(EntityType<?> entity, String path, ForeignKeyLookup lookup) {
+        return !referencedColumns(entity, path).isEmpty()
+                && lookup.mapping(entity.getJavaType(), path).filter(key -> !key.referencesPrimaryKey()).isPresent();
     }
 
     /**
@@ -1260,23 +1306,33 @@ final class InsertMetamodel {
     }
 
     /**
-     * Whether the foreign keys of two to-ones are proven to reference the same attributes of one target: {@code lookup}
-     * reports that each holds its target's id, in the entity's own table or a {@code JOINED} parent's, or both name
-     * the same columns. Where it can tell of neither, as without a provider's support, they pass; nothing else tells
-     * what a foreign key references (D-422, D-423).
+     * An unanswered side says nothing about ownership. Compare the reported parts and any named columns
+     * before allowing a partial answer (D-422, D-438).
      */
     private static boolean sameReference(EntityType<?> entity, String toOne, EntityType<?> other, String otherToOne,
             ForeignKeyLookup lookup) {
-        Set<ForeignKeyLookup.Answer> answers = idAnswers(entity, toOne, lookup);
-        answers.addAll(idAnswers(other, otherToOne, lookup));
-        if (answers.equals(Set.of(ForeignKeyLookup.Answer.UNKNOWN))) {
+        var left = idAnswers(entity, toOne, lookup);
+        var right = idAnswers(other, otherToOne, lookup);
+        left.remove(ForeignKeyLookup.Answer.UNKNOWN);
+        right.remove(ForeignKeyLookup.Answer.UNKNOWN);
+        if (left.isEmpty() && right.isEmpty()) {
             return true;
         }
-        List<String> named = referencedColumns(entity, toOne);
-        return ((SingularAttribute<?, ?>) attribute(entity, toOne)).getType().getJavaType()
-                == ((SingularAttribute<?, ?>) attribute(other, otherToOne)).getType().getJavaType()
-                && (ID_HELD.containsAll(answers)
-                        || !named.isEmpty() && named.equals(referencedColumns(other, otherToOne)));
+        if (((SingularAttribute<?, ?>) attribute(entity, toOne)).getType().getJavaType()
+                != ((SingularAttribute<?, ?>) attribute(other, otherToOne)).getType().getJavaType()) {
+            return false;
+        }
+        var named = referencedColumns(entity, toOne);
+        var otherNamed = referencedColumns(other, otherToOne);
+        if (!named.isEmpty() && named.equals(otherNamed)) {
+            return true;
+        }
+        if (left.isEmpty() || right.isEmpty()) {
+            return (named.isEmpty() || otherNamed.isEmpty())
+                    && !left.contains(ForeignKeyLookup.Answer.TARGET_JOINED)
+                    && !right.contains(ForeignKeyLookup.Answer.TARGET_JOINED);
+        }
+        return ID_HELD.containsAll(left) && ID_HELD.containsAll(right);
     }
 
     /**
@@ -1286,10 +1342,17 @@ final class InsertMetamodel {
      */
     private static boolean sameMapping(EntityType<?> entity, String toOne, EntityType<?> other, String otherToOne,
             ForeignKeyLookup lookup) {
-        return entity.getJavaType() == other.getJavaType() && toOne.equals(otherToOne)
-                || !overridden(entity, toOne) && !overridden(other, otherToOne)
-                        && ID_HELD.containsAll(idAnswers(entity, toOne, lookup))
-                                == ID_HELD.containsAll(idAnswers(other, otherToOne, lookup));
+        if (entity.getJavaType() == other.getJavaType() && toOne.equals(otherToOne)) {
+            return true;
+        }
+        if (overridden(entity, toOne) || overridden(other, otherToOne)) {
+            return false;
+        }
+        var left = idAnswers(entity, toOne, lookup);
+        var right = idAnswers(other, otherToOne, lookup);
+        left.remove(ForeignKeyLookup.Answer.UNKNOWN);
+        right.remove(ForeignKeyLookup.Answer.UNKNOWN);
+        return left.isEmpty() || right.isEmpty() || ID_HELD.containsAll(left) == ID_HELD.containsAll(right);
     }
 
     /**

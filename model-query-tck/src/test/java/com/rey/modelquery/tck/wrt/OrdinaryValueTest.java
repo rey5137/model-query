@@ -124,8 +124,8 @@ class OrdinaryValueTest {
         sql.clear();
         assertThatThrownBy(() -> split.checkForeignKeys(cb, options, narrow))
                 .hasMessageContainingAll("MQ1801", "parts cover 2", "foreign key has 1", "native insert");
-        assertThatThrownBy(() -> split.checkForeignKeys(cb, options, unknown))
-                .hasMessageContainingAll("MQ1801", "cannot read every association", "spot.pair", "native insert");
+        // No locality answer contradicts the two reported columns.
+        split.checkForeignKeys(cb, options, unknown);
         assertThat(sql).isEmpty();
         sf.inTransaction(s -> {
             assertThat(s.createNativeMutationQuery("insert into mq_vk_plain(id,fa,fb) values (8,:a,:b)")

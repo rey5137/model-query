@@ -366,8 +366,8 @@ class TypeVariableWriteTest {
             }
             var value = upsert(entity, columns, u -> u.set(column, parent));
             for (var write : List.of(value, upsert(entity, columns, u -> u.setNull(column)))) {
-                assertThatThrownBy(() -> write.checkForeignKeys(criteria, options, noCount))
-                        .hasMessageContainingAll("MQ1801", "number of foreign key columns", "native insert");
+                // A missing width blocks only the copies above.
+                write.checkForeignKeys(criteria, options, noCount);
                 write.checkForeignKeys(criteria, options, unknown);
             }
             assertThat(p.statements()).isEmpty();

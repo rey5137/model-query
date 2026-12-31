@@ -18,6 +18,19 @@ class WriteGateTest {
     }
 
     @Test
+    void ac_wrt_65_a_missing_entry_skips_only_its_own_trait() {
+        var abstractRoot = new WriteTrait(WriteTrait.Kind.ABSTRACT, "", "abstract");
+        var several = new WriteTrait(WriteTrait.Kind.MULTIPLE_TABLES, "", "JOINED inheritance");
+        var form = WriteGate.Form.VALUES;
+        WriteGate.check(Number.class, form, List.of(abstractRoot), kind -> null);
+        assertThatThrownBy(() -> WriteGate.check(Number.class, form, List.of(abstractRoot, several),
+                kind -> kind == WriteTrait.Kind.ABSTRACT ? null : WriteGate.decision(kind, form)))
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ1805))
+                .hasMessageContaining("JOINED inheritance");
+    }
+
+    @Test
     void ac_err_06_abstract_advice_wins_in_either_order() {
         var abstractRoot = new WriteTrait(WriteTrait.Kind.ABSTRACT, "", "abstract");
         var several = new WriteTrait(WriteTrait.Kind.MULTIPLE_TABLES, "", "JOINED inheritance");

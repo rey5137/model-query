@@ -461,7 +461,7 @@ class InsertSelectTest {
     void ac_wrt_21_a_chunked_insert_select_whose_provider_names_no_tables_throws_mq1806(TckDatabase db) {
         var chunked = archive(PAID_IN_DE).chunked(ChunkOptions.size(5)).build();
 
-        NoTablesProviderSupport.serving(() -> assertRefusedBeforeTheFlush(db, OrderArchiveEntity.class,
+        NoTablesProviderSupport.booting(() -> assertRefusedBeforeTheFlush(db, OrderArchiveEntity.class,
                 executor -> executor.insert(chunked), "the provider names no tables for OrderArchiveEntity"));
     }
 

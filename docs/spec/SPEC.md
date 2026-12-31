@@ -93,10 +93,10 @@ These hold for the life of the library. A change that breaks one is an architect
 | **INV-8** | **Framework-optional.** Every feature is reachable with a plain `EntityManager`. Spring is a convenience layer, never a requirement. |
 | **INV-9** | **Definitions are immutable and thread-safe.** `TableField`, `ColumnField`, `AggregateField`, `WindowField`, `SelectSet`, `OrderField`, `ModelQuery`, from M6 `ModelUpdate` and `ModelDelete`, and from M10 `ModelInsert`, `ValuesInsert`, `ModelPersist` and `InsertColumns`, from M25 `SourceQuery`, and from M34 `QueryParam`, `EntityJoin` and the `ModelQuery` and `SourceQuery` builders (`bind` returns a new builder, so a `static final` builder is bound per request; D-198, D-201), can be `static final`; an insert's copy of its rows is shallow, so a mutable value inside a row is the caller's. Per-query state lives only in `JoinContext`, created per build. |
 | **INV-10** | **Diagnostic codes are stable:** once released, an `MQnnnn` code is never reused for a different meaning. |
-| **INV-11** | **Mapping facts are asked, never assumed.** What a write needs to know about the mapping comes from the provider or from a rule the spec states. Where neither answers, the write is refused before any statement. |
+| **INV-11** | **Mapping facts are asked, never assumed.** Ask the provider for mapping facts or use a rule the spec states. No answer is no reason to refuse a write. |
 
-INV-11 covers writes only. Until M52.58, a provider giving no answer to `writeTraits` leaves the existing
-write behaviour in place (D-435).
+INV-11 covers writes only. Apply independent checks of known defects and keep checks that protect
+an invariant. A missing answer establishes neither that a key is local nor that it is joined (D-438).
 
 **Module boundaries (INV-7)**
 

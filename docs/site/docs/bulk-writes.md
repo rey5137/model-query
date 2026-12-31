@@ -161,6 +161,29 @@ For a column declared `Object`, or any type the parent shares with its id such a
 value decides. An entity is checked as above. A value that is no entity is refused when the key has
 several columns that reference attributes other than the id, and otherwise goes to Hibernate as given.
 A missing id fails when the key references the id. A null version does not mean the id is missing.
+
+A custom provider may report a direct association without its column count, or describe the key
+but leave individual paths unanswered. These gaps alone allow the write. Zero writable parts and
+reported mismatches still fail. If the provider reports an alternate key, a split assignment by id
+in `doUpdate` still fails with `MQ1804`. Supply the referenced values. For a known multi-column
+alternate key, the checks on the supplied instance still apply when the provider cannot read it.
+
+**Check the stored columns with partial providers.** An unanswered id part can let a write silently
+overwrite the row's own primary key. An insert or `doUpdate` of an entity through another to-one
+still fails when the provider answers that association but gives no mapping. Such a path can write
+the root's column and leave the foreign key empty. Use a parameterized statement naming the key
+columns directly. For example, `NestedKeyTest` inserts row `7` with order code `1` and sequence `2`
+using `insert into mq_part48_row(id,ca,cb) values(?1,?2,?3)`.
+
+Without a mapping, a bulk `set` by id can write a parent table's column. If the provider joins to
+read part of the id, a non-null id still fails with `MQ1004`. The join alone allows `setNull`.
+In `NestedKeyTest` the key needs order code `1` and sequence `2` for row `7`. Passing order id
+`8` would store the wrong value. Bind the code, sequence and row id in that order.
+
+```sql
+update mq_part48_row set ca=?1,cb=?2 where id=?3
+```
+
 If Hibernate treats the instance as unsaved when binding a parameter, use `getReference` for a
 primary key or load the parent with `find`.
 
@@ -233,7 +256,8 @@ var refused = ModelUpdate.builder(TableField.root(PairHolder.class)).primaryKey(
         .setExpression(PARENT, (current, cb) -> current).whereKey(1L).build();
 ```
 
-Follow the rewrite in the message. A `set` needs a reported width and no intervening to-one. At the root use
+Follow the rewrite in the message. To recommend `set`, the library needs a reported width and
+no intervening to-one. At the root use
 `set(PARENT_ID, new PairKey(1L, 2L))` only when the provider confirms every key column holds the target id.
 Inside an embeddable, the message recommends `set(PARENT, parent)` only if the provider reports the exact
 entity class declared by the column. For a `Pair.class` column, pass an instance that holds a value for

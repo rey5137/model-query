@@ -136,11 +136,18 @@ and incubating (D-135): the option name, the set of annotations and where they g
 `ProviderSupport.foreignKeyColumn`, the `ForeignKeyColumn` enum in `com.rey.modelquery.jpa.spi` and core's
 `ForeignKeyLookup` are new in 0.9.0 and incubating (D-136): the answers `LOCAL_COLUMN`, `TARGET_JOINED`,
 `PARENT_COLUMN`, `JOINS` and `UNKNOWN` may change in a minor release. A provider module that does not override the
-method answers `UNKNOWN`, so a bulk write of a to-one's id is refused with `MQ1004`.
+method answers `UNKNOWN`. An unanswered id path in an assignment or insert-select copy does not by
+itself prevent the write. A filter reading a to-one by id still needs a local column (`MQ1004`).
 `ProviderSupport.foreignKeyMapping` and `ForeignKeyLookup.mapping` are also incubating (D-434).
-Both return an empty `Optional<ForeignKeyMapping>` by default.
+Both return an empty `Optional<ForeignKeyMapping>` by default. A missing mapping alone allows
+a direct value. An entity path past a to-one can still fail on insert or `doUpdate` because it can
+write the root's own column.
+[Copying the association as one expression](bulk-writes.md#when-a-parent-key-cannot-be-copied)
+still requires one reported column.
 `ProviderSupport.writeTraits`, `WriteTrait` and `WriteTrait.Kind` are incubating (D-435). New kinds may be added
 in a minor release. The default empty optional means the provider gives no answer.
+The write checks still apply any facts the module reports. A missing entry for one trait leaves
+the other checks in force.
 
 The portability module is new in 0.9.0 and incubating (D-133, D-139): `model-query-portability` with `Target` (`Target.of`)
 and `PortabilityCheck` and the kinds of result it reports, and `ProviderSupport#offlineProperties(DatabaseVendor)` in

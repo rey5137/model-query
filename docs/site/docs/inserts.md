@@ -122,14 +122,40 @@ var insert = ModelInsert.select(ARCHIVE_COLUMNS, ORDERS)
     long written = archives.insert(insert);
     ```
 
-An insert-select `map` between two to-ones typed as their entity copies the stored foreign key, so it fails with
-`MQ1801` unless both keys are proven to reference the same attributes: each holds its target's id in its entity's own
-table or a `JOINED` parent's, or both name the same `referencedColumnName` in their own `@JoinColumn`, letter for
-letter. A `@JoinTable`, a `@JoinFormula` or an `@AssociationOverride` of the reference proves nothing. Name the columns
-on both sides, or map a basic attribute of the foreign key's column. A `map` of a whole embeddable is held to the same
-for each to-one in it, and passes where neither side has an `@AssociationOverride` of it. So is a `map` of an
-`@EmbeddedId` to a to-one by that id; for the other way round, read the id past a join of the to-one. Test:
-`ToOneKeyWriteTest.ac_wrt_57_an_insert_select_between_foreign_keys_that_name_the_same_columns_copies_every_row`.
+#### Copying a foreign key
+
+An insert-select `map` between two to-ones typed as their entity copies the stored foreign key.
+In `ToOneKeyWriteTest`, `agent` stores the buyer's code and `place.buyer` stores the buyer's id.
+Mapping `agent` to `place.buyer` fails with `MQ1801`. Using the code as an id can select a different
+buyer. Map `buyer` to `place.buyer` to copy the ids `2`, `null` and `99`, or map `agent` to
+`place.agent` to copy the codes `1`, `null` and `99`.
+
+You can also map basic columns that hold the same key. The id may be in a `JOINED` parent's table.
+Matching explicit `referencedColumnName`s on the attributes' own `@JoinColumn`s also work.
+The names must match exactly, including case and quotes.
+
+When the provider reports a join for the id, the check refuses a `@JoinTable` or `@JoinFormula`
+source or a source whose `@AssociationOverride` changes the reference. The same applies to a
+secondary table without matching explicit names. These copies can fail with `MQ1801` even when
+both sides store the same value. A join to read the id does not tell you whether the keys differ.
+
+When the message names a basic attribute the target key references, LEFT join the source
+association and map that attribute from the joined row. This works even with a join table.
+In `ToOneKeyWriteTest`, joining `Draft.tabled` and mapping the joined buyer's `id` to
+`place.buyer` inserts all three rows with keys `2`, `null` and `null`. A missing target gives
+a null key. Use this only when that is the intended result.
+
+If the provider always joins the target or one inside its key, or cannot identify a single
+basic attribute to map, use a parameterized native insert-select that copies every foreign key
+column directly from the source row. In `NestedKeyTest`, this preserves both a customer code
+of `108` in a derived key and a key of `9` pointing to a soft-deleted row.
+
+A missing answer from the provider alone does not block the copy. With partial answers, check
+that the stored keys mean the same thing. Two different explicit column lists can still fail.
+A whole embeddable is checked at each nested to-one. An override that changes the reference can
+make the copy unsafe. Map the attributes individually in that case. These checks also apply to
+a `map` of an `@EmbeddedId` to a to-one by that id. For the other direction, read the id past a
+join of the to-one. See `ToOneKeyWriteTest` and `ForeignKeyCopyWriteTest`.
 
 An insert-select `map` from a `@NotFound` to-one, or from the inverse side of a one-to-one, fails with `MQ1801` when
 both columns are typed as the entity: the provider joins the target, so the rows without one would not be copied. Map a

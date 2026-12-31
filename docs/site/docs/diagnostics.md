@@ -46,7 +46,7 @@ For `MQ1325` or `MQ1108`, [match the message to a working query](filters.md#cust
 | `MQ1001` | A column's declared type does not match the entity attribute; a to-one is written by a type that is not its target's id type; two compared columns are not [stored alike](filters.md#columns-stored-alike); a value or map child field's declared element, key or value type is not the element collection's, at the plan build. |
 | `MQ1002` | An attribute named by a column or join does not exist on its entity, or a write assigns a column through a collection (`lines.sku`), whose rows are in another table, or one that only a subclass of the written entity declares. |
 | `MQ1003` | A column or table sits on a root entity the query is not rooted at. |
-| `MQ1004` | [Unsafe to-one value](#writing-a-to-one-by-value). A write reads a to-one by its id in its filter, set clause or an upsert's `doUpdate(...).where(...)`, but the provider does not report the foreign key as a column of the entity's own table referencing the target's primary key. The message says "the provider reports that it is not" or "the provider cannot tell". Also a write that filters on a to-one, by its id or its entity, inside an `exists` too, whose target is soft-deleted, or on Hibernate 7 has an `@SQLRestriction`: filter on a basic attribute of the foreign key's column. Also a bulk update that sets a to-one whose target is soft-deleted. Use `throughEntities()` only for a writable association with a separate key. |
+| `MQ1004` | [Unsafe to-one value](#writing-a-to-one-by-value). A write reads a to-one by its id in its filter, set clause or an upsert's `doUpdate(...).where(...)`, but the provider does not report the foreign key as a column of the entity's own table referencing the target's primary key. The message says "the provider reports that it is not" or "the provider cannot tell". Also a write that filters on a to-one, by its id or its entity, inside an `exists` too, whose target is soft-deleted, or on Hibernate 7 has an `@SQLRestriction`: filter on a basic attribute of the foreign key's column. Also a bulk update that sets a to-one whose target is soft-deleted. Use `throughEntities()` only for a writable association with a separate key. A bulk value by id can also fail when the provider reports a join to read an id part without a mapping. |
 | `MQ1101` | Two TableFields share a join key but carry different `on(...)` conditions. |
 | `MQ1102` | `on(...)` used without `as(...)`. |
 | `MQ1103` | Two `Agg.of` fields share a name with different expressions. |
@@ -142,10 +142,10 @@ For `MQ1325` or `MQ1108`, [match the message to a working query](filters.md#cust
 | `MQ1611` | Write assignment: an unknown path, an id, a `@Version`, a collection, a to-one or a whole embeddable, overlapping kinds for one path, or an entity class that is a subclass of the write's root. |
 | `MQ1612` | Write assignment: a type the attribute cannot take, or a supplier returning `null` or the wrong type. |
 | `MQ1613` | Write assignment: a `setExpression(column, ExpressionField)` whose expression reads a column or binds a parameter, or an insert-values with one on a provider that cannot render it. |
-| `MQ1801` | [Unsafe to-one value](#writing-a-to-one-by-value). Insert: a column is not mapped, is mapped or set twice, is not on the written root, or is not in the model's `InsertColumns`; a `map` between columns of different types or not [stored alike](filters.md#columns-stored-alike), or between to-ones by entity, or embeddables that hold one, an `@EmbeddedId` and a to-one by that id included, whose foreign keys the engine cannot tell reference the same attributes (see [insert-select](inserts.md#insert-select)), or from a `@NotFound` to-one or the inverse side of a one-to-one, which would lose the rows without a target; a to-one written by an id its foreign key does not hold, or set by its entity in an insert-select; `lockKeys()` on insert-values; `insertReturningKeys` with `commitEachChunk()`. |
+| `MQ1801` | [Unsafe to-one value](#writing-a-to-one-by-value). Insert: a column is not mapped, is mapped or set twice, is not on the written root, or is not in the model's `InsertColumns`; a `map` between columns of different types or not [stored alike](filters.md#columns-stored-alike), or between to-ones by entity, or embeddables that hold one, an `@EmbeddedId` and a to-one by that id included, whose keys fail the reference check because of a join to read an id, an unconditional join to the target or one inside its key, different references or conflicting column names (see [copying a foreign key](inserts.md#copying-a-foreign-key)), or from a `@NotFound` to-one or the inverse side of a one-to-one, which would lose the rows without a target; a to-one written by an id its foreign key does not hold, or set by its entity in an insert-select; `lockKeys()` on insert-values; `insertReturningKeys` with `commitEachChunk()`. An entity path past a to-one can write a column outside the foreign key. A split id assignment can conflict with a reported alternate key even with no path answers. |
 | `MQ1802` | Insert: the model names a generated id, lacks an id that has no generator, a `setExpression` writes the id, or a row has a `null` assigned id; `persist` names a generated id (where the provider reports the generator) or part of a composite id. |
 | `MQ1803` | Insert: a `null` row. |
-| `MQ1804` | [Unsafe to-one value](#writing-a-to-one-by-value). Invalid conflict clause, unsupported filter or unsafe key copy. **Fix** Check the conflict columns and filter below or [bind the parent with `set`](inserts.md#when-a-parent-key-cannot-be-copied). |
+| `MQ1804` | [Unsafe to-one value](#writing-a-to-one-by-value). Invalid conflict clause, unsupported filter or unsafe key copy. **Fix** Check the conflict columns and filter below or [bind the parent with `set`](inserts.md#when-a-parent-key-cannot-be-copied). An entity path past a to-one can write a column outside the foreign key. A split id assignment can conflict with a reported alternate key even with no path answers. |
 | `MQ1805` | Unsupported generator or mapping, abstract target or multi-table insert. See below. |
 | `MQ1806` | Insert: a `chunked` insert-select whose source and target overlap, or whose tables the provider cannot name, or whose source joins through a link or collection table (`@ManyToMany`, `@ElementCollection`, a `@OneToMany` over a join table). |
 | `MQ1807` | Insert: keys requested for an `IDENTITY` or assigned id, or a key type that is not the id's type. |
@@ -272,9 +272,12 @@ table names, row filters, version checks and tenant restrictions.
 
 | Message or symptom | Reason and example |
 |---|---|
+| The path crosses a to-one and can write a column outside the foreign key | Use a parameterized statement naming the stored key columns. |
+| The provider joins to read part of the target id | [Bind the stored key parts](bulk-writes.md#setting-a-parent-by-value). |
+| The foreign key references attributes other than the primary key | Supply the referenced values with a parameterized statement. |
 | No writable parts | An `Object` column can omit the key. [Declare the id type](inserts.md#supplying-the-whole-parent-key). |
 | A shared primary key or a read-only join | Use a parameterized native statement on the owning table. |
-| An inverse association | Write it on the owning side. |
+| An inverse association | [Write it on the owning side](#the-inverse-side-has-no-local-key). |
 | Only join formulas | There is no writable column. Change the attributes the formulas read. |
 | Columns and formulas | Use a parameterized native statement for the columns. |
 | One embedded attribute supplies all alternate columns | For a non-null value, use a parameterized native statement. |
@@ -285,7 +288,7 @@ table names, row filters, version checks and tenant restrictions.
 | The instance may bind missing values (when the provider cannot read the parent, or without `model-query-hibernate`) | Use a managed parent loaded by `find` in this transaction. |
 | The predicate reads several assigned columns | [Check the filter](inserts.md#conflictupdatewhereonassignedcolumns). |
 
-#### The provider cannot count the key
+#### The inverse side has no local key
 
 On the inverse side there is no local key to update. Set the owning row's column instead.
 Here order 7 refers back to owner 66. See `SpecialValueTest`.

@@ -182,8 +182,12 @@ the answer as the `@EngineFacing` `ForeignKeyLookup` and never sees the provider
 
 `@Incubating ProviderSupport.foreignKeyMapping(emf, entity, toOne)` returns an optional `ForeignKeyMapping`.
 The executor passes it to `ForeignKeyLookup.mapping`. Both default to empty. Empty with `UNKNOWN` from
-`foreignKeyColumn` means no provider answer. With any other classification the to-one is known but its
-storage is unproven (D-434).
+`foreignKeyColumn` means no provider answer. Any other classification still stands when the mapping
+is empty. Likewise a reported mapping stands when a path is `UNKNOWN`. Neither gap alone refuses
+a direct value. Keep the check on insert and conflict paths through another to-one (D-438).
+A copy as one expression still needs a reported width of one (D-433).
+Facts may depend on provider line and storage. The provider module reports those differences.
+Keep vendor behaviour behind `VendorProfile` (INV-6).
 
 Report the number of physical key columns on this side, including shared and read-only columns, whether
 they reference the target's primary key, whether any belongs to the owner's primary key and the key's
@@ -211,7 +215,8 @@ overlap, conflict and to-one checks. Other forms ask after their existing checks
 even for an empty set of paths. The default
 `Optional.empty()` means no answer. A present empty list means the provider checked and found no
 traits to report. The provider caches the mapping facts per factory and entity, so a repeated write
-needs no new mapping read (D-435).
+needs no new mapping read (D-435). Neither an absent answer nor a trait without a table entry adds a refusal.
+Apply the remaining checks (R-WRT-54, R-WRT-56).
 
 Each `WriteTrait` carries a kind (an enum in `core`), a path (empty for the root) and detail for the
 diagnostic. The provider describes the mapping. R-WRT-54 decides which writes can run.

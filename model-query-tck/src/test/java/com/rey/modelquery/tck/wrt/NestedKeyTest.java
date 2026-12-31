@@ -9,7 +9,9 @@ import com.rey.modelquery.core.ForeignKeyMapping;
 import com.rey.modelquery.core.ForeignKeyMapping.Storage;
 import com.rey.modelquery.core.InsertColumns;
 import com.rey.modelquery.core.ModelInsert;
+import com.rey.modelquery.core.ModelQueryDefinitionException;
 import com.rey.modelquery.core.ModelUpdate;
+import com.rey.modelquery.core.MqCode;
 import com.rey.modelquery.core.PrimaryKey;
 import com.rey.modelquery.core.TableField;
 import com.rey.modelquery.core.ValuesInsert;
@@ -17,6 +19,7 @@ import com.rey.modelquery.hibernate.HibernateProviderSupport;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
 import com.rey.modelquery.jpa.spi.ForeignKeyColumn;
+import jakarta.persistence.AssociationOverride;
 import jakarta.persistence.Column;
 import jakarta.persistence.ConstraintMode;
 import jakarta.persistence.Embeddable;
@@ -362,15 +365,43 @@ class NestedKeyTest {
         @Embedded Detail detail;
     }
 
+    @Table(name = "mq_part48_der")
+    static class Der implements Serializable {
+        @Id @OneToOne @JoinColumn(name = "person") Customer order;
+    }
+
+    @Table(name = "mq_part48_deep")
+    static class Deep implements Serializable {
+        @Id Long id;
+        @OneToOne @JoinColumn(name = "ud", unique = true) Der uder;
+    }
+
+    @Table(name = "mq_part48_hidden")
+    @SoftDelete(columnName = "gone")
+    static class Hidden {
+        @Id Long id;
+    }
+
+    @Embeddable
+    static class Contact {
+        @ManyToOne @JoinColumn(name = "contact_id") Hidden soft;
+    }
+
     @Table(name = "mq_part48_source")
     static class Source {
         @Id Long id;
         @Embedded Place place;
+        @ManyToOne @JoinColumn(name = "dc") Derived derCode;
+        @Embedded Contact contact;
     }
 
     @Table(name = "mq_part48_row")
     static class Row {
         @Id Long id;
+        @ManyToOne @JoinColumn(name = "k_ud", referencedColumnName = "ud") Deep byDer;
+        @ManyToOne @JoinColumn(name = "dc") Derived derCode;
+        @Embedded @AssociationOverride(name = "soft", joinColumns = @JoinColumn(name = "destination_id"))
+        Contact contact;
         @ManyToOne
         @JoinColumn(name = "fa", referencedColumnName = "ord")
         @JoinColumn(name = "fb", referencedColumnName = "seq")
@@ -409,12 +440,39 @@ class NestedKeyTest {
 
     @Test
     void ac_wrt_64_a_part_in_a_joined_parent_still_supplies_its_id() {
+        joinedParent(null);
+    }
+
+    @Test
+    void ac_wrt_67_only_the_association_inside_the_parent_key_is_unanswered() {
+        joinedParent(PartialWriteTest.OuterOnly.class);
+    }
+
+    @Test
+    void ac_wrt_67_a_reported_join_excludes_the_bulk_id_but_allows_null() {
+        joinedParent(PartialWriteTest.NoMapping.class);
+    }
+
+    static Configuration joinedParentConfiguration(boolean referenceId) {
         var types = List.of(Customer.class, Line.class, JoinedLine.class, Base.class, Leaf.class, Coded.class,
-                GroupRow.class, Derived.class, Missing.class, HeldLine.class, Location.class, Source.class, Row.class);
+                GroupRow.class, Derived.class, Missing.class, HeldLine.class, Location.class, Der.class,
+                Deep.class, Hidden.class, Source.class, Row.class);
+        String order = """
+                <attributes>
+                    <many-to-one name="order" id="true">
+                        <join-column name="ord" referenced-column-name="id"/>
+                    </many-to-one>
+                </attributes>
+                """;
         String xml = "<entity-mappings xmlns=\"https://jakarta.ee/xml/ns/persistence/orm\" version=\"3.1\">"
-                + types.stream().map(t -> "<entity class=\"" + t.getName() + "\" access=\"FIELD\"/>")
+                + types.stream().map(t -> "<entity class=\"" + t.getName() + "\" access=\"FIELD\">"
+                        + (referenceId && t == Coded.class ? order : "") + "</entity>")
                         .collect(java.util.stream.Collectors.joining()) + "</entity-mappings>";
-        var cfg = new Configuration().addInputStream(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)))
+        return new Configuration().addInputStream(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private void joinedParent(Class<? extends PartialWriteTest.NoMapping> partial) {
+        var cfg = joinedParentConfiguration(false)
                 .setProperty("hibernate.connection.url", "jdbc:h2:mem:joinedparts")
                 .setProperty("hibernate.hbm2ddl.auto", "create-drop").setStatementInspector(q -> {
                     sql.add(q);
@@ -438,6 +496,16 @@ class NestedKeyTest {
                 var key = new ParentKey();
                 key.order = 8L;
                 key.seq = 2L;
+                if (partial == PartialWriteTest.NoMapping.class) {
+                    NoTablesProviderSupport.serving(sf, partial, () -> bulkWithoutMapping(s, key));
+                    return;
+                }
+                // The owner still reports both columns. Only the association inside its key is unanswered.
+                if (partial != null) {
+                    NoTablesProviderSupport.serving(sf, partial,
+                            () -> write(s, "parent", ParentKey.class, key, "fa,fb", 8L, 2L));
+                    return;
+                }
                 for (var entry : Map.of("parent", "fa,fb", "place.detail.parent", "da,db", "leaf", "la,lb",
                         "other", "fa,fc").entrySet()) {
                     write(s, entry.getKey(), ParentKey.class, key, entry.getValue(), 8L, 2L);
@@ -450,6 +518,7 @@ class NestedKeyTest {
                 write(s, "location", AddressKey.class, address, "xa,xb,xc", 8L, 3L, 2L);
                 s.createNativeMutationQuery("insert into mq_part48_group(lo,ls,num) values(1,2,5)").executeUpdate();
                 s.createNativeMutationQuery("insert into mq_part48_derived(person) values(1)").executeUpdate();
+                nestedEntity(s);
                 refuseCode(s, "coded", ParentKey.class, key, "ca,cb", "1,2");
                 var group = new GroupKey();
                 group.line = key;
@@ -463,6 +532,106 @@ class NestedKeyTest {
                 held(s);
             });
         }
+    }
+
+    /** An answer without a mapping past a to-one keeps the older insert check (D-438). */
+    private void nestedEntity(Session s) {
+        s.createNativeMutationQuery("delete from mq_part48_row").executeUpdate();
+        var root = TableField.root(Row.class);
+        var id = ColumnField.of(Long.class, root, "id", Long.class);
+        var order = ColumnField.of(Long.class, root, "coded.order", Customer.class);
+        var customer = s.find(Customer.class, 8L);
+        var columns = InsertColumns.<Long, Row>of(root).addKey(id, r -> r).add(order, r -> customer);
+        var executor = ModelQueryExecutor.create(s, Row.class, ModelQueryConfig.defaults());
+        assertThatThrownBy(() -> executor.insert(ValuesInsert.builder(columns, Long.class, List.of(7L)).build()))
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ1801))
+                .hasMessageContainingAll("coded.order", "outside the foreign key", "parameterized native insert");
+        s.createNativeMutationQuery("insert into mq_part48_row(id,ca,cb) values(?1,?2,?3)")
+                .setParameter(1, 7L).setParameter(2, 1L).setParameter(3, 2L).executeUpdate();
+        assertThat(s.createNativeQuery("select id,ca,cb from mq_part48_row", Object[].class).getSingleResult())
+                .containsExactly(7L, 1L, 2L);
+
+        s.createNativeMutationQuery("insert into mq_part48_der(person) values(8)").executeUpdate();
+        s.createNativeMutationQuery("insert into mq_part48_deep(id,ud) values(6,8)").executeUpdate();
+        var nested = ColumnField.of(Long.class, root, "byDer.uder.order", Customer.class);
+        var hit = ValuesInsert.builder(InsertColumns.<Long, Row>of(root).addKey(id, r -> r), Long.class, List.of(7L))
+                .onConflict(id).doUpdate(u -> u.set(nested, customer)).build();
+        assertThatThrownBy(() -> executor.insert(hit))
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ1804))
+                .hasMessageContainingAll("cannot write Row.byDer.uder.order by value",
+                        "the path crosses a to-one and can write a column of Row outside the foreign key",
+                        "use a parameterized native update that sets every foreign key column");
+        s.createNativeMutationQuery("update mq_part48_row set k_ud=?1 where id=?2")
+                .setParameter(1, customer.id).setParameter(2, 7L).executeUpdate();
+        assertThat(s.createNativeQuery("select id,k_ud from mq_part48_row", Object[].class).getSingleResult())
+                .containsExactly(7L, 8L);
+        s.createNativeMutationQuery("delete from mq_part48_row").executeUpdate();
+    }
+
+    @Test
+    void ac_wrt_57_and_58_native_copies_preserve_a_derived_code_and_a_hidden_target() {
+        try (var sf = joinedParentConfiguration(false)
+                .setProperty("hibernate.connection.url", "jdbc:h2:mem:nativecopies")
+                .setProperty("hibernate.hbm2ddl.auto", "create-drop").buildSessionFactory()) {
+            sf.inTransaction(s -> {
+                s.createNativeMutationQuery("insert into mq_part48_customer(id,code) values(8,108)").executeUpdate();
+                s.createNativeMutationQuery("insert into mq_part48_derived(person) values(108)").executeUpdate();
+                s.createNativeMutationQuery("insert into mq_part48_hidden(id,gone) values(9,true)").executeUpdate();
+                s.createNativeMutationQuery("insert into mq_part48_source(id,dc,contact_id) values(5,108,9)")
+                        .executeUpdate();
+                nativeCopy(s, "derCode", Derived.class,
+                        "joins to read the target id through Row.derCode and Source.derCode",
+                        "dc", "dc", 108L);
+                nativeCopy(s, "contact", Contact.class,
+                        "always joins the target of Row.contact.soft, or one inside its key",
+                        "destination_id", "contact_id", 9L);
+            });
+        }
+    }
+
+    private <T> void nativeCopy(Session s, String name, Class<T> type, String reason, String target, String from,
+            long key) {
+        var root = TableField.root(Row.class);
+        var source = TableField.root(Source.class);
+        var id = ColumnField.of(Long.class, root, "id", Long.class);
+        var column = ColumnField.of(Long.class, root, name, type);
+        var columns = InsertColumns.<Long, Row>of(root).addKey(id, r -> r).add(column, r -> null);
+        var copy = ModelInsert.select(columns, source).map(id, ColumnField.of(Long.class, source, "id", Long.class))
+                .map(column, ColumnField.of(Long.class, source, name, type)).all().build();
+        var executor = ModelQueryExecutor.create(s, Row.class, ModelQueryConfig.defaults());
+        assertThatThrownBy(() -> executor.insert(copy))
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ1801))
+                .hasMessageContainingAll(reason, "parameterized native insert-select that copies every foreign key",
+                        "column directly from the source row")
+                .hasMessageNotContaining("LEFT join").hasMessageNotContaining("map two associations");
+        s.createNativeMutationQuery("insert into mq_part48_row(id," + target + ") select id," + from
+                + " from mq_part48_source where id=?1").setParameter(1, 5L).executeUpdate();
+        assertThat(s.createNativeQuery("select id," + target + " from mq_part48_row", Object[].class)
+                .getSingleResult()).containsExactly(5L, key);
+        s.createNativeMutationQuery("delete from mq_part48_row").executeUpdate();
+    }
+
+    private void bulkWithoutMapping(Session s, ParentKey key) {
+        var root = TableField.root(Row.class);
+        var id = ColumnField.of(Long.class, root, "id", Long.class);
+        var coded = ColumnField.of(Long.class, root, "coded", ParentKey.class);
+        var executor = ModelQueryExecutor.create(s, Row.class, ModelQueryConfig.defaults());
+        var update = ModelUpdate.builder(root).primaryKey(PrimaryKey.of(id));
+        s.createNativeMutationQuery("insert into mq_part48_row(id) values(7)").executeUpdate();
+        String read = "select id,ca,cb from mq_part48_row";
+        assertThatThrownBy(() -> executor.update(update.set(coded, key).all().build()))
+                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ1004))
+                .hasMessageContainingAll("coded", "joins to read", "parameterized native update");
+        assertThat(s.createNativeQuery(read, Object[].class).getSingleResult()).containsExactly(7L, null, null);
+        s.createNativeMutationQuery("update mq_part48_row set ca=?1,cb=?2 where id=?3")
+                .setParameter(1, 1L).setParameter(2, 2L).setParameter(3, 7L).executeUpdate();
+        assertThat(s.createNativeQuery(read, Object[].class).getSingleResult()).containsExactly(7L, 1L, 2L);
+        assertThat(executor.update(update.setNull(coded).all().build())).isOne();
+        assertThat(s.createNativeQuery(read, Object[].class).getSingleResult()).containsExactly(7L, null, null);
     }
 
     private <T> void write(Session s, String path, Class<T> type, T key, String names, Long... expected) {

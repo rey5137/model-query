@@ -4657,6 +4657,9 @@ internals to track (P-5). Breaks: `deleteReturning` on such an entity, even wher
 or a cascading foreign key); read the rows, then `delete`.
 → `api/14` R-WRT-09, R-WRT-50, `vendor/40` R-VND-17, `reference/90`.
 
+*Amended by D-438:* The refusal rule also applies to returning writes. M52.65 reviews the collection-table
+case. This decision's checks stay in place until then.
+
 **D-372 — An inherited field a model would lose is a compile error (2026-12-22, user decision).**
 A field a model inherits from a base class is never read or inserted. It is the new `MQ3048` when it carries a
 model-query annotation, or when its name is an attribute of the root (a field, for a source root). `@Transient` on it,
@@ -4679,6 +4682,9 @@ against an annotated one is refused, whatever `orm.xml` or the provider's config
 source's step, `MQ1902`.
 → `api/10` R-COL-14, `api/12` R-FLT-15/19/20/29, `api/14` R-WRT-27, `api/17` R-SRC-21, R-SRC-25, `processor/30`,
 `processor/32`.
+
+*Amended by D-438:* The refusal rule covers insert-select copies. M52.65 reviews the stored-form check.
+The rules for joins and comparisons are unchanged.
 
 **D-374 — A request filter named `page`, `size` or `sort` fails every bind (2026-12-22, user decision, amends
 D-318).**
@@ -5664,6 +5670,9 @@ key width of one. Assignments to id paths keep their existing rules.
 
 *Amended by D-434:* A reference to several other attributes requires a managed target for a non-null value.
 
+*Amended by D-438:* A missing answer on one side alone no longer refuses a reference copy. Keep reported
+contradictions and the exact comparison of explicit column names.
+
 **D-423 — A foreign key the provider joins, or that is in another place than the entity's table (M52.36, 2026-12-26).**
 Closes the cases D-421 and D-422 left. Before it, `isNull` on a to-one to a `@SoftDelete` entity updated or deleted no
 row whose key is `null`, a whole embeddable copied one key as another's, and a plain copy from a `JOINED` parent was
@@ -5748,6 +5757,9 @@ refused.
 
 *Amended by D-433:* A copy rendered as one expression on the to-one itself also requires a reported foreign
 key width of one. Assignments to id paths keep their existing rules.
+
+*Amended by D-438:* An unanswered path in a whole embeddable does not contradict a reported id on
+the other side. Keep the checks for differing mappings and joins that lose rows.
 
 **D-424 — A `java.util.Date` model column in writes and filters (M52.29, 2026-12-26).** Hibernate 7.4 treats
 a plain `Date` in insert-values as a timestamp and refuses it for a `DATE` or `TIME`. On both lines binding an
@@ -6197,6 +6209,8 @@ Value splitting and the `where` check remain planned for M52.48.
 *Amended by D-434:* One mapping answer supplies the width and the other facts needed for values.
 A key inside an aggregate has a member count for values. The copy restriction still applies.
 
+*Amended by D-438:* A missing count alone allows a direct value. The single-expression copy check stays for M52.64.
+
 **D-434 — A value must supply the whole local foreign key (M52.48, 2026-12-29).**
 A column declared as `Object` could yield no parts. An insert omitted the key and a conflict update could
 write nothing. A generic id could count as one column in a predicate. A joined association inside an id
@@ -6262,6 +6276,10 @@ R-WRT-14, R-WRT-30, R-WRT-34, R-VND-13, AC-WRT-64, AC-VND-32.
 *Amended by D-436:* For supplied entities the referenced attributes decide. Where the provider reads a composite
 alternate key directly from a proxy, require management and getter access throughout, at any depth.
 
+*Amended by D-438:* Check a reported mapping even with unanswered paths. A missing count or unanswered
+path alone does not refuse a direct value. Zero parts and reported mismatches still fail.
+Keep the check for entity paths past a to-one pending M52.67.
+
 **D-435 — Ask for mapping facts once per write (M52.54, 2026-12-30).**
 An insert into a concrete `TABLE_PER_CLASS` parent with subclasses reported one row but stored only
 the id. Both named nullable columns were null on H2 and MySQL with Hibernate 7.4. PostgreSQL on 7.4
@@ -6302,6 +6320,9 @@ count and reads the stored columns over JDBC on both lines.
   supplies no predicate consumer for the discriminator of a `SINGLE_TABLE` subclass.
 
 R-WRT-26, R-WRT-54, R-ERR-07, AC-WRT-65, AC-VND-33, AC-INS-43, AC-ERR-06.
+
+*Amended by D-438:* A missing answer adds no refusal, without a time limit. Skip an unlisted pair at
+execution and check the remaining traits. Keep the completeness test.
 
 **D-436 — Check the attributes the foreign key reads (M52.55, 2026-12-30).**
 
@@ -6384,6 +6405,73 @@ fails in Hibernate. `HeldValueTest` and `HeldObjectColumnTest` run each advised 
 the root and in an embeddable: a loaded instance, the named attributes set, or the target's id.
 
 R-WRT-55, R-VND-13, R-ERR-06, AC-WRT-66, AC-VND-34, AC-INS-44, AC-ERR-07.
+
+*Amended by D-438:* The same rule applies to mapping answers. Keep the check of a known composite
+alternate key when the instance reader gives no answer.
+
+**D-438 — No answer is not a refusal (M52.63, owner, 2026-12-31).**
+
+Refuse a write the provider would run only when the assignment is known to store a wrong value
+every time it runs, nothing raises an error and the message gives a simple, tested rewrite.
+Check a conflict action even when no row conflicts.
+A missing provider answer alone never justifies refusal. Keep checks that protect an invariant.
+A check may replace an inevitable failure with a coded error. Facts can differ by provider line and
+storage and come from the provider module (INV-6). Document known risks of writes that run.
+
+INV-11 is unreleased. The owner approved this change. R-REL-14 requires an RFC for a change to the
+meaning of a released rule. Rejected the rule requiring proof for every write. In the owner's comparison
+on Hibernate 7.4 it refused 63 correct copies to prevent one wrong copy.
+
+Apply a partial answer where it was given. Never add `UNKNOWN` to `ID_HELD`. That would hide a
+contradiction between two reported keys. The TCK checks stored keys on Hibernate 6.6 and 7.4.
+
+- `PartialWriteTest` checks values with no mapping, split keys and mapped-superclass leaves with
+  unanswered paths, including conflict hits and misses. A bulk assignment of `PairKey` to the
+  mapped-superclass attribute typed as `PairKeyed` still fails the existing type check with `MQ1001`
+  before the leaf check and leaves the row unchanged. `NestedKeyTest` checks a part inside an id.
+- `ForeignKeyCopyWriteTest` copies both the reference and the whole embeddable with one side
+  unanswered. `OneForeignKeyTest` checks both directions, differing column names and the case where
+  one key holds the id and the other does not. `ToOneKeyWriteTest` runs the rewrites for `MQ1801`.
+- The gate skips an unlisted trait and still applies a later refusal. `WriteGateTest` checks this
+  separately from the completeness of the shipped table. `WriteTraitsTest` checks absent answers.
+
+Keep the older `pairValue` check of a known wrong-column write (M52.67). For an entity-valued
+insert or `doUpdate` path past a to-one, an answered association without a mapping still fails
+with `MQ1801` or `MQ1804`. A `doUpdate` path for which the provider reports a join fails earlier
+with `MQ1002`. Scalar paths keep their previous behaviour. An insert of `coded.order.id`
+can write the root's generated id and leave the foreign key null. The same answer can also cover
+correct writes. M52.67 needs the actual destination column from the provider to distinguish them.
+On Hibernate 6.6 and 7.4 `NestedKeyTest` checks the refusal and writes the stored columns directly.
+`PartialWriteTest` checks an XML override that changes the reference.
+
+For a partial provider, a reported alternate key still excludes a split assignment by id even
+with no path answers (`AssociationPathWriteTest`, both lines). Without a mapping a parent column
+can hold a bulk value (`PartialWriteTest`). A reported join excludes a non-null bulk id (`MQ1004`)
+but alone says nothing against `setNull` (`NestedKeyTest`, `ToOneKeyWriteTest`, both lines).
+An unanswered part runs and can silently overwrite the row's own primary key. This risk remains
+for custom modules. Check the stored columns or write them directly with bound parameters.
+
+Keep four independent checks.
+
+- `WriteRendering.checkForeignKeys` keeps `MQ1004` (D-136, INV-5). A filter that joins can lose
+  rows with no target (`ForeignKeyColumnExecutionTest`, `ForeignKeyWriteTest`, both lines).
+- `checkConflictColumn` keeps `UNKNOWN && !id` (D-421). An assignment through a to-one to a non-id
+  attribute wrote the root's own column of that name (`AssociationPathWriteTest`, both lines).
+- `checkUnanswered` keeps D-436's fallback for a known multi-column alternate key. An instance
+  holding only an id can store nulls (`HeldValueWriteTest`, both lines).
+- `localDerivedId` is an exception for a key already reported to join. Without the facts permitting
+  that exception, keep the refusal. A joined part can redirect the assignment to the root's id
+  (`NestedKeyTest`, both lines).
+
+M52.64 owns `checkCopyWidth` and its reasons, document storage, `TABLE_PER_CLASS` and abstract targets.
+Hibernate 6.6 can store wrong keys for `@Any` and composite copies (D-433, `ForeignKeyColumnCountTest`,
+`ForeignKeyCopyWidthTest`). M52.65 owns conditional `setFromRow`, filters and the remaining copy
+restrictions, including correct copies where both keys require joins to read the id. A reported
+join alone does not establish that the references differ. `ToOneKeyWriteTest` exercises the LEFT
+join rewrite for a join table. M52.58 owns the older table checks. These checks keep their current behaviour here.
+
+INV-11, R-WRT-14, R-WRT-27, R-WRT-30, R-WRT-34, R-WRT-54 to R-WRT-56, R-VND-13, R-ERR-06,
+AC-WRT-57, AC-WRT-58, AC-WRT-64, AC-WRT-65, AC-WRT-67.
 
 ## 2. Open questions
 
