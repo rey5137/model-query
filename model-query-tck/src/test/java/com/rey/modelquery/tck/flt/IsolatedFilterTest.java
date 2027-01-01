@@ -443,7 +443,7 @@ class IsolatedFilterTest {
             var cb = em.getCriteriaBuilder();
             var noStatement = JoinContext.of(cb.createQuery().from(OrderEntity.class), cb);
             rejected(MqCode.MQ1316, () -> when.expression(noStatement));
-            conflict(cb);
+            conflict(em);
             var fetch = QUERY.where(isolated((r, builder) -> {
                 r.fetch("items");
                 return builder.conjunction();
@@ -467,13 +467,13 @@ class IsolatedFilterTest {
     private static final ColumnField<Item, OrderItemEntity, Integer> QTY =
             ColumnField.of(Item.class, LINES, "quantity", Integer.class);
 
-    private static void conflict(CriteriaBuilder cb) {
+    private static void conflict(EntityManager em) {
         var columns = InsertColumns.<Item, OrderItemEntity>of(LINES).addKey(LINE_ID, Item::id).add(QTY, Item::quantity);
         var insert = ValuesInsert.builder(columns, Long.class, List.of(new Item(1L, 5))).onConflict(LINE_ID)
                 .doUpdate(u -> u.setFromRow(QTY).where(f -> f.isolated(LABEL, LINES, (r, b) -> b.conjunction())))
                 .anyUniqueKey().build();
-        rejected(MqCode.MQ1316, () -> insert.checkForeignKeys(cb, RenderOptions.portable(),
-                (entity, name) -> ForeignKeyLookup.Answer.UNKNOWN));
+        rejected(MqCode.MQ1316, () -> insert.checkForeignKeys(em.getCriteriaBuilder(),
+                RenderOptions.portable(), em.getMetamodel(), (entity, name) -> ForeignKeyLookup.Answer.UNKNOWN));
     }
 
     @TckTest

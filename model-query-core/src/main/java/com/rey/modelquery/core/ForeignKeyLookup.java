@@ -22,7 +22,7 @@ public interface ForeignKeyLookup {
     /**
      * The storage of this to-one, or empty unless every part is known (R-VND-13). With an empty result,
      * {@link Answer#UNKNOWN} from {@link #answer} distinguishes an unanswered path from a known to-one.
-     * Neither case alone refuses a direct value. Keep the check for paths past a to-one (D-438).
+     * Neither case alone refuses a direct value.
      * A copy as one expression still requires one reported column.
      * Below another to-one, count only a part of its immediate target's own id held on this side.
      * A key within that part's key has no count.
@@ -30,6 +30,24 @@ public interface ForeignKeyLookup {
     @Incubating
     default Optional<ForeignKeyMapping> mapping(Class<?> entity, String toOne) {
         return Optional.empty();
+    }
+
+    /** Where the provider writes this rendered path past a to-one (R-WRT-14, R-WRT-34). */
+    @Incubating
+    default Destination destination(Class<?> entity, String path, WriteUse use) {
+        return Destination.UNKNOWN;
+    }
+
+    /** The same path can resolve differently on the two sides of a conflict. */
+    @Incubating
+    enum WriteUse {
+        INSERT, CONFLICT_SET
+    }
+
+    /** Whether the provider assigns the intended physical foreign key columns in order. */
+    @Incubating
+    enum Destination {
+        FOREIGN_KEY, NOT_FOREIGN_KEY, UNKNOWN
     }
 
     /** The executor's answer for one to-one attribute. */

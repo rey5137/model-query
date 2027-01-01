@@ -59,6 +59,11 @@ public interface ProviderSupport {                             // what a persist
     }
 
     @Incubating
+    default Destination foreignKeyDestination(EntityManagerFactory emf, Class<?> entity, String path, WriteUse use) {
+        return Destination.UNKNOWN;                           // R-VND-13, D-439
+    }
+
+    @Incubating
     default Optional<ForeignKeyMapping> foreignKeyMapping(EntityManagerFactory emf, Class<?> entity,
             String toOne) {
         return Optional.empty();                              // R-VND-13, D-434
@@ -173,18 +178,30 @@ action (checked on the mapping, so `orm.xml` counts), no formula part and a key 
 `@IdClass` id is answered by the same rules (D-423). `toOne` may be a dotted path (D-421): to a to-one inside
 embeddables (`place.agent`), with the same meaning, or below a to-one (`customer.id`, `customer.code`), where
 `LOCAL_COLUMN` means that the path renders as a foreign key column of the entity's own table, whatever that key
-references, and `JOINS` that it does not. A `doUpdate` checks its assignments through a to-one by these answers
-(`api/14` R-WRT-34). A path into an `@ElementCollection` of embeddables (`wants.agent`) is answered by the collection's
+references, and `JOINS` that it does not.
+A path into an `@ElementCollection` of embeddables (`wants.agent`) is answered by the collection's
 own table, for the source of an insert-select only: a write through a collection is refused first (`api/14` R-WRT-14,
 R-WRT-27, D-422). The executor refuses with `MQ1004` a write's to-one id the provider does not answer `LOCAL_COLUMN`
 for, and a to-one a write filters on by its entity where it answers `TARGET_JOINED` (`api/10` R-COL-29); `core` receives
 the answer as the `@EngineFacing` `ForeignKeyLookup` and never sees the provider.
 
+`@Incubating ProviderSupport.foreignKeyDestination(emf, entity, path, use)` reports the destination
+of a rendered path through a to-one (D-439). The executor forwards it to `ForeignKeyLookup.destination`.
+`WriteUse` distinguishes `INSERT` from `CONFLICT_SET`. Return `Destination.FOREIGN_KEY` only for the
+intended physical slots in order. Another slot of the same key, another root column or a target
+column gives `NOT_FOREIGN_KEY`. So does a formula slot, an inverse side, a join table or a collection,
+where no key column of the row can hold the value, and an insert below a JSON document, which would
+store the value as the whole document. An unresolved mapping gives `UNKNOWN`, the default on both interfaces.
+Hibernate walks each projected subpart, retaining the outer key. Each table of a joined target repeats
+the id, so an id column matches by its position in the id. Any other column matches by table and name.
+This fact leaves read classification, copy compatibility, key width, bulk updates and returning
+unchanged.
+
 `@Incubating ProviderSupport.foreignKeyMapping(emf, entity, toOne)` returns an optional `ForeignKeyMapping`.
 The executor passes it to `ForeignKeyLookup.mapping`. Both default to empty. Empty with `UNKNOWN` from
 `foreignKeyColumn` means no provider answer. Any other classification still stands when the mapping
 is empty. Likewise a reported mapping stands when a path is `UNKNOWN`. Neither gap alone refuses
-a direct value. Keep the check on insert and conflict paths through another to-one (D-438).
+a direct value.
 A copy as one expression still needs a reported width of one (D-433).
 Facts may depend on provider line and storage. The provider module reports those differences.
 Keep vendor behaviour behind `VendorProfile` (INV-6).
@@ -1100,6 +1117,7 @@ explicitly (`likeIgnoreCase`, `nullsFirst`), and the library renders it the same
 | AC-VND-32 | Report key storage and detect a join inside the key on both lines (R-VND-13, D-434). |
 | AC-VND-33 | Ask for write traits once per write and reuse the mapping facts (R-VND-13, D-435). |
 | AC-VND-34 | Check proxy access, including primitive fields, against the bound key on each line (D-436). |
+| AC-VND-35 | Compare each destination with the translated mutation AST on Hibernate 6.6 and 7.4 (R-VND-13, D-439). |
 
 For AC-VND-33, count calls with a stub for every R-WRT-54 form, including repeated writes and writes
 with several chunks, `insertReturningKeys` and all three forms returning rows. Distinguish a provider

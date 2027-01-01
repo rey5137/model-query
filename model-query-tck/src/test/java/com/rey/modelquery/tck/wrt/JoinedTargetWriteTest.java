@@ -319,7 +319,7 @@ class JoinedTargetWriteTest {
             var code = m.column("spot.target.code", Long.class);
             var byCode = upsert(m, u -> u.set(code, 20L));
             if (m.joined()) {
-                refused(p, m, x -> x.insert(byCode), MqCode.MQ1002, "spot.target.code", "always joins");
+                refused(p, m, x -> x.insert(byCode), MqCode.MQ1002, "spot.target.code", "no foreign key column");
             } else {
                 write(p, m, x -> x.insert(byCode));
                 assertThat(m.rows(p, true)).containsExactly("1|NEW|20", "2|NEW|20", "3|NEW|21");

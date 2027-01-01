@@ -35,6 +35,20 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Changed
 
+- **Breaking change** — Inserts and conflict assignments through a to-one check the destination of
+  each rendered path. A path that would write the root id, another key slot or a target column now
+  fails before SQL (`MQ1801` on insert, `MQ1002` across a to-one on conflict, `MQ1804` for a joined
+  entity key part). So does one through a join formula or a join table, which has no key column in
+  the row. Passing a nested order entity or its referenced code now works where Hibernate
+  writes the right slot, including through type variables. A nested `@NotFound` entity can work on a
+  conflict hit alone. A to-one past another to-one takes its entity. A plain id or an entity of another
+  class there is refused, and so is the entity in an insert-select's `set`. A reference obtained as a
+  superclass of the target, such as `getReference(Party.class, id)` for a `Customer`, is now accepted
+  there and for a to-one in an embeddable, which refused it before. It can store the key of
+  a row of another class, which only a foreign key constraint then stops. Providers may implement
+  the incubating `ProviderSupport.foreignKeyDestination`.
+  The default adds no refusal. Check stored keys with providers that give no answer (D-439).
+
 - **Breaking change** — Bulk inserts, insert-selects and upserts into a `TABLE_PER_CLASS` parent with
   subclasses now fail before SQL with `MQ1805`. Hibernate can report success and store only the id.
   Use `persist` for a concrete parent, or insert a concrete leaf if that is the intended entity.

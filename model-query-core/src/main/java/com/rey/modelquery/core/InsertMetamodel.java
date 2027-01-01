@@ -4,6 +4,7 @@ import jakarta.persistence.AssociationOverride;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.IdClass;
 import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.metamodel.Attribute;
 import jakarta.persistence.metamodel.Bindable;
@@ -27,7 +28,6 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
@@ -250,8 +250,17 @@ final class InsertMetamodel {
     static void checkKeyOwnership(EntityType<?> entity, ColumnField<?, ?, ?> column, ForeignKeyLookup lookup,
             MqCode code) {
         String name = column.name();
+        String reason = ownership(entity, name, lookup, code);
+        if (reason != null) {
+            throw new ModelQueryDefinitionException(code, column + ": cannot write "
+                    + entity.getJavaType().getSimpleName() + "." + name + " because " + reason);
+        }
+    }
+
+    /** Why the to-one {@code name} has no key column of its own to write, or {@code null}. */
+    private static String ownership(EntityType<?> entity, String name, ForeignKeyLookup lookup, MqCode code) {
         if (!(attribute(entity, name) instanceof SingularAttribute<?, ?> a) || !a.isAssociation()) {
-            return;
+            return null;
         }
         String reason = null;
         String inverse = mappedBy(a);
@@ -265,14 +274,11 @@ final class InsertMetamodel {
                         || alwaysJoined(entity, name, lookup))) {
             reason = "a foreign key column is part of the row's own primary key; " + rewrite(code);
         } else if (key != null && key.access() == ForeignKeyMapping.Access.FORMULA_ONLY) {
-            reason = "a join formula has no writable column; change the attributes the formula reads";
+            reason = FORMULA;
         } else if (key != null && key.access() == ForeignKeyMapping.Access.MIXED) {
             reason = "the key combines columns and formulas; " + rewrite(code);
         }
-        if (reason != null) {
-            throw new ModelQueryDefinitionException(code, column + ": cannot write "
-                    + entity.getJavaType().getSimpleName() + "." + name + " because " + reason);
-        }
+        return reason;
     }
 
     /**
@@ -294,12 +300,7 @@ final class InsertMetamodel {
         if (parts.isEmpty()) {
             problem = "the declared type supplies no writable key parts";
         } else if (key == null) {
-            // Past a to-one Hibernate can write the root's own column instead of the key (D-438).
-            if (!bulk && toOneAbove(entity, name) != null
-                    && lookup.answer(root, name) != ForeignKeyLookup.Answer.UNKNOWN) {
-                problem = "the path crosses a to-one and can write a column of " + root.getSimpleName()
-                        + " outside the foreign key";
-            } else if (bulk && !holdsEntity(column, association) && hasValue.getAsBoolean()
+            if (bulk && !holdsEntity(column, association) && hasValue.getAsBoolean()
                     && idAnswers(entity, name, lookup).stream().anyMatch(answer ->
                             answer == ForeignKeyLookup.Answer.JOINS
                                     || answer == ForeignKeyLookup.Answer.TARGET_JOINED)) {
@@ -421,7 +422,61 @@ final class InsertMetamodel {
      * its type admits nothing else, {@code idPath} that the statement assigns that id, and {@code reference} that a
      * bulk update takes the value for an id.
      */
-    private record Place(boolean open, boolean onlyId, boolean idPath, boolean reference) {}
+    private record Place(boolean open, boolean onlyId, boolean idPath, boolean reference, Nested nested) {}
+
+    /**
+     * What is certain of a value for a to-one past another one: it binds as an entity of {@code target}, and as none
+     * in an insert-select, where the provider can take an id only with {@code byId}. {@code idProblem} says why the
+     * target's id cannot be read. The rest is the provider's to judge (D-439).
+     */
+    private record Nested(Class<?> target, List<Class<?>> types, boolean select, boolean byId, String idProblem,
+            MqCode code, String rewrite) {
+
+        void check(EntityManager em, ColumnField<?, ?, ?> column, String display, Object value, MqCode clause) {
+            boolean entity = mapped(types, value) != null;
+            boolean binds = select ? !entity && byId : canBe(target, types, em, value);
+            if (!binds) {
+                throw new ModelQueryDefinitionException(code, column + ": " + (clause == MqCode.MQ1804
+                        ? "doUpdate(...) assigns" : select ? "an insert-select's set(...) writes" : "an insert writes")
+                        + " the to-one " + display + ", past another to-one, by "
+                        + (!select ? "a value that is no " + target.getSimpleName() + ", which the provider cannot bind"
+                                : entity ? "its entity, which the source select cannot hold"
+                                : "an id, for which the provider reports no foreign key") + "; " + rewrite);
+            }
+            if (idProblem != null) {
+                throw new ModelQueryDefinitionException(clause, column + ": cannot write " + display
+                        + " by value because " + idProblem + "; " + InsertMetamodel.rewrite(clause));
+            }
+        }
+    }
+
+    /** The most specific of the mapped {@code types} that {@code value} is an instance of, or {@code null} for none. */
+    private static Class<?> mapped(List<Class<?>> types, Object value) {
+        Class<?> actual = null;
+        for (Class<?> type : types) {
+            if (type.isInstance(value) && (actual == null || actual.isAssignableFrom(type))) {
+                actual = type;
+            }
+        }
+        return actual;
+    }
+
+    /**
+     * Whether {@code value} is an entity that can be of {@code target}. A proxy has the class it was asked for, which
+     * can be a superclass of its row's: the provider reads which one it is (D-439).
+     */
+    private static boolean canBe(Class<?> target, List<Class<?>> types, EntityManager em, Object value) {
+        Class<?> actual = mapped(types, value);
+        if (actual == null || target.isInstance(value)) {
+            return actual != null;
+        }
+        try {
+            return actual != value.getClass() && actual.isAssignableFrom(target)
+                    && em.getEntityManagerFactory().getPersistenceUnitUtil().getIdentifier(value) != null;
+        } catch (IllegalArgumentException noEntity) {
+            return false;
+        }
+    }
 
     /**
      * A possible route through a supplied value. Subclass members apply only on that branch. {@code direct} says that
@@ -433,6 +488,9 @@ final class InsertMetamodel {
 
         void check(EntityManager em, ColumnField<?, ?, ?> column, Object supplied, MqCode code,
                 ForeignKeyValues values) {
+            if (place.nested != null && supplied != null) {
+                place.nested.check(em, column, display, supplied, code);
+            }
             if (values == null && !direct) {
                 return;
             }
@@ -443,7 +501,7 @@ final class InsertMetamodel {
             if (direct && place.onlyId && place.reference) {
                 throw onlyAnId(column, code);
             }
-            Class<?> entity = target.isInstance(value) ? entityClass(value) : null;
+            Class<?> entity = target.isInstance(value) ? mapped(entities, value) : null;
             if (entity == null) {
                 checkNoTarget(em, column, value, code, values);
                 return;
@@ -465,9 +523,14 @@ final class InsertMetamodel {
                     : values.referencedAttributes(owner, part.path());
             if (references.isEmpty()) {
                 checkUnanswered(em, column, value, null, code);
-            } else if (em.getMetamodel().getEntities().stream().anyMatch(t -> t.getJavaType().isInstance(value))) {
-                throw new ModelQueryDefinitionException(code, column + ": the supplied entity is not one that "
-                        + display + " can reference; " + rewrite(code));
+                return;
+            }
+            List<Class<?>> types = entityTypes(em.getMetamodel());
+            if (mapped(types, value) != null) {
+                if (place.idPath || !canBe(target, types, em, value)) { // no entity binds as an id
+                    throw new ModelQueryDefinitionException(code, column + ": the supplied entity is not one that "
+                            + display + " can reference; " + rewrite(code));
+                }
             } else if (alternate) {
                 throw notEntity(column, code, list(references.get()) + ", which this foreign key references");
             }
@@ -506,8 +569,8 @@ final class InsertMetamodel {
 
         /** An open column admits an id too, refused only where the key needs what no id supplies. */
         private boolean leftToProvider(Object value) {
-            return place.open && !direct && part.members().isEmpty()
-                    && (!target.isInstance(value) || entityClass(value) == null);
+            return place.nested != null ? !target.isInstance(value) : place.open && !direct
+                    && part.members().isEmpty() && (!target.isInstance(value) || mapped(entities, value) == null);
         }
 
         private static boolean managed(EntityManager em, Object value) {
@@ -528,16 +591,6 @@ final class InsertMetamodel {
             return value;
         }
 
-        private Class<?> entityClass(Object value) {
-            Class<?> actual = null;
-            for (Class<?> type : entities) {
-                if (type.isInstance(value) && (actual == null || actual.isAssignableFrom(type))) {
-                    actual = type;
-                }
-            }
-            return actual;
-        }
-
         /** An insert and a conflict action cannot take the entity itself where they assign its id. */
         private String advice(MqCode code, String names) {
             return place.idPath && code != MqCode.MQ1004 && part.members().isEmpty()
@@ -556,15 +609,24 @@ final class InsertMetamodel {
     }
 
     static List<EntityValue> entities(Metamodel model, EntityType<?> entity, ColumnField<?, ?, ?> column,
-            MqCode code, ForeignKeyLookup lookup, List<Class<?>> types) {
+            MqCode code, ForeignKeyLookup lookup, List<Class<?>> types, boolean select) {
         String name = column.name();
-        if (!(attribute(entity, name) instanceof SingularAttribute<?, ?> assigned)) {
+        Named named = code == MqCode.MQ1004 && attribute(entity, name) == null ? null
+                : written(model, entity, column, false);
+        if (named == null || !(named.attribute() instanceof SingularAttribute<?, ?> assigned)) {
             return List.of();
         }
         var parts = new ArrayList<EntityValue>();
         String root = entity.getJavaType().getSimpleName() + ".";
         boolean direct = assigned.isAssociation() && lookup.mapping(entity.getJavaType(), name)
                 .filter(key -> key.columnCount() > 1 && !key.referencesPrimaryKey()).isPresent();
+        if (named.toOne() != null && assigned.isAssociation() && code != MqCode.MQ1004) {
+            // No id is appended to the path, so only the entity binds (D-439).
+            var place = new Place(false, false, false, false,
+                    nested(model, entity, name, named, code, lookup, types, select));
+            collect(model, entity, assigned, name, root, List.of(), parts, direct, types, place, lookup);
+            return parts;
+        }
         Class<?> declared = column.attributeType();
         // A type of both the target and its id says nothing of the value: walk both, each value chooses (R-WRT-55).
         boolean open = open(column, assigned);
@@ -574,7 +636,7 @@ final class InsertMetamodel {
                 && assigned.getType() instanceof EntityType<?> target && !ModelUpdate.byEntity(column, target);
         // Nothing reports the type of a derived id, so nothing rejects its entity in a column of an id either.
         boolean untyped = !direct && (byId || reference) && idType((IdentifiableType<?>) assigned.getType()) == null;
-        var place = new Place(open || untyped, byId && !open, idPath(entity, column), reference);
+        var place = new Place(open || untyped, byId && !open, idPath(entity, column), reference, null);
         if (!byId || open || untyped) {
             collect(model, entity, assigned, name, root, List.of(), parts, direct, types, place, lookup);
         }
@@ -592,6 +654,32 @@ final class InsertMetamodel {
             }
         }
         return List.copyOf(parts);
+    }
+
+    private static Nested nested(Metamodel model, EntityType<?> entity, String name, Named named, MqCode code,
+            ForeignKeyLookup lookup, List<Class<?>> types, boolean select) {
+        Class<?> root = entity.getJavaType();
+        Type<?> type = type(model, named.owner(), named.attribute());
+        Class<?> target = target(model, named.owner(), named.attribute());
+        List<String> ids = type instanceof IdentifiableType<?> keyed ? keyed.getSingularAttributes().stream()
+                .filter(SingularAttribute::isId).flatMap(id -> columnPaths(keyed, id.getName()).stream())
+                .map(id -> name + "." + id).sorted().toList() : List.of();
+        var use = code == MqCode.MQ1804 ? ForeignKeyLookup.WriteUse.CONFLICT_SET : ForeignKeyLookup.WriteUse.INSERT;
+        // Names the id instead only where the provider says that it writes the whole key.
+        String byPath = ids.isEmpty() || ids.stream().anyMatch(path -> lookup.destination(root, path, use)
+                != ForeignKeyLookup.Destination.FOREIGN_KEY) ? null : "write " + ids.stream()
+                        .map(id -> root.getSimpleName() + "." + id).collect(Collectors.joining(", "));
+        String rewrite = select ? byPath == null ? rewrite(code) : byPath
+                : "declare the column as " + target.getSimpleName() + " and pass the entity"
+                        + (byPath == null ? "" : ", or " + byPath);
+        var answer = lookup.answer(root, name);
+        boolean byId = attribute(entity, name) == null || answer == ForeignKeyLookup.Answer.UNKNOWN
+                || lookup.mapping(root, name).isPresent();
+        String idProblem = type instanceof EntityType<?> keyed && lookup.mapping(named.holder().getJavaType(),
+                name.substring(named.toOne().length() + 1)).filter(ForeignKeyMapping::referencesPrimaryKey).isPresent()
+                ? idProblem(keyed, keyed, "", List.of(), lookup, () -> true) : null;
+        return new Nested(target, types, select, byId, idProblem,
+                code == MqCode.MQ1804 && answer.joins() ? MqCode.MQ1002 : code, rewrite);
     }
 
     /** Whether the declared type of {@code column} admits both the target of {@code toOne} and its id. */
@@ -631,7 +719,7 @@ final class InsertMetamodel {
             String path, String root, List<Member> members, List<EntityValue> parts, boolean direct,
             List<Class<?>> types, Place place, ForeignKeyLookup lookup) {
         if (association(attribute)) {
-            Class<?> target = attribute.getJavaType();
+            Class<?> target = place.nested != null ? place.nested.target : attribute.getJavaType();
             List<Class<?>> matching = types.stream()
                     .filter(type -> target.isAssignableFrom(type) || type.isAssignableFrom(target)).toList();
             boolean alternate = lookup.mapping(owner.getJavaType(), path).filter(key -> !key.referencesPrimaryKey())
@@ -735,6 +823,12 @@ final class InsertMetamodel {
                 : bindingType(entity, part.path(), ColumnField.boxed(attribute(entity, part.path()).getJavaType()));
     }
 
+    /** Whether {@code name} ends with a to-one, past another one too. */
+    static boolean isToOne(EntityType<?> entity, String name) {
+        Attribute<?, ?> named = attribute(entity, name);
+        return named != null && named.isAssociation();
+    }
+
     /** The to-one {@code name} names, itself or through embeddables, or {@code null} for any other attribute. */
     static SingularAttribute<?, ?> toOne(EntityType<?> entity, String name) {
         return toOneAbove(entity, name) == null && attribute(entity, name) instanceof SingularAttribute<?, ?> toOne
@@ -815,8 +909,8 @@ final class InsertMetamodel {
      * {@code entity}, not one that only a subclass declares, and goes through no collection: its rows are another
      * table's. The provider would write the root's own column of the same name. A path below an embeddable that a type
      * variable declares is left to the provider, since the metamodel reports the variable's bound.
-     * {@link #checkBelowVariables} checks a conflict update. An insert through another to-one can still
-     * write the root's own column (D-438).
+     * {@link #checkBelowVariables} checks a conflict update. The provider resolves the destination
+     * of each rendered path independently of this metamodel walk (D-439).
      *
      * @throws ModelQueryDefinitionException {@code MQ1002} otherwise (D-422, D-423)
      */
@@ -849,146 +943,170 @@ final class InsertMetamodel {
 
     /**
      * Checks the columns that {@code update} assigns below an embeddable or a to-one that a type variable declares,
-     * which {@link #checkWritePath} leaves to the provider: it would write the root's own column of the name that a
-     * path through a to-one or a collection there ends with, the primary key included. The embeddable, and a to-one's
-     * entity, are those the class declarations give the variable; the rendering, which has only the metamodel's
-     * attributes of the root, assigns a to-one below such an embeddable as its entity, so one there by its target's id
-     * is refused. {@link #checkConflictColumn} holds the rest against the provider's mapping.
+     * which {@link #checkWritePath} leaves to the provider. Class declarations settle the type of the embeddable
+     * or target entity. Rendering sees only the root's metamodel attributes and assigns a to-one below such an
+     * embeddable as its entity, so assigning it by its target's id is refused. {@link #checkDestination} checks
+     * where the provider writes each rendered path through a to-one.
      *
-     * @throws ModelQueryDefinitionException {@code MQ1002} for a path of no attribute, through a collection or a
-     *     to-one past its target's id, or below an embeddable that they do not settle; {@code MQ1804} for a
+     * @throws ModelQueryDefinitionException {@code MQ1002} for a path of no attribute, through a collection
+     *     or below an embeddable that they do not settle; {@code MQ1804} for a
      *     to-one that is the inverse side, or that a value other than its entity or {@code null} is assigned to, and
      *     for one that {@code setFromRow} or {@code setExpression} cannot assign whole (R-WRT-34, D-423)
      */
     static void checkBelowVariables(Metamodel metamodel, EntityType<?> entity, ConflictUpdate.Action<?, ?> update) {
         for (ColumnField<?, ?, ?> column : update.fromRow()) {
-            checkVariableToOne(entity, column, belowVariable(metamodel, entity, column), "setFromRow(...)",
+            checkVariableToOne(metamodel, entity, column, written(metamodel, entity, column, true), "setFromRow(...)",
                     !update.where().isEmpty());
         }
         for (Assignment<?, ?> assignment : update.assignments()) {
-            Below below = belowVariable(metamodel, entity, assignment.column());
+            Named named = written(metamodel, entity, assignment.column(), true);
             if (!(assignment instanceof Assignment.Null<?, ?>)) {
-                checkVariableToOne(entity, assignment.column(), below, assignment instanceof Assignment.Value<?, ?>
-                        ? null : "setExpression(...)", false);
+                checkVariableToOne(metamodel, entity, assignment.column(), named,
+                        assignment instanceof Assignment.Value<?, ?> ? null : "setExpression(...)", false);
             }
         }
     }
 
     /**
-     * An attribute below an embeddable that a type variable declares, with the embeddable that has it and, for a
-     * to-one, the class of its {@link #target}.
+     * What a path names once the class declarations settle its type variables, of which the metamodel has the bound:
+     * {@code attribute} of {@code owner}, the collection at {@code end} that it goes through, or {@code null} for none.
+     * {@code toOnes} are the to-ones it goes through, {@code holder} the target of the last one, or the root, and
+     * {@code unsettled} the last attribute on it whose type nothing tells.
      */
-    private record Below(ManagedType<?> owner, Attribute<?, ?> attribute, Class<?> target) {}
+    private record Named(ManagedType<?> owner, Attribute<?, ?> attribute, String end, List<String> toOnes,
+            ManagedType<?> holder, String unsettled) {
 
-    /**
-     * The attribute that {@code column}, which a conflict update assigns, names where the metamodel of {@code entity}
-     * has none, for a type variable on the way; {@code null} for a column it has one for, and for a path past a to-one:
-     * its target's id, or any path where the declarations settle no target that has one, which
-     * {@link #checkConflictColumn} then holds against the provider's mapping.
-     *
-     * @throws ModelQueryDefinitionException as {@link #checkBelowVariables} states for a path and an inverse side
-     */
-    private static Below belowVariable(Metamodel metamodel, EntityType<?> entity, ColumnField<?, ?, ?> column) {
-        String name = column.name();
-        if (attribute(entity, name) != null) {
-            return null;
+        String toOne() {
+            return toOnes.isEmpty() ? null : toOnes.get(toOnes.size() - 1);
         }
-        String root = entity.getJavaType().getSimpleName();
+    }
+
+    private static Named named(Metamodel metamodel, EntityType<?> entity, String path) {
         ManagedType<?> owner = entity;
-        int start = 0;
-        for (int dot = name.indexOf('.'); dot > 0; dot = name.indexOf('.', start)) {
-            String path = name.substring(0, dot);
-            Attribute<?, ?> crossed = attribute(owner, name.substring(start, dot));
-            if (crossed == null) {
-                throw noAttribute(column, root);
+        ManagedType<?> holder = entity;
+        var toOnes = new ArrayList<String>();
+        String unsettled = null;
+        for (int start = 0;;) {
+            int dot = path.indexOf('.', start);
+            String end = dot < 0 ? path : path.substring(0, dot);
+            Attribute<?, ?> found = owner == null ? null : attribute(owner, end.substring(start));
+            if (dot < 0 || found == null || found instanceof PluralAttribute) {
+                return new Named(owner, found, end, toOnes, holder, unsettled);
             }
-            if (crossed instanceof PluralAttribute) {
-                throw throughCollection(column, root, path);
+            if (settled(metamodel, owner, found) == null) {
+                unsettled = end;
             }
-            if (crossed.isAssociation()) {
-                String below = name.substring(dot + 1);
-                Set<String> ids = idPaths(target(metamodel, owner, crossed));
-                if (!ids.isEmpty() && ids.stream().noneMatch(id -> oneWritesTheOther(id, below))) {
-                    throw new ModelQueryDefinitionException(MqCode.MQ1002, column + ": doUpdate(...) assigns " + root
-                            + "." + name + ", an attribute across the association " + root + "." + path + " that is "
-                            + "not its target's id; it writes only the stored row's own columns, so assign " + root
-                            + "." + path + " by its entity");
-                }
-                return null;
-            }
-            if (genericType(crossed.getJavaMember()) instanceof TypeVariable<?> variable) {
-                owner = embeddable(metamodel, given(owner, crossed));
-                if (owner == null) {
-                    throw new ModelQueryDefinitionException(MqCode.MQ1002, column + ": doUpdate(...) assigns " + root
-                            + "." + name + ", below " + root + "." + path + ", whose type is the type variable "
-                            + variable + ", which no superclass declaration settles, so the engine cannot tell which "
-                            + "column that is");
-                }
-            } else if (valueType(crossed) instanceof ManagedType<?> next) {
-                owner = next;
-            } else {
-                throw noAttribute(column, root);
+            owner = type(metamodel, owner, found) instanceof ManagedType<?> next ? next : null;
+            if (found.isAssociation()) {
+                toOnes.add(end);
+                holder = owner;
+                unsettled = owner == null ? end : unsettled;
             }
             start = dot + 1;
         }
-        Attribute<?, ?> named = attribute(owner, name.substring(start));
-        if (named == null) {
+    }
+
+    /**
+     * The attribute of {@code entity} that {@code column} writes, or {@code null} where nothing tells and the provider
+     * decides, and on {@code conflict} for one the metamodel reports, which has its own checks (D-439).
+     *
+     * @throws ModelQueryDefinitionException {@code MQ1002} for one through a collection, and on {@code conflict} for
+     *     no attribute and as {@link #checkBelowVariables} states for a path and an inverse side
+     */
+    private static Named written(Metamodel metamodel, EntityType<?> entity, ColumnField<?, ?, ?> column,
+            boolean conflict) {
+        if (conflict && attribute(entity, column.name()) != null) {
+            return null;
+        }
+        String root = entity.getJavaType().getSimpleName();
+        Named named = named(metamodel, entity, column.name());
+        if (named.attribute() != null && !named.end().equals(column.name())) {
+            throw throughCollection(column, root, named.end());
+        }
+        if (!conflict) {
+            // The provider rejects a path of no attribute, and knows the target where XML overrides an annotation.
+            return named.attribute() == null ? null : named;
+        }
+        if (named.attribute() == null && named.unsettled() == null) {
             throw noAttribute(column, root);
         }
-        refuseInverseSide(entity, column, named);
-        return new Below(owner, named, named.isAssociation() ? target(metamodel, owner, named).getJavaType() : null);
+        if (named.attribute() == null && !named.unsettled().equals(named.toOne())) {
+            throw new ModelQueryDefinitionException(MqCode.MQ1002, column + ": doUpdate(...) assigns " + root + "."
+                    + column.name() + ", below " + root + "." + named.unsettled() + ", whose type is the type variable "
+                    + genericType(named(metamodel, entity, named.unsettled()).attribute().getJavaMember())
+                    + ", which no superclass declaration settles, so the engine cannot tell which column that is");
+        }
+        refuseInverseSide(entity, column, named.attribute());
+        return named.attribute() == null ? null : named;
+    }
+
+    /** What {@link #settled} tells of {@code attribute} of {@code owner}, or else what the metamodel reports. */
+    private static Type<?> type(Metamodel metamodel, ManagedType<?> owner, Attribute<?, ?> attribute) {
+        Type<?> settled = settled(metamodel, owner, attribute);
+        return settled == null ? valueType(attribute) : settled;
     }
 
     /**
-     * What the to-one {@code toOne} of {@code owner} references: the entity that the class declarations give the type
-     * variable it is declared by, of which the metamodel reports the bound, or else what the metamodel reports.
+     * The type of {@code attribute} of {@code owner}, or of its target. For one that a type variable declares the
+     * metamodel reports the variable's bound, so it is the entity or embeddable that the declarations name, and
+     * {@code null} where they name none, or for a to-one mapped in XML, where only the provider knows the target
+     * (D-439).
      */
-    private static Type<?> target(Metamodel metamodel, ManagedType<?> owner, Attribute<?, ?> toOne) {
-        Class<?> given = genericType(toOne.getJavaMember()) instanceof TypeVariable<?> ? given(owner, toOne) : null;
+    private static Type<?> settled(Metamodel metamodel, ManagedType<?> owner, Attribute<?, ?> attribute) {
+        if (!(genericType(attribute.getJavaMember()) instanceof TypeVariable<?>)
+                || attribute.getPersistentAttributeType() == Attribute.PersistentAttributeType.BASIC) {
+            return valueType(attribute);
+        }
+        Class<?> declared = attribute.isAssociation() && targetEntity(attribute) == null ? null
+                : declared(owner, attribute);
         try {
-            return given == null ? valueType(toOne) : metamodel.entity(given);
-        } catch (IllegalArgumentException e) {
-            return valueType(toOne); // no entity, as an interface beside a targetEntity
+            Type<?> type = declared == null ? null : metamodel.managedType(declared);
+            return type instanceof EntityType<?> || type instanceof EmbeddableType<?> ? type : null;
+        } catch (IllegalArgumentException unmapped) {
+            return null;
         }
     }
 
-    /** The paths of {@code target}'s id attributes, as {@link #columnPaths} has them; empty where it reports none. */
-    private static Set<String> idPaths(Type<?> target) {
-        var paths = new TreeSet<String>();
-        if (target instanceof IdentifiableType<?> identifiable) {
-            identifiable.getSingularAttributes().stream().filter(SingularAttribute::isId)
-                    .forEach(id -> addColumnPaths(id.getName(), id, paths));
-        }
-        return paths;
+    /** The {@code targetEntity} of {@code attribute}, or else what the class declarations give its type variable. */
+    private static Class<?> declared(ManagedType<?> owner, Attribute<?, ?> attribute) {
+        Class<?> target = targetEntity(attribute);
+        return target == null || target == void.class ? given(owner, attribute) : target;
     }
 
-    /** The embeddable {@code type}, or {@code null} for none. */
-    private static EmbeddableType<?> embeddable(Metamodel metamodel, Class<?> type) {
-        try {
-            return type == null ? null : metamodel.embeddable(type);
-        } catch (IllegalArgumentException e) {
-            return null; // no embeddable
-        }
+    /** {@code void} for an annotated to-one that names none, {@code null} for one without the annotation. */
+    private static Class<?> targetEntity(Attribute<?, ?> attribute) {
+        var member = (AnnotatedElement) attribute.getJavaMember();
+        var one = member.getAnnotation(OneToOne.class);
+        var many = member.getAnnotation(ManyToOne.class);
+        return one != null ? one.targetEntity() : many != null ? many.targetEntity() : null;
+    }
+
+    /** The class that an entity {@code toOne} of {@code owner} references is of, as far as anything tells. */
+    private static Class<?> target(Metamodel metamodel, ManagedType<?> owner, Attribute<?, ?> toOne) {
+        Class<?> declared = settled(metamodel, owner, toOne) == null ? declared(owner, toOne) : null;
+        return declared == null ? type(metamodel, owner, toOne).getJavaType() : declared;
     }
 
     /**
-     * Checks {@code below}, which {@code column} assigns, where it is a to-one: {@code copy} names the clause that
-     * assigns it an expression of a row's, {@code null} for a value, and {@code conditional} is whether that is
-     * {@code setFromRow} under a {@code where} ({@link #checkConflictCopy}).
+     * Checks {@code named}, which {@code column} assigns, where it is a to-one of the embeddable: {@code copy} names
+     * the clause that assigns it an expression of a row's, {@code null} for a value, and {@code conditional} is whether
+     * that is {@code setFromRow} under a {@code where} ({@link #checkConflictCopy}).
      */
-    private static void checkVariableToOne(EntityType<?> entity, ColumnField<?, ?, ?> column, Below below, String copy,
-            boolean conditional) {
-        if (below == null || !(below.attribute() instanceof SingularAttribute<?, ?> toOne) || !toOne.isAssociation()) {
+    private static void checkVariableToOne(Metamodel metamodel, EntityType<?> entity, ColumnField<?, ?, ?> column,
+            Named named, String copy, boolean conditional) {
+        // Past another to-one the provider assigns an id or an expression to the outer key's column (D-439).
+        if (named == null || named.toOne() != null || !(named.attribute() instanceof SingularAttribute<?, ?> toOne)
+                || !toOne.isAssociation()) {
             return;
         }
+        Class<?> target = target(metamodel, named.owner(), toOne);
         String path = entity.getJavaType().getSimpleName() + "." + column.name();
-        if (!holdsEntity(column, below.target())) {
+        if (!holdsEntity(column, target)) {
             throw new ModelQueryDefinitionException(MqCode.MQ1804, column + ": doUpdate(...) assigns the to-one "
                     + path + " by another type than its entity, below an embeddable whose type is a type variable, "
-                    + "where the provider takes only its entity; declare the column as "
-                    + below.target().getSimpleName());
+                    + "where the provider takes only its entity; declare the column as " + target.getSimpleName());
         }
-        if (conditional || copy != null && severalColumns(below.owner(), toOne.getName())) {
+        if (conditional || copy != null && severalColumns(named.owner(), toOne.getName())) {
             throw new ModelQueryDefinitionException(MqCode.MQ1804, column + ": doUpdate(...) assigns the to-one "
                     + path + " with " + copy + ", below an embeddable whose type is a type variable, where the engine "
                     + "cannot assign it by its target's id" + (conditional ? " under a where(...)" : ", though its "
@@ -1395,7 +1513,7 @@ final class InsertMetamodel {
      * <p>The metamodel does not show what a foreign key references, so a path through a to-one past its target's id
      * ({@code part.name}) stands for itself, and a to-one whose {@code referencedColumnName} is another attribute's
      * column for the {@code @Id} attributes. A conflict update compares those once the provider has told which are
-     * foreign key columns ({@link #checkConflictColumn}, {@link #oneWritesTheOther}).
+     * foreign key columns ({@link #checkDestination}, {@link #oneWritesTheOther}).
      */
     static Set<String> columnPaths(ManagedType<?> entity, String name) {
         var paths = new TreeSet<String>();
@@ -1491,50 +1609,95 @@ final class InsertMetamodel {
     /**
      * Whether two attribute paths of one entity write a column in common: when they are equal or one goes on from the
      * other, as {@code place} and {@code place.city} do, or a to-one and its target's id. A path below a to-one must be
-     * a column of its foreign key, as {@link #checkConflictColumn} checks an assigned one.
+     * a column of its foreign key, as {@link #checkDestination} checks for each binding.
      */
     static boolean oneWritesTheOther(String a, String b) {
         return a.equals(b) || a.startsWith(b + ".") || b.startsWith(a + ".");
     }
 
-    /**
-     * Checks that {@code column}, which a conflict update assigns, writes a column of {@code entity} where it goes
-     * through a to-one: the provider renders any other attribute of the target as the root's own column of that name.
-     * A to-one assigned as an entity is written by its mapping, unless its {@code mappedBy} says the target holds the
-     * foreign key (R-WRT-34, D-421). Below an embeddable that a type variable declares, the to-ones are those that
-     * {@code lookup} knows ({@link #checkBelowVariables}).
-     *
-     * @throws ModelQueryDefinitionException {@code MQ1002} for a path below a to-one that {@code lookup} does not
-     *     report as a foreign key column, one of the target's id excepted where it cannot tell; {@code MQ1804} for a
-     *     to-one assigned by its target's id that {@code lookup} reports is no column of {@code entity}, and for one
-     *     assigned as an entity that is the inverse side or whose target the provider always joins
-     */
+    /** Ask about the actual target of each binding, including split keys and paths hidden by a type variable. */
+    static void checkDestination(Metamodel metamodel, EntityType<?> entity, ColumnField<?, ?, ?> column, String path,
+            ForeignKeyLookup lookup, ForeignKeyLookup.WriteUse use) {
+        Class<?> root = entity.getJavaType();
+        String name = column.name();
+        String above = toOneAbove(entity, name);
+        // A to-one of the root itself keeps its own checks, which name the attribute its key references.
+        if (above == null && attribute(entity, name) != null
+                || lookup.destination(root, path, use) != ForeignKeyLookup.Destination.NOT_FOREIGN_KEY) {
+            return;
+        }
+        boolean insert = use == ForeignKeyLookup.WriteUse.INSERT;
+        MqCode code = insert ? MqCode.MQ1801 : MqCode.MQ1002;
+        // Keep the diagnostic for an entity-valued key part (D-433).
+        if (!insert && above != null && attribute(entity, name) instanceof SingularAttribute<?, ?> part
+                && part.isAssociation()
+                && columnPaths(entity, above).stream().anyMatch(id -> oneWritesTheOther(id, name))
+                && lookup.answer(root, above) == ForeignKeyLookup.Answer.LOCAL_COLUMN
+                && lookup.answer(root, name) == ForeignKeyLookup.Answer.TARGET_JOINED) {
+            code = MqCode.MQ1804;
+        }
+        throw new ModelQueryDefinitionException(code, column
+                + (insert ? ": an insert writes " : ": doUpdate(...) assigns ")
+                + root.getSimpleName() + "." + path + ", but no foreign key column of " + root.getSimpleName()
+                + " holds that attribute for this write" + notHeld(metamodel, entity, path, lookup, use, code));
+    }
+
+    /** Why no key column holds {@code path}, and the write that does what the caller can have meant (D-439). */
+    private static String notHeld(Metamodel metamodel, EntityType<?> entity, String path, ForeignKeyLookup lookup,
+            ForeignKeyLookup.WriteUse use, MqCode code) {
+        Class<?> type = entity.getJavaType();
+        String root = type.getSimpleName() + ".";
+        List<String> toOnes = named(metamodel, entity, path).toOnes();
+        if (toOnes.isEmpty()) {
+            return "; " + rewrite(code);
+        }
+        var key = lookup.mapping(type, toOnes.get(0)).orElse(null);
+        if (use == ForeignKeyLookup.WriteUse.INSERT && key != null
+                && key.storage() == ForeignKeyMapping.Storage.DOCUMENT) {
+            return ": the provider writes it as the whole document that has the key; insert the document "
+                    + root + head(path) + " with a parameterized native insert";
+        }
+        if (key != null && key.access() == ForeignKeyMapping.Access.FORMULA_ONLY && !key.referencesPrimaryKey()) {
+            return ": " + FORMULA;
+        }
+        // Follow the parts the key holds to the to-one whose target alone stores the attribute.
+        int last = 0;
+        while (last + 1 < toOnes.size() && lookup.destination(type, toOnes.get(last + 1), use)
+                == ForeignKeyLookup.Destination.FOREIGN_KEY) {
+            last++;
+        }
+        String toOne = toOnes.get(last);
+        String part = last + 1 < toOnes.size() ? toOnes.get(last + 1) : path;
+        Named named = named(metamodel, entity, part);
+        String inverse = mappedBy(named.attribute());
+        if (!inverse.isEmpty()) {
+            return ": " + root + part + " is the inverse side, which has no foreign key column; write it on the owning "
+                    + "side, " + inverse + " of its target";
+        }
+        String reason = ownership(entity, toOne, lookup, code);
+        if (named.attribute() != null) {
+            String target = named.holder().getJavaType().getSimpleName();
+            if (named.attribute() instanceof PluralAttribute) {
+                return ": " + root + part + " is a collection, whose rows are another table's; change it on the "
+                        + target + " that " + root + toOne + " references, or write that table";
+            }
+            if (attribute(named.holder(), head(part.substring(toOne.length() + 1)))
+                    instanceof SingularAttribute<?, ?> own && !own.isId()
+                    && !annotated(own, Set.of("jakarta.persistence.MapsId"))) {
+                return ": it is stored with the " + target + " that " + root + toOne + " references; update " + target
+                        + " itself to change it" + (reason == null ? ", or assign " + root + toOne
+                                + " to reference another" : "");
+            }
+        }
+        return last > 0 || reason == null ? "; " + rewrite(code) : ": " + reason;
+    }
+
+    /** Checks the association itself. Paths through one are checked by {@link #checkDestination}. */
     static void checkConflictColumn(EntityType<?> entity, ColumnField<?, ?, ?> column, ForeignKeyLookup lookup,
             boolean hasValue, boolean setNull) {
         String name = column.name();
-        String root = entity.getJavaType().getSimpleName();
         boolean named = attribute(entity, name) != null;
-        String toOne = named ? toOneAbove(entity, name) : toOneAbove(entity, name, lookup);
-        if (toOne != null) {
-            ForeignKeyLookup.Answer answer = lookup.answer(entity.getJavaType(), name);
-            boolean id = columnPaths(entity, toOne).stream().anyMatch(path -> oneWritesTheOther(path, name));
-            // A joined to-one in a local key already failed the copy width check (MQ1804, D-433).
-            if (id && answer == ForeignKeyLookup.Answer.TARGET_JOINED
-                    && attribute(entity, name) instanceof SingularAttribute<?, ?> part && part.isAssociation()
-                    && lookup.answer(entity.getJavaType(), toOne) == ForeignKeyLookup.Answer.LOCAL_COLUMN) {
-                throw new ModelQueryDefinitionException(MqCode.MQ1804, column + ": doUpdate(...) assigns " + root
-                        + "." + name + ", a key part whose target the provider always joins; " + NATIVE_UPDATE);
-            }
-            if (answer.joins() || answer == ForeignKeyLookup.Answer.UNKNOWN && !id) {
-                throw new ModelQueryDefinitionException(MqCode.MQ1002, column + ": doUpdate(...) assigns " + root + "."
-                        + name + ", an attribute across the association " + root + "." + toOne + ", and "
-                        + (answer == ForeignKeyLookup.Answer.TARGET_JOINED
-                                ? "the provider always joins its target, as a soft-deleted one"
-                                : answer.joins() ? "the provider reports that no foreign key column of " + root
-                                        + " holds it"
-                                : "the provider cannot tell whether a foreign key column of " + root + " holds it")
-                        + "; it writes only the stored row's own columns");
-            }
+        if ((named ? toOneAbove(entity, name) : toOneAbove(entity, name, lookup)) != null) {
             return;
         }
         // Asked here of a to-one whose type is a type variable too, which the metamodel reports no entity for
@@ -1642,6 +1805,9 @@ final class InsertMetamodel {
     }
 
     enum Copy { FROM_ROW, EXPRESSION, BULK }
+
+    private static final String FORMULA = "a join formula has no writable column; change the attributes the formula "
+            + "reads";
 
     private static final String NATIVE_UPDATE = "use a parameterized native update that sets every foreign key column";
 

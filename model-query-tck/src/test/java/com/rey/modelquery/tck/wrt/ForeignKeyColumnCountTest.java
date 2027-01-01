@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import com.rey.modelquery.core.ColumnField;
 import com.rey.modelquery.core.CopyWidthAssertions;
 import com.rey.modelquery.core.ForeignKeyLookup;
+import com.rey.modelquery.core.ForeignKeyLookup.Destination;
+import com.rey.modelquery.core.ForeignKeyLookup.WriteUse;
 import com.rey.modelquery.core.ForeignKeyMapping;
 import com.rey.modelquery.core.ForeignKeyMapping.Access;
 import com.rey.modelquery.core.ForeignKeyMapping.Storage;
@@ -89,6 +91,22 @@ class ForeignKeyColumnCountTest {
             }
         }
         try (var sf = cfg.buildSessionFactory()) {
+            for (var use : WriteUse.values()) {
+                for (String path : List.of("formulaOnly.id", "mixed.id.b", "linked.id", "plain.inverse.id")) {
+                    assertThat(provider.foreignKeyDestination(sf, Owner.class, path, use))
+                            .as(path).isEqualTo(Destination.NOT_FOREIGN_KEY);
+                }
+                assertThat(provider.foreignKeyDestination(sf, Owner.class, "mixed.id.a", use))
+                        .isEqualTo(Destination.FOREIGN_KEY);
+                for (String path : List.of("target.linkOwner", "target.linkOwner.id", "target.inverse")) {
+                    assertThat(provider.foreignKeyDestination(sf, SingleRef.class, path, use))
+                            .as(path).isEqualTo(Destination.NOT_FOREIGN_KEY);
+                }
+                assertThat(provider.foreignKeyDestination(sf, Plain.class, "inverse.id", use))
+                        .isEqualTo(Destination.NOT_FOREIGN_KEY);
+                assertThat(provider.foreignKeyDestination(sf, Bag.class, "places.target.id.a", use))
+                        .isEqualTo(Destination.NOT_FOREIGN_KEY);
+            }
             width(sf, SingleRef.class, "target", "single_ref", 1);
             width(sf, PairRef.class, "target", "pair_ref", 2);
             width(sf, CompoundRef.class, "target", "compound_ref", 2);
@@ -154,11 +172,13 @@ class ForeignKeyColumnCountTest {
                         .hasMessageContainingAll("MQ1804", "setFromRow", advice),
                 () -> assertThatThrownBy(() -> ValuesInsert.builder(columns, Long.class, List.of(1L)).onConflict(id)
                         .doUpdate(u -> u.setExpression(any, (stored, incoming, cb) -> stored)).anyUniqueKey().build()
-                        .checkForeignKeys(sf.getCriteriaBuilder(), RenderOptions.portable(), lookup(sf)))
+                        .checkForeignKeys(sf.getCriteriaBuilder(), RenderOptions.portable(), sf.getMetamodel(),
+                                lookup(sf)))
                         .hasMessageContainingAll("MQ1804", "setExpression", advice),
                 () -> assertThatThrownBy(() -> ValuesInsert.builder(columns, Long.class, List.of(1L)).onConflict(id)
                         .doUpdate(u -> u.setExpression(any, (stored, incoming, cb) -> incoming)).anyUniqueKey().build()
-                        .checkForeignKeys(sf.getCriteriaBuilder(), RenderOptions.portable(), lookup(sf)))
+                        .checkForeignKeys(sf.getCriteriaBuilder(), RenderOptions.portable(), sf.getMetamodel(),
+                                lookup(sf)))
                         .hasMessageContainingAll("MQ1804", "setExpression", advice),
                 () -> assertThatThrownBy(() -> bulk.checkForeignKeys(sf.getCriteriaBuilder(),
                         RenderOptions.portable(), (type, key) -> null, lookup(sf)))
@@ -182,7 +202,7 @@ class ForeignKeyColumnCountTest {
         var columns = InsertColumns.<Long, E>of(root).addKey(id, row -> row).add(part, row -> null);
         var insert = ValuesInsert.builder(columns, Long.class, List.of(1L)).onConflict(id)
                 .doUpdate(u -> u.setFromRow(part)).anyUniqueKey().build();
-        insert.checkForeignKeys(sf.getCriteriaBuilder(), RenderOptions.portable(), lookup(sf));
+        insert.checkForeignKeys(sf.getCriteriaBuilder(), RenderOptions.portable(), sf.getMetamodel(), lookup(sf));
     }
 
     private OptionalInt width(EntityManagerFactory sf, Class<?> entity, String path) {
@@ -257,6 +277,12 @@ class ForeignKeyColumnCountTest {
                 .setProperty("hibernate.boot.allow_jdbc_metadata_access", "false")
                 .setProperty("hibernate.dialect", "org.hibernate.dialect.PostgreSQLDialect");
         try (var sf = cfg.buildSessionFactory()) {
+            for (var use : WriteUse.values()) {
+                assertThat(provider.foreignKeyDestination(sf, Aggregates.class, "json.place.target.id.a", use))
+                        .isEqualTo(use == WriteUse.INSERT ? Destination.NOT_FOREIGN_KEY : Destination.FOREIGN_KEY);
+                assertThat(provider.foreignKeyDestination(sf, Aggregates.class, "detail.record.target.id.a", use))
+                        .isEqualTo(Destination.FOREIGN_KEY);
+            }
             var member = new ForeignKeyMapping(2, true, false, Storage.DOCUMENT);
             assertAll(() -> assertThat(provider.foreignKeyMapping(sf, Aggregates.class, "json.place.target"))
                             .as("JSON").contains(member),

@@ -74,7 +74,8 @@ class OneForeignKeyTest {
         var a = fake(SingularAttribute.class, Map.of("getName", "a", "isId", true));
         var b = fake(SingularAttribute.class, Map.of("getName", "b", "isId", true));
         var partId = fake(SingularAttribute.class, Map.of("getName", "id", "isId", true, "getType",
-                fake(EmbeddableType.class, Map.of("getSingularAttributes", Set.of(a, b), "getAttribute", plain))));
+                fake(EmbeddableType.class, Map.of("getSingularAttributes", Set.of(a, b),
+                        "getAttributes", Set.of(a, b), "getJavaType", Object.class, "getAttribute", plain))));
         var part = toOne("part", fake(EntityType.class, Map.of("hasSingleIdAttribute", true,
                 "getSingularAttributes", Set.of(partId, city),
                 "getAttribute", (Function<Object[], Object>) args -> args[0].equals("id") ? partId : plain)));
@@ -278,20 +279,12 @@ class OneForeignKeyTest {
     }
 
     @Test
-    void ac_wrt_56_where_the_provider_cannot_tell_a_do_update_writes_a_to_one_and_its_targets_id_only() {
+    void ac_wrt_56_an_unanswered_destination_adds_no_refusal_even_past_the_target_id() {
         for (String path : List.of("status", "place", "place.city", "buyer", "buyer.code", "place.buyer",
-                "place.buyer.code", "part", "part.id", "part.id.a", "lot", "lot.a")) {
+                "place.buyer.code", "part", "part.id", "part.id.a", "lot", "lot.a", "buyer.name",
+                "place.buyer.name", "part.name", "lot.name")) {
             assertThatCode(() -> checkForeignKeys(ID, u -> u.setNull(column(path)), Map.of())).as(path)
                     .doesNotThrowAnyException();
-        }
-        for (String path : List.of("buyer.name", "place.buyer.name", "part.name", "lot.name")) {
-            assertThatThrownBy(() -> checkForeignKeys(ID, u -> u.setNull(column(path)), Map.of())).as(path)
-                    .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
-                            e -> assertThat(e.code()).isEqualTo(MqCode.MQ1002))
-                    .hasMessage("MQ1002: NewSale." + path + ": doUpdate(...) assigns Sale." + path + ", an attribute "
-                            + "across the association Sale." + path.substring(0, path.lastIndexOf('.')) + ", and the "
-                            + "provider cannot tell whether a foreign key column of Sale holds it; it writes only the "
-                            + "stored row's own columns");
         }
     }
 
@@ -313,11 +306,9 @@ class OneForeignKeyTest {
                 .hasMessage("MQ1804: NewSale.part: doUpdate(...) assigns the to-one Sale.part by its target's id, but "
                         + "the provider reports that no foreign key column of Sale it can write holds that id; use a "
                         + "parameterized native update that sets every foreign key column");
-        assertThatThrownBy(() -> checkForeignKeys(ID, u -> u.set(column("part.id"), "x"), toCity))
-                .isInstanceOf(ModelQueryDefinitionException.class)
-                .hasMessage("MQ1002: NewSale.part.id: doUpdate(...) assigns Sale.part.id, an attribute across the "
-                        + "association Sale.part, and the provider reports that no foreign key column of Sale holds "
-                        + "it; it writes only the stored row's own columns");
+        // The read classification alone cannot establish the destination of this explicit path.
+        assertThatCode(() -> checkForeignKeys(ID, u -> u.set(column("part.id"), "x"), toCity))
+                .doesNotThrowAnyException();
     }
 
     @Test
@@ -671,7 +662,7 @@ class OneForeignKeyTest {
             Function<ConflictUpdate<Sale, NewSale>, ConflictUpdate.Action<Sale, NewSale>> update,
             Map<String, ForeignKeyLookup.Answer> answers) {
         var buyer = key == ID ? BUYER : column(key.name());
-        upsert(buyer, key, update).checkConflictForeignKeys(METAMODEL.entity(Sale.class),
+        upsert(buyer, key, update).checkConflictForeignKeys(METAMODEL, METAMODEL.entity(Sale.class),
                 (entity, path) -> answers.getOrDefault(path, ForeignKeyLookup.Answer.UNKNOWN));
     }
 

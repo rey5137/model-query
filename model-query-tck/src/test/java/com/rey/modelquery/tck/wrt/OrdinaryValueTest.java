@@ -122,10 +122,10 @@ class OrdinaryValueTest {
         var narrow = new Report(1, ForeignKeyLookup.Answer.LOCAL_COLUMN);
         var unknown = new Report(2, ForeignKeyLookup.Answer.UNKNOWN);
         sql.clear();
-        assertThatThrownBy(() -> split.checkForeignKeys(cb, options, narrow))
+        assertThatThrownBy(() -> split.checkForeignKeys(cb, options, sf.getMetamodel(), narrow))
                 .hasMessageContainingAll("MQ1801", "parts cover 2", "foreign key has 1", "native insert");
         // No locality answer contradicts the two reported columns.
-        split.checkForeignKeys(cb, options, unknown);
+        split.checkForeignKeys(cb, options, sf.getMetamodel(), unknown);
         assertThat(sql).isEmpty();
         sf.inTransaction(s -> {
             assertThat(s.createNativeMutationQuery("insert into mq_vk_plain(id,fa,fb) values (8,:a,:b)")
@@ -301,7 +301,8 @@ class OrdinaryValueTest {
             var executor = ModelQueryExecutor.create(s, ByClass.class, ModelQueryConfig.defaults());
             sql.clear();
             ForeignKeyLookup absent = (type, path) -> ForeignKeyLookup.Answer.UNKNOWN;
-            assertThatThrownBy(() -> rows.checkForeignKeys(s.getCriteriaBuilder(), RenderOptions.portable(), absent))
+            assertThatThrownBy(() -> rows.checkForeignKeys(s.getCriteriaBuilder(), RenderOptions.portable(),
+                    s.getMetamodel(), absent))
                     .hasMessageContainingAll("MQ1801", "no writable key parts");
             assertThatThrownBy(() -> executor.insert(rows))
                     .hasMessageContainingAll("MQ1801", "no writable key parts", "parameterized native insert");

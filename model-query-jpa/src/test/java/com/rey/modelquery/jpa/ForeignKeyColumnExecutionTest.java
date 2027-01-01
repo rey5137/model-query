@@ -112,8 +112,8 @@ class ForeignKeyColumnExecutionTest {
             assertThatThrownBy(() -> executor.insert(insert)).hasMessageContaining("MQ4009");
             ForeignKeyLookup uncounted = (type, path) -> ForeignKeyLookup.Answer.LOCAL_COLUMN;
             var cb = em.getCriteriaBuilder();
-            insert.checkForeignKeys(cb, RenderOptions.portable(), uncounted);
-            conflict.checkForeignKeys(cb, RenderOptions.portable(), uncounted);
+            insert.checkForeignKeys(cb, RenderOptions.portable(), em.getMetamodel(), uncounted);
+            conflict.checkForeignKeys(cb, RenderOptions.portable(), em.getMetamodel(), uncounted);
         });
         assertThat(SQL).isEmpty();
         inTransaction(answering, em -> {

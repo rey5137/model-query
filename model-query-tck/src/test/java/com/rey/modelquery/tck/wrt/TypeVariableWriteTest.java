@@ -64,12 +64,12 @@ class TypeVariableWriteTest {
                 String spot = entity == NestedShelf.class ? "outer.spot." : "spot.";
                 for (String owner : List.of(spot, spot + "inner.")) {
                     refused(p, entity, owner + "own.status", String.class, "BAD", MqCode.MQ1002,
-                            "an attribute across the association " + entity.getSimpleName() + "." + owner + "own");
+                            "no foreign key column");
                     refused(p, entity, owner + "items.sku", String.class, "BAD", MqCode.MQ1002,
                             "through the collection " + entity.getSimpleName() + "." + owner + "items");
                     refused(p, entity, owner + "hidden", Hidden.class, soft, MqCode.MQ1804, "holds its target's id");
                     refused(p, entity, owner + "hidden.id", Long.class, 9L, MqCode.MQ1002,
-                            "the provider always joins its target");
+                            "no foreign key column");
                     refused(p, entity, owner + "coded.id", Long.class, 7L, MqCode.MQ1002, "no foreign key column");
                     refused(p, entity, owner + "coded.status", String.class, "BAD", MqCode.MQ1002, "coded");
                     refused(p, entity, owner + "noSuch", String.class, "BAD", MqCode.MQ1002, "no attribute");
@@ -184,6 +184,7 @@ class TypeVariableWriteTest {
         try (InsertProbes p = openLinks(db)) {
             for (Class<?> entity : LINKED) {
                 idWritten(p, entity, path(entity) + "link.id", Long.class, 7L, "link_id", "7");
+                idWritten(p, entity, path(entity) + "coded.code", Long.class, 70L, "link_code", "70");
                 idWritten(p, entity, path(entity) + "pair.id.a", Long.class, 1L, "pair_a, pair_b", "1|null");
                 idWritten(p, entity, path(entity) + "pair.id", PairKey.class, new PairKey(1L, 2L), "pair_a, pair_b",
                         "1|2");
@@ -198,14 +199,12 @@ class TypeVariableWriteTest {
             for (Class<?> entity : LINKED) {
                 String owner = path(entity);
                 for (String path : List.of("link.status", "coded.status")) {
-                    refused(p, entity, owner + path, String.class, "BAD", MqCode.MQ1002, "not its target's id");
+                    refused(p, entity, owner + path, String.class, "BAD", MqCode.MQ1002, "no foreign key column");
                 }
-                for (String path : List.of("link.code", "coded.code")) {
-                    refused(p, entity, owner + path, Long.class, 70L, MqCode.MQ1002, "not its target's id");
-                }
+                refused(p, entity, owner + "link.code", Long.class, 70L, MqCode.MQ1002, "no foreign key column");
                 refused(p, entity, owner + "coded.id", Long.class, 7L, MqCode.MQ1002, "no foreign key column");
                 refused(p, entity, owner + "hidden.id", Long.class, 9L, MqCode.MQ1002,
-                        "the provider always joins its target");
+                        "no foreign key column");
             }
         }
     }
@@ -357,18 +356,19 @@ class TypeVariableWriteTest {
             ForeignKeyLookup noCount = (type, path) -> ForeignKeyLookup.Answer.LOCAL_COLUMN;
             ForeignKeyLookup unknown = (type, path) -> ForeignKeyLookup.Answer.UNKNOWN;
             var criteria = p.factory().getCriteriaBuilder();
+            var metamodel = p.factory().getMetamodel();
             var options = RenderOptions.portable();
             p.forget();
             for (var copy : List.of(upsert(entity, columns, u -> u.setFromRow(column)),
                     upsert(entity, columns, u -> u.setExpression(column, (current, incoming, builder) -> incoming)))) {
-                assertThatThrownBy(() -> copy.checkForeignKeys(criteria, options, noCount))
+                assertThatThrownBy(() -> copy.checkForeignKeys(criteria, options, metamodel, noCount))
                         .hasMessageContainingAll("MQ1804", "provider does not report", "parameterized native update");
             }
             var value = upsert(entity, columns, u -> u.set(column, parent));
             for (var write : List.of(value, upsert(entity, columns, u -> u.setNull(column)))) {
                 // A missing width blocks only the copies above.
-                write.checkForeignKeys(criteria, options, noCount);
-                write.checkForeignKeys(criteria, options, unknown);
+                write.checkForeignKeys(criteria, options, metamodel, noCount);
+                write.checkForeignKeys(criteria, options, metamodel, unknown);
             }
             assertThat(p.statements()).isEmpty();
             reset(p, entity);

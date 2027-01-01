@@ -1,12 +1,19 @@
 package com.rey.modelquery.hibernate;
 
+import com.rey.modelquery.core.ForeignKeyLookup.Destination;
+import com.rey.modelquery.core.ForeignKeyLookup.WriteUse;
 import com.rey.modelquery.core.ForeignKeyMapping;
 import com.rey.modelquery.core.ForeignKeyMapping.Access;
 import com.rey.modelquery.core.ForeignKeyMapping.Storage;
 import com.rey.modelquery.jpa.spi.ForeignKeyColumn;
+import jakarta.persistence.JoinTable;
+import java.lang.reflect.AnnotatedElement;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
+import org.hibernate.metamodel.mapping.AttributeMapping;
 import org.hibernate.metamodel.mapping.EmbeddableValuedModelPart;
 import org.hibernate.metamodel.mapping.EntityAssociationMapping;
 import org.hibernate.metamodel.mapping.EntityIdentifierMapping;
@@ -14,8 +21,10 @@ import org.hibernate.metamodel.mapping.EntityMappingType;
 import org.hibernate.metamodel.mapping.ForeignKeyDescriptor;
 import org.hibernate.metamodel.mapping.ManagedMappingType;
 import org.hibernate.metamodel.mapping.ModelPart;
+import org.hibernate.metamodel.mapping.ModelPartContainer;
 import org.hibernate.metamodel.mapping.NonAggregatedIdentifierMapping;
 import org.hibernate.metamodel.mapping.PluralAttributeMapping;
+import org.hibernate.metamodel.mapping.SelectableMapping;
 import org.hibernate.persister.entity.EntityPersister;
 import org.hibernate.persister.entity.JoinedSubclassEntityPersister;
 import org.hibernate.persister.entity.UnionSubclassEntityPersister;
@@ -36,6 +45,149 @@ final class HibernateForeignKeys {
         Path path = find(sf, entity, toOne);
         return path == null ? ForeignKeyColumn.UNKNOWN
                 : classify(path.association(), path.persister(), path.table(), path.below());
+    }
+
+    /** Walk the projected key, including a key inside it. Restarting at the target loses the outer slots. */
+    static Destination destination(SessionFactoryImplementor sf, Class<?> entity, String name, WriteUse use) {
+        Path path = find(sf, entity, name);
+        if (path == null || path.below().isEmpty()) {
+            return Destination.UNKNOWN;
+        }
+        if (path.table() != null || !ownsKey(path.association())) {
+            return Destination.NOT_FOREIGN_KEY;
+        }
+        // An assignment sets one member of a document. An insert writes the value as the whole document.
+        if (path.storage() == Storage.DOCUMENT && use == WriteUse.INSERT) {
+            return Destination.NOT_FOREIGN_KEY;
+        }
+        if (!holdsTable(path.persister(), path.association().getForeignKeyDescriptor().getKeyTable())) {
+            return joinTable(path.association()) ? Destination.NOT_FOREIGN_KEY : Destination.UNKNOWN;
+        }
+        ModelPart part = path.association();
+        String[] segments = path.below().split("\\.");
+        for (int i = 0; i < segments.length; i++) {
+            if (!(part instanceof EntityAssociationMapping association)) {
+                return Destination.UNKNOWN;
+            }
+            if (!ownsKey(association)) {
+                return Destination.NOT_FOREIGN_KEY;
+            }
+            var target = association.getAssociatedEntityMappingType();
+            ModelPart attribute = target.findSubPart(segments[i], null);
+            part = association.findSubPart(segments[i], null);
+            // Compare just the selected member. Its sibling may be a formula.
+            while (i + 1 < segments.length && attribute instanceof EmbeddableValuedModelPart embedded
+                    && part instanceof ModelPartContainer container) {
+                String member = segments[++i];
+                attribute = embedded.findSubPart(member, null);
+                part = container.findSubPart(member, null);
+            }
+            if (attribute == null || part == null) {
+                return Destination.UNKNOWN;
+            }
+            if (attribute instanceof PluralAttributeMapping
+                    || attribute instanceof EntityAssociationMapping nested
+                            && (!ownsKey(nested) || joinTable(nested))) {
+                return Destination.NOT_FOREIGN_KEY;
+            }
+            Destination step = projected(association, attribute, part);
+            if (step != Destination.FOREIGN_KEY) {
+                return step;
+            }
+        }
+        // A terminal entity normally binds its projected key. When Hibernate forces a target join it
+        // binds the target id instead, except for a missing-target action on the assignment side.
+        if (part instanceof EntityAssociationMapping last && !last.isFkOptimizationAllowed()) {
+            if (use == WriteUse.CONFLICT_SET) {
+                Boolean missing = mappingFlag(last, "hasNotFoundAction");
+                if (missing == null) {
+                    return Destination.UNKNOWN;
+                }
+                if (missing) {
+                    return Destination.FOREIGN_KEY;
+                }
+            }
+            return Destination.NOT_FOREIGN_KEY;
+        }
+        return Destination.FOREIGN_KEY;
+    }
+
+    /** Hibernate can report {@code hasJoinTable=false} for a unidirectional many-to-one, so ask the mapping too. */
+    private static boolean joinTable(EntityAssociationMapping association) {
+        return Boolean.TRUE.equals(mappingFlag(association, "hasJoinTable"))
+                || association instanceof AttributeMapping mapping
+                && mapping.getPropertyAccess().getGetter().getMember() instanceof AnnotatedElement member
+                && member.isAnnotationPresent(JoinTable.class);
+    }
+
+    /** Pair each attribute column with the key slot referencing it, in the attribute's order. */
+    private static Destination projected(EntityAssociationMapping association, ModelPart attribute,
+            ModelPart projected) {
+        var key = association.getForeignKeyDescriptor();
+        var target = association.getAssociatedEntityMappingType().getEntityPersister();
+        var referenced = slots(key.getTargetPart()).stream().map(slot -> inTarget(target, slot)).toList();
+        var expected = slots(attribute).stream().map(slot -> inTarget(target, slot)).toList();
+        var actual = slots(projected);
+        if (expected.isEmpty()) {
+            return Destination.NOT_FOREIGN_KEY; // an embeddable of collections has no column
+        }
+        if (expected.size() != actual.size()) {
+            return Destination.UNKNOWN;
+        }
+        for (int i = 0; i < expected.size(); i++) {
+            int position = referenced.indexOf(expected.get(i));
+            if (position != referenced.lastIndexOf(expected.get(i))) {
+                return Destination.UNKNOWN;
+            }
+            if (position < 0) {
+                // An unplaced column could repeat a referenced one under its own table's name.
+                return expected.get(i).placed() && referenced.stream().allMatch(TargetColumn::placed)
+                        ? Destination.NOT_FOREIGN_KEY : Destination.UNKNOWN;
+            }
+            var local = key.getKeyPart().getSelectable(position);
+            if (local.isFormula() || !actual.get(i).equals(new Slot(local))) {
+                return Destination.NOT_FOREIGN_KEY;
+            }
+        }
+        return Destination.FOREIGN_KEY;
+    }
+
+    /**
+     * Where a target column is stored. Each table of a target with several repeats the id under its own column names,
+     * so an id column is its position in the id and names no table. A table per class has each column once.
+     */
+    private static TargetColumn inTarget(EntityPersister target, Slot slot) {
+        if (target instanceof UnionSubclassEntityPersister) {
+            return new TargetColumn("", slot.column(), true);
+        }
+        var found = new TargetColumn[] {new TargetColumn(slot.table(), slot.column(), false)};
+        target.forEachMutableTable(table -> {
+            if (sameName(table.getTableName(), slot.table())) {
+                var id = table.getKeyDetails().getKeyColumns();
+                int position = 0;
+                while (position < id.size() && !sameName(id.get(position).getColumnName(), slot.column())) {
+                    position++;
+                }
+                found[0] = position < id.size() ? new TargetColumn("", "#" + position, true)
+                        : new TargetColumn(slot.table(), slot.column(), true);
+            }
+        });
+        return found[0];
+    }
+
+    /** Placed: its table is one of the target's, so two different ones are two different columns. */
+    private record TargetColumn(String table, String column, boolean placed) {}
+
+    private record Slot(String table, String column) {
+        Slot(SelectableMapping selectable) {
+            this(selectable.getContainingTableExpression(), selectable.getSelectionExpression());
+        }
+    }
+
+    private static List<Slot> slots(ModelPart part) {
+        var result = new ArrayList<Slot>();
+        part.forEachSelectable((i, column) -> result.add(new Slot(column)));
+        return result;
     }
 
     /** {@link HibernateProviderSupport#foreignKeyMapping}, in {@code sf}. */
@@ -286,10 +438,14 @@ final class HibernateForeignKeys {
      * (R-WRT-50), so by name; {@code true}, the joining answer, when the method is absent or fails.
      */
     private static boolean hasNotFoundAction(EntityAssociationMapping mapping) {
+        return !Boolean.FALSE.equals(mappingFlag(mapping, "hasNotFoundAction"));
+    }
+
+    private static Boolean mappingFlag(EntityAssociationMapping mapping, String method) {
         try {
-            return (boolean) mapping.getClass().getMethod("hasNotFoundAction").invoke(mapping);
+            return (boolean) mapping.getClass().getMethod(method).invoke(mapping);
         } catch (ReflectiveOperationException | RuntimeException e) {
-            return true;
+            return null;
         }
     }
 

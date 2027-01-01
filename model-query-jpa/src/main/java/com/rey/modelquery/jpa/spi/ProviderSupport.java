@@ -4,6 +4,8 @@ import com.rey.modelquery.annotations.Incubating;
 import com.rey.modelquery.core.AggregateRenderer;
 import com.rey.modelquery.core.ConstantRenderer;
 import com.rey.modelquery.core.EntityJoinRenderer;
+import com.rey.modelquery.core.ForeignKeyLookup.Destination;
+import com.rey.modelquery.core.ForeignKeyLookup.WriteUse;
 import com.rey.modelquery.core.ForeignKeyMapping;
 import com.rey.modelquery.core.ForeignKeyValues;
 import com.rey.modelquery.core.NullPrecedence;
@@ -200,10 +202,8 @@ public interface ProviderSupport {
      * <p>{@code toOne} may be a dotted path: to a to-one inside embeddables ({@code place.agent}), asked as above, or
      * below a to-one ({@code customer.id}, {@code customer.code}), asked whether a foreign key column of the entity's
      * own table holds that attribute and the path renders as it: {@code LOCAL_COLUMN} when so, whatever the key
-     * references, {@code JOINS} when not. A {@code doUpdate} refuses an assignment through a to-one from these
-     * answers, before any statement, a path past the target's id also where the answer is {@code UNKNOWN}
-     * (R-WRT-34, D-421). A path into an {@code @ElementCollection} of embeddables ({@code wants.agent}) is asked of
-     * the collection's own table in place of the entity's, for the source of an insert-select (R-WRT-27, D-422).
+     * references, {@code JOINS} when not. A path into an {@code @ElementCollection} of embeddables
+     * is asked of the collection's own table in place of the entity's, for an insert-select (R-WRT-27, D-422).
      *
      * @param toOne the to-one's attribute name, or a dotted path to or below one
      */
@@ -213,10 +213,22 @@ public interface ProviderSupport {
     }
 
     /**
+     * Whether assigning the rendered {@code path} through a to-one writes its intended foreign key columns
+     * in order, for this use (R-VND-13). A different slot, a root attribute or a target column is
+     * {@link Destination#NOT_FOREIGN_KEY}, as is a path through a key with no column in the row (a formula,
+     * an inverse side, a join table). Return {@link Destination#UNKNOWN} for an unresolved mapping.
+     * Independent of how the provider reads the path and of the key's width.
+     */
+    @Incubating
+    default Destination foreignKeyDestination(EntityManagerFactory emf, Class<?> entity, String path, WriteUse use) {
+        return Destination.UNKNOWN;
+    }
+
+    /**
      * The storage of this to-one, or empty unless every fact is known (R-VND-13). An empty result with
      * {@link ForeignKeyColumn#UNKNOWN} from {@link #foreignKeyColumn} means no provider answer. Any other
      * classification still applies when the mapping is empty. A missing mapping alone does not refuse a
-     * direct value. Paths past a to-one keep their own checks (D-438). A copy of the association as one
+     * direct value. A copy of the association as one
      * expression still requires one reported column (R-WRT-14).
      * Paths follow {@link #foreignKeyColumn}, including embedded and id attributes and collection elements,
      * but must end at the to-one itself. Below another to-one, only a to-one in its target's id held on this

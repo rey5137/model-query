@@ -159,6 +159,61 @@ both wrt.ForeignKeyCopyWriteTest$SpecialEmbedTarget.softSpot.soft MQ1801
 both wrt.ForeignKeyCopyWriteTest$SubChild.wants.w MQ1002
 both wrt.ForeignKeyWriteTest$Ticket.soft MQ1801
 both wrt.ForeignKeyWriteTest$Ticket.spot.soft MQ1801
+both wrt.InsertDestinationTest$Assigned.byCode MQ1801
+both wrt.InsertDestinationTest$Assigned.byDer MQ1801
+both wrt.InsertDestinationTest$Assigned.byEl MQ1801
+both wrt.InsertDestinationTest$Assigned.byGrp MQ1801
+both wrt.InsertDestinationTest$Assigned.byLineCode MQ1801
+both wrt.InsertDestinationTest$Assigned.byUline MQ1801
+both wrt.InsertDestinationTest$Assigned.byUord MQ1801
+both wrt.InsertDestinationTest$Assigned.custCode MQ1801
+both wrt.InsertDestinationTest$Assigned.formula MQ1801
+both wrt.InsertDestinationTest$Assigned.missing MQ1801
+both wrt.InsertDestinationTest$Auto.byCode MQ1801
+both wrt.InsertDestinationTest$Auto.byDer MQ1801
+both wrt.InsertDestinationTest$Auto.byEl MQ1801
+both wrt.InsertDestinationTest$Auto.byGrp MQ1801
+both wrt.InsertDestinationTest$Auto.byLineCode MQ1801
+both wrt.InsertDestinationTest$Auto.byUline MQ1801
+both wrt.InsertDestinationTest$Auto.byUord MQ1801
+both wrt.InsertDestinationTest$Auto.custCode MQ1801
+both wrt.InsertDestinationTest$Auto.formula MQ1801
+both wrt.InsertDestinationTest$Auto.missing MQ1801
+both wrt.InsertDestinationTest$Branch.order bulk MQ1605
+both wrt.InsertDestinationTest$BranchChild.order bulk MQ1605
+both wrt.InsertDestinationTest$CustomerKey.order MQ1801
+both wrt.InsertDestinationTest$Der.order bulk MQ1605
+both wrt.InsertDestinationTest$DerCode.order bulk MQ1605
+both wrt.InsertDestinationTest$DerGhost.order bulk MQ1605
+both wrt.InsertDestinationTest$ELine.id.order bulk MQ1605
+both wrt.InsertDestinationTest$ELineCode.id.order bulk MQ1605
+both wrt.InsertDestinationTest$Group.line bulk MQ1605
+both wrt.InsertDestinationTest$GroupGhost.line bulk MQ1605
+both wrt.InsertDestinationTest$GroupInCode.line bulk MQ1605
+both wrt.InsertDestinationTest$Joined.parent MQ1805
+both wrt.InsertDestinationTest$JoinedLine.order bulk MQ1605
+both wrt.InsertDestinationTest$Leaf.parent bulk MQ1001
+both wrt.InsertDestinationTest$Line.order bulk MQ1605
+both wrt.InsertDestinationTest$LineCode.order bulk MQ1605
+both wrt.InsertDestinationTest$LineGhost.order bulk MQ1605
+both wrt.InsertDestinationTest$LineRestr.order bulk MQ1605
+both wrt.InsertDestinationTest$LineSoft.order bulk MQ1605
+both wrt.InsertDestinationTest$Linked.line MQ1801
+both wrt.InsertDestinationTest$NamedLine.order bulk MQ1605
+both wrt.InsertDestinationTest$Narrow.coded MQ1801
+both wrt.InsertDestinationTest$Narrow.face MQ1801
+both wrt.InsertDestinationTest$Narrow.joined MQ1801
+both wrt.InsertDestinationTest$Narrow.key MQ1801
+both wrt.InsertDestinationTest$NarrowKey.order MQ1801
+both wrt.InsertDestinationTest$Paired.holder MQ1801
+both wrt.InsertDestinationTest$Parent.parent MQ1805
+both wrt.InsertDestinationTest$Secondary.parent MQ1805
+both wrt.InsertDestinationTest$Sibling.parent MQ1805
+both wrt.InsertDestinationTest$Tpc.parent bulk MQ1001
+both wrt.InsertDestinationTest$Wide.customerKey MQ1801
+both wrt.InsertDestinationTest$Wide.deep MQ1801
+both wrt.InsertDestinationTest$Wide.joinedKey MQ1801
+both wrt.InsertDestinationTest$Wide.owner MQ1801
 both wrt.JoinedTargetWriteTest$FilteredByCode.target MQ1801
 both wrt.JoinedTargetWriteTest$FilteredByTable.spot.target MQ1805
 both wrt.JoinedTargetWriteTest$FilteredByTable.target MQ1805

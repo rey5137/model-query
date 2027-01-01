@@ -169,11 +169,14 @@ in `doUpdate` still fails with `MQ1804`. Supply the referenced values. For a kno
 alternate key, the checks on the supplied instance still apply when the provider cannot read it.
 
 **Check the stored columns with partial providers.** An unanswered id part can let a write silently
-overwrite the row's own primary key. An insert or `doUpdate` of an entity through another to-one
-still fails when the provider answers that association but gives no mapping. Such a path can write
-the root's column and leave the foreign key empty. Use a parameterized statement naming the key
-columns directly. For example, `NestedKeyTest` inserts row `7` with order code `1` and sequence `2`
-using `insert into mq_part48_row(id,ca,cb) values(?1,?2,?3)`.
+overwrite the row's own primary key. For an insert or `doUpdate`, the provider separately checks
+[where each assignment writes](diagnostics.md#writing-through-a-to-one). For instance, a nested
+order mapped by code may take the order entity even when the provider gives no width. The same
+path ending in `.id` can overwrite the root id. A provider without a destination answer leaves that
+risk to the caller. An insert or `doUpdate` can also store a wrong key from a reference obtained as a
+superclass of the target, or for a target that only `orm.xml` names. See
+[which values go unchecked](diagnostics.md#a-to-one-past-another-to-one). Bulk updates still use their
+own mapping and filter checks.
 
 Without a mapping, a bulk `set` by id can write a parent table's column. If the provider joins to
 read part of the id, a non-null id still fails with `MQ1004`. The join alone allows `setNull`.

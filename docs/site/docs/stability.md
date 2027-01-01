@@ -140,8 +140,10 @@ method answers `UNKNOWN`. An unanswered id path in an assignment or insert-selec
 itself prevent the write. A filter reading a to-one by id still needs a local column (`MQ1004`).
 `ProviderSupport.foreignKeyMapping` and `ForeignKeyLookup.mapping` are also incubating (D-434).
 Both return an empty `Optional<ForeignKeyMapping>` by default. A missing mapping alone allows
-a direct value. An entity path past a to-one can still fail on insert or `doUpdate` because it can
-write the root's own column.
+a direct value. `ProviderSupport.foreignKeyDestination`, `ForeignKeyLookup.destination` and the
+nested `WriteUse` and `Destination` enums are incubating (D-439). Both methods default to `UNKNOWN`.
+Providers can report a different destination for an insert target and a conflict assignment.
+With no answer, verify the stored columns because a path can overwrite the root's id.
 [Copying the association as one expression](bulk-writes.md#when-a-parent-key-cannot-be-copied)
 still requires one reported column.
 `ProviderSupport.writeTraits`, `WriteTrait` and `WriteTrait.Kind` are incubating (D-435). New kinds may be added

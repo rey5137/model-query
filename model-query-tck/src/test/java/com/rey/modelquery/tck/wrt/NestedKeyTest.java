@@ -534,7 +534,7 @@ class NestedKeyTest {
         }
     }
 
-    /** An answer without a mapping past a to-one keeps the older insert check (D-438). */
+    /** The projected key holds both entity values even without a width for the nested path (D-439). */
     private void nestedEntity(Session s) {
         s.createNativeMutationQuery("delete from mq_part48_row").executeUpdate();
         var root = TableField.root(Row.class);
@@ -543,28 +543,16 @@ class NestedKeyTest {
         var customer = s.find(Customer.class, 8L);
         var columns = InsertColumns.<Long, Row>of(root).addKey(id, r -> r).add(order, r -> customer);
         var executor = ModelQueryExecutor.create(s, Row.class, ModelQueryConfig.defaults());
-        assertThatThrownBy(() -> executor.insert(ValuesInsert.builder(columns, Long.class, List.of(7L)).build()))
-                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
-                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ1801))
-                .hasMessageContainingAll("coded.order", "outside the foreign key", "parameterized native insert");
-        s.createNativeMutationQuery("insert into mq_part48_row(id,ca,cb) values(?1,?2,?3)")
-                .setParameter(1, 7L).setParameter(2, 1L).setParameter(3, 2L).executeUpdate();
+        executor.insert(ValuesInsert.builder(columns, Long.class, List.of(7L)).build());
         assertThat(s.createNativeQuery("select id,ca,cb from mq_part48_row", Object[].class).getSingleResult())
-                .containsExactly(7L, 1L, 2L);
+                .containsExactly(7L, 1L, null);
 
         s.createNativeMutationQuery("insert into mq_part48_der(person) values(8)").executeUpdate();
         s.createNativeMutationQuery("insert into mq_part48_deep(id,ud) values(6,8)").executeUpdate();
         var nested = ColumnField.of(Long.class, root, "byDer.uder.order", Customer.class);
         var hit = ValuesInsert.builder(InsertColumns.<Long, Row>of(root).addKey(id, r -> r), Long.class, List.of(7L))
                 .onConflict(id).doUpdate(u -> u.set(nested, customer)).build();
-        assertThatThrownBy(() -> executor.insert(hit))
-                .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
-                        e -> assertThat(e.code()).isEqualTo(MqCode.MQ1804))
-                .hasMessageContainingAll("cannot write Row.byDer.uder.order by value",
-                        "the path crosses a to-one and can write a column of Row outside the foreign key",
-                        "use a parameterized native update that sets every foreign key column");
-        s.createNativeMutationQuery("update mq_part48_row set k_ud=?1 where id=?2")
-                .setParameter(1, customer.id).setParameter(2, 7L).executeUpdate();
+        executor.insert(hit);
         assertThat(s.createNativeQuery("select id,k_ud from mq_part48_row", Object[].class).getSingleResult())
                 .containsExactly(7L, 8L);
         s.createNativeMutationQuery("delete from mq_part48_row").executeUpdate();

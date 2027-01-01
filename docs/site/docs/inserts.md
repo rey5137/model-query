@@ -352,7 +352,22 @@ target's id: use `set`. A `where` may read one assigned column. Assigning a whol
 key has several columns, writes several columns, so a `where` that reads any of them is `MQ1804`: assign the attributes
 one by one (`spot.x` and `spot.y`, not `spot`) and read at most one of them, or filter on another column.
 In an embeddable that a mapped superclass declares by a type variable (`@Embedded S spot`), assign a to-one by its
-entity or its target's id (`spot.owner.id`); any other path through it is `MQ1002`.
+entity or name the referenced attribute, such as `spot.owner.id` or `spot.byCode.code`.
+
+The provider checks each path through a to-one twice when it appears on both sides of an upsert.
+For example, a nested `@NotFound` order can write the correct key in `doUpdate` but the root id
+on insert. The destination check covers rows, constants, expressions, `map`, `setFromRow` and
+`setNull`, even on a conflict miss or with `doNothing`. A plain row column with no value in any row
+writes nothing and is not refused. A reported mismatch fails before SQL with
+`MQ1801` for inserts or `MQ1002` across a to-one on conflict. A joined entity part of a local key
+keeps `MQ1804`. See [writing through a to-one](diagnostics.md#writing-through-a-to-one).
+A key held by a join formula, a join table or the target's side has no column in the row, so a path
+through it is refused too. In a JSON embeddable `doUpdate` can set one key member. An insert cannot.
+If the provider cannot tell, the destination check allows the path. Verify the id and key columns
+on both a hit and a miss.
+Past a to-one, pass a to-one's entity, not its id
+([examples](diagnostics.md#a-to-one-past-another-to-one)).
+
 Test:
 `InsertConflictTest.ac_wrt_25_do_update_from_the_row_where_the_stored_row_matches_increments_the_version`.
 

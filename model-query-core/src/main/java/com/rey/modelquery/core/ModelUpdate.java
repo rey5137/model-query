@@ -384,7 +384,8 @@ public final class ModelUpdate<E, M> {
         for (int i = 0; i < assignments.size(); i++) {
             var assignment = assignments.get(i);
             if (assignment instanceof Assignment.Value<?, ?> value) {
-                var parts = InsertMetamodel.entities(model, entity, value.column(), MqCode.MQ1004, lookup, types);
+                var parts = InsertMetamodel.entities(model, entity, value.column(), MqCode.MQ1004, lookup, types,
+                        false);
                 if (!parts.isEmpty()) {
                     plan.values.put(i, parts);
                 }

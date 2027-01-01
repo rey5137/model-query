@@ -192,7 +192,44 @@ class AggregateValueTest {
             }
             write(c, rewrite, 1, 12, 1, 2, 5, 6);
             read(c, query, 1, 12, 1, 2, 5, 6);
+            throughMember(sf, c, entity, query, expression.replace("?", "?1"));
         }
+    }
+
+    /** An assignment sets the member a key path names. An insert replaces a whole document with it (AC-WRT-68). */
+    private <E> void throughMember(SessionFactory sf, Connection c, Class<E> entity, String query,
+            String document) throws SQLException {
+        var root = TableField.root(entity);
+        var id = ColumnField.of(Long.class, root, "id", Long.class);
+        var code = ColumnField.of(Long.class, root, "payload.coded.code", Long.class);
+        var wrong = ColumnField.of(Long.class, root, "payload.coded.id", Long.class);
+        var stamp = ColumnField.of(Long.class, root, "payload.stamp", Long.class);
+        var keys = InsertColumns.<Long, E>of(root).addKey(id, r -> r);
+        sf.inTransaction(s -> {
+            var executor = ModelQueryExecutor.create(s, entity, ModelQueryConfig.defaults());
+            var stored = ValuesInsert.builder(keys, Long.class, List.of(7L)).onConflict(id);
+            executor.insert(stored.doUpdate(u -> u.set(code, 34L)).anyUniqueKey().build());
+            var fresh = ValuesInsert.builder(keys, Long.class, List.of(8L));
+            sql.clear();
+            assertThatThrownBy(() -> executor.insert(stored.doUpdate(u -> u.set(wrong, 3L)).anyUniqueKey().build()))
+                    .hasMessageContainingAll("MQ1002", "no foreign key column");
+            assertThatThrownBy(() -> executor.insert(fresh.set(wrong, 3L).build()))
+                    .hasMessageContainingAll("MQ1801", "no foreign key column");
+            if (entity == StructRow.class) {
+                executor.insert(fresh.set(code, 12L).set(stamp, 77L).build());
+            } else {
+                assertThatThrownBy(() -> executor.insert(fresh.set(code, 12L).build()))
+                        .hasMessageContainingAll("MQ1801", "as the whole document that has the key",
+                                "insert the document " + entity.getSimpleName()
+                                        + ".payload with a parameterized native insert");
+                assertThat(sql).isEmpty();
+                s.createNativeMutationQuery("insert into mq_agg48_json(id,payload) values (8," + document + ")")
+                        .setParameter(1, "{\"alt\":12,\"stamp\":77,\"fk\":null,\"fa\":null,\"fb\":null,"
+                                + "\"fx\":null,\"fy\":null}").executeUpdate();
+            }
+        });
+        read(c, query, 1, 34, 1, 2, 5, 6);
+        read(c, query.replace("id=7", "id=8"), null, 12, null, null, null, null);
     }
 
     private void struct(SessionFactory sf, Connection c, String query, String rewrite, Key key, String path)

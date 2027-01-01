@@ -108,7 +108,8 @@ final class ValueWriteAssertions {
                     mapping.getDiscriminator().getColumns().forEach(c -> other.add(c.getName()));
                 }
                 other.removeAll(key);
-                assertThat(Arrays.stream(columns).map(String::trim).filter(c -> !other.contains(c))).as(label)
+                assertThat(Arrays.stream(columns).map(String::trim).map(c -> c.replaceAll("^\"|\"$", ""))
+                        .filter(c -> !other.contains(c))).as(label)
                         .containsExactlyInAnyOrderElementsOf(key);
             } catch (RuntimeException e) {
                 throw new AssertionError(label, e);

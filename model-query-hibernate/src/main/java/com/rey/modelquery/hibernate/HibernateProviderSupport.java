@@ -5,6 +5,8 @@ import com.rey.modelquery.core.AggregateField;
 import com.rey.modelquery.core.AggregateRenderer;
 import com.rey.modelquery.core.ConstantRenderer;
 import com.rey.modelquery.core.EntityJoinRenderer;
+import com.rey.modelquery.core.ForeignKeyLookup.Destination;
+import com.rey.modelquery.core.ForeignKeyLookup.WriteUse;
 import com.rey.modelquery.core.ForeignKeyMapping;
 import com.rey.modelquery.core.ForeignKeyValues;
 import com.rey.modelquery.core.ModelQueryConfigurationException;
@@ -343,6 +345,12 @@ public final class HibernateProviderSupport implements ProviderSupport {
     public ForeignKeyColumn foreignKeyColumn(EntityManagerFactory emf, Class<?> entity, String toOne) {
         return sessionFactory(emf).map(sf -> HibernateForeignKeys.column(sf, entity, toOne))
                 .orElse(ForeignKeyColumn.UNKNOWN);
+    }
+
+    @Override
+    public Destination foreignKeyDestination(EntityManagerFactory emf, Class<?> entity, String path, WriteUse use) {
+        return sessionFactory(emf).map(sf -> HibernateForeignKeys.destination(sf, entity, path, use))
+                .orElse(Destination.UNKNOWN);
     }
 
     /** The width of a physical foreign key on the owning side of a to-one (R-VND-13, D-433). */

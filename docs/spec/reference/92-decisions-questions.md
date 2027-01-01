@@ -5573,6 +5573,9 @@ mapped by `referencedColumnName`, wrote 2 to the root's primary key, on every ve
   no row is written wrongly. They have no `MQ` code; a `doUpdate` that names one as well is refused first. *Amended by
   D-422:* a to-one by an id its foreign key does not hold is `MQ1801` there.
 
+*Amended by D-439:* The destination of each rendered insert or conflict path through a to-one
+decides this check. An unanswered destination adds no refusal.
+
 → `api/14` R-WRT-13, R-WRT-34, AC-WRT-53, AC-WRT-56, `vendor/40` R-VND-13, `reference/90`.
 
 *Amended by D-433:* A copy rendered as one expression on the to-one itself also requires a reported foreign
@@ -5663,6 +5666,9 @@ reports no id type for it. The class then comes from the target's `@IdClass` ann
   only a subclass of the root declares is not in the root's metamodel and is not refused: Hibernate 6 writes the root's
   column of that name, 7.x fails with an error of its own. *Amended by D-423:* the last three are covered there.
 
+*Amended by D-439:* The destination of each rendered insert or conflict path through a to-one
+decides this check. An unanswered destination adds no refusal.
+
 → `api/14` R-WRT-14, R-WRT-27, R-WRT-30, R-WRT-39, AC-WRT-57, `reference/90`.
 
 *Amended by D-433:* A copy rendered as one expression on the to-one itself also requires a reported foreign
@@ -5751,6 +5757,9 @@ refused.
   a to-one that is typed by a variable, whose target has a composite id and which declares no `@JoinColumn`s, writes the
   first key column into each, which only a foreign key constraint stops. 7.x is right. Its several columns are not seen,
   as the metamodel gives the target no id: declare the `@JoinColumn`s, or use `set`.
+
+*Amended by D-439:* The destination of each rendered insert or conflict path through a to-one
+decides this check. An unanswered destination adds no refusal.
 
 → `api/10` R-COL-29, `api/14` R-WRT-14, R-WRT-27, R-WRT-34, AC-WRT-58, `vendor/40` R-VND-13, `delivery/61`,
 `reference/90`.
@@ -6217,6 +6226,9 @@ write nothing. A generic id could count as one column in a predicate. A joined a
 could redirect an assignment to the row's own id. See `OrdinaryValueTest`, `TypeVariableWriteTest` and
 `NestedKeyTest` on both lines.
 
+*Amended by D-439:* The destination of each rendered insert or conflict path through a to-one
+decides this check. An unanswered destination adds no refusal.
+
 - Ask once for width, reference to the primary key, overlap with the owner's primary key and storage in
   an aggregate (R-VND-13). Check the parts the renderer already uses. No parts always fails. Without a
   provider answer require only nonempty parts. With a known to-one require a count, exact coverage and
@@ -6411,6 +6423,12 @@ alternate key when the instance reader gives no answer.
 
 **D-438 — No answer is not a refusal (M52.63, owner, 2026-12-31).**
 
+*Amended by D-439:* The destination of each rendered insert or conflict path through a to-one
+decides this check. An unanswered destination adds no refusal. Two checks kept below are retired:
+the `pairValue` check of an entity-valued path past a to-one whose association is answered without a
+mapping, and the `UNKNOWN && !id` branch of `checkConflictColumn`. A path such as `buyer.name` with no
+provider answer now runs instead of failing with `MQ1002`.
+
 Refuse a write the provider would run only when the assignment is known to store a wrong value
 every time it runs, nothing raises an error and the message gives a simple, tested rewrite.
 Check a conflict action even when no row conflicts.
@@ -6472,6 +6490,77 @@ join rewrite for a join table. M52.58 owns the older table checks. These checks 
 
 INV-11, R-WRT-14, R-WRT-27, R-WRT-30, R-WRT-34, R-WRT-54 to R-WRT-56, R-VND-13, R-ERR-06,
 AC-WRT-57, AC-WRT-58, AC-WRT-64, AC-WRT-65, AC-WRT-67.
+
+**D-439 — Check where an insert or a conflict assignment writes a path (M52.67, 2026-12-31).**
+
+A read join cannot distinguish a projected key from a write into the root's id. Ask the provider
+about the rendered path and its use. Keep the outer key while walking each subpart. Match physical
+slots in order, since a different slot of the same key can share the final attribute's name.
+Refuse a known mismatch before SQL, including a target column that would fail at execution. An
+unresolved destination adds no refusal. Keep the independent checks of copies, ownership, width,
+storage and actual values, including entities below a type variable.
+
+Report a mismatch where no key column of the row can hold the value: a formula slot, an inverse side,
+a join table, a collection, or a target column outside the referenced key. Each table of a `JOINED`
+target repeats the id under its own column names, so compare an id column by its position in the id
+and any other by table and name (`NestedKeyTest`, `InsertDestinationTest`). Report unknown for a column
+of a table the target does not list and for a key in another table of a multi-table root, which
+`MQ1805` refuses. A conflict assignment can set a key member inside a JSON document or a SQL struct,
+and an insert one inside a struct. An insert below a document stores the value as the whole document,
+which H2 accepts on 7.4, so report a mismatch there. `AggregateValueTest` reads them back.
+
+`InsertDestinationTest` compares Hibernate 6.6 and 7.4 mutation trees with the reported destinations.
+On both lines an alternate key can take `coded.order` or `coded.order.code` while `coded.order.id`
+can assign the generated root id. A nested `@NotFound` entity can write the right slot on a conflict
+hit and the root id on insert. A nested `@SQLRestriction` key works on 6.6 and redirects on 7.4.
+`NestedKeyTest` also reads back a projected entity assignment with no reported width.
+Use `MQ1801` for inserts, `MQ1002` across a to-one on conflict and retain `MQ1804` for a joined
+entity part of a local key. A parameterized statement can name every key column directly.
+
+For a to-one past another to-one (`coded.order`), refuse a value only when it is certain not to bind:
+one that is no entity, as a plain id, or whose own mapped class is outside the target's type. Use
+`MQ1801` or `MQ1804`, or `MQ1002` where the path takes a join. A proxy has the class it was asked for,
+which can be a superclass of its row's. One rule covers every to-one: where the mapped class of the proxy
+is the target, a subtype or a supertype of it, leave it to Hibernate, and refuse a proxy of any other
+class. Hibernate stores the key of a row of the target, also for a to-one in an embeddable, which was
+refused before. On 6.6 a detached superclass proxy that was never loaded fails with Hibernate's
+`LazyInitializationException` and stores nothing. An insert that assigns the id of the root's own to-one takes no entity, so it still
+refuses the proxy (`InsertDestinationTest`, both lines).
+
+The metamodel reports only the bound of a type variable. The target is the `targetEntity` of the
+annotation, or else what the class declarations give the variable. Where that is no entity or embeddable,
+as an interface or a mapped superclass, or where the to-one has no annotation because XML maps it, the
+path is unsettled and goes to the provider. Below a type variable an insert never refuses a path for
+naming no attribute: Hibernate rejects one itself, and XML can override an annotation unseen
+(`InsertDestinationTest`, both lines).
+
+Two accepted risks can store a wrong key. A superclass proxy can have a row that is not of the target
+class: 6.6 fails in most forms and 7.4 stores the key. An entity can be of another class than a target
+that only XML names, below a type variable whose declared class it fits. Where XML overrides an annotated
+`targetEntity` there, the annotation decides: an entity of the XML target is refused and one of the
+annotated class can be stored. A foreign key constraint
+catches both where the target table has no row for the key. It misses a row of the wrong subclass in a
+shared (`SINGLE_TABLE`) table.
+
+In an insert-select's `set` the source select can hold no entity, so refuse one with `MQ1801`. Refuse an
+id there only where the provider reports no foreign key for the path. Otherwise an id typed `Long`,
+`Number` or `Object` goes to Hibernate, which stores it in the key column as given.
+
+A `null` and `setNull` bind no value and write the slot. `setExpression` and `setFromRow` run only
+where the provider reports a single key column that holds the target's id. For a key that references
+another attribute only `setNull` does (`InsertDestinationTest`, both lines). The check of a to-one
+typed by a variable (D-423) covers only a path that crosses no to-one below the variable. Past one, as
+in `line.order` with `T line`, the superclass settles the type and the destination decides. An insert whose
+rows all hold no value for a missed path writes nothing there and runs, except for a to-one written whole.
+
+Give each reason its own rewrite (R-ERR-06): the attributes a join formula reads, the owning side of an
+inverse one, the target entity itself for an ordinary attribute of it, also below a type variable, the
+target or the collection's own table for a collection, a parameterized insert of the whole document for a
+key inside one, and the key columns otherwise. Hibernate 6.6 and 7.4 cannot insert or persist a
+document that holds a to-one from its Java object (`AggregateValueTest`).
+
+INV-11, R-WRT-14, R-WRT-30, R-WRT-34, R-WRT-55, R-WRT-56, R-VND-13, R-ERR-06,
+AC-WRT-56 to AC-WRT-58, AC-WRT-67, AC-WRT-68, AC-VND-35.
 
 ## 2. Open questions
 

@@ -75,7 +75,7 @@ public final class CopyWidthAssertions {
         });
         var conflict = catchThrowable(() -> {
             InsertMetamodel.checkWritePath(model, column);
-            insert.checkForeignKeys(cb, options, conflictLookup);
+            insert.checkForeignKeys(cb, options, sf.getMetamodel(), conflictLookup);
         });
         // The copy check ran before validation of the insert row. Require the same independent value refusal,
         // and still require a copy that passed to be split or to fit one physical column.

@@ -2849,6 +2849,13 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             }
 
             @Override
+            public Destination destination(Class<?> entity, String path, WriteUse use) {
+                return vendor.providerSupport()
+                        .map(support -> support.foreignKeyDestination(em.getEntityManagerFactory(), entity, path, use))
+                        .orElse(Destination.UNKNOWN);
+            }
+
+            @Override
             public Optional<ForeignKeyMapping> mapping(Class<?> entity, String toOne) {
                 return vendor.providerSupport()
                         .flatMap(support -> support.foreignKeyMapping(em.getEntityManagerFactory(), entity, toOne));
@@ -3297,7 +3304,7 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                     i.writesId(metamodel));
             // A to-one written by an id its foreign key does not hold (D-422), and one the doUpdate where reads by its
             // id: MQ1004 unless its foreign key renders with no join (D-136)
-            i.checkForeignKeys(em.getCriteriaBuilder(), renderOptions, foreignKeys());
+            i.checkForeignKeys(em.getCriteriaBuilder(), renderOptions, metamodel, foreignKeys());
             if (!i.conflictKeys().isEmpty()) {
                 InsertChecks.checkConflict(i, i.conflictKeys(), support.uniqueKeys(emf, rootEntity),
                         !i.conflictSkips() || support.doNothingRendered(emf), i.conflictArbiter().isEmpty());
