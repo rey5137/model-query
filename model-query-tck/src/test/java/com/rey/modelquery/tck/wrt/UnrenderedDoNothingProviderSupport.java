@@ -1,5 +1,6 @@
 package com.rey.modelquery.tck.wrt;
 
+import com.rey.modelquery.core.ForeignKeyLookup.KeyAssignment;
 import com.rey.modelquery.core.ForeignKeyMapping;
 import com.rey.modelquery.core.ForeignKeyValues;
 import com.rey.modelquery.core.WriteTrait;
@@ -44,13 +45,19 @@ public final class UnrenderedDoNothingProviderSupport implements ProviderSupport
     }
 
     @Override
+    public KeyAssignment foreignKeyAssignment(EntityManagerFactory emf, Class<?> entity, String path) {
+        return hibernate.foreignKeyAssignment(emf, entity, path);
+    }
+
+    @Override
     public Optional<ForeignKeyValues> foreignKeyValues(EntityManager em) {
         return hibernate.foreignKeyValues(em);
     }
 
     @Override
-    public Optional<List<WriteTrait>> writeTraits(EntityManagerFactory emf, Class<?> entity, Set<String> paths) {
-        return hibernate.writeTraits(emf, entity, paths);
+    public Optional<List<WriteTrait>> writeTraits(EntityManagerFactory emf, Class<?> entity,
+            Set<String> written, Set<String> conflictAssigned) {
+        return hibernate.writeTraits(emf, entity, written, conflictAssigned);
     }
 
     @Override

@@ -10,6 +10,8 @@ import org.hibernate.query.spi.QueryOptions;
 import org.hibernate.query.sqm.internal.DomainParameterXref;
 import org.hibernate.query.sqm.internal.SqmJdbcExecutionContextAdapter;
 import org.hibernate.query.sqm.internal.SqmUtil;
+import org.hibernate.query.sqm.mutation.internal.cte.CteInsertStrategy;
+import org.hibernate.query.sqm.mutation.spi.SqmMultiTableInsertStrategy;
 import org.hibernate.query.sqm.sql.SqmTranslation;
 import org.hibernate.query.sqm.tree.SqmDmlStatement;
 import org.hibernate.sql.ast.spi.SqlAstCreationContext;
@@ -34,6 +36,11 @@ final class Hibernate6Mutations implements Mutations {
     /** This line's binding call, which 7.x replaced: {@link #probes} is false where it is missing. */
     private static final Method CREATE_BINDINGS =
             HibernateMutations.method(SqmUtil.class, "createJdbcParameterBindings", 7);
+
+    static HibernateWriteTraits.Insert insert(SqmMultiTableInsertStrategy strategy) {
+        return strategy instanceof CteInsertStrategy ? HibernateWriteTraits.Insert.FILTERS_CONFLICTS
+                : HibernateWriteTraits.Insert.NONE;
+    }
 
     @Override
     public boolean probes(SessionFactoryImplementor sf) {

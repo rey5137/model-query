@@ -100,7 +100,8 @@ public final class ValuesInsert<E, K, M> extends ModelInsert<E, M> {
          * insert model leaves out. There is no {@code setNull}: a model column writes NULL. A column the model has,
          * one set twice, or one not on the root throws {@code MQ1801} at {@code build()} (R-WRT-25, R-WRT-29).
          * A to-one must supply its whole local key or execution fails with {@code MQ1801}.
-         * A composite key can be written inside a SQL struct. JSON and other documents allow only one key member.
+         * A composite key can be written inside a SQL struct. Hibernate cannot insert one inside a JSON or other
+         * document, which the database rejects.
          * For a key referencing several other attributes, a to-one inside an embeddable takes an entity-typed
          * column and the managed result of {@code find} in this transaction. At the root, or if all key columns
          * resolve to one target embeddable, use a parameterized native statement (R-WRT-14).

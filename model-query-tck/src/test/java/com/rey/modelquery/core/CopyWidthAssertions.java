@@ -3,6 +3,7 @@ package com.rey.modelquery.core;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
+import com.rey.modelquery.tck.vnd.ins.InsertProbes;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.metamodel.EmbeddableType;
 import jakarta.persistence.metamodel.SingularAttribute;
@@ -38,11 +39,23 @@ public final class CopyWidthAssertions {
                 .doUpdate(u -> u.setFromRow(column)).anyUniqueKey().build();
         class ObservedLookup implements ForeignKeyLookup {
             private final Set<Class<?>> keyTargets = new HashSet<>(Set.of(target));
+            private final Set<Answer> sourceIds = new HashSet<>();
             private boolean counted;
+            private boolean checked;
+
+            @Override
+            public KeyAssignment assignment(Class<?> type, String name) {
+                checked = true;
+                return lookup.assignment(type, name);
+            }
 
             @Override
             public Answer answer(Class<?> type, String name) {
-                return lookup.answer(type, name);
+                Answer answer = lookup.answer(type, name);
+                if (checked && type == entity && name.startsWith(path + ".")) {
+                    sourceIds.add(answer);
+                }
+                return answer;
             }
 
             @Override
@@ -88,15 +101,18 @@ public final class CopyWidthAssertions {
             }
         }
         boolean split = conflict == null && !InsertMetamodel.rowPaths(model, column, false).equals(List.of(path));
-        check(label + " bulk", bulk, bulkLookup.counted, columns.orElse(0) == 1, MqCode.MQ1609);
-        check(label + " conflict", conflict, conflictLookup.counted, split || columns.orElse(0) == 1,
-                MqCode.MQ1804);
+        boolean one = columns.orElse(1) == 1;
+        boolean whole = one || InsertProbes.hibernateMajor() == 7 && target != Object.class
+                && lookup.mapping(entity, path).map(ForeignKeyMapping::referencesPrimaryKey).orElse(false)
+                && bulkLookup.sourceIds.equals(Set.of(ForeignKeyLookup.Answer.LOCAL_COLUMN));
+        check(label + " bulk", bulk, bulkLookup.checked, whole, MqCode.MQ1609);
+        check(label + " conflict", conflict, conflictLookup.checked, split || one, MqCode.MQ1804);
     }
 
-    private void check(String label, Throwable failure, boolean counted, boolean allowed, MqCode code) {
+    private void check(String label, Throwable failure, boolean checked, boolean allowed, MqCode code) {
         // A previous refusal can also ask for a count to choose its suggested rewrite.
         if (failure instanceof ModelQueryDefinitionException e
-                && (!counted || !e.getMessage().contains("one expression can safely copy only one column"))) {
+                && (!checked || !e.getMessage().contains("foreign key has several columns"))) {
             early.add(label + " " + e.code());
             return;
         }

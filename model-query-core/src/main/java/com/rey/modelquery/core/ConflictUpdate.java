@@ -19,8 +19,9 @@ import java.util.function.UnaryOperator;
  * <p>An assignment through a to-one writes a foreign key column of the root, or is refused on first execution: a path
  * that no foreign key column holds, {@code customer.name}, with {@code MQ1002}, and a to-one whose foreign key does not
  * hold its target's id with {@code MQ1804}. For one mapped by {@code referencedColumnName} to another column, assign
- * the attribute it references, {@code customer.code} (D-421). A to-one whose foreign key has several columns takes no
- * {@code setExpression}, {@code MQ1804} on first execution: assign its attributes one by one.
+ * the attribute it references, {@code customer.code} (D-421). A {@code setExpression} on a multi-column to-one is
+ * {@code MQ1804} before the flush unless the assignment renders through a root embedded id. Assign the target's id
+ * attributes one by one (R-WRT-57).
  *
  * @param <E> the root entity
  * @param <M> the insert model
@@ -36,9 +37,9 @@ public final class ConflictUpdate<E, M> {
     /**
      * Writes the incoming row's values of {@code first} and {@code rest} over the stored row's. Each must be a column
      * of the model's {@code InsertColumns}, else {@code build()} throws {@code MQ1804}.
-     * When the assignment copies the to-one itself as one expression, the provider must report one foreign key
-     * column or the first execution throws {@code MQ1804}. Assigning separate id paths needs no such count.
-     * Only basic and embedded attributes bypass this check. Where the diagnostic recommends {@code set},
+     * When the assignment copies the to-one itself as one expression, several reported foreign key columns
+     * give {@code MQ1804}. An unreported width adds no refusal. Assigning separate id paths needs no count.
+     * Where the diagnostic recommends {@code set},
      * bind the loaded target entity on an entity-typed column. For several alternate columns this requires
      * a to-one inside an embeddable. If all columns resolve to one target embeddable, use a parameterized native
      * update of every foreign key column.
@@ -51,7 +52,8 @@ public final class ConflictUpdate<E, M> {
     /**
      * Writes {@code value} to {@code column}.
      * A to-one must supply its whole local key or execution fails with {@code MQ1804}.
-     * A composite key can be written inside a SQL struct. JSON and other documents allow only one key member.
+     * A composite key can be written inside a SQL struct. Inside a JSON or other document assign each id attribute
+     * separately. Otherwise it is {@code MQ1804} where the provider writes all of it into one member (R-WRT-57).
      * For a key referencing several other attributes, a to-one inside an embeddable takes an entity-typed
      * column and the managed result of {@code find} in this transaction. At the root, or if all key columns
      * resolve to one target embeddable, use a parameterized native statement (R-WRT-14).
@@ -75,9 +77,10 @@ public final class ConflictUpdate<E, M> {
      * an escape hatch like {@link ModelUpdate}'s {@code setExpression} with the incoming ({@code excluded}) row added
      * (R-WRT-51). Expression assignments render before the others, as R-WRT-13 orders them, except one to a column the
      * {@code where} reads, which still renders after the others (R-WRT-35). A column with a converter throws
-     * {@code MQ1609} at {@code build()}, since the path has the entity attribute's type. A copy of the to-one
-     * itself requires one reported foreign key column, otherwise {@code MQ1804} on first execution.
-     * Follow the same rewrite as for {@code setFromRow}.
+     * {@code MQ1609} at {@code build()}, since the path has the entity attribute's type. A multi-column to-one is
+     * {@code MQ1804} before the flush except through a root embedded id. Copy that id explicitly, since Hibernate 6
+     * can repeat the first column of an entity. Assign each id attribute separately or use a parameterized native
+     * update for a key referencing other attributes (R-WRT-57).
      */
     public <C> Assigned<E, M> setExpression(ColumnField<?, E, C> column, ConflictExpression<C> expression) {
         return new Assigned<E, M>(List.of(), List.of()).setExpression(column, expression);
@@ -87,8 +90,8 @@ public final class ConflictUpdate<E, M> {
      * Writes {@code value}, an expression reading no column and binding nothing (e.g. {@code Expr.nextval}), to
      * {@code column} of each stored row the update writes, so a sequence advances only for rows the update writes. It
      * renders with the other expression assignments, and a column with a converter throws {@code MQ1609} at
-     * {@code build()} (R-WRT-53). Assigning the to-one itself requires one reported foreign key column, as for
-     * the expression taking the stored and incoming rows ({@code MQ1804}).
+     * {@code build()} (R-WRT-53). Assigning a to-one follows the same rule as for the expression taking the stored
+     * and incoming rows ({@code MQ1804}).
      *
      * @throws ModelQueryDefinitionException {@code MQ1613} for an expression that reads a column or binds a parameter
      */
@@ -159,7 +162,9 @@ public final class ConflictUpdate<E, M> {
         /**
          * Also writes {@code value} to {@code column}.
          * A to-one must supply its whole local key or execution fails with {@code MQ1804}.
-         * A composite key can be written inside a SQL struct. JSON and other documents allow only one key member.
+         * A composite key can be written inside a SQL struct. Inside a JSON or other document assign each id
+         * attribute separately. Otherwise it is {@code MQ1804} where the provider writes all of it into one member
+         * (R-WRT-57).
          * For a key referencing several other attributes, a to-one inside an embeddable takes an entity-typed
          * column and the managed result of {@code find} in this transaction. At the root, or if all key columns
          * resolve to one target embeddable, use a parameterized native statement (R-WRT-14).

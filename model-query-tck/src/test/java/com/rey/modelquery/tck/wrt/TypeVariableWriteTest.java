@@ -292,9 +292,9 @@ class TypeVariableWriteTest {
             var update = ModelUpdate.builder(TableField.root(entity)).primaryKey(key)
                     .setExpression(column, (current, cb) -> current).whereKey(1L).build();
             p.forget();
-            assertThatThrownBy(() -> p.factory().inTransaction(s ->
-                    ModelQueryExecutor.create(s, entity, ModelQueryConfig.defaults()).update(update)))
-                    .hasMessageContainingAll("MQ1609", "parameterized native update");
+            Runnable copy = () -> p.factory().inTransaction(s ->
+                    ModelQueryExecutor.create(s, entity, ModelQueryConfig.defaults()).update(update));
+            assertThatThrownBy(copy::run).hasMessageContainingAll("MQ1001", "declared Pair");
             assertThat(p.statements()).isEmpty();
             assertThat(stored(p, entity, "pair_a, pair_b")).containsExactly(STORED + "|null|null");
             p.factory().inTransaction(s -> s.createNativeMutationQuery("update " + table(entity)
@@ -320,13 +320,18 @@ class TypeVariableWriteTest {
             var update = ModelUpdate.builder(TableField.root(entity)).primaryKey(PrimaryKey.of(id))
                     .setExpression(column, (current, cb) -> current).whereKey(1L).build();
             p.forget();
-            assertThatThrownBy(() -> p.factory().inTransaction(s ->
-                    ModelQueryExecutor.create(s, entity, ModelQueryConfig.defaults()).update(update)))
-                    .isInstanceOfSatisfying(ModelQueryDefinitionException.class, e -> {
-                        assertThat(e.code()).isEqualTo(MqCode.MQ1609);
-                        assertThat(e.getMessage()).contains("spot.parent", "parameterized native update");
-                    });
-            assertThat(p.statements()).isEmpty();
+            if (InsertProbes.hibernateMajor() == 6) {
+                assertThatThrownBy(() -> p.factory().inTransaction(s ->
+                        ModelQueryExecutor.create(s, entity, ModelQueryConfig.defaults()).update(update)))
+                        .isInstanceOfSatisfying(ModelQueryDefinitionException.class, e -> {
+                            assertThat(e.code()).isEqualTo(MqCode.MQ1609);
+                            assertThat(e.getMessage()).contains("spot.parent", "parameterized native update");
+                        });
+                assertThat(p.statements()).isEmpty();
+            } else {
+                p.factory().inTransaction(s ->
+                        ModelQueryExecutor.create(s, entity, ModelQueryConfig.defaults()).update(update));
+            }
             assertThat(p.rows("select " + keys + " from " + table(entity))).containsExactly("3|4");
             p.factory().inTransaction(s -> s.createNativeMutationQuery("update " + table(entity)
                     + " set parent_a = :a, parent_b = :b where id = :id")
@@ -361,12 +366,10 @@ class TypeVariableWriteTest {
             p.forget();
             for (var copy : List.of(upsert(entity, columns, u -> u.setFromRow(column)),
                     upsert(entity, columns, u -> u.setExpression(column, (current, incoming, builder) -> incoming)))) {
-                assertThatThrownBy(() -> copy.checkForeignKeys(criteria, options, metamodel, noCount))
-                        .hasMessageContainingAll("MQ1804", "provider does not report", "parameterized native update");
+                copy.checkForeignKeys(criteria, options, metamodel, noCount);
             }
             var value = upsert(entity, columns, u -> u.set(column, parent));
             for (var write : List.of(value, upsert(entity, columns, u -> u.setNull(column)))) {
-                // A missing width blocks only the copies above.
                 write.checkForeignKeys(criteria, options, metamodel, noCount);
                 write.checkForeignKeys(criteria, options, metamodel, unknown);
             }

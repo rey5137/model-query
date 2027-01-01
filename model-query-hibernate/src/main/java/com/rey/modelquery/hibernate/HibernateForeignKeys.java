@@ -1,6 +1,7 @@
 package com.rey.modelquery.hibernate;
 
 import com.rey.modelquery.core.ForeignKeyLookup.Destination;
+import com.rey.modelquery.core.ForeignKeyLookup.KeyAssignment;
 import com.rey.modelquery.core.ForeignKeyLookup.WriteUse;
 import com.rey.modelquery.core.ForeignKeyMapping;
 import com.rey.modelquery.core.ForeignKeyMapping.Access;
@@ -14,6 +15,7 @@ import java.util.List;
 import java.util.Optional;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.metamodel.mapping.AttributeMapping;
+import org.hibernate.metamodel.mapping.EmbeddableMappingType;
 import org.hibernate.metamodel.mapping.EmbeddableValuedModelPart;
 import org.hibernate.metamodel.mapping.EntityAssociationMapping;
 import org.hibernate.metamodel.mapping.EntityIdentifierMapping;
@@ -57,7 +59,7 @@ final class HibernateForeignKeys {
             return Destination.NOT_FOREIGN_KEY;
         }
         // An assignment sets one member of a document. An insert writes the value as the whole document.
-        if (path.storage() == Storage.DOCUMENT && use == WriteUse.INSERT) {
+        if (path.storage().inDocument() && use == WriteUse.INSERT) {
             return Destination.NOT_FOREIGN_KEY;
         }
         if (!holdsTable(path.persister(), path.association().getForeignKeyDescriptor().getKeyTable())) {
@@ -188,6 +190,53 @@ final class HibernateForeignKeys {
         var result = new ArrayList<Slot>();
         part.forEachSelectable((i, column) -> result.add(new Slot(column)));
         return result;
+    }
+
+    /** One SQM assignment can name an association inside another key, or a discriminated association (D-440). */
+    static KeyAssignment assignment(SessionFactoryImplementor sf, Class<?> entity, String path) {
+        ManagedMappingType owner = sf.getMappingMetamodel().findEntityDescriptor(entity);
+        boolean aggregateWriter = false;
+        Storage storage = Storage.COLUMNS;
+        boolean inKey = false;
+        String[] names = path.split("\\.", -1);
+        for (int i = 0; owner != null && i < names.length; i++) {
+            ModelPart part = owner.findAttributeMapping(names[i]);
+            if (part == null && owner instanceof EntityPersister persister) {
+                part = idPart(persister, names[i]);
+                if (part == null && names[i].equals(persister.getIdentifierMapping().getAttributeName())) {
+                    part = persister.getIdentifierMapping();
+                }
+            }
+            if (part == null) {
+                return KeyAssignment.UNKNOWN;
+            }
+            if (i == names.length - 1) {
+                boolean several = part.getJdbcTypeCount() > 1;
+                // A nested document is written whole: 6.x assigns each column to all of it, 7.x a single one
+                if (storage == Storage.NESTED_DOCUMENT && (!several || HibernateLine.assignsEachColumn())) {
+                    return KeyAssignment.REPLACES_DOCUMENT;
+                }
+                if (!several) {
+                    return KeyAssignment.WHOLE;
+                }
+                if (HibernateLine.assignsEachColumn()) {
+                    return KeyAssignment.REPEATS_FIRST;
+                }
+                return aggregateWriter ? KeyAssignment.FIRST_MEMBER : KeyAssignment.WHOLE;
+            }
+            if (part instanceof EmbeddableValuedModelPart embedded) {
+                var component = embedded.getEmbeddableTypeDescriptor();
+                aggregateWriter |= component.getAggregateMapping() != null && component.requiresAggregateColumnWriter();
+                storage = inKey ? storage : inside(storage, component);
+                owner = component;
+            } else if (part instanceof EntityAssociationMapping association && association.isReferenceToPrimaryKey()) {
+                inKey = true; // the parts of the target's id are where the key is
+                owner = association.getAssociatedEntityMappingType().getEntityPersister();
+            } else {
+                return KeyAssignment.UNKNOWN;
+            }
+        }
+        return KeyAssignment.UNKNOWN;
     }
 
     /** {@link HibernateProviderSupport#foreignKeyMapping}, in {@code sf}. */
@@ -334,14 +383,23 @@ final class HibernateForeignKeys {
                 return null;
             }
             var component = embedded.getEmbeddableTypeDescriptor();
-            var aggregate = component.getAggregateMapping();
-            if (aggregate != null && storage != Storage.DOCUMENT) {
-                var jdbcType = aggregate.getJdbcMapping().getJdbcType();
-                storage = jdbcType.getDefaultSqlTypeCode() == SqlTypes.STRUCT ? Storage.STRUCT : Storage.DOCUMENT;
-            }
+            storage = inside(storage, component);
             owner = component;
         }
         return null;
+    }
+
+    /** The storage of the members of {@code component}, itself stored in {@code outer}. */
+    private static Storage inside(Storage outer, EmbeddableMappingType component) {
+        var aggregate = component.getAggregateMapping();
+        if (aggregate == null) {
+            return outer.inDocument() ? Storage.NESTED_DOCUMENT : outer;
+        }
+        if (aggregate.getJdbcMapping().getJdbcType().getDefaultSqlTypeCode() == SqlTypes.STRUCT) {
+            return outer.inDocument() ? Storage.NESTED_DOCUMENT : Storage.STRUCT;
+        }
+        // The provider writes the members of a document alone in the document that directly holds it
+        return outer == Storage.COLUMNS || outer == Storage.DOCUMENT ? Storage.DOCUMENT : Storage.NESTED_DOCUMENT;
     }
 
     /**

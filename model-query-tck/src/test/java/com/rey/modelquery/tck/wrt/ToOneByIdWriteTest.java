@@ -214,10 +214,16 @@ class ToOneByIdWriteTest {
 
     /** Hibernate 6 renders one column of an entity path for each: {@code place_serial = place_plant}. */
     @TckTest
-    void ac_wrt_57_an_update_expression_of_a_to_one_with_several_columns_is_mq1609(TckDatabase db) {
+    void ac_wrt_57_an_update_expression_of_a_to_one_with_several_columns_takes_its_entity(TckDatabase db) {
         try (InsertProbes p = open(db, false)) {
             for (Target<?> target : all(COMPOSITE, List.of(ENTITIES.get(3), ENTITIES.get(4), BAY))) {
-                refused(p, selfAssigned(target), MqCode.MQ1609, "whose foreign key has several columns");
+                if (COMPOSITE.contains(target)) {
+                    refused(p, selfAssigned(target), MqCode.MQ1001, "declared");
+                } else if (target == BAY || InsertProbes.hibernateMajor() == 6) {
+                    refused(p, selfAssigned(target), MqCode.MQ1609, "foreign key has several columns");
+                } else {
+                    changed(p, target, Map.of(), "setExpression", selfAssigned(target));
+                }
             }
         }
     }

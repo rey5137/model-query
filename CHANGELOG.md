@@ -14,6 +14,8 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 - Providers can inspect supplied keys with `ProviderSupport.foreignKeyValues` (default empty).
 - Providers can report mapping facts for writes with `ProviderSupport.writeTraits` (default empty).
+- Providers can report how one assignment reaches the columns of a to-one's key with
+  `ProviderSupport.foreignKeyAssignment` (default unknown).
 
 - Providers can report a to-one's key storage with `ProviderSupport.foreignKeyMapping` (default empty).
 - `FilterMatchers` covers every `Filters` operator: `distinctFrom`, `notDistinctFrom`, `distinctFromColumn`,
@@ -50,15 +52,22 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
   The default adds no refusal. Check stored keys with providers that give no answer (D-439).
 
 - **Breaking change** — Bulk inserts, insert-selects and upserts into a `TABLE_PER_CLASS` parent with
-  subclasses now fail before SQL with `MQ1805`. Hibernate can report success and store only the id.
+  subclasses now fail before SQL with `MQ1805` where Hibernate would report success and store only the id:
+  on Hibernate 7 with its temporary table strategy, the default on H2 and MySQL.
   Use `persist` for a concrete parent, or insert a concrete leaf if that is the intended entity.
-  An abstract target now fails with `MQ1805` for inserts and `persist` under every inheritance strategy.
-  This includes abstract roots with `@DiscriminatorFormula` even when the values would select a concrete subclass.
+  On PostgreSQL a `doUpdate` into such a parent fails with `MQ1804` when it assigns a column the insert leaves
+  out, which Hibernate skips. Add the column to the insert, or update first and insert if no row changed.
+  An abstract target now fails with `MQ1805` for `persist`, and for inserts unless a `SINGLE_TABLE` root picks the
+  class with `@DiscriminatorFormula`.
   Insert a concrete subclass written through one table or use `persist` on the concrete subclass.
   For `doUpdate`, update the concrete subclass first and insert or persist it if no row changed.
 
 - **Breaking change** — Unsafe to-one values now fail before SQL with `MQ1004`, `MQ1801` or `MQ1804`.
-  This includes composite keys inside JSON or other documents. SQL struct members remain writable.
+  On Hibernate 7 this includes setting a composite key inside a JSON or other document in a bulk update or
+  `doUpdate`. Assign each id attribute instead. On Hibernate 6 it includes setting or
+  clearing one where the document is inside a SQL struct or the key is below an embeddable of the document, which
+  could erase the document. There `setExpression` of any key is refused on both versions. Use a native update. SQL
+  struct members remain writable.
   A supplied entity must hold every attribute the key references, including an id when referenced.
   A null alternate attribute counts as present on a loaded, managed instance. The check applies
   inside embeddables and ids and to `doUpdate` even when there is no conflict. Load the target with
@@ -256,8 +265,14 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 - **Breaking change** — An insert with a conflict clause now fails with `MQ1808` when two rows' conflict keys are equal
   after conversion, or differ only in the scale of a `BigDecimal` (`1.0` and `1.00`); databases disagreed on which row
   they kept. Merge such rows before the call. A key that its converter refuses is now `MQ1308` at `build()`.
-- **Breaking:** a bulk update or an insert with `setExpression` on a to-one whose foreign key has several columns is now
-  `MQ1609`. On Hibernate 6 it stored the first key column in every column. Write the key with `set(column, id)`.
+- **Breaking:** an insert with `setExpression` on a to-one whose foreign key has several columns is now `MQ1609`. Write
+  the key with `set(column, id)`. So is a bulk update on Hibernate 6, where it stored the first key column in
+  every column. On Hibernate 7 a bulk copy of a reported multi-column key can now run where the destination
+  references the primary key and both column and expression have the parent entity type. A path must
+  copy a to-one whose id the updated row holds locally, through embeddables only. A composite id
+  column still raises `MQ1001`. A conflict expression assigning a multi-column to-one remains `MQ1804`
+  except through a root embedded id. Assign each id attribute separately, or use a parameterized native
+  update for a key that references other attributes.
 - **Breaking:** a bulk update that assigns a to-one to a `@SoftDelete` entity, or on Hibernate 7 to an `@SQLRestriction`
   one, is now `MQ1004`; it stored the updated row's own id, or with a `referencedColumnName` set the row's primary key.
   Use `throughEntities()`.
@@ -276,7 +291,7 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
   a target join or lacks a single basic attribute, use a parameterized native insert-select
   that copies all foreign key columns directly.
   A missing provider answer alone no longer blocks these copies or a direct value assignment.
-  Copies of a to-one as one expression still need one reported column.
+  A copy as one expression can also run without a reported width.
 - **Breaking:** a filter of a bulk update, a delete or a `doUpdate` on a to-one to a `@SoftDelete` entity, or on
   Hibernate 7 to an `@SQLRestriction` one, is now `MQ1004`, by its id or its entity, inside an `exists` too, and with
   `throughEntities()` too. The provider joins the target, so `isNull` and others missed the rows whose foreign key is
@@ -328,9 +343,6 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
 
 ### Fixed
 
-- **Breaking:** Copying a to-one or `@Any` as one expression now requires a reported foreign key width of one
-  (`MQ1804` in a conflict update, `MQ1609` in a bulk update).
-
 - A bulk delete could remove collection rows and leave their owners behind. Multi-table deletes now stop
   before any SQL when the mapping repeats a sub-query. With `commitEachChunk()`, each chunk checks its own
   filters after any caller flush and before its own SQL. Earlier chunks stay committed. Use `throughEntities()`
@@ -368,8 +380,10 @@ release (`docs/spec/delivery/61-repo-release-governance.md` R-REL-07).
   failed on inserts into a `DATE` or `TIME` column, and could store a `TIME` an hour off.
 - On MySQL, a `doUpdate` whose `where` reads `customer` and that assigns `customer.id` no longer loses its later
   assignments and the version increment.
-- **Breaking change** — A `doUpdate` with `setExpression` on a to-one whose foreign key has several columns now fails
-  with `MQ1804` before any statement; assign its attributes one by one (`lot.a`, `lot.b`).
+- **Breaking change** — On both Hibernate lines a `doUpdate` with `setExpression` on a multi-column to-one
+  fails with `MQ1804` before any statement except through a root embedded id. On Hibernate 6 this also applies
+  to an `@Any`, where Hibernate repeated the first column. Assign the id attributes one by one (`lot.a`, `lot.b`),
+  or use a native update for an `@Any`.
 - On Hibernate 6, `setFromRow` of a to-one with a composite key no longer stores the first key column in every column.
   Where the foreign key's columns reference other attributes than the target's id, it is now `MQ1804`.
 - On MySQL, a `doUpdate` whose `where` reads a to-one and that assigns the attribute its `referencedColumnName`

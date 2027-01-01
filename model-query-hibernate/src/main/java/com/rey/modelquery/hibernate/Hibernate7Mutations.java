@@ -10,6 +10,11 @@ import org.hibernate.query.spi.QueryOptions;
 import org.hibernate.query.sqm.internal.DomainParameterXref;
 import org.hibernate.query.sqm.internal.SqmJdbcExecutionContextAdapter;
 import org.hibernate.query.sqm.internal.SqmUtil;
+import org.hibernate.query.sqm.mutation.internal.cte.CteInsertStrategy;
+import org.hibernate.query.sqm.mutation.internal.temptable.GlobalTemporaryTableInsertStrategy;
+import org.hibernate.query.sqm.mutation.internal.temptable.LocalTemporaryTableInsertStrategy;
+import org.hibernate.query.sqm.mutation.internal.temptable.PersistentTableInsertStrategy;
+import org.hibernate.query.sqm.mutation.spi.SqmMultiTableInsertStrategy;
 import org.hibernate.query.sqm.sql.SqmTranslation;
 import org.hibernate.query.sqm.tree.SqmDmlStatement;
 import org.hibernate.sql.ast.spi.SqlAstCreationContext;
@@ -39,6 +44,16 @@ final class Hibernate7Mutations implements Mutations {
     private static final Method TRANSLATION_ENGINE =
             HibernateMutations.getter(SessionFactoryImplementor.class, "getSqlTranslationEngine",
                     SqlAstCreationContext.class);
+
+    static HibernateWriteTraits.Insert insert(SqmMultiTableInsertStrategy strategy) {
+        if (strategy instanceof LocalTemporaryTableInsertStrategy
+                || strategy instanceof GlobalTemporaryTableInsertStrategy
+                || strategy instanceof PersistentTableInsertStrategy) {
+            return HibernateWriteTraits.Insert.LOSES_COLUMNS;
+        }
+        return strategy instanceof CteInsertStrategy ? HibernateWriteTraits.Insert.FILTERS_CONFLICTS
+                : HibernateWriteTraits.Insert.NONE;
+    }
 
     @Override
     public boolean probes(SessionFactoryImplementor sf) {

@@ -5,6 +5,7 @@ import com.rey.modelquery.core.AggregateRenderer;
 import com.rey.modelquery.core.ConstantRenderer;
 import com.rey.modelquery.core.EntityJoinRenderer;
 import com.rey.modelquery.core.ForeignKeyLookup.Destination;
+import com.rey.modelquery.core.ForeignKeyLookup.KeyAssignment;
 import com.rey.modelquery.core.ForeignKeyLookup.WriteUse;
 import com.rey.modelquery.core.ForeignKeyMapping;
 import com.rey.modelquery.core.ForeignKeyValues;
@@ -227,9 +228,8 @@ public interface ProviderSupport {
     /**
      * The storage of this to-one, or empty unless every fact is known (R-VND-13). An empty result with
      * {@link ForeignKeyColumn#UNKNOWN} from {@link #foreignKeyColumn} means no provider answer. Any other
-     * classification still applies when the mapping is empty. A missing mapping alone does not refuse a
-     * direct value. A copy of the association as one
-     * expression still requires one reported column (R-WRT-14).
+     * classification still applies when the mapping is empty. A missing mapping alone refuses neither a
+     * direct value nor a copy (R-WRT-14, R-WRT-57).
      * Paths follow {@link #foreignKeyColumn}, including embedded and id attributes and collection elements,
      * but must end at the to-one itself. Below another to-one, only a to-one in its target's id held on this
      * side has a width, that of the requested part alone.
@@ -237,15 +237,24 @@ public interface ProviderSupport {
      * overlaps the owner's primary key and how it is stored. Report whether every column is updatable and
      * whether all columns of a composite alternate key resolve to one embedded attribute. Distinguish inverse
      * sides, formula-only keys and mixed keys, all without a usable width.
-     * Count key members inside a SQL struct like ordinary
-     * columns for values. Treat every other aggregate as a document, where only a single key member is writable.
-     * A single-expression copy still requires one physical column
-     * outside an aggregate (R-WRT-14, R-WRT-34).
+     * Count key members inside an aggregate like ordinary columns. Every aggregate that is no SQL struct is a
+     * document (R-WRT-14, R-WRT-34).
      */
     @Incubating
     default Optional<ForeignKeyMapping> foreignKeyMapping(EntityManagerFactory emf, Class<?> entity,
             String toOne) {
         return Optional.empty();
+    }
+
+    /**
+     * What this provider writes when one assignment names the key at {@code path}, a to-one or its composite id,
+     * whatever holds its columns (R-VND-13, D-440). {@link KeyAssignment#REPEATS_FIRST} and
+     * {@link KeyAssignment#FIRST_MEMBER} refuse the assignments R-WRT-57 names. {@link KeyAssignment#UNKNOWN}, the
+     * default, cannot allow a bulk copy of a to-one reported to have several columns.
+     */
+    @Incubating
+    default KeyAssignment foreignKeyAssignment(EntityManagerFactory emf, Class<?> entity, String path) {
+        return KeyAssignment.UNKNOWN;
     }
 
     /** The values this provider binds for the write, or empty when it cannot inspect them (R-VND-13). */
@@ -255,13 +264,16 @@ public interface ProviderSupport {
     }
 
     /**
-     * Mapping facts for the target and written paths, including root facts for an empty set (R-VND-13).
+     * Facts about the target for the attributes the write names, {@code written}, and those a {@code doUpdate}
+     * assigns on a conflict, {@code conflictAssigned}, even for empty sets (R-VND-13). Each includes a version the
+     * write sets or increments.
      * Called once per write, for inserts after metamodel validation and before the target checks (R-WRT-54).
      * An empty optional means no answer. A present empty list reports no traits. Neither adds a refusal.
      * An unlisted trait is skipped without affecting the checks of other traits (D-438).
      */
     @Incubating
-    default Optional<List<WriteTrait>> writeTraits(EntityManagerFactory emf, Class<?> entity, Set<String> paths) {
+    default Optional<List<WriteTrait>> writeTraits(EntityManagerFactory emf, Class<?> entity,
+            Set<String> written, Set<String> conflictAssigned) {
         return Optional.empty();
     }
 

@@ -99,8 +99,28 @@ class ForeignKeyCopyWidthTest {
                     () -> advice(sf, Formula.class, "target", Pair.class, NATIVE, null),
                     () -> advice(sf, FormulaPlace.class, "place.target", Pair.class, NATIVE, NATIVE),
                     () -> advice(sf, LineRef.class, "parent.target", ForeignKeyColumnCountTest.Soft.class,
-                            null, NATIVE));
+                            null, NATIVE),
+                    () -> crossed(sf));
         }
+    }
+
+    /** {@code target} references c1 and c2, {@code byId} the id. {@link #advice} only copies a key onto itself. */
+    private static void crossed(SessionFactory sf) {
+        String select = "select id,pa,pb from mq_k47_root where byId_a=1 and byId_b=2";
+        sf.inTransaction(s -> {
+            sql(s, "delete from mq_k47_root");
+            sql(s, "insert into mq_k47_root (id,pa,pb,byId_a,byId_b) values (9,103,104,1,2)");
+        });
+        var root = TableField.root(Root.class);
+        var id = ColumnField.of(Long.class, root, "id", Long.class);
+        var target = ColumnField.of(Long.class, root, "target", Alternate.class);
+        var bulk = ModelUpdate.builder(root).primaryKey(PrimaryKey.of(id));
+        boolean repeats = InsertProbes.hibernateMajor() == 6;
+        assertThatThrownBy(() -> sf.inTransaction(s -> ModelQueryExecutor.create(s, Root.class,
+                ModelQueryConfig.defaults()).update(bulk.setExpression(target,
+                        (v, cb) -> v.getParentPath().<Alternate>get("byId")).all().build())))
+                .hasMessageContainingAll("MQ1609", repeats ? "repeats the first column" : "Root.target", NATIVE);
+        stored(sf, select, 103, 104);
     }
 
     private static void sql(Session session, String sql) {
@@ -136,7 +156,7 @@ class ForeignKeyCopyWidthTest {
             });
             stored(sf, select, old, other);
             var columns = InsertColumns.<Long, E>of(root).addKey(id, row -> row);
-            assertThatThrownBy(() -> sf.inTransaction(s -> {
+            Runnable copy = () -> sf.inTransaction(s -> {
                 var executor = ModelQueryExecutor.create(s, entity, ModelQueryConfig.defaults());
                 if (update) {
                     var builder = ModelUpdate.builder(root).primaryKey(PrimaryKey.of(id));
@@ -149,11 +169,19 @@ class ForeignKeyCopyWidthTest {
                             .doUpdate(u -> u.setExpression(column, (stored, incoming, cb) -> stored))
                             .anyUniqueKey().build());
                 } else {
-                    var row = columns.add(column, r -> null);
+                    T incoming = entity == LineRef.class ? null : s.find(target, targetId);
+                    var row = columns.add(column, r -> incoming);
                     executor.insert(ValuesInsert.builder(row, Long.class, List.of(9L)).onConflict(id)
                             .doUpdate(u -> u.setFromRow(column)).anyUniqueKey().build());
                 }
-            })).as(table).hasMessageContainingAll(update ? "MQ1609" : "MQ1804", message);
+            });
+            if (update && InsertProbes.hibernateMajor() == 7 && (entity == FaceRef.class
+                    || entity == XmlRoot.class || entity == XmlPlace.class)) {
+                copy.run();
+            } else {
+                assertThatThrownBy(copy::run).as(table).hasMessageContainingAll(update ? "MQ1609" : "MQ1804",
+                        formula ? "combines columns and formulas" : update ? NATIVE : message);
+            }
             stored(sf, select, old, other);
             sf.inTransaction(s -> {
                 var executor = ModelQueryExecutor.create(s, entity, ModelQueryConfig.defaults());
@@ -259,6 +287,7 @@ class ForeignKeyCopyWidthTest {
     static class Root extends Row {
         @ManyToOne @JoinColumn(name = "pa", referencedColumnName = "c1")
         @JoinColumn(name = "pb", referencedColumnName = "c2") Alternate target;
+        @ManyToOne Alternate byId;
     }
 
     @Embeddable
@@ -380,29 +409,32 @@ class ForeignKeyCopyWidthTest {
         var id = ColumnField.of(Long.class, root, "id", Long.class);
         PrimaryKey<Long, ?> key = shared ? PrimaryKey.composite(ColumnField.of(Long.class, root, "id.a", Long.class),
                 ColumnField.of(Long.class, root, "id.b", Long.class)) : PrimaryKey.of(id);
-        String advice = entity == WiderPlace.class ? "the loaded target entity"
-                : entity == Wider.class
-                ? "typed as the target id" : "parameterized native update";
         var update = ModelUpdate.builder(root).primaryKey(key).setExpression(column, (v, cb) -> v).all().build();
         p.forget();
-        assertThatThrownBy(() -> p.factory().inTransaction(s ->
-                ModelQueryExecutor.create(s, entity, ModelQueryConfig.defaults()).update(update)))
-                .as(table).isInstanceOfSatisfying(ModelQueryDefinitionException.class, e -> {
-                    assertThat(e.code()).isEqualTo(MqCode.MQ1609);
-                    assertThat(e.getMessage()).contains(path, "several columns", advice);
-                });
-        assertThat(p.statements()).isEmpty();
+        Runnable copy = () -> p.factory().inTransaction(s ->
+                ModelQueryExecutor.create(s, entity, ModelQueryConfig.defaults()).update(update));
+        if (InsertProbes.hibernateMajor() == 7 && type != Object.class) {
+            copy.run();
+        } else {
+            assertThatThrownBy(copy::run)
+                    .as(table).isInstanceOfSatisfying(ModelQueryDefinitionException.class, e -> {
+                        assertThat(e.code()).isEqualTo(MqCode.MQ1609);
+                        assertThat(e.getMessage()).contains(path, "several columns", "parameterized native update");
+                    });
+            assertThat(p.statements()).isEmpty();
+        }
         assertThat(p.rows(select)).containsExactly("1|2");
         if (!shared && entity != Wider.class && entity != ReadOnly.class) {
             var columns = InsertColumns.<Long, E>of(root).addKey(id, r -> r);
             var insert = ValuesInsert.builder(columns, Long.class, List.of(9L)).onConflict(id)
                     .doUpdate(u -> u.setExpression(column, (stored, incoming, cb) -> stored)).anyUniqueKey().build();
+            Runnable upsert = () -> p.factory().inTransaction(s ->
+                    ModelQueryExecutor.create(s, entity, ModelQueryConfig.defaults()).insert(insert));
             p.forget();
-            assertThatThrownBy(() -> p.factory().inTransaction(s ->
-                    ModelQueryExecutor.create(s, entity, ModelQueryConfig.defaults()).insert(insert)))
+            assertThatThrownBy(upsert::run)
                     .as(table).isInstanceOfSatisfying(ModelQueryDefinitionException.class, e -> {
                         assertThat(e.code()).isEqualTo(MqCode.MQ1804);
-                        assertThat(e.getMessage()).contains(path, "several columns", "the loaded target entity");
+                        assertThat(e.getMessage()).contains(path, "several columns", LOADED);
                     });
             assertThat(p.statements()).isEmpty();
             assertThat(p.rows(select)).containsExactly("1|2");

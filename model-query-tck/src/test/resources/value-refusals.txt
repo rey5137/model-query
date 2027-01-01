@@ -91,6 +91,8 @@ both src.RightJoinSubtypeTest$Port.next MQ1805
 both src.RightJoinSubtypeTest$Port.onward MQ1805
 both src.TreatedColumnTest$Zone.next MQ1805
 both vnd.ins.InsMapsIdEntity.parent bulk MQ1001
+both vnd.ins.ParentWriteFactsTest$StampedLeaf.customer bulk MQ1001
+both vnd.ins.ParentWriteFactsTest$StampedParent.customer bulk MQ1001
 both wrt.AssociationPathWriteTest$Bill.byCode MQ1801
 both wrt.AssociationPathWriteTest$Bill.ghost MQ1801
 both wrt.AssociationPathWriteTest$Bill.inverse MQ1801
@@ -214,6 +216,7 @@ both wrt.InsertDestinationTest$Wide.customerKey MQ1801
 both wrt.InsertDestinationTest$Wide.deep MQ1801
 both wrt.InsertDestinationTest$Wide.joinedKey MQ1801
 both wrt.InsertDestinationTest$Wide.owner MQ1801
+both wrt.InverseCopyTest$Inverse.owner MQ1801
 both wrt.JoinedTargetWriteTest$FilteredByCode.target MQ1801
 both wrt.JoinedTargetWriteTest$FilteredByTable.spot.target MQ1805
 both wrt.JoinedTargetWriteTest$FilteredByTable.target MQ1805
@@ -233,6 +236,20 @@ both wrt.OrdinaryValueTest$ByClass.spot.parent MQ1801
 both wrt.OrdinaryValueTest$ByVariable.spot.parent MQ1801
 both wrt.OwnCollectionDeleteTest$Child.parent MQ1805
 both wrt.OwnCollectionDeleteTest$Counted.self MQ1801
+both wrt.ReferencedKeyCopyTest$JoinedOwner.linked MQ1805
+both wrt.ReferencedKeyCopyTest$JoinedOwner.near MQ1805
+both wrt.ReferencedKeyCopyTest$JoinedOwner.secondary MQ1805
+both wrt.ReferencedKeyCopyTest$Owner.byAlt MQ1801
+both wrt.ReferencedKeyCopyTest$Owner.byAlt2 MQ1801
+both wrt.ReferencedKeyCopyTest$Owner.byMark MQ1801
+both wrt.ReferencedKeyCopyTest$Owner.byNext MQ1801
+both wrt.ReferencedKeyCopyTest$Owner.code MQ1801
+both wrt.ReferencedKeyCopyTest$Owner.held MQ1801
+both wrt.ReferencedKeyCopyTest$Owner.heldCode MQ1801
+both wrt.ReferencedKeyCopyTest$Owner.inverse MQ1801
+both wrt.ReferencedKeyCopyTest$Owner.marked MQ1801
+both wrt.ReferencedKeyCopyTest$Owner.missing MQ1801
+both wrt.ReferencedKeyCopyTest$Owner.other MQ1801
 both wrt.ToOneByIdWriteTest$Delivery.hidden MQ1801
 both wrt.ToOneByIdWriteTest$Delivery.place.ghost MQ1801
 both wrt.ToOneByIdWriteTest$Delivery.place.hidden MQ1801
@@ -343,6 +360,9 @@ joined wrt.ForeignKeyCopyWriteTest$SpecialEmbedSource.filteredSpot.filtered MQ18
 joined wrt.ForeignKeyCopyWriteTest$SpecialEmbedTarget.filteredSpot.filtered MQ1801
 joined wrt.ForeignKeyWriteTest$Ticket.filtered MQ1801
 joined wrt.JoinedTargetWriteTest$FilteredByCode.spot.target MQ1801
+both wrt.KeyAssignmentTest$Link.id.part bulk MQ1605
+both wrt.KeyAssignmentTest$SequenceRow.dest bulk MQ1001
+both wrt.KeyAssignmentTest$SequenceRow.source bulk MQ1001
 both wrt.HeldValueTest$MapsIdTarget.owner bulk MQ1001
 both wrt.HeldValueTest$GetterPairRow.direct MQ1801
 both wrt.HeldValueTest$FieldCodeRow.direct MQ1801

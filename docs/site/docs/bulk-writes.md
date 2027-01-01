@@ -142,9 +142,11 @@ ModelUpdate<OrderEntity, OrderPatch> u = QOrderPatch.update(changes)
   or one inside an embeddable included, binds a reference, so no row is loaded, unless its foreign key references
   a single other attribute. For several other attributes see [below](#setting-a-parent-by-value).
   A to-one to a soft-deleted entity fails with `MQ1004`. Use `throughEntities()` only for a writable
-  association that does not share the row's primary key. A
-  `setExpression` on a to-one whose foreign key has several columns fails with `MQ1609`. For a
-  rewrite see [below](#when-a-parent-key-cannot-be-copied). Test:
+  association that does not share the row's primary key. For a multi-column to-one, `setExpression` on a column
+  declared as the composite id fails with `MQ1001`. On an entity column it fails with `MQ1609` on Hibernate 6,
+  and on Hibernate 7 unless the destination references the primary key and the expression returns that entity
+  type or a subtype. A path must also read a local id without a join. For the full rule and a rewrite see
+  [below](#when-a-parent-key-cannot-be-copied). Test:
   `ToOneByIdWriteTest.ac_wrt_57_a_bulk_update_writes_a_to_one_by_id_or_by_its_entity`.
 - `setExpression` is an escape hatch for expressions over the entity's own columns. Expressions that read a column
   another `setExpression` writes behave differently on MySQL (new value) than on PostgreSQL and H2 (old value).
@@ -215,7 +217,7 @@ Write an inverse association on its owning side. A key made entirely of formulas
 If it combines columns and formulas, use a parameterized native update of the columns.
 
 Inside a SQL struct, `set` and `setNull` can write a composite parent key while leaving other members intact.
-Inside JSON or another document, [replace the document](diagnostics.md#the-key-is-inside-json-or-another-document)
+Inside JSON or another document, [assign each id attribute](diagnostics.md#the-key-is-inside-json-or-another-document)
 to change a composite key. A single key member keeps the usual checks.
 
 Here `update` selects orders by primary key. The first two calls show separate failures.
@@ -246,30 +248,48 @@ See [other value refusals](diagnostics.md#writing-a-to-one-by-value) and
 
 #### When a parent key cannot be copied
 
-I got `MQ1609` when assigning the current parent back to a row. Why can that change the parent?
+I got `MQ1609` when copying one parent to another. Why can that store the wrong parent?
 
-Here `PARENT` names `spot.parent`, declared as `@ManyToOne P parent` inside `Place<P>`. The holder declares
-`@Embedded Place<Pair> spot`. Even copying the current parent can turn its key `(3, 4)` into `(3, 3)` if one
-expression supplies both columns. A bulk update refuses that expression before writing. A copy of the association itself
-requires the provider to report one foreign key column. If the provider gives no count, the same rewrite applies.
-A copy rendered as the target's id path keeps its existing rules.
+A holder has two parents of one type, `dest` and `source`, whose key has the parts `a`, `b` and `c`.
+This update copies `source` to `dest` in every row.
 
 ```java
-var refused = ModelUpdate.builder(TableField.root(PairHolder.class)).primaryKey(PrimaryKey.of(ID))
-        .setExpression(PARENT, (current, cb) -> current).whereKey(1L).build();
+var refused = ModelUpdate.builder(HOLDERS).primaryKey(PrimaryKey.of(ID))
+        .setExpression(DEST, (current, cb) -> current.getParentPath().get("source")).all().build();
 ```
 
-Follow the rewrite in the message. To recommend `set`, the library needs a reported width and
-no intervening to-one. At the root use
-`set(PARENT_ID, new PairKey(1L, 2L))` only when the provider confirms every key column holds the target id.
-Inside an embeddable, the message recommends `set(PARENT, parent)` only if the provider reports the exact
-entity class declared by the column. For a `Pair.class` column, pass an instance that holds a value for
-every attribute the key references. Supply the attributes yourself or load the pair with `find`.
-If the provider reports a different class, use a parameterized native update of every foreign key column.
+Hibernate 6 writes the first part of `source` into every column of `dest`, so a `source` of `(4, 5, 6)` would link the
+row to `(4, 4, 4)`. Even copying a parent to itself can change it. The library refuses the update before SQL
+(`MQ1609`). On Hibernate 7 this update runs when `DEST` takes the parent entity, references its id and
+`source` holds that id in the updated row's own columns. The library checks each rendered update. If the
+function returns a different kind of expression for a later chunk, earlier chunks may already have run when
+that chunk fails. With `commitEachChunk()` the earlier chunks stay committed.
 
-Here the provider sees only the bound of `P`. To change the parent to `(1, 2)`, bind both columns in a native
-update in your transaction. Keep the same row filter and include any version or tenant checks your write needs.
-Use your mapped table and column names.
+To keep one query for both versions, use a JPQL update that assigns each id attribute. Keep the same row filter.
+It does not increment the version or apply your converters and tenant checks, so add what your write needs.
+
+=== "Plain JPA"
+
+    ```java
+    em.createQuery("update Holder h set h.dest.a = h.source.a, h.dest.b = h.source.b, h.dest.c = h.source.c")
+            .executeUpdate();
+    ```
+
+=== "Spring repository"
+
+    ```java
+    @Modifying
+    @Query("update Holder h set h.dest.a = h.source.a, h.dest.b = h.source.b, h.dest.c = h.source.c")
+    int copySource();
+    ```
+
+With an `@EmbeddedId` the paths are `h.dest.id.a` and so on. To set one known parent, `set(PARENT_ID, key)` or
+`set(PARENT, parent)` [binds every part](#setting-a-parent-by-value).
+See `KeyAssignmentTest.ac_wrt_69_an_expression_copies_every_key_part_or_names_the_rewrite`.
+
+An `@Any`, or a key that references other attributes than the id, has no such paths. A generic parent, as `@ManyToOne
+P parent` inside `@Embedded Place<Pair> spot`, can hide them from the query. Bind every foreign key column in a native
+update in your transaction, with your mapped table and column names.
 
 === "Plain JPA"
 
@@ -289,7 +309,34 @@ Use your mapped table and column names.
     holders.changeParent(1L, 1L, 2L);
     ```
 
-See `TypeVariableWriteTest.ac_wrt_63_a_bulk_expression_cannot_repeat_one_part_of_the_key` and
+- **Check what the destination references.** Say `dest` joins the parent's unique columns `x` and `y` through
+  `referencedColumnName`. A bulk copy can put the parent's id into those columns. Even copying from another
+  association that joins `x` and `y` is refused. Use the native update.
+- **Copy a local id.** On Hibernate 7 the source path must name a to-one of the updated row, directly or
+  through embeddables only. Hibernate must report that it references the primary key and reads every id
+  part from that row's own table. A join can skip a row with a NULL source and lose its other assignments.
+  A treat, a path through another parent, an explicit join, a collection element, a join table, a secondary
+  table, an inverse side, `@NotFound` or a missing source answer fails with `MQ1609`.
+- **Return the parent entity.** An entity value (including a subclass), an entity parameter and a typed
+  entity NULL also work on Hibernate 7. Other non-path expressions of that type pass the check, but Hibernate
+  can reject a subquery, `coalesce`, `case`, `nullif` or a cast. Returning an id, another embeddable below
+  the parent or `fk(path)` for a multi-column entity column is `MQ1609`.
+- **Know what the check leaves to you.** If the two foreign keys share a column at different positions, MySQL can
+  read the value it has just written. Write such a key with a native update. If another assignment of the same
+  update joins, a row with a NULL source can be skipped whole. Return a stored entity: an unsaved one has no id
+  to copy. With `JOINED` inheritance a key held by another table of the hierarchy can fail in the database.
+- **Check single columns and unreported widths yourself.** Different references can store the wrong key.
+  A one-column copy that joins can skip rows with a NULL source. See `ReferencedKeyCopyTest`.
+- **Declare the column as the parent's entity.** A bulk `setExpression` of a composite parent declared by its id type
+  is `MQ1001`.
+- **An inverse side has no key to copy into.** It is `MQ1609` on both versions, since Hibernate would overwrite the
+  row's own primary key. [Write the owning side](diagnostics.md#the-inverse-side-has-no-local-key).
+- **A `@MapsId` parent is the row's own id.** Copying another parent onto it changes the row's id. This runs for
+  a key of one column on every version, and for a composite one on Hibernate 7. Leave such a parent out of a copy
+  unless you mean to move the row.
+- **Without `model-query-hibernate` the copy is not checked.** Read the stored columns back.
+
+See `TypeVariableWriteTest.ac_wrt_63_a_bulk_expression_cannot_repeat_one_part_of_the_key`, `InverseCopyTest` and
 [conflict updates](inserts.md#when-a-parent-key-cannot-be-copied).
 
 ### Choosing rows

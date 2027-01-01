@@ -18,6 +18,8 @@ import com.rey.modelquery.core.ValuesInsert;
 import com.rey.modelquery.hibernate.HibernateProviderSupport;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
+import com.rey.modelquery.jpa.WriteAssignment;
+import com.rey.modelquery.jpa.WriteKind;
 import com.rey.modelquery.jpa.spi.DatabaseVendor;
 import com.rey.modelquery.portability.PortabilityCheck;
 import com.rey.modelquery.portability.Target;
@@ -83,6 +85,9 @@ class MultiTableInsertTest {
     @TckTest
     void ac_wrt_65_one_table_accepts_values_selects_and_conflicts(TckDatabase db) {
         try (var p = open(db)) {
+            if (!losesColumns(db)) {
+                inserts(p, GateParent.class, "mq_gate_parent");
+            }
             inserts(p, GateLeaf.class, "mq_gate_leaf");
             inserts(p, SingleParent.class, "mq_gate_single");
             assertThat(p.rows("select distinct dtype from mq_gate_single")).containsExactly("parent");
@@ -207,8 +212,13 @@ class MultiTableInsertTest {
             p.jdbc("insert into ins_joined_child(id, detail) values(7, 'child')");
             p.jdbc("insert into ins_secondary(id, name) values(8, 'before')");
             p.jdbc("insert into ins_secondary_extra(id, extra) values(8, 'extra')");
-            refused(p, GateParent.class, "code", 4L, "TABLE_PER_CLASS inheritance");
-            refused(p, GateMiddle.class, "code", 5L, "TABLE_PER_CLASS inheritance");
+            if (losesColumns(db)) {
+                for (var type : List.of(GateParent.class, GateMiddle.class)) {
+                    refused(p, type, "code", type == GateParent.class ? 4L : 5L, "MQ1805: " + type.getSimpleName()
+                            + ".code: the insert writes only the id and loses the other values. Insert the concrete "
+                            + "leaf if that is the intended type, or use persist(...)", false);
+                }
+            }
             refused(p, InsJoinedEntity.class, "name", 6L, "JOINED inheritance");
             refused(p, InsJoinedChildEntity.class, "name", 7L, "JOINED inheritance");
             refused(p, InsSecondaryEntity.class, "name", 8L, "a @SecondaryTable or a to-one's @JoinTable");
@@ -297,12 +307,9 @@ class MultiTableInsertTest {
     }
 
     private static <E> void refused(InsertProbes p, Class<E> entity, String attribute, long existing, String mapping) {
-        String fix = mapping.startsWith("TABLE_PER_CLASS")
-                ? "insert the concrete leaf entity if that is the intended type, or use persist(...)"
-                : "use persist(...)";
         String message = "MQ1805: " + entity.getSimpleName() + ": the root is mapped with " + mapping
                 + " and written through several tables. A bulk insert can report success while losing named values. "
-                + "To store the row, " + fix;
+                + "To store the row, use persist(...)";
         refused(p, entity, attribute, existing, message, false);
     }
 
@@ -369,10 +376,143 @@ class MultiTableInsertTest {
         var check = PortabilityCheck.of(List.of(GateParent.class, GateMiddle.class, GateLeaf.class),
                         ModelQueryConfig.defaults()).targets(h2, postgres, mysql)
                 .call("parent", GateParent.class, x -> x.insert(insert));
-        assertThatThrownBy(check::assertPortable).isInstanceOf(AssertionError.class)
-                .hasMessageContaining("parent on " + h2 + ": REFUSED MQ1805: GateParent")
-                .hasMessageContaining("parent on " + postgres + ": REFUSED MQ1805: GateParent")
-                .hasMessageContaining("parent on " + mysql + ": REFUSED MQ1805: GateParent");
+        if (InsertProbes.hibernateMajor() == 7) {
+            assertThatThrownBy(check::assertPortable).isInstanceOf(AssertionError.class)
+                    .hasMessageContaining("parent on " + h2 + ": REFUSED MQ1805: GateParent.code")
+                    .hasMessageNotContaining("parent on " + postgres + ": REFUSED")
+                    .hasMessageContaining("parent on " + mysql + ": REFUSED MQ1805: GateParent.code");
+        } else {
+            check.assertPortable();
+        }
+    }
+
+    @TckTest
+    void ac_wrt_69_id_only_and_named_writes_share_no_path_facts(TckDatabase db) {
+        try (var p = open(db)) {
+            var root = TableField.root(GateParent.class);
+            var id = ColumnField.of(Row.class, root, "id", Long.class);
+            var code = ColumnField.of(Row.class, root, "code", String.class);
+            var keys = InsertColumns.<Row, GateParent>of(root).addKey(id, Row::id);
+            var first = new Row(11L, "old", "before");
+            var second = new Row(12L, "new", "after");
+            write(p, GateParent.class, x -> {
+                x.insert(ValuesInsert.builder(keys, Long.class, List.of(first)).build());
+                var full = ValuesInsert.builder(columns(GateParent.class), Long.class, List.of(second)).build();
+                if (losesColumns(db)) {
+                    assertThatThrownBy(() -> x.insert(full)).isInstanceOf(ModelQueryDefinitionException.class)
+                            .hasMessageContaining("MQ1805").hasMessageContaining("code");
+                } else {
+                    x.insert(full);
+                }
+                x.insert(ValuesInsert.builder(keys, Long.class, List.of(new Row(13L, null, null))).build());
+            });
+            var stored = p.rows("select id,code,description from mq_gate_parent order by id");
+            if (losesColumns(db)) {
+                assertThat(stored).containsExactly("11|null|null", "13|null|null");
+            } else {
+                assertThat(stored).containsExactly("11|null|null", "12|new|after", "13|null|null");
+            }
+            if (db.vendor() == TckVendor.POSTGRESQL) {
+                var description = ColumnField.of(Row.class, root, "description", String.class);
+                var partial = keys.add(code, Row::code);
+                var conflict = ValuesInsert.builder(partial, Long.class, List.of(second)).onConflict(id);
+                var config = ModelQueryConfig.defaults().writeAssignments(List.of(
+                        WriteAssignment.of(GateParent.class, "description", String.class, WriteKind.UPDATE,
+                                () -> "changed")));
+                p.factory().inTransaction(em -> {
+                    var x = ModelQueryExecutor.create(em, GateParent.class, config);
+                    var command = conflict.doUpdate(u -> u.setFromRow(code)).build();
+                    p.forget();
+                    assertThatThrownBy(() -> x.insert(command)).isInstanceOf(ModelQueryDefinitionException.class)
+                            .hasMessageContaining("MQ1804").hasMessageContaining("description");
+                    assertThat(p.statements()).isEmpty();
+                });
+                write(p, GateParent.class, x -> {
+                    p.forget();
+                    for (var command : List.of(
+                            conflict.doUpdate(u -> u.set(description, "change")).build(),
+                            conflict.doUpdate(u -> u.setNull(description)).build(),
+                            conflict.doUpdate(u -> u.setExpression(description,
+                                    (old, incoming, cb) -> cb.literal("change"))).build(),
+                            conflict.doUpdate(u -> u.setFromRow(code).set(description, "change")).build())) {
+                        assertThatThrownBy(() -> x.insert(command)).isInstanceOf(ModelQueryDefinitionException.class)
+                                .hasMessageContaining("MQ1804").hasMessageContaining("description")
+                                .hasMessageContaining("new row").hasMessageContaining("update the row first");
+                    }
+                    assertThat(p.statements()).isEmpty();
+                    for (long key : List.of(12L, 14L)) {
+                        var row = new Row(key, "other", "on insert");
+                        x.insert(ValuesInsert.builder(columns(GateParent.class), Long.class, List.of(row))
+                                .onConflict(id).doUpdate(u -> u.set(description, "on update")).build());
+                    }
+                });
+                assertThat(p.rows("select id,code,description from mq_gate_parent where id in (12,14) order by id"))
+                        .containsExactly("12|new|on update", "14|other|on insert");
+                write(p, GateParent.class, x -> {
+                    for (long key : List.of(12L, 15L)) {
+                        var update = ModelUpdate.builder(root).primaryKey(PrimaryKey.of(id)).set(description, "again")
+                                .where(f -> f.eq(id, key)).build();
+                        if (x.update(update) == 0) {
+                            var row = new Row(key, "added", null);
+                            x.insert(ValuesInsert.builder(partial, Long.class, List.of(row)).build());
+                        }
+                    }
+                });
+                assertThat(p.rows("select id,code,description from mq_gate_parent where id in (12,15) order by id"))
+                        .containsExactly("12|new|again", "15|added|null");
+            }
+        }
+    }
+
+    @TckTest
+    void ac_wrt_69_a_bound_conflict_value_fails_in_hibernate_6_where_it_uses_a_temporary_table(TckDatabase db) {
+        if (InsertProbes.hibernateMajor() != 6 || db.vendor() == TckVendor.POSTGRESQL) {
+            return;
+        }
+        try (var p = open(db)) {
+            p.jdbc("insert into mq_gate_parent(id, code) values(4, 'before')");
+            var root = TableField.root(GateParent.class);
+            var insert = ValuesInsert.builder(columns(GateParent.class), Long.class, List.of(new Row(4L, "new", "in")))
+                    .onConflict(ColumnField.of(Row.class, root, "id", Long.class))
+                    .doUpdate(u -> u.set(ColumnField.of(Row.class, root, "description", String.class), "hit"))
+                    .anyUniqueKey().build();
+            assertThatThrownBy(() -> write(p, GateParent.class, x -> x.insert(insert)))
+                    .hasStackTraceContaining("not bound");
+            assertThat(p.rows("select id, code, description from mq_gate_parent")).containsExactly("4|before|null");
+        }
+    }
+
+    private static boolean losesColumns(TckDatabase db) {
+        return InsertProbes.hibernateMajor() == 7 && db.vendor() != TckVendor.POSTGRESQL;
+    }
+
+    @Entity
+    @Table(name = "mq_gate_formula64")
+    @org.hibernate.annotations.DiscriminatorFormula("case when code='kid' then 'leaf' else 'unknown' end")
+    abstract static class FormulaRoot extends GateRow {}
+
+    @Entity
+    @DiscriminatorValue("leaf")
+    static class FormulaLeaf extends FormulaRoot {}
+
+    @TckTest
+    void ac_wrt_69_the_formula_selects_a_concrete_type_but_persist_needs_one_up_front(TckDatabase db) {
+        try (var p = InsertProbes.withRoots(db, FormulaRoot.class, FormulaLeaf.class)) {
+            var row = new Row(7L, "kid", "first");
+            var columns = columns(FormulaRoot.class);
+            write(p, FormulaRoot.class, x -> {
+                assertThatThrownBy(() -> x.persist(ModelPersist.of(columns, Long.class, row)))
+                        .isInstanceOf(ModelQueryDefinitionException.class).hasMessageContaining("MQ1805");
+                x.insert(ValuesInsert.builder(columns, Long.class, List.of(row)).build());
+            });
+            assertThat(p.rows("select id,code,description from mq_gate_formula64")).containsExactly("7|kid|first");
+            p.factory().inTransaction(em -> assertThat(em.find(FormulaRoot.class, 7L)).isInstanceOf(FormulaLeaf.class));
+            write(p, FormulaRoot.class, x -> x.insert(ValuesInsert.builder(columns, Long.class,
+                    List.of(new Row(8L, "other", "second"))).build()));
+            assertThat(p.rows("select code from mq_gate_formula64 where id=8")).containsExactly("other");
+            assertThatThrownBy(() -> p.factory().inTransaction(em -> em.find(FormulaRoot.class, 8L)))
+                    .isInstanceOf(org.hibernate.HibernateException.class).hasMessageContaining("discriminator");
+        }
     }
 
     private static InsertProbes open(TckDatabase db) {

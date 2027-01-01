@@ -144,9 +144,12 @@ a direct value. `ProviderSupport.foreignKeyDestination`, `ForeignKeyLookup.desti
 nested `WriteUse` and `Destination` enums are incubating (D-439). Both methods default to `UNKNOWN`.
 Providers can report a different destination for an insert target and a conflict assignment.
 With no answer, verify the stored columns because a path can overwrite the root's id.
-[Copying the association as one expression](bulk-writes.md#when-a-parent-key-cannot-be-copied)
-still requires one reported column.
-`ProviderSupport.writeTraits`, `WriteTrait` and `WriteTrait.Kind` are incubating (D-435). New kinds may be added
+`ProviderSupport.foreignKeyAssignment`, `ForeignKeyLookup.assignment` and the nested `KeyAssignment` enum are
+incubating (D-440). They say what the provider writes when one expression or value assigns a whole key. Both methods
+default to `UNKNOWN`. Where the mapping reports several columns, only `WHOLE` can allow
+[a bulk copy of the association](bulk-writes.md#when-a-parent-key-cannot-be-copied).
+`ProviderSupport.writeTraits`, `WriteTrait` and `WriteTrait.Kind` are incubating (D-435, D-440). It takes the written
+attributes and a conflict update's assignments apart. New kinds may be added
 in a minor release. The default empty optional means the provider gives no answer.
 The write checks still apply any facts the module reports. A missing entry for one trait leaves
 the other checks in force.

@@ -13,11 +13,17 @@ import com.rey.modelquery.annotations.Incubating;
 @Incubating
 public record WriteTrait(Kind kind, String path, String detail) {
 
-    /** A parent whose concrete leaf can be inserted separately (R-ERR-07). */
-    public static final String TABLE_PER_CLASS = "TABLE_PER_CLASS inheritance";
-
     /** Facts interpreted by the write gate (R-WRT-54). */
     public enum Kind {
-        ABSTRACT, MULTIPLE_TABLES
+        /** The mapping cannot create an instance of the target. */
+        ABSTRACT,
+        /** An abstract target whose inserted row names no concrete class, so every read of it fails. */
+        UNREADABLE_ROW,
+        /** {@code JOINED}, a secondary table or a to-one's join table. */
+        MULTIPLE_TABLES,
+        /** The insert stores the id and drops the attribute at {@link WriteTrait#path()} and the others named. */
+        INSERT_LOSES_COLUMN,
+        /** The conflict update silently skips the assignment to {@link WriteTrait#path()}. */
+        CONFLICT_SKIPS_COLUMN
     }
 }

@@ -19,11 +19,38 @@ public interface ForeignKeyLookup {
      */
     Answer answer(Class<?> entity, String toOne);
 
+    /** What the provider writes when one expression assigns a key (R-WRT-57). */
+    @Incubating
+    enum KeyAssignment {
+        /** Every column gets its own value. */
+        WHOLE,
+        /** A bound value is split, but every column gets the first column of an expression. */
+        REPEATS_FIRST,
+        /** The first member of a document gets the whole key. */
+        FIRST_MEMBER,
+        /**
+         * An expression loses other members of the document, as a value or {@code NULL} for a whole key of several
+         * columns can.
+         */
+        REPLACES_DOCUMENT,
+        /** The provider cannot tell. */
+        UNKNOWN
+    }
+
+    /**
+     * What one assignment of the whole key at {@code path} writes: a to-one, or its composite id. A reported
+     * multi-column to-one needs {@code WHOLE} for a bulk copy (R-VND-13, D-440).
+     */
+    @Incubating
+    default KeyAssignment assignment(Class<?> entity, String path) {
+        return KeyAssignment.UNKNOWN;
+    }
+
     /**
      * The storage of this to-one, or empty unless every part is known (R-VND-13). With an empty result,
      * {@link Answer#UNKNOWN} from {@link #answer} distinguishes an unanswered path from a known to-one.
      * Neither case alone refuses a direct value.
-     * A copy as one expression still requires one reported column.
+     * This mapping and {@link #assignment} decide a copy as one expression.
      * Below another to-one, count only a part of its immediate target's own id held on this side.
      * A key within that part's key has no count.
      */

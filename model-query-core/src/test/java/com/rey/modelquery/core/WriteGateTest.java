@@ -32,13 +32,17 @@ class WriteGateTest {
 
     @Test
     void ac_err_06_abstract_advice_wins_in_either_order() {
-        var abstractRoot = new WriteTrait(WriteTrait.Kind.ABSTRACT, "", "abstract");
         var several = new WriteTrait(WriteTrait.Kind.MULTIPLE_TABLES, "", "JOINED inheritance");
-        for (var traits : List.of(List.of(abstractRoot, several), List.of(several, abstractRoot))) {
-            assertThatThrownBy(() -> WriteGate.check(Number.class, WriteGate.Form.VALUES, traits))
-                    .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
-                            e -> assertThat(e.code()).isEqualTo(MqCode.MQ1805))
-                    .hasMessageContaining("Number: the target is abstract").hasMessageContaining("concrete subclass");
+        // A formula root can store the row, yet persist(...) refuses it all the same
+        for (var kind : List.of(WriteTrait.Kind.ABSTRACT, WriteTrait.Kind.UNREADABLE_ROW)) {
+            var abstractRoot = new WriteTrait(kind, "", "abstract");
+            for (var traits : List.of(List.of(abstractRoot, several), List.of(several, abstractRoot))) {
+                assertThatThrownBy(() -> WriteGate.check(Number.class, WriteGate.Form.VALUES, traits)).as("%s", kind)
+                        .isInstanceOfSatisfying(ModelQueryDefinitionException.class,
+                                e -> assertThat(e.code()).isEqualTo(MqCode.MQ1805))
+                        .hasMessageContaining("Number: the target is abstract")
+                        .hasMessageContaining("use persist(...) on the concrete subclass");
+            }
         }
     }
 }

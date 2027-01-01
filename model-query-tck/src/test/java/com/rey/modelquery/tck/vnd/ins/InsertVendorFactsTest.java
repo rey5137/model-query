@@ -38,9 +38,9 @@ class InsertVendorFactsTest {
         assertThat(INSERTS.target(sf, root).unsupportedMappings())
                 .containsExactly(root == InsSecondaryEntity.class ? "a @SecondaryTable" : "JOINED inheritance");
         var provider = new HibernateProviderSupport();
-        var traits = provider.writeTraits(sf, root, Set.of("id"));
+        var traits = provider.writeTraits(sf, root, Set.of("id"), Set.of());
         assertThat(traits).contains(List.of(new WriteTrait(WriteTrait.Kind.MULTIPLE_TABLES, "", detail)));
-        assertThat(provider.writeTraits(sf, root, Set.of())).isSameAs(traits);
+        assertThat(provider.writeTraits(sf, root, Set.of(), Set.of())).isSameAs(traits);
     }
 
     @TckTest
@@ -60,7 +60,7 @@ class InsertVendorFactsTest {
             assertMultipleTables(sf, InsJoinedEntity.class, "JOINED inheritance");
             assertMultipleTables(sf, InsJoinedChildEntity.class, "JOINED inheritance");
             assertMultipleTables(sf, InsSecondaryEntity.class, "a @SecondaryTable or a to-one's @JoinTable");
-            assertThat(new HibernateProviderSupport().writeTraits(sf, InsAssignedEntity.class, Set.of()))
+            assertThat(new HibernateProviderSupport().writeTraits(sf, InsAssignedEntity.class, Set.of(), Set.of()))
                     .contains(List.of());
             assertThat(INSERTS.target(sf, InsCompositeEntity.class).unsupportedMappings())
                     .containsExactly("a composite id with generated parts");

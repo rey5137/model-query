@@ -19,6 +19,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -633,7 +634,8 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
      * assigns its attribute itself (R-WRT-49). Returns the {@code where} over the stored row, {@code target}, or empty
      * without one or when every filter was skipped (R-WRT-13, R-WRT-34, R-WRT-35). Under inline value handling the
      * {@code where}'s values are statement parameters, each passed to {@code parameter} with its value for the executor
-     * to bind on the statement that renders them (R-FLT-08).
+     * to bind on the statement that renders them (R-FLT-08). Each {@code setExpression} function is called once per
+     * statement. The mapping has already been checked before the flush (R-WRT-57).
      *
      * @param written attribute values by attribute path, dotted through embeddables, in the order to assign them
      * @throws IllegalStateException without a {@code doUpdate} clause
@@ -822,9 +824,10 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
      *     {@code MQ1804} for a joined entity part of a local key or for one to a to-one by its
      *     target's id that {@code lookup} reports is not so held, or for a to-one and the attribute its foreign key
      *     references, both assigned, or one a key column and the other assigned, or a {@code setExpression} on a to-one
-     *     whose foreign key has several columns, a {@code setFromRow} of one where they do not hold the target's id,
-     *     or either assigning an attribute other than a basic or embedded one as a single expression without
-     *     exactly one reported foreign key column;
+     *     with several columns outside the root embedded-id path, a {@code setFromRow} of one whose columns do
+     *     not hold the target's id, or either that or a
+     *     {@code setExpression} where {@code lookup} reports that one expression does not write the whole key, or any
+     *     assignment of a whole key that it reports would land in one member of a document (R-WRT-57);
      *     {@code MQ1004} naming the first column the {@code where} reads that {@code lookup} does not report
      * @implSpec R-COL-29, R-WRT-27, R-WRT-30, R-WRT-34
      */
@@ -961,33 +964,28 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
             for (var computed : computed()) {
                 computed.value().expression(JoinContext.rootless(cb, options));
             }
-            Root<E> incoming = cb.createQuery().from(rootEntity());
-            buildConflictUpdate(scratch, incoming, cb, options, Map.of(), (p, v) -> {}, (p, e) -> {}, (p, v) -> {});
+            buildConflictUpdate(scratch, cb.createQuery().from(rootEntity()), cb, options, Map.of(),
+                    (p, v) -> {}, (p, e) -> {}, (p, v) -> {});
             throw refusal;
         }
     }
 
+    /** What the provider does with each assignment, before the flush or a sequence draw. */
     private void checkCopyWidths(Root<E> root, ConflictUpdate.Action<E, M> update, ForeignKeyLookup lookup) {
         EntityType<E> entity = root.getModel();
         for (var column : update.fromRow()) {
-            if (InsertMetamodel.rowPaths(entity, column, !update.where().isEmpty()).equals(List.of(column.name()))) {
-                checkCopyWidth(root, column, InsertMetamodel.Copy.FROM_ROW, lookup);
+            for (String path : InsertMetamodel.rowPaths(entity, column, !update.where().isEmpty())) {
+                InsertMetamodel.checkCopy(entity, column, path, path(root, path).getModel(),
+                        InsertMetamodel.Copy.FROM_ROW, lookup);
             }
         }
         for (var assignment : update.assignments()) {
             if (assignment instanceof Assignment.Conflict<?, ?> || assignment instanceof Assignment.Computed<?, ?>) {
                 var column = assignment.column();
-                if (InsertMetamodel.toOneIdPath(entity, column).equals(column.name())) {
-                    checkCopyWidth(root, column, InsertMetamodel.Copy.EXPRESSION, lookup);
-                }
+                String name = InsertMetamodel.toOneIdPath(entity, column);
+                InsertMetamodel.checkCopy(entity, column, name, path(root, name).getModel(),
+                        InsertMetamodel.Copy.EXPRESSION, lookup);
             }
-        }
-    }
-
-    private void checkCopyWidth(Root<E> root, ColumnField<?, ?, ?> column, InsertMetamodel.Copy copy,
-            ForeignKeyLookup lookup) {
-        if (InsertMetamodel.needsCopyWidth(path(root, column.name()).getModel())) {
-            InsertMetamodel.checkCopyWidth(root.getModel(), column, copy, lookup);
         }
     }
 
@@ -1279,15 +1277,27 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
         return columns;
     }
 
-    /** All named target attributes, including conflict assignments (R-WRT-54). */
+    /** The insert projection, including the implicit version seed (R-WRT-54). */
     @EngineFacing
-    public Set<String> writtenPaths() {
-        var paths = new HashSet<String>();
+    public Set<String> writtenPaths(Metamodel metamodel) {
+        var paths = new LinkedHashSet<String>();
         writtenColumns().forEach(column -> paths.add(column.identityPath()));
+        WriteRendering.version(metamodel.entity(rootEntity())).ifPresent(version -> paths.add(version.getName()));
+        return Collections.unmodifiableSet(paths);
+    }
+
+    /** The assignments on a hit, including the version increment unless disabled (R-WRT-34). */
+    @EngineFacing
+    public Set<String> conflictPaths(Metamodel metamodel) {
+        var paths = new LinkedHashSet<String>();
         if (ownAssignments != null) {
             conflictAssigned(definition.conflict()).forEach(column -> paths.add(column.identityPath()));
+            if (!definition.conflict().keepVersion()) {
+                WriteRendering.version(metamodel.entity(rootEntity()))
+                        .ifPresent(version -> paths.add(version.getName()));
+            }
         }
-        return Set.copyOf(paths);
+        return Collections.unmodifiableSet(paths);
     }
 
     /** The {@code set} constants, in the order set. */
@@ -1385,7 +1395,8 @@ public sealed class ModelInsert<E, M> permits ValuesInsert {
          * insert model leaves out. A column the model has, or one set twice, throws {@code MQ1801} at
          * {@code build()} (R-WRT-25).
          * A to-one must supply its whole local key or execution fails with {@code MQ1801}.
-         * A composite key can be written inside a SQL struct. JSON and other documents allow only one key member.
+         * A composite key can be written inside a SQL struct. Hibernate cannot insert one inside a JSON or other
+         * document, which the database rejects.
          * For a key referencing several other attributes, a to-one inside an embeddable takes an entity-typed
          * column and the managed result of {@code find} in this transaction. At the root, or if all key columns
          * resolve to one target embeddable, use a parameterized native statement (R-WRT-14).

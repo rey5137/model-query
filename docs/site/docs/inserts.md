@@ -31,10 +31,18 @@ A screen that also reads the row can skip the second model: see
 ## When an insert would lose values
 
 A bulk insert into a concrete `TABLE_PER_CLASS` parent with subclasses can report one row and
-store only its id. For example, Hibernate 7.4 on H2 and MySQL stored null for both `code` and
-`description` in the following parent row. Model Query refuses the insert with `MQ1805` before
-flushing, on every database. The same check covers insert-select and both conflict actions,
-even if the row already exists.
+store only its id. Hibernate 7 does this where it inserts through a temporary table, its default on H2
+and MySQL. Both `code` and `description` in the parent row below were null there. Model Query refuses
+such an insert with `MQ1805` before flushing and names a column that would be lost. The same check
+covers insert-select and both conflict actions, even if the row already exists. An entity with a
+`@Version` is refused even when the insert names only the id, because the version would be lost too.
+
+Hibernate 6.6 stores every value, and so does Hibernate 7 on PostgreSQL by default, so the insert runs there.
+The check follows the strategy Hibernate uses, including one you set with `hibernate.query.insert_strategy`.
+It cannot tell for a strategy class of your own or without `model-query-hibernate`. Check the stored columns then.
+On Hibernate 6.6 with H2 or MySQL, a `doUpdate` into such a parent that sets a value of yours fails inside
+Hibernate ("not bound") and stores nothing. Update first and insert if no row changed, as
+[below](#when-an-upsert-would-skip-a-column).
 
 Here `PARENT` and `LEAF` are insert columns for the same row model on the parent and a concrete leaf.
 
@@ -46,13 +54,13 @@ var insert = ValuesInsert.builder(PARENT, Long.class, List.of(row)).build();
 === "Plain JPA"
 
     ```java
-    parents.insert(insert); // MQ1805
+    parents.insert(insert); // MQ1805 on Hibernate 7 with H2 or MySQL
     ```
 
 === "Spring repository"
 
     ```java
-    parentRepository.insert(insert); // MQ1805
+    parentRepository.insert(insert); // MQ1805 on Hibernate 7 with H2 or MySQL
     ```
 
 To store a concrete parent, use `persist`. If the intended entity is a leaf written through one table,
@@ -75,21 +83,106 @@ insert that leaf directly. These examples store two distinct rows.
     ```
 
 For a concrete entity written through several tables (`JOINED`, a secondary table or a to-one
-join table), use `persist`. A bulk insert writes the attributes you name and skips entity callbacks
-and cascades.
+join table), a bulk insert is refused on every setup. Use `persist`. A bulk insert writes the attributes
+you name and skips entity callbacks and cascades.
 
-An abstract class cannot have instances. Both `insert` and `persist` refuse it with `MQ1805`,
-even in a `SINGLE_TABLE` hierarchy. An abstract root with `@DiscriminatorFormula` is also refused
-because the row's values determine which concrete subclass owns it, even when the insert would work.
+See `MultiTableInsertTest.ac_wrt_65_persist_the_parent_or_insert_the_leaf_to_store_every_named_value`.
+
+### When an upsert would skip a column
+
+On PostgreSQL, `doUpdate` into the same `TABLE_PER_CLASS` parent fails with `MQ1804` when it assigns a column the
+insert leaves out. Hibernate 6.6 and 7 keep only the assignments of inserted columns, so the existing row would keep
+its old `description` with no error. This includes a [write assignment](bulk-writes.md#write-assignments) the executor
+adds on updates. The version increment is never skipped.
+
+Here `PARTIAL` holds `ID` and `CODE`, and `PARENT` holds `DESCRIPTION` too.
+
+```java
+var refused = ValuesInsert.builder(PARTIAL, Long.class, List.of(row))
+        .onConflict(ID).doUpdate(u -> u.set(DESCRIPTION, "on update")).build();
+```
+
+There are two rewrites. If a new row may store a value in that column, add it to the insert with the value
+a new row should have. **This changes what a new row stores.** A column filled by a database default would get
+your value instead. With `row = new Row(12L, "other", "on insert")`, an existing row 12 gets
+`on update` and a new one gets `on insert`.
+
+=== "Plain JPA"
+
+    ```java
+    parents.insert(ValuesInsert.builder(PARENT, Long.class, List.of(row))
+            .onConflict(ID).doUpdate(u -> u.set(DESCRIPTION, "on update")).build());
+    ```
+
+=== "Spring repository"
+
+    ```java
+    parentRepository.insert(ValuesInsert.builder(PARENT, Long.class, List.of(row))
+            .onConflict(ID).doUpdate(u -> u.set(DESCRIPTION, "on update")).build());
+    ```
+
+Otherwise update the row first and insert it if no row changed. A missing row takes two statements, so
+concurrent writers can race to insert it.
+
+=== "Plain JPA"
+
+    ```java
+    var update = ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID))
+            .set(DESCRIPTION, "on update").where(f -> f.eq(ID, row.id())).build();
+    if (parents.update(update) == 0) {
+        parents.insert(ValuesInsert.builder(PARTIAL, Long.class, List.of(row)).build());
+    }
+    ```
+
+=== "Spring repository"
+
+    ```java
+    var update = ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID))
+            .set(DESCRIPTION, "on update").where(f -> f.eq(ID, row.id())).build();
+    if (parentRepository.update(update) == 0) {
+        parentRepository.insert(ValuesInsert.builder(PARTIAL, Long.class, List.of(row)).build());
+    }
+    ```
+
+See `MultiTableInsertTest.ac_wrt_69_id_only_and_named_writes_share_no_path_facts`.
+
+### When the target is abstract
+
+An abstract class cannot have instances, so `persist` always refuses it with `MQ1805`. A bulk insert is
+refused too where the stored row would name no concrete class: every later read of that row would fail.
+
+```java
+var insert = ValuesInsert.builder(ABSTRACT_COLUMNS, Long.class, List.of(row)).build(); // the abstract root
+```
+
+=== "Plain JPA"
+
+    ```java
+    roots.insert(insert); // MQ1805
+    leaves.insert(ValuesInsert.builder(LEAF_COLUMNS, Long.class, List.of(row)).build());
+    ```
+
+=== "Spring repository"
+
+    ```java
+    rootRepository.insert(insert); // MQ1805
+    leafRepository.insert(ValuesInsert.builder(LEAF_COLUMNS, Long.class, List.of(row)).build());
+    ```
+
 Choose the concrete subclass that should own the row.
 Insert that subclass if it writes one table, or call `persist` on that subclass if it writes several.
+
+**A `SINGLE_TABLE` root with `@DiscriminatorFormula` can be inserted**, because the row's own values pick the
+class. The library does not evaluate the formula. If your values give no mapped class, the row is stored and
+every read of it fails. With `case when code='kid' then 'leaf' else 'unknown' end`, a row with code `kid` reads
+back as the leaf and one with code `other` cannot be read.
 
 Hibernate 6.6 and 7.4 fail on `doUpdate` for a `SINGLE_TABLE` subclass. Update the concrete subclass
 by key first. If no row changed, insert the new row or use `persist` on the subclass. This takes
 two statements for a missing row, so concurrent writers can race to insert it.
 
-Tests in `MultiTableInsertTest` cover all three inheritance strategies and both rewrites, including
-`MultiTableInsertTest.ac_wrt_65_persist_the_parent_or_insert_the_leaf_to_store_every_named_value`.
+See `ac_wrt_65_ac_err_06_create_the_concrete_subclass_and_modify_it_through_the_abstract_root` and
+`ac_wrt_69_the_formula_selects_a_concrete_type_but_persist_needs_one_up_front` in `MultiTableInsertTest`.
 
 ## Insert-select
 
@@ -220,8 +313,9 @@ Write the attribute it references
 
 ### Supplying the whole parent key
 
-Rows, constants and `doUpdate` can supply a composite parent key inside a SQL struct. The same key inside
-JSON or another document fails before SQL. A copy as one expression still needs a standalone column.
+Rows, constants and `doUpdate` can supply a composite parent key inside a SQL struct. Hibernate cannot insert one
+inside JSON or another document, and the database rejects the statement. In `doUpdate`,
+[assign each id attribute](diagnostics.md#the-key-is-inside-json-or-another-document) there.
 
 The insert checks every value before the first chunk, even if a conflict would skip the insert.
 This includes a constant in an insert-select. In this example `rows` supplies the order id alone.
@@ -346,7 +440,9 @@ are one column: assigning both, or one when the other is a key column, is `MQ180
 its attributes. An assignment through a to-one must name a foreign key column of the written table: `parent.status` is
 `MQ1002`, as is a column that only a subclass of the entity declares, and a to-one mapped by `referencedColumnName` to
 another column than the id is `MQ1804` when assigned by id. Assign the referenced attribute (`byCode.code`).
-A `setExpression` for several key columns is `MQ1804`. Assign the attributes one by one. With a `where`,
+On both versions, a `setExpression` of a to-one with several key columns is `MQ1804` unless the assignment
+renders through a root embedded id. [Assign the id attributes one by one](#when-a-parent-key-cannot-be-copied).
+With a `where`,
 `setFromRow` of a to-one inside an embeddable, typed as its entity, is `MQ1804` unless its foreign key holds the
 target's id: use `set`. A `where` may read one assigned column. Assigning a whole embeddable, or a to-one whose foreign
 key has several columns, writes several columns, so a `where` that reads any of them is `MQ1804`: assign the attributes
@@ -440,9 +536,9 @@ var insert = ValuesInsert.builder(NAMED, Long.class, List.of(new Named(1L, "c1x"
 ### `setExpression`
 
 `setExpression(column, (stored, incoming, cb) -> ...)` computes an assigned value from the stored row and the incoming
-(`excluded`) row, as `ModelUpdate.setExpression` does for one path (R-WRT-51, `@Incubating`). It renders before the
-other assignments, so the expression reads the stored value rather than one an earlier assignment wrote; a column with a
-`ColumnConverter` is `MQ1609`. Test: `ac_wrt_44_a_conflict_set_expression_renders_before_the_other_assignments` in
+(`excluded`) row, as `ModelUpdate.setExpression` does for one path (R-WRT-51, `@Incubating`). Your function is called
+once for each statement, not for each row. It renders before the other assignments, so the expression reads the stored
+value rather than one an earlier assignment wrote; a column with a `ColumnConverter` is `MQ1609`. Test: `ac_wrt_44_a_conflict_set_expression_renders_before_the_other_assignments` in
 `InsertConflictTest`.
 
 ```java
@@ -454,46 +550,74 @@ var insert = ValuesInsert.builder(NAMED, Long.class, List.of(new Named(1L, "c1",
 
 #### When a parent key cannot be copied
 
-I got `MQ1804` on `setFromRow(PARENT)` in a conflict update. How do I keep both parts of the key?
+I got `MQ1804` on `setExpression(DEST, ...)` in a conflict update. How do I keep every part of the key?
 
-Suppose `PairChild` inherits `@ManyToOne P parent` and supplies `Pair` for `P`. The incoming row has parent
-`(1, 2)`. When the database gets the first part twice, it can link the child to `(1, 1)` instead. Both
-`setFromRow` and `setExpression` require the provider to report one foreign key column when the assignment is the
-association itself. Several columns or no count give the same refusal. An assignment to the target's id path
-or separate id attributes keeps its existing rules.
+Suppose a holder has two parents of one type, `dest` and `source`, and the key has the parts `a`, `b` and `c`.
+On a conflict the row should take `source` as its new `dest`. Hibernate 6 writes the first part of `source` into
+every column of `dest`, so a `source` of `(4, 5, 6)` would link the row to `(4, 4, 4)`. The library refuses the
+assignment on both versions before it flushes pending changes or draws a sequence value. The mapping
+determines the refusal. The function runs once per statement for an accepted assignment.
 
 ```java
-var values = ValuesInsert.builder(columns, Long.class, List.of(new Row(1L)));
-var refused = values.onConflict(ID).doUpdate(u -> u.setFromRow(PARENT)).anyUniqueKey().build();
+var values = ValuesInsert.builder(columns, Long.class, List.of(7L)).onConflict(ID);
+var refused = values.doUpdate(u -> u.setExpression(DEST,
+        (stored, incoming, cb) -> stored.getParentPath().get("source"))).build(); // MQ1804 on both versions
 ```
 
-Use `set` only when the message recommends it. That requires a reported width, no intervening to-one and a
-column that accepts the entity. For several alternate columns this requires a to-one inside an
-embeddable. If the columns resolve to one embedded attribute of the target, or the to-one is at the root,
-[set every foreign key column in a parameterized native
-update](bulk-writes.md#when-a-parent-key-cannot-be-copied). Where `set` is supported, pass a target that
-holds a value for every attribute the key references. Use `find` or supply the attributes yourself.
-Declare `PARENT` with `Pair.class`, including when the original query used `Object.class`.
-Here `columns` supplies the id and the same `parent` for the incoming row.
-The assignment applies to every conflict in this call. Group rows by parent when their parents differ.
+Assign each id attribute. This works on both versions. `DEST_A` to `DEST_C` name `dest.a` to `dest.c`, and
+`source("a")` is `(stored, incoming, cb) -> stored.getParentPath().getParentPath().get("source").get("a")`.
 
 ```java
-var insert = values.onConflict(ID).doUpdate(u -> u.set(PARENT, parent)).anyUniqueKey().build();
+var insert = values.doUpdate(u -> u.setExpression(DEST_A, source("a"))
+        .setExpression(DEST_B, source("b"))
+        .setExpression(DEST_C, source("c"))).build();
 ```
 
 === "Plain JPA"
 
     ```java
-    ModelQueryExecutor.create(em, PairChild.class, ModelQueryConfig.defaults()).insert(insert);
+    ModelQueryExecutor.create(em, Holder.class, ModelQueryConfig.defaults()).insert(insert);
     ```
 
 === "Spring repository"
 
     ```java
-    children.insert(insert);
+    holders.insert(insert);
     ```
 
-See `TypeVariableWriteTest.ac_wrt_63_a_copy_needs_each_part_of_the_parent_key` and
+`setFromRow(PARENT)` already writes each id attribute of an ordinary composite key. It is refused where
+the attributes are out of reach:
+
+- A generic parent (`@ManyToOne P parent`) with a reported multi-column key that cannot be split. Use
+  `set(PARENT, parent)` with the parent's entity. It applies to every conflict in the call, so group rows by
+  parent when their parents differ.
+- A key whose columns reference other attributes than the id, on both versions. Inside an embeddable use
+  `set(PARENT, parent)` with a parent that holds a value for every attribute the key references. Use `find` or supply
+  the attributes yourself. At the root, or if the columns resolve to one embedded attribute of the target,
+  [set every foreign key column in a parameterized native
+  update](bulk-writes.md#when-a-parent-key-cannot-be-copied).
+
+At the root an `@EmbeddedId` can also be copied whole on both versions. Declare the column as the id, with `DEST_ID` naming
+`dest.id`, and take the id of the copied parent. Without `.get("id")`, Hibernate 6
+can silently repeat the first column. Hibernate 7 can copy the source's alternate key into the id columns
+when the source references other attributes.
+
+```java
+var whole = values.doUpdate(u -> u.setExpression(DEST_ID, (stored, incoming, cb) ->
+        stored.getParentPath().getParentPath().get("source").get("id"))).build();
+```
+
+See `ReferencedKeyCopyTest.ac_wrt_69_a_conflict_assigns_the_embedded_id_only_at_the_root`.
+
+Check which columns the key references. Copying an id into columns meant for different attributes can still store
+the wrong values on either version. So can a copy between single-column keys that reference different attributes.
+[Use a native update](bulk-writes.md#when-a-parent-key-cannot-be-copied) for those keys.
+
+An `@Any` has two columns and is refused on Hibernate 6 in the same way. Use the native update.
+Without `model-query-hibernate` only the metamodel checks apply. Read the stored columns back.
+
+See `KeyAssignmentTest.ac_wrt_69_an_expression_copies_every_key_part_or_names_the_rewrite`,
+`TypeVariableWriteTest.ac_wrt_63_a_copy_needs_each_part_of_the_parent_key` and
 [bulk updates of a parent](bulk-writes.md#when-a-parent-key-cannot-be-copied).
 
 ### `onConstraint` and the arbiter `where`

@@ -11,7 +11,7 @@ import java.util.Objects;
  * @param unsupportedMappings mappings described for {@code MQ1805}, empty when none applies. Hibernate reports
  *     a composite id with generated parts, {@code @MapsId} and, until M52.58, {@code JOINED} and secondary
  *     or join tables for providers delegating insert support alone. {@link ProviderSupport#writeTraits} reports
- *     abstract targets and roots written through several tables first.
+ *     abstract targets, roots written through several tables and inserts that lose columns first.
  * @implSpec R-VND-14, D-116, D-117
  */
 @Incubating

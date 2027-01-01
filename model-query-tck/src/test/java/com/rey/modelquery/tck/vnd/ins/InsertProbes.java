@@ -116,7 +116,7 @@ public final class InsertProbes implements AutoCloseable {
         return open(db, loader, extra, Map.of());
     }
 
-    private static InsertProbes open(TckDatabase db, EnhancingClassLoader loader, List<Class<?>> extra,
+    static InsertProbes open(TckDatabase db, EnhancingClassLoader loader, List<Class<?>> extra,
             Map<String, Object> settings) {
         List<String> recorded = Collections.synchronizedList(new ArrayList<>());
         DataSource dataSource = ProxyDataSourceBuilder.create(JoinTestSupport.dataSource(db))
@@ -170,7 +170,7 @@ public final class InsertProbes implements AutoCloseable {
         return List.copyOf(recorded);
     }
 
-    /** Skips the running test on a database without sequences; a test outside this package never asks for its vendor. */
+    /** Skips the test on a database without sequences so callers need no vendor check. */
     public static void assumeSequences(TckDatabase db) {
         Assumptions.assumeTrue(db.vendor() != TckVendor.MYSQL, "MySQL has no sequences");
     }

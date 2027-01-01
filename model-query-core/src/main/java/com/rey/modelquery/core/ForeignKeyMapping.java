@@ -23,7 +23,7 @@ public record ForeignKeyMapping(int columnCount, boolean referencesPrimaryKey, b
         this(columnCount, referencesPrimaryKey, sharesPrimaryKey, storage, false, Access.UPDATABLE);
     }
 
-    /** Only a complete column mapping has a width for value, copy and predicate checks. */
+    /** Only a complete column mapping has a width for value and predicate checks. */
     public boolean hasColumnCount() {
         return access == Access.UPDATABLE || access == Access.READ_ONLY;
     }
@@ -33,8 +33,17 @@ public record ForeignKeyMapping(int columnCount, boolean referencesPrimaryKey, b
         UPDATABLE, READ_ONLY, FORMULA_ONLY, MIXED, INVERSE
     }
 
-    /** A key inside an aggregate belongs to a document unless every enclosing aggregate is a SQL struct. */
+    /**
+     * A key inside an aggregate belongs to a document unless every enclosing aggregate is a SQL struct. It is nested
+     * where the document is inside a struct, or the key is below an embeddable of it that is no document itself:
+     * nothing assigns one member there alone.
+     */
     public enum Storage {
-        COLUMNS, STRUCT, DOCUMENT
+        COLUMNS, STRUCT, DOCUMENT, NESTED_DOCUMENT;
+
+        /** Whether the key columns are members of a JSON or other document, at any depth. */
+        public boolean inDocument() {
+            return this == DOCUMENT || this == NESTED_DOCUMENT;
+        }
     }
 }

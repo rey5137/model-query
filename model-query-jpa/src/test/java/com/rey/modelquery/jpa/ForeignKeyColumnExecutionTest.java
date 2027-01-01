@@ -91,16 +91,15 @@ class ForeignKeyColumnExecutionTest {
     }
 
     @Test
-    void ac_wrt_64_without_a_count_values_run_but_a_copy_still_needs_a_width() {
+    void ac_wrt_64_without_an_assignment_fact_values_and_copies_run() {
         Answering.answer = ForeignKeyColumn.LOCAL_COLUMN;
         Answering.width = Optional.empty();
         var entity = of(Row.class, PARENTS, "child", LockChildEntity.class);
         var copy = ModelUpdate.builder(PARENTS).primaryKey(PrimaryKey.of(ID))
                 .setExpression(entity, (path, cb) -> path).all().build();
-        inTransaction(answering, em -> assertThatThrownBy(() -> ModelQueryExecutor
-                .create(em, LockParentEntity.class, H2).update(copy))
-                .hasMessageContainingAll("MQ1609", "provider does not report", "parameterized native update"));
-        assertThat(SQL).isEmpty();
+        inTransaction(answering, em -> ModelQueryExecutor.create(em, LockParentEntity.class, H2).update(copy));
+        assertThat(SQL).hasSize(1);
+        SQL.clear();
         inTransaction(answering, em -> {
             var executor = ModelQueryExecutor.create(em, LockParentEntity.class, H2);
             var keys = InsertColumns.<Row, LockParentEntity>of(PARENTS).addKey(ID, Row::id);

@@ -2426,6 +2426,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         var paths = new HashSet<String>();
         u.assignments().forEach(a -> paths.add(a.column().identityPath()));
         added.forEach(a -> paths.add(a.path()));
+        if (!u.keepsVersion()) {
+            includeVersion(paths);
+        }
         checkWriteTraits(u.entityMode() ? WriteGate.Form.UPDATE_ENTITIES : WriteGate.Form.UPDATE, paths);
         if (u.entityMode()) {
             return updateEntities(u, added); // never a returning write: it refused throughEntities() already
@@ -2443,9 +2446,11 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         CriteriaBuilder cb = em.getCriteriaBuilder();
         BiFunction<Class<?>, Object, ?> references = em::getReference;
         int repeated = u.repeatedExpressionBinds(cb, renderOptions, references);
-        Supplier<Query> whole = () -> updateStatement(em, u.buildWrite(cb, renderOptions, references), added);
-        Function<List<Object>, Query> byKeys =
-                chunk -> updateStatement(em, u.buildWrite(cb, renderOptions, references, chunk), added);
+        ForeignKeyLookup lookup = foreignKeys();
+        Supplier<Query> whole = () -> updateStatement(em,
+                u.buildCheckedWrite(cb, renderOptions, references, lookup, null), added);
+        Function<List<Object>, Query> byKeys = chunk -> updateStatement(em,
+                u.buildCheckedWrite(cb, renderOptions, references, lookup, chunk), added);
         boolean rootTermsOnly = keyFirst(() -> u.entitiesReadInSubquery(cb, renderOptions));
         logWrite("update", u, u.chunkOptions(), rootTermsOnly);
         if (!rootTermsOnly && u.chunkOptions().isEmpty()) {
@@ -2455,8 +2460,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         var keyed = new KeysetWrite.Keyed<>(rootEntity.getSimpleName(), u.primaryKey(), u.distinctKeys(),
                 (on, run) -> writeKeySelect(u.primaryKey(), cb, run == null ? u.buildKeySelect(cb, renderOptions)
                         : u.buildKeySelect(cb, renderOptions, run), vendor.providerSupport()),
-                (on, keys) -> execute(updateStatement(on, u.buildWrite(cb, renderOptions, on::getReference, keys,
-                        rootTermsOnly), added), repeated, returning),
+                (on, keys) -> execute(updateStatement(on,
+                        u.buildCheckedWrite(cb, renderOptions, on::getReference, lookup, keys, rootTermsOnly), added),
+                        repeated, returning),
                 u.startAfter(), u::modelKey);
         return write(u.persistenceContext(), () -> keyset(keyed, whole, byKeys, u.chunkOptions(), cb, repeated));
     }
@@ -2856,6 +2862,13 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             }
 
             @Override
+            public KeyAssignment assignment(Class<?> entity, String path) {
+                return vendor.providerSupport()
+                        .map(support -> support.foreignKeyAssignment(em.getEntityManagerFactory(), entity, path))
+                        .orElse(KeyAssignment.UNKNOWN);
+            }
+
+            @Override
             public Optional<ForeignKeyMapping> mapping(Class<?> entity, String toOne) {
                 return vendor.providerSupport()
                         .flatMap(support -> support.foreignKeyMapping(em.getEntityManagerFactory(), entity, toOne));
@@ -3124,7 +3137,8 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         Map<String, Object> written = updated;
         ValuesWrite.Statement statement = (on, from, to) -> {
             // A clause per statement: it keeps the parameters of the where it renders for this statement alone.
-            InsertConflict<E> clause = i.hasConflict() ? new InsertConflict<>(i, renderOptions, written) : null;
+            InsertConflict<E> clause = i.hasConflict()
+                    ? new InsertConflict<>(i, renderOptions, written) : null;
             Optional<ConflictClause<E>> conflict = Optional.ofNullable(clause);
             List<List<Object>> values = i.valueRows(em.getMetamodel(), from, to);
             values.forEach(row -> row.addAll(added));
@@ -3239,7 +3253,9 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
                 values.add(written.value());
             }
         }
-        checkWriteTraits(WriteGate.Form.PERSIST, attributes);
+        var writtenPaths = new LinkedHashSet<>(attributes);
+        includeVersion(writtenPaths);
+        checkWriteTraits(WriteGate.Form.PERSIST, writtenPaths);
         E entity = PersistedEntity.create(em, em.getMetamodel().entity(rootEntity), attributes, values);
         LOG.log(DEBUG, () -> "persist " + p);
         em.persist(entity);
@@ -3289,13 +3305,14 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
             InsertChecks.checkComputedRendered(i, computed.keySet(), support, em.getEntityManagerFactory());
         }
         List<String> updated = conflictUpdates(i) ? assignments.paths(WriteKind.UPDATE) : List.of();
-        var paths = new HashSet<>(i.writtenPaths());
+        var paths = new LinkedHashSet<>(i.writtenPaths(em.getMetamodel()));
         paths.addAll(assignments.paths(WriteKind.INSERT));
-        paths.addAll(updated);
+        var conflict = new LinkedHashSet<>(i.conflictPaths(em.getMetamodel()));
+        conflict.addAll(updated);
         WriteGate.Form form = i.conflictSkips() ? WriteGate.Form.DO_NOTHING
                 : conflictUpdates(i) ? WriteGate.Form.DO_UPDATE
                 : i.sourceEntity().isPresent() ? WriteGate.Form.SELECT : WriteGate.Form.VALUES;
-        Runnable gate = () -> checkWriteTraits(form, paths);
+        Runnable gate = () -> checkWriteTraits(form, paths, conflict);
         checkWriteOnce(i, metamodel -> {
             EntityManagerFactory emf = em.getEntityManagerFactory();
             i.checkMetamodel(metamodel);
@@ -3336,10 +3353,23 @@ final class DefaultModelQueryExecutor<E> implements ModelQueryExecutor<E>, Child
         return computed;
     }
 
+    private void includeVersion(Set<String> paths) {
+        var entity = em.getMetamodel().entity(rootEntity);
+        if (entity.hasVersionAttribute()) {
+            entity.getSingularAttributes().stream().filter(SingularAttribute::isVersion).findFirst()
+                    .ifPresent(a -> paths.add(a.getName()));
+        }
+    }
+
     /** Even a cached definition asks once per execution. No provider answer adds no refusal (D-435). */
     private void checkWriteTraits(WriteGate.Form form, Collection<String> paths) {
+        checkWriteTraits(form, paths, Set.of());
+    }
+
+    private void checkWriteTraits(WriteGate.Form form, Collection<String> paths, Set<String> conflict) {
         vendor.providerSupport()
-                .flatMap(provider -> provider.writeTraits(em.getEntityManagerFactory(), rootEntity, Set.copyOf(paths)))
+                .flatMap(provider -> provider.writeTraits(em.getEntityManagerFactory(), rootEntity,
+                        Collections.unmodifiableSet(new LinkedHashSet<>(paths)), Collections.unmodifiableSet(conflict)))
                 .ifPresent(traits -> WriteGate.check(rootEntity, form, traits));
     }
 

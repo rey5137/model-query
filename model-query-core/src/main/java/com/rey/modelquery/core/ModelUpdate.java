@@ -10,6 +10,7 @@ import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
 import jakarta.persistence.metamodel.Attribute;
+import jakarta.persistence.metamodel.Bindable;
 import jakarta.persistence.metamodel.EntityType;
 import jakarta.persistence.metamodel.Metamodel;
 import jakarta.persistence.metamodel.SingularAttribute;
@@ -101,6 +102,12 @@ public final class ModelUpdate<E, M> {
         return definition.assignments();
     }
 
+    /** Whether the update leaves a mapped version unchanged. */
+    @EngineFacing
+    public boolean keepsVersion() {
+        return definition.keepVersion();
+    }
+
     void checkTreats(TreatChecks checks) {
         primaryKey().columns().forEach(checks::field);
         assignments().forEach(checks::assignment);
@@ -134,8 +141,7 @@ public final class ModelUpdate<E, M> {
      *     {@code MQ1606} for {@code expectVersion} on a root with no {@code @Version} attribute or with a value of
      *     another type, and for a {@code @Version} of a type a bulk update cannot increment, unless
      *     {@code keepVersion()}, {@code MQ1001} for a to-one column whose type is not the target's id type, nor for
-     *     one inside an embeddable the target's, {@code MQ1609} for a {@code setExpression} on a to-one whose foreign
-     *     key has several columns, {@code MQ1002} for a column that the root does not declare or that
+     *     one inside an embeddable the target's, {@code MQ1002} for a column that the root does not declare or that
      *     goes through a collection
      */
     @EngineFacing
@@ -315,8 +321,8 @@ public final class ModelUpdate<E, M> {
      * {@code @JoinTable}. Use {@code throughEntities()} only for a writable association with a separate key.
      *
      * @throws ModelQueryDefinitionException {@code MQ1004} naming the first column it does not report, or that a bulk
-     *     update assigns so, or {@code MQ1609} when an expression assigns the to-one itself and {@code lookup}
-     *     does not report exactly one foreign key column. Only basic and embedded attributes bypass the check.
+     *     update assigns so, or {@code MQ1609} when an expression assigns a to-one the root has no column for, or
+     *     one whose key or expression type fails R-WRT-57
      * @implSpec R-COL-29, R-WRT-14
      */
     @EngineFacing
@@ -346,13 +352,10 @@ public final class ModelUpdate<E, M> {
                 }
             }
         }
-        var copies = new ArrayList<ColumnField<?, ?, ?>>();
-        var rendered = render(cb, options, references, null, false, copies);
+        var copies = new ArrayList<KeyCopy>();
+        var rendered = render(cb, options, references, null, false, copies, true);
         WriteRendering.checkForeignKeys(rendered.joins(), lookup);
-        for (var column : copies) {
-            InsertMetamodel.checkCopyWidth(rendered.update().getRoot().getModel(), column,
-                    InsertMetamodel.Copy.BULK, lookup);
-        }
+        checkCopies(rendered, copies, lookup);
         if (!definition.entityMode()) {
             for (var assignment : definition.assignments()) {
                 if (assignment instanceof Assignment.Value<?, ?> || assignment instanceof Assignment.Null<?, ?>) {
@@ -362,6 +365,17 @@ public final class ModelUpdate<E, M> {
             }
         }
     }
+
+    private static <E> void checkCopies(Rendered<E> rendered, List<KeyCopy> copies, ForeignKeyLookup lookup) {
+        for (var copy : copies) {
+            Root<E> from = rendered.update().getRoot();
+            InsertMetamodel.checkCopy(from.getModel(), copy.column(), copy.column().name(), copy.assigned(),
+                    InsertMetamodel.Copy.BULK, from, copy.value(), lookup);
+        }
+    }
+
+    /** An expression {@code value} rendered for {@code column}, whose path in the update is {@code assigned}. */
+    private record KeyCopy(ColumnField<?, ?, ?> column, Bindable<?> assigned, Expression<?> value) {}
 
     /** The assignments worth inspecting on each execution. Holds neither the definition nor the metamodel. */
     @EngineFacing
@@ -533,15 +547,40 @@ public final class ModelUpdate<E, M> {
     @EngineFacing
     public record Rendered<E>(CriteriaUpdate<E> update, JoinContext joins) {}
 
+    /** Renders the whole update or a chunk of its requested keys, checking the expressions it will run (R-WRT-57). */
+    @EngineFacing
+    public Rendered<E> buildCheckedWrite(CriteriaBuilder cb, RenderOptions options,
+            BiFunction<Class<?>, Object, ?> references, ForeignKeyLookup lookup, List<?> chunk) {
+        return checkedWrite(cb, options, references, lookup,
+                WriteRendering.keysToRender(distinctKeys().orElse(null), chunk), false);
+    }
+
+    /** Renders a run of selected keys with the same checks as the whole update (R-WRT-57). */
+    @EngineFacing
+    public Rendered<E> buildCheckedWrite(CriteriaBuilder cb, RenderOptions options,
+            BiFunction<Class<?>, Object, ?> references, ForeignKeyLookup lookup, List<?> keys, boolean rootTermsOnly) {
+        return checkedWrite(cb, options, references, lookup, WriteRendering.selectedKeys(keys), rootTermsOnly);
+    }
+
+    private Rendered<E> checkedWrite(CriteriaBuilder cb, RenderOptions options,
+            BiFunction<Class<?>, Object, ?> references, ForeignKeyLookup lookup, List<Object> keys,
+            boolean rootTermsOnly) {
+        // A function can return a different type on the next execution, even within the same definition.
+        var copies = new ArrayList<KeyCopy>();
+        var rendered = render(cb, options, references, keys, rootTermsOnly, copies, false);
+        checkCopies(rendered, copies, lookup);
+        return rendered;
+    }
+
     private Rendered<E> render(CriteriaBuilder cb, RenderOptions options,
             BiFunction<Class<?>, Object, ?> references, List<Object> keys, boolean rootTermsOnly) {
-        return render(cb, options, references, keys, rootTermsOnly, null);
+        return render(cb, options, references, keys, rootTermsOnly, null, false);
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private Rendered<E> render(CriteriaBuilder cb, RenderOptions options,
             BiFunction<Class<?>, Object, ?> references, List<Object> keys, boolean rootTermsOnly,
-            List<ColumnField<?, ?, ?>> copies) {
+            List<KeyCopy> copies, boolean scratch) {
         Objects.requireNonNull(cb, "cb");
         Objects.requireNonNull(options, "options");
         Objects.requireNonNull(references, "references");
@@ -553,18 +592,19 @@ public final class ModelUpdate<E, M> {
         // Expressions first, so one reading a column a plain assignment writes sees the old value on MySQL too.
         for (Assignment<M, ?> assignment : definition.assignments()) {
             if (assignment instanceof Assignment.Expression expression) {
-                Path path = expressionPath(expression.column(), from, ctx, entity, copies);
-                setTo(update, path, (Expression) expression.expression().apply(path, cb));
+                Path path = expressionPath(expression.column(), from, ctx, entity);
+                setCopied(update, path, (Expression) expression.expression().apply(path, cb), expression.column(),
+                        copies);
             } else if (assignment instanceof Assignment.Computed computed) {
                 // Evaluated per written row: a sequence gives each row its own value (R-WRT-53).
-                setTo(update, expressionPath(computed.column(), from, ctx, entity, copies),
-                        computed.value().expression(ctx));
+                setCopied(update, (Path) expressionPath(computed.column(), from, ctx, entity),
+                        computed.value().expression(ctx), computed.column(), copies);
             }
         }
         for (Assignment<M, ?> assignment : definition.assignments()) {
             if (!expression(assignment)) {
                 assign(update, from, ctx, entity, assignment, cb, references,
-                        copies != null && !definition.entityMode());
+                        scratch && !definition.entityMode());
             }
         }
         Optional<SingularAttribute<?, ?>> versionAttribute = WriteRendering.version(entity);
@@ -620,15 +660,11 @@ public final class ModelUpdate<E, M> {
      * key column, as {@link ColumnField#path} renders one of the root; any other column is its own path.
      */
     private static Path<?> expressionPath(ColumnField<?, ?, ?> column, Root<?> from, JoinContext ctx,
-            EntityType<?> entity, List<ColumnField<?, ?, ?>> copies) {
+            EntityType<?> entity) {
         SingularAttribute<?, ?> id = column.name().indexOf('.') < 0 ? null
                 : column.idOf(InsertMetamodel.toOne(entity, column.name()));
         if (id == null) {
-            Path<?> path = column.path(ctx);
-            if (copies != null && InsertMetamodel.needsCopyWidth(path.getModel())) {
-                copies.add(column);
-            }
-            return path;
+            return column.path(ctx);
         }
         ctx.readByForeignKey(column, entity.getJavaType()); // the executor asks the provider for its join (MQ1004)
         return ModelInsert.path(from, column.name()).get(id.getName());
@@ -685,6 +721,15 @@ public final class ModelUpdate<E, M> {
 
     private static <Y> void setTo(CriteriaUpdate<?> update, Path<Y> path, Expression<? extends Y> value) {
         update.set(path, value);
+    }
+
+    /** Assigns an expression and adds it to {@code copies}, unless that is {@code null}. */
+    private static <Y> void setCopied(CriteriaUpdate<?> update, Path<Y> path, Expression<? extends Y> value,
+            ColumnField<?, ?, ?> column, List<KeyCopy> copies) {
+        setTo(update, path, value);
+        if (copies != null) {
+            copies.add(new KeyCopy(column, path.getModel(), value));
+        }
     }
 
     /**
@@ -987,7 +1032,9 @@ public final class ModelUpdate<E, M> {
         /**
          * Writes {@code value} to {@code column}.
          * A to-one must supply its whole local key or execution fails with {@code MQ1004}.
-         * A composite key can be written inside a SQL struct. JSON and other documents allow only one key member.
+         * A composite key can be written inside a SQL struct. Inside a JSON or other document it is {@code MQ1004}
+         * where the provider writes all of it into one member. Use a JPQL update that assigns each id attribute
+         * separately (R-WRT-57).
          * A bulk update cannot change a key shared with the row's primary key.
          * For a key referencing several other attributes, a to-one inside an embeddable takes an entity-typed
          * column and the managed result of {@code find} in this transaction. At the root, or if all key columns
@@ -1014,13 +1061,12 @@ public final class ModelUpdate<E, M> {
          * Expression assignments render before the others, so one reading a column a plain assignment writes sees
          * the old value on every vendor; one reading a column another {@code setExpression} writes is
          * vendor-dependent: MySQL reads the new value, PostgreSQL and H2 the old one. A column with a converter
-         * throws {@code MQ1609} at {@link Options#build()}, since the path has the entity attribute's type; so
-         * does a to-one whose foreign key has several columns, on first execution, since an expression is one value
-         * (R-WRT-13, R-WRT-14). A copy of the association itself requires one reported column. No count also
-         * gives {@code MQ1609}. A copy rendered as an id path needs no count.
-         * Inside an embeddable, the message recommends {@code set} with the loaded target only if the reported
-         * target class matches the column's entity class exactly. At the root with a proven local id,
-         * use the id on an id-typed column. Otherwise use a parameterized native update of every foreign key column.
+         * throws {@code MQ1609} at {@link Options#build()}, since the path has the entity attribute's type
+         * (R-WRT-13). A to-one without its own key column, or where an expression loses part of a key or document,
+         * is {@code MQ1609}. For several reported columns the provider must write each part, the key must reference
+         * the primary key and the expression must return the column's entity type on each execution. A column
+         * declared as the composite id is {@code MQ1001}. Assign each id attribute in a JPQL update or every
+         * foreign key column in a parameterized native update (R-WRT-14, R-WRT-57).
          */
         public <C> Builder<E, K, M> setExpression(ColumnField<M, E, C> column,
                 BiFunction<Path<C>, CriteriaBuilder, Expression<? extends C>> expression) {
@@ -1031,8 +1077,8 @@ public final class ModelUpdate<E, M> {
          * Writes {@code value}, an expression reading no column and binding nothing (e.g. {@code Expr.nextval}),
          * evaluated per written row: each row a chunked update writes gets its own value. It renders with the other
          * expression assignments, and a column with a converter throws {@code MQ1609} at {@link Options#build()},
-         * as {@link #setExpression(ColumnField, BiFunction)} does (R-WRT-53). The same requirement of one
-         * reported column for an assignment to the to-one itself applies on first execution ({@code MQ1609}).
+         * as {@link #setExpression(ColumnField, BiFunction)} does (R-WRT-53). The same rule for a to-one applies on
+         * each execution (R-WRT-57).
          *
          * @throws ModelQueryDefinitionException {@code MQ1613} for an expression that reads a column or binds a
          *     parameter

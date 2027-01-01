@@ -12,6 +12,7 @@ import com.rey.modelquery.core.ValuesInsert;
 import com.rey.modelquery.jpa.ModelQueryConfig;
 import com.rey.modelquery.jpa.ModelQueryExecutor;
 import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
 import jakarta.persistence.metamodel.SingularAttribute;
 import java.lang.reflect.AnnotatedElement;
 import java.util.Arrays;
@@ -49,7 +50,10 @@ final class ValueWriteAssertions {
         var column = ColumnField.of(Long.class, root, path, target);
         var mapping = tables.getEntityBinding(entity.getName());
         // An insert cannot name a concrete table or discriminator for these polymorphic mappings.
-        if (mapping instanceof UnionSubclass
+        // There is no schema here for a sequence draw before the insert.
+        if (ids.stream().map(id -> ((AnnotatedElement) id.getJavaMember()).getAnnotation(GeneratedValue.class))
+                .anyMatch(g -> g != null && g.strategy() == GenerationType.SEQUENCE)
+                || mapping instanceof UnionSubclass
                 || mapping.getSubclasses().stream().anyMatch(UnionSubclass.class::isInstance)
                 || "not null".equals(mapping.getDiscriminatorValue())
                 || ids.stream().anyMatch(id -> path.equals(id.getName()) || path.startsWith(id.getName() + "."))

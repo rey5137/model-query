@@ -98,55 +98,36 @@ class OneForeignKeyTest {
     }
 
     @Test
-    void ac_wrt_63_a_copy_names_the_key_and_a_rewrite_for_that_write() {
+    void ac_wrt_63_a_multi_column_copy_needs_proof_that_it_stores_the_id() {
         var sale = metamodel().entity(Sale.class);
         var column = ColumnField.of(NewSale.class, ROOT, "buyer", BuyerTarget.class);
-        assertThatThrownBy(() -> InsertMetamodel.checkCopyWidth(sale, column, InsertMetamodel.Copy.FROM_ROW,
-                width(2)))
-                .hasMessage("MQ1804: NewSale.buyer: doUpdate(...) assigns Sale.buyer with setFromRow(...), "
-                        + "but the foreign key has several columns and one expression can safely copy only one column; "
-                        + "use a parameterized native update that sets every foreign key column");
-        assertThatThrownBy(() -> InsertMetamodel.checkCopyWidth(sale, column, InsertMetamodel.Copy.BULK,
-                (entity, path) -> ForeignKeyLookup.Answer.UNKNOWN))
-                .hasMessage("MQ1609: NewSale.buyer: a bulk update assigns Sale.buyer with setExpression(...), "
-                        + "but the provider does not report how many columns the foreign key has and one expression "
-                        + "can safely copy only one column; use a parameterized native update that sets every "
-                        + "foreign key column");
-        for (int count : new int[] {-1, 0, 2, 3}) {
-            assertThatThrownBy(() -> InsertMetamodel.checkCopyWidth(sale, column, InsertMetamodel.Copy.EXPRESSION,
-                    width(count))).hasMessageContainingAll("MQ1804", "setExpression", "parameterized native update");
-        }
-    }
+        for (var effect : ForeignKeyLookup.KeyAssignment.values()) {
+            var lookup = new ForeignKeyLookup() {
+                @Override
+                public Answer answer(Class<?> entity, String path) {
+                    return Answer.UNKNOWN;
+                }
 
-    @Test
-    void ac_vnd_32_one_member_inside_an_aggregate_is_not_a_column_for_a_copy() {
-        var sale = metamodel().entity(Sale.class);
-        var column = ColumnField.of(NewSale.class, ROOT, "buyer", BuyerTarget.class);
-        var aggregate = mapping(new ForeignKeyMapping(1, true, false, Storage.DOCUMENT));
-        for (var copy : InsertMetamodel.Copy.values()) {
-            assertThatThrownBy(() -> InsertMetamodel.checkCopyWidth(sale, column, copy, aggregate))
-                    .hasMessageContainingAll(copy == InsertMetamodel.Copy.BULK ? "MQ1609" : "MQ1804",
-                            "provider does not report", "parameterized native update");
-            InsertMetamodel.checkCopyWidth(sale, column, copy, width(1));
-        }
-    }
+                @Override
+                public Optional<ForeignKeyMapping> mapping(Class<?> entity, String path) {
+                    return Optional.of(new ForeignKeyMapping(2, true, false, Storage.DOCUMENT));
+                }
 
-    private static ForeignKeyLookup width(int count) {
-        return mapping(new ForeignKeyMapping(count, true, false, Storage.COLUMNS));
-    }
-
-    private static ForeignKeyLookup mapping(ForeignKeyMapping key) {
-        return new ForeignKeyLookup() {
-            @Override
-            public Answer answer(Class<?> entity, String path) {
-                return Answer.UNKNOWN;
+                @Override
+                public KeyAssignment assignment(Class<?> entity, String path) {
+                    return effect;
+                }
+            };
+            for (var copy : InsertMetamodel.Copy.values()) {
+                assertThatThrownBy(() -> InsertMetamodel.checkCopyWidth(sale, column, column.name(), copy, lookup))
+                        .hasMessageContainingAll(copy == InsertMetamodel.Copy.BULK ? "MQ1609" : "MQ1804",
+                                "Sale.buyer", switch (effect) {
+                                    case REPLACES_DOCUMENT -> "replaces other members";
+                                    case UNKNOWN, WHOLE -> "several columns";
+                                    default -> "first";
+                                }, "parameterized native update");
             }
-
-            @Override
-            public Optional<ForeignKeyMapping> mapping(Class<?> entity, String path) {
-                return Optional.of(key);
-            }
-        };
+        }
     }
 
     @Test

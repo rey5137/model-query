@@ -61,8 +61,8 @@ public class WriteTraitsTest {
     private static final InsertColumns<Long, InsAssignedEntity> COLUMNS =
             InsertColumns.<Long, InsAssignedEntity>of(ROOT)
                     .addKey(ID, n -> n).add(NAME, n -> "row" + n);
-    private static final Set<String> BOTH = Set.of("id", "name");
-    private record Call(Class<?> entity, Set<String> paths) {}
+    private static final Set<String> BOTH = Set.of("id", "name", "version");
+    private record Call(Class<?> entity, Set<String> paths, Set<String> conflict) {}
 
     private static final ThreadLocal<List<Call>> CALLS = ThreadLocal.withInitial(ArrayList::new);
 
@@ -86,8 +86,8 @@ public class WriteTraitsTest {
                 var delete = ModelDelete.builder(ROOT).primaryKey(key).all();
                 once(BOTH, () -> x.insert(copy));
                 once(BOTH, () -> x.insert(rows));
-                once(BOTH, () -> x.insert(upsert));
-                once(BOTH, () -> x.insert(upsert));
+                once(InsAssignedEntity.class, BOTH, Set.of("name", "version"), () -> x.insert(upsert));
+                once(InsAssignedEntity.class, BOTH, Set.of("name", "version"), () -> x.insert(upsert));
                 once(BOTH, () -> {
                     if (new Counting().inserts().orElseThrow().doNothingRendered(p.factory())) {
                         x.insert(skip);
@@ -98,8 +98,8 @@ public class WriteTraitsTest {
                     }
                 });
                 once(BOTH, () -> x.persist(ModelPersist.of(COLUMNS, Long.class, 6L)));
-                once(Set.of("name"), () -> x.update(update.chunked(chunk).build()));
-                once(Set.of("name"), () -> x.update(update.throughEntities().chunked(chunk).build()));
+                once(Set.of("name", "version"), () -> x.update(update.chunked(chunk).build()));
+                once(Set.of("name", "version"), () -> x.update(update.throughEntities().chunked(chunk).build()));
                 once(Set.of(), () -> x.delete(delete.throughEntities().chunked(chunk).build()));
                 once(BOTH, () -> x.insert(copy));
                 once(Set.of(), () -> x.delete(delete.chunked(chunk).build()));
@@ -136,7 +136,8 @@ public class WriteTraitsTest {
                 }
                 if (profile.returning(WriteStatement.UPDATE).isPresent()) {
                     var update = ModelUpdate.builder(ROOT).primaryKey(key).set(NAME, "changed").all().build();
-                    once(Set.of("name"), () -> assertThat(x.updateReturning(update, query)).containsExactly(6L));
+                    once(Set.of("name", "version"), () ->
+                            assertThat(x.updateReturning(update, query)).containsExactly(6L));
                 }
                 if (profile.returning(WriteStatement.DELETE).isPresent()) {
                     var delete = ModelDelete.builder(ROOT).primaryKey(key).all().build();
@@ -153,15 +154,19 @@ public class WriteTraitsTest {
     }
 
     private static void once(Class<?> entity, Set<String> paths, Runnable write) {
+        once(entity, paths, Set.of(), write);
+    }
+
+    private static void once(Class<?> entity, Set<String> paths, Set<String> conflict, Runnable write) {
         write.run();
-        assertThat(CALLS.get()).containsExactly(new Call(entity, paths));
+        assertThat(CALLS.get()).containsExactly(new Call(entity, paths, conflict));
         CALLS.get().clear();
     }
 
     @TckTest
     void ac_vnd_33_an_older_provider_gives_no_answer_and_the_write_runs(TckDatabase db) {
         try (var p = InsertProbes.open(db)) {
-            assertThat(new Legacy().writeTraits(p.factory(), InsAssignedEntity.class, BOTH)).isEmpty();
+            assertThat(new Legacy().writeTraits(p.factory(), InsAssignedEntity.class, BOTH, Set.of())).isEmpty();
             NoTablesProviderSupport.serving(p.factory(), Legacy.class, () -> p.factory().inTransaction(em ->
                     ModelQueryExecutor.create(em, InsAssignedEntity.class, ModelQueryConfig.defaults())
                             .insert(ValuesInsert.builder(COLUMNS, Long.class, List.of(4L)).build())));
@@ -230,8 +235,9 @@ public class WriteTraitsTest {
 
     public static final class Counting extends Legacy {
         @Override
-        public Optional<List<WriteTrait>> writeTraits(EntityManagerFactory emf, Class<?> entity, Set<String> paths) {
-            CALLS.get().add(new Call(entity, paths));
+        public Optional<List<WriteTrait>> writeTraits(EntityManagerFactory emf, Class<?> entity,
+                Set<String> written, Set<String> conflictAssigned) {
+            CALLS.get().add(new Call(entity, written, conflictAssigned));
             return Optional.of(List.of());
         }
     }

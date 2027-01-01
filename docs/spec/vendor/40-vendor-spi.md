@@ -70,9 +70,14 @@ public interface ProviderSupport {                             // what a persist
     }
 
     @Incubating
+    default KeyAssignment foreignKeyAssignment(EntityManagerFactory emf, Class<?> entity, String path) {
+        return KeyAssignment.UNKNOWN;                         // R-VND-13, D-440
+    }
+
+    @Incubating
     default Optional<List<WriteTrait>> writeTraits(EntityManagerFactory emf, Class<?> entity,
-            Set<String> paths) {
-        return Optional.empty();                              // R-VND-13, D-435
+            Set<String> written, Set<String> conflictAssigned) {
+        return Optional.empty();                              // R-VND-13, D-435, D-440
     }
 
     @Incubating
@@ -202,7 +207,8 @@ The executor passes it to `ForeignKeyLookup.mapping`. Both default to empty. Emp
 `foreignKeyColumn` means no provider answer. Any other classification still stands when the mapping
 is empty. Likewise a reported mapping stands when a path is `UNKNOWN`. Neither gap alone refuses
 a direct value.
-A copy as one expression still needs a reported width of one (D-433).
+`foreignKeyAssignment` and the mapping together decide a copy as one expression. For a reported multi-column
+to-one, only `WHOLE` can permit a bulk expression (R-WRT-57, D-440).
 Facts may depend on provider line and storage. The provider module reports those differences.
 Keep vendor behaviour behind `VendorProfile` (INV-6).
 
@@ -213,9 +219,23 @@ secondary tables and parent and child tables in a `JOINED` hierarchy. For a mult
 report whether every referenced column resolves to the same embedded attribute. Report updateability from
 the mapped columns, including overrides and XML. A read-only column makes the key read-only in entity mode.
 Report `COLUMNS` outside aggregates. Report `STRUCT` only when every
-enclosing aggregate is a known SQL struct. Otherwise report `DOCUMENT`, including for JSON. Count key members
-inside either kind of aggregate. For values check struct members like ordinary columns. A copy as one
-expression still needs a single physical column outside an aggregate (R-WRT-14, R-WRT-34).
+enclosing aggregate is a known SQL struct. Otherwise report `DOCUMENT`, including for JSON and for a document directly
+inside another, whose members Hibernate writes alone. Report `NESTED_DOCUMENT` below an embeddable of the
+document that is not one itself, or for a document inside a struct at any depth. Count key members
+inside either kind of aggregate, for values like ordinary columns (R-WRT-14, R-WRT-34).
+
+`@Incubating ProviderSupport.foreignKeyAssignment(emf, entity, path)` reports what one assignment of the whole key at
+`path` writes (D-440). The executor passes it to `ForeignKeyLookup.assignment`. Both default to `UNKNOWN`. The path is
+the rendered one: a to-one, an `@Any` or the id below a to-one.
+Return `WHOLE` when values and expressions reach every column, `REPEATS_FIRST` when a bound value is split but an
+expression is repeated in each column, `FIRST_MEMBER` when one member of a document takes the whole key, and
+`REPLACES_DOCUMENT` when an expression loses other members of the document, as a whole key of several columns can.
+Hibernate answers from the number of selectables of the mapped part, which also counts a discriminator
+and formulas. One is `WHOLE`. For several, 6.x is `REPEATS_FIRST`. From 7 it is `FIRST_MEMBER` below an
+aggregate that the dialect writes member by member (`requiresAggregateColumnWriter()`), and `WHOLE` otherwise. In a
+`NESTED_DOCUMENT` one column is `REPLACES_DOCUMENT` on every line, and several are on 6.x. Ask no
+descriptor class, dialect or database (INV-6). An XML document and a JSON one with an unusual
+descriptor share the writer.
 
 Follow `foreignKeyColumn` paths through embeddables, ids and collection elements. Check each to-one crossed
 for a required join, even inside an id. Count a join table key and keys to `@NotFound`, `@SoftDelete` and
@@ -226,22 +246,36 @@ A column in a `JOINED` parent qualifies below the first to-one. Do not
 follow another key into its id, a non-id reference or a required join (`ForeignKeyColumnCountTest`,
 `NestedKeyTest`).
 
-`ProviderSupport.writeTraits(emf, entity, paths)` is asked once per write for the target entity and
-the attribute paths it writes. For inserts this follows metamodel validation and precedes the target,
-overlap, conflict and to-one checks. Other forms ask after their existing checks. Report root facts
-even for an empty set of paths. The default
-`Optional.empty()` means no answer. A present empty list means the provider checked and found no
-traits to report. The provider caches the mapping facts per factory and entity, so a repeated write
-needs no new mapping read (D-435). Neither an absent answer nor a trait without a table entry adds a refusal.
-Apply the remaining checks (R-WRT-54, R-WRT-56).
+`ProviderSupport.writeTraits(emf, entity, written, conflictAssigned)` is asked once per write for the target entity,
+the attribute paths it writes and, apart, those a `doUpdate` assigns on a conflict. Each set includes write
+assignments and a version the write seeds or increments. For inserts this follows metamodel validation and precedes
+the target, overlap, conflict and to-one checks. Other forms ask after their existing checks. Report root facts even
+for an empty set of paths. The default `Optional.empty()` means no answer. A present empty list means the provider
+checked and found no traits to report. The provider caches the root's facts per factory and entity, so a repeated
+write needs no new mapping read (D-435). Never cache an answer about paths, which the next write on the same entity
+would inherit (D-440). Neither an absent answer nor a trait without a table entry adds a refusal. Apply the remaining
+checks (R-WRT-54, R-WRT-56).
 
 Each `WriteTrait` carries a kind (an enum in `core`), a path (empty for the root) and detail for the
 diagnostic. The provider describes the mapping. R-WRT-54 decides which writes can run.
 For the root written through several tables, the Hibernate module asks the entity persister's
 `isMultiTable()` on 6.6 or `hasMultipleTables()` on 7.4. It reports enough detail to distinguish
-a `TABLE_PER_CLASS` parent from a `JOINED`, secondary-table or to-one join-table mapping for R-ERR-07.
+a `JOINED` from a secondary-table or to-one join-table mapping for R-ERR-07.
 Independently, report an abstract target only when the persister's `isAbstract()` is true and the
 Java class is abstract on both lines. An XML mapping alone can mark a concrete class abstract.
+Add `UNREADABLE_ROW` unless the target is `SINGLE_TABLE` with a discriminator that is no physical column.
+
+For a concrete `TABLE_PER_CLASS` parent with subclasses, ask the persister's
+`getSqmMultiTableInsertStrategy()`, the one in use whatever set it (D-440). Test it with `instanceof`.
+
+- **A temporary or persistent table strategy**, where `SqmMultiTableInsertStrategy` declares `buildHandler` (from 7.1).
+  Report `INSERT_LOSES_COLUMN` for the first written path with a column outside the id, or for the version.
+- **The CTE strategy.** Report `CONFLICT_SKIPS_COLUMN` for the first conflict assignment with a column missing from the
+  insert, on 6.x. From 7 report it only when all its columns are missing. The version's column counts as inserted.
+- **Any other strategy, none, or a path that does not resolve:** report nothing.
+
+These facts live in the Hibernate module's `HibernateLine`. `HibernateLineTest` runs the plain statements behind
+them, so an upgrade that changes one fails there.
 
 `ProviderSupport.foreignKeyValues(em)` supplies an execution-local reader for R-WRT-55 (D-436).
 `missingKeyAttributes(entity, toOne, value)` uses the provider's key binding path without loading a
@@ -280,8 +314,9 @@ default <E> Query insertValues(EntityManager em, Class<E> entity, List<String> a
 `Other(String generatorClass)`. `unsupportedMappings` reports a composite id with generated parts or
 `@MapsId`. Until M52.58 it also keeps the original `JOINED` and multiple-table-name checks for
 providers that delegate insert support without forwarding `writeTraits`. The latter check reports
-`a @SecondaryTable` even for a join table. R-VND-13 reports abstract targets and roots written
-through several tables first, so its diagnostic takes precedence when the provider answers (D-435).
+`a @SecondaryTable` even for a join table. R-VND-13 reports abstract targets, roots written
+through several tables and inserts that lose a column first, so its diagnostic takes precedence when
+the provider answers (D-435).
 `ConflictClause<E>` carries
 `keyAttributes()`, `doNothing()` and `Optional<Predicate> update(Root<E> target, Root<E> excluded, CriteriaBuilder,
 ConflictClause.Assignments assign)`, where `Assignments` takes `value(Path<?>, Object)`, a value the implementation
@@ -1118,6 +1153,14 @@ explicitly (`likeIgnoreCase`, `nullsFirst`), and the library renders it the same
 | AC-VND-33 | Ask for write traits once per write and reuse the mapping facts (R-VND-13, D-435). |
 | AC-VND-34 | Check proxy access, including primitive fields, against the bound key on each line (D-436). |
 | AC-VND-35 | Compare each destination with the translated mutation AST on Hibernate 6.6 and 7.4 (R-VND-13, D-439). |
+| AC-VND-36 | Facts about the running Hibernate agree with what its plain statements store (R-VND-13, D-440). |
+
+For AC-VND-36, run plain HQL on both Hibernate lines and compare the stored row with each line fact: a lost column
+on H2 and MySQL, a skipped assignment on PostgreSQL, an expression that repeats or copies, a copy that reads the id
+and a key inside a document, nested too. Load Hibernate with its assertions off for all but the first two, as an
+application runs it. Check the reported traits for assigned, composite, sequence and UUID ids, a version, an
+embeddable and a to-one, for the temporary and persistent table strategies on every database and for a wrapping
+strategy on PostgreSQL.
 
 For AC-VND-33, count calls with a stub for every R-WRT-54 form, including repeated writes and writes
 with several chunks, `insertReturningKeys` and all three forms returning rows. Distinguish a provider

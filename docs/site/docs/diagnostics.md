@@ -46,7 +46,7 @@ For `MQ1325` or `MQ1108`, [match the message to a working query](filters.md#cust
 | `MQ1001` | A column's declared type does not match the entity attribute; a to-one is written by a type that is not its target's id type; two compared columns are not [stored alike](filters.md#columns-stored-alike); a value or map child field's declared element, key or value type is not the element collection's, at the plan build. |
 | `MQ1002` | A [conflict assignment through a to-one](#writing-through-a-to-one) misses its key column. An attribute named by a column or join does not exist on its entity, or a write assigns a column through a collection (`lines.sku`), whose rows are in another table, or one that only a subclass of the written entity declares. |
 | `MQ1003` | A column or table sits on a root entity the query is not rooted at. |
-| `MQ1004` | [Unsafe to-one value](#writing-a-to-one-by-value). A write reads a to-one by its id in its filter, set clause or an upsert's `doUpdate(...).where(...)`, but the provider does not report the foreign key as a column of the entity's own table referencing the target's primary key. The message says "the provider reports that it is not" or "the provider cannot tell". Also a write that filters on a to-one, by its id or its entity, inside an `exists` too, whose target is soft-deleted, or on Hibernate 7 has an `@SQLRestriction`: filter on a basic attribute of the foreign key's column. Also a bulk update that sets a to-one whose target is soft-deleted. Use `throughEntities()` only for a writable association with a separate key. A bulk value by id can also fail when the provider reports a join to read an id part without a mapping. |
+| `MQ1004` | [Unsafe to-one value](#writing-a-to-one-by-value). A write reads a to-one by its id in its filter, set clause or an upsert's `doUpdate(...).where(...)`, but the provider does not report the foreign key as a column of the entity's own table referencing the target's primary key. The message says "the provider reports that it is not" or "the provider cannot tell". Also a write that filters on a to-one, by its id or its entity, inside an `exists` too, whose target is soft-deleted, or on Hibernate 7 has an `@SQLRestriction`: filter on a basic attribute of the foreign key's column. Also a bulk update that sets a composite key [inside a document](#the-key-is-inside-json-or-another-document), on Hibernate 7, or a to-one whose target is soft-deleted. Use `throughEntities()` only for a writable association with a separate key. A bulk value by id can also fail when the provider reports a join to read an id part without a mapping. |
 | `MQ1101` | Two TableFields share a join key but carry different `on(...)` conditions. |
 | `MQ1102` | `on(...)` used without `as(...)`. |
 | `MQ1103` | Two `Agg.of` fields share a name with different expressions. |
@@ -137,7 +137,7 @@ For `MQ1325` or `MQ1108`, [match the message to a working query](filters.md#cust
 | `MQ1606` | Bulk write: `expectVersion` used incorrectly or on a root with wrong type. |
 | `MQ1607` | Bulk write: `Changes.from(...)` names a column that is not writable. |
 | `MQ1608` | Bulk write: `@PrimaryKey` is not the root entity's id. |
-| `MQ1609` | A write expression uses a converter or cannot safely copy a foreign key. **Fix** Bind converted values with `set` or [write the complete parent key](bulk-writes.md#when-a-parent-key-cannot-be-copied). |
+| `MQ1609` | A write expression uses a converter or cannot write a whole foreign key. For several reported columns a bulk copy needs Hibernate 7, a destination referencing the primary key, and a column and expression of the entity type. A source path must copy a to-one whose id is held locally by the updated row. A composite key in a document is refused. An insert's expression for a to-one of several key columns fails on both. **Fix** Bind converted values with `set`, or [assign each id attribute](bulk-writes.md#when-a-parent-key-cannot-be-copied). |
 | `MQ1610` | Bulk write: an update `throughEntities()` combined with `keepVersion()`, `expectVersion(v)` or `setExpression`, whatever the call order. |
 | `MQ1611` | Write assignment: an unknown path, an id, a `@Version`, a collection, a to-one or a whole embeddable, overlapping kinds for one path, or an entity class that is a subclass of the write's root. |
 | `MQ1612` | Write assignment: a type the attribute cannot take, or a supplier returning `null` or the wrong type. |
@@ -145,8 +145,8 @@ For `MQ1325` or `MQ1108`, [match the message to a working query](filters.md#cust
 | `MQ1801` | [Unsafe to-one value](#writing-a-to-one-by-value). Insert: a column is not mapped, is mapped or set twice, is not on the written root, or is not in the model's `InsertColumns`; a `map` between columns of different types or not [stored alike](filters.md#columns-stored-alike), or between to-ones by entity, or embeddables that hold one, an `@EmbeddedId` and a to-one by that id included, whose keys fail the reference check because of a join to read an id, an unconditional join to the target or one inside its key, different references or conflicting column names (see [copying a foreign key](inserts.md#copying-a-foreign-key)), or from a `@NotFound` to-one or the inverse side of a one-to-one, which would lose the rows without a target; a to-one written by an id its foreign key does not hold, or set by its entity in an insert-select; `lockKeys()` on insert-values; `insertReturningKeys` with `commitEachChunk()`. An [insert through a to-one](#writing-through-a-to-one) misses its key column. A split id assignment can conflict with a reported alternate key even with no path answers. |
 | `MQ1802` | Insert: the model names a generated id, lacks an id that has no generator, a `setExpression` writes the id, or a row has a `null` assigned id; `persist` names a generated id (where the provider reports the generator) or part of a composite id. |
 | `MQ1803` | Insert: a `null` row. |
-| `MQ1804` | [Unsafe to-one value](#writing-a-to-one-by-value). Invalid conflict clause, unsupported filter or unsafe key copy. **Fix** Check the conflict columns and filter below or [bind the parent with `set`](inserts.md#when-a-parent-key-cannot-be-copied). A [joined entity part](#writing-through-a-to-one) misses its key column on conflict. A split id assignment can conflict with a reported alternate key even with no path answers. |
-| `MQ1805` | Unsupported generator or mapping, abstract target or multi-table insert. See below. |
+| `MQ1804` | [Unsafe to-one value](#writing-a-to-one-by-value). Invalid conflict clause, unsupported filter, or an assignment that would store a wrong value or none. **Fix** Check the conflict columns and filter below or [assign each id attribute](inserts.md#when-a-parent-key-cannot-be-copied). A [joined entity part](#writing-through-a-to-one) misses its key column on conflict. A split id assignment can conflict with a reported alternate key even with no path answers. |
+| `MQ1805` | Unsupported generator or mapping, abstract target, multi-table insert or an insert that would lose values. See below. |
 | `MQ1806` | Insert: a `chunked` insert-select whose source and target overlap, or whose tables the provider cannot name, or whose source joins through a link or collection table (`@ManyToMany`, `@ElementCollection`, a `@OneToMany` over a join table). |
 | `MQ1807` | Insert: keys requested for an `IDENTITY` or assigned id, or a key type that is not the id's type. |
 | `MQ1808` | Insert: two rows of one insert-values call with a conflict clause share a conflict-key tuple. |
@@ -164,10 +164,11 @@ For `MQ1325` or `MQ1108`, [match the message to a working query](filters.md#cust
 | `MQ1911` | Invalid hand-written entity join; see the checks below. |
 | `MQ1912` | Invalid request-bound join filter; see the checks below. |
 
-For `MQ1805`, choose a concrete subclass when the target is abstract, including for `persist`.
-For a [multi-table insert](inserts.md#when-an-insert-would-lose-values) (`JOINED`, `@SecondaryTable`,
-a to-one join table or a `TABLE_PER_CLASS` parent), use `persist` on a concrete entity. A concrete leaf
-written through one table also accepts a bulk insert. Other causes include a generator the call cannot
+For `MQ1805`, choose a concrete subclass when [the target is abstract](inserts.md#when-the-target-is-abstract),
+including for `persist`. For a multi-table insert (`JOINED`, `@SecondaryTable` or a to-one join table) use `persist`.
+For a `TABLE_PER_CLASS` parent where
+[the insert would lose values](inserts.md#when-an-insert-would-lose-values), use `persist` or insert
+the concrete leaf. Other causes include a generator the call cannot
 use (a pooled sequence or a table or UUID generator on an insert-select), a composite id with generated
 parts, `@MapsId` or a constructor-only embeddable under `persist`.
 
@@ -248,15 +249,17 @@ assigned columns in its `where` without `conflictUpdateWhereOnAssignedColumns(tr
 value-form `op` in a conflict update's `where` fails on first execution, naming the operator. Field-form `op` is allowed
 there (R-WRT-34, R-WRT-52).
 
-A conflict update also raises `MQ1804` if it would copy a to-one as one expression and the
-provider reports several foreign key columns or gives no count. One key part could be repeated.
-An `@Any` has no reported width. Only a reported width and a path without an intervening to-one can qualify for `set`.
-Use `set(column, id)` only for a bulk update at the root where every id path is proven local.
-Where the column takes an entity, [bind a target](inserts.md#when-a-parent-key-cannot-be-copied)
-that holds a value for every attribute the key references. Use `find` or set the named attributes.
-For several alternate columns this rewrite requires a to-one inside an embeddable
-and fails if all columns resolve to one embedded attribute of the target. In that case
-[set every foreign key column in a parameterized native update](bulk-writes.md#when-a-parent-key-cannot-be-copied).
+A conflict update also raises `MQ1804` in these cases.
+
+- It assigns a multi-column to-one with `setExpression`, except through a root embedded id. On Hibernate 6
+  a copy of an `@Any` also fails because it repeats the first column.
+  [Assign each id attribute](inserts.md#when-a-parent-key-cannot-be-copied).
+- It assigns a composite key inside a document on Hibernate 7.
+  [Assign each id attribute](#the-key-is-inside-json-or-another-document).
+- It uses `setFromRow` for a multi-column key that references other attributes than the id.
+  [Use a native update](bulk-writes.md#when-a-parent-key-cannot-be-copied).
+- It assigns a column the insert leaves out, into a `TABLE_PER_CLASS` parent on PostgreSQL. Hibernate skips it.
+  [Add the column or update first](inserts.md#when-an-upsert-would-skip-a-column).
 
 See [Running queries](queries.md), [Filters](filters.md), [Grouped queries](grouped-queries.md),
 [Bulk writes](bulk-writes.md) and [Inserts](inserts.md).
@@ -414,15 +417,71 @@ Here owner and sequence form the key. See `SpecialValueTest.ac_wrt_64_key_owners
 
 #### The key is inside JSON or another document
 
-Setting or clearing several members can damage the document. Write the entire aggregate, preserving
-its other members. Here `document` contains two null key members and the original stamp on PostgreSQL.
-A single key member keeps its existing checks. In a SQL struct, you can set or clear a composite key
-directly. PostgreSQL updates its members separately and preserves the stamp. See `AggregateValueTest`.
+Suppose `payload` is a JSON column that holds a composite parent key in its members `fa` and `fb`, and a stamp. On
+PostgreSQL with Hibernate 7, setting the parent as a whole stores both parts in the first member and leaves the second
+unchanged: `{"fa": {...}, "fb": 4}`. The same happens inside an XML column. The library refuses `set`, `setNull` and
+`setExpression` of such a key before SQL, in a bulk update (`MQ1004`, or `MQ1609` for an expression) and in `doUpdate`
+(`MQ1804`). It refuses them for every database on Hibernate 7.
+H2 and MySQL raise an error of their own when such an assignment runs.
+
+One level deeper the document itself is at stake: a key below an embeddable of the document, or in a JSON document
+inside a SQL struct. There Hibernate can replace the whole document with the key. Every `setExpression` of a key
+there is refused, and so is setting or clearing a key of several columns as a whole. Setting or clearing a key of a
+single column there is not refused and can lose the other members too. Assigning one id attribute has the same
+problem, so for any of these use a native update of the document column. A JSON document directly inside another one is
+not affected.
+
+Otherwise assign each id attribute. The other members keep their values. In a bulk update use JPQL with the same row
+filter. To clear the key, bind two nulls.
 
 === "Plain JPA"
 
     ```java
-    executor.update(update.setNull(PARENT).whereKey(7L).build()); // refused
+    executor.update(update.set(PARENT, parent).whereKey(7L).build()); // MQ1004 on Hibernate 7
+    em.createQuery("update Order o set o.payload.parent.id.a = :a, o.payload.parent.id.b = :b where o.id = :id")
+            .setParameter("a", 1L)
+            .setParameter("b", 2L)
+            .setParameter("id", 7L).executeUpdate();
+    ```
+
+=== "Spring repository"
+
+    ```java
+    // In the transactional service
+    orders.update(update.set(PARENT, parent).whereKey(7L).build()); // MQ1004 on Hibernate 7
+    orders.changeParent(7L, 1L, 2L); // rewrite
+
+    // In the repository
+    @Modifying
+    @Query("update Order o set o.payload.parent.id.a = :a, o.payload.parent.id.b = :b where o.id = :id")
+    int changeParent(@Param("id") long id,
+            @Param("a") long a,
+            @Param("b") long b);
+    ```
+
+In `doUpdate`, name the same attributes. `PARENT_A` is the column `payload.parent.id.a` and `PARENT_B` is
+`payload.parent.id.b`.
+
+=== "Plain JPA"
+
+    ```java
+    executor.insert(rows.onConflict(ID).doUpdate(u -> u.set(PARENT, parent)).build()); // MQ1804 on Hibernate 7
+    executor.insert(rows.onConflict(ID).doUpdate(u -> u.set(PARENT_A, 1L).set(PARENT_B, 2L)).build());
+    ```
+
+=== "Spring repository"
+
+    ```java
+    orders.insert(rows.onConflict(ID).doUpdate(u -> u.set(PARENT, parent)).build()); // MQ1804 on Hibernate 7
+    orders.insert(rows.onConflict(ID).doUpdate(u -> u.set(PARENT_A, 1L).set(PARENT_B, 2L)).build());
+    ```
+
+If the key references other attributes than the id, there is no id path. Replace the whole document in a native update.
+Here `document` holds the new key members and the original stamp.
+
+=== "Plain JPA"
+
+    ```java
     em.createNativeQuery("update orders set payload=cast(:doc as jsonb) where id=:id")
             .setParameter("doc", document)
             .setParameter("id", 7L).executeUpdate();
@@ -432,8 +491,7 @@ directly. PostgreSQL updates its members separately and preserves the stamp. See
 
     ```java
     // In the transactional service
-    orders.update(update.setNull(PARENT).whereKey(7L).build()); // refused
-    orders.replacePayload(document, 7L); // rewrite
+    orders.replacePayload(document, 7L);
 
     // In the repository
     @Modifying
@@ -441,6 +499,11 @@ directly. PostgreSQL updates its members separately and preserves the stamp. See
     int replacePayload(@Param("doc") String doc,
             @Param("id") long id);
     ```
+
+An insert that names a composite key inside a document, and on Hibernate 6.6 an update that sets nothing else, go to
+Hibernate and fail with the database's own error. A single key member keeps its existing checks. In a SQL struct, you
+can set or clear a composite key directly. PostgreSQL updates its members separately and preserves the stamp.
+See `AggregateValueTest`.
 
 #### The parts cover fewer or more columns than the key
 

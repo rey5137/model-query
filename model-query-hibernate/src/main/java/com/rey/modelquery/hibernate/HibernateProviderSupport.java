@@ -6,6 +6,7 @@ import com.rey.modelquery.core.AggregateRenderer;
 import com.rey.modelquery.core.ConstantRenderer;
 import com.rey.modelquery.core.EntityJoinRenderer;
 import com.rey.modelquery.core.ForeignKeyLookup.Destination;
+import com.rey.modelquery.core.ForeignKeyLookup.KeyAssignment;
 import com.rey.modelquery.core.ForeignKeyLookup.WriteUse;
 import com.rey.modelquery.core.ForeignKeyMapping;
 import com.rey.modelquery.core.ForeignKeyValues;
@@ -361,14 +362,21 @@ public final class HibernateProviderSupport implements ProviderSupport {
     }
 
     @Override
+    public KeyAssignment foreignKeyAssignment(EntityManagerFactory emf, Class<?> entity, String path) {
+        return sessionFactory(emf).map(sf -> HibernateForeignKeys.assignment(sf, entity, path))
+                .orElse(KeyAssignment.UNKNOWN);
+    }
+
+    @Override
     public Optional<ForeignKeyValues> foreignKeyValues(EntityManager em) {
         return sessionFactory(em.getEntityManagerFactory()).map(sf -> new HibernateForeignKeyValues(sf, em));
     }
 
-    /** The target's write mapping, read once per factory and entity (R-VND-13). */
+    /** The root mapping and the paths of this write (R-VND-13). */
     @Override
-    public Optional<List<WriteTrait>> writeTraits(EntityManagerFactory emf, Class<?> entity, Set<String> paths) {
-        return sessionFactory(emf).flatMap(sf -> HibernateWriteTraits.of(sf, entity));
+    public Optional<List<WriteTrait>> writeTraits(EntityManagerFactory emf, Class<?> entity,
+            Set<String> written, Set<String> conflictAssigned) {
+        return sessionFactory(emf).flatMap(sf -> HibernateWriteTraits.of(sf, entity, written, conflictAssigned));
     }
 
     /** The query spaces of {@code entity} and its subtypes in {@code sf}, as {@link #normalised} names. */

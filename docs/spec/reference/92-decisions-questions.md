@@ -5581,6 +5581,9 @@ decides this check. An unanswered destination adds no refusal.
 *Amended by D-433:* A copy rendered as one expression on the to-one itself also requires a reported foreign
 key width of one. Assignments to id paths keep their existing rules.
 
+*Amended by D-440:* A bulk `setExpression` of a key of several columns can run on 7.x where the mapping and
+expression type meet R-WRT-57. "So that no form is written on one line and refused on the other" no longer holds.
+
 *Amended by D-434:* A conflict value must cover the local key. Count its mapped columns in the predicate.
 
 **D-422 — A to-one written by its target's id stores that key, or is refused by a code (M52.35, 2026-12-25).** Only a
@@ -5674,6 +5677,9 @@ decides this check. An unanswered destination adds no refusal.
 *Amended by D-433:* A copy rendered as one expression on the to-one itself also requires a reported foreign
 key width of one. Assignments to id paths keep their existing rules.
 
+*Amended by D-440:* A bulk `setExpression` of a key of several columns can run for an entity column under
+R-WRT-57. An insert's stays refused.
+
 *Amended by D-434:* A reference to several other attributes requires a managed target for a non-null value.
 
 *Amended by D-438:* A missing answer on one side alone no longer refuses a reference copy. Keep reported
@@ -5766,6 +5772,8 @@ decides this check. An unanswered destination adds no refusal.
 
 *Amended by D-433:* A copy rendered as one expression on the to-one itself also requires a reported foreign
 key width of one. Assignments to id paths keep their existing rules.
+
+*Amended by D-440:* Below a type variable too, the provider decides a `setExpression` of a key of several columns.
 
 *Amended by D-438:* An unanswered path in a whole embeddable does not contradict a reported id on
 the other side. Keep the checks for differing mappings and joins that lose rows.
@@ -6220,6 +6228,9 @@ A key inside an aggregate has a member count for values. The copy restriction st
 
 *Amended by D-438:* A missing count alone allows a direct value. The single-expression copy check stays for M52.64.
 
+*Amended by D-440:* For several columns only a bulk entity expression meeting R-WRT-57 can run as one
+expression. An unreported width adds no refusal.
+
 **D-434 — A value must supply the whole local foreign key (M52.48, 2026-12-29).**
 A column declared as `Object` could yield no parts. An insert omitted the key and a conflict update could
 write nothing. A generic id could count as one column in a predicate. A joined association inside an id
@@ -6292,6 +6303,9 @@ alternate key directly from a proxy, require management and getter access throug
 path alone does not refuse a direct value. Zero parts and reported mismatches still fail.
 Keep the check for entity paths past a to-one pending M52.67.
 
+*Amended by D-440:* A composite key in a document is refused only in a bulk update or a conflict assignment, where the
+provider reports that one member takes the whole key. Inserts and Hibernate 6 reach the provider.
+
 **D-435 — Ask for mapping facts once per write (M52.54, 2026-12-30).**
 An insert into a concrete `TABLE_PER_CLASS` parent with subclasses reported one row but stored only
 the id. Both named nullable columns were null on H2 and MySQL with Hibernate 7.4. PostgreSQL on 7.4
@@ -6335,6 +6349,10 @@ R-WRT-26, R-WRT-54, R-ERR-07, AC-WRT-65, AC-VND-33, AC-INS-43, AC-ERR-06.
 
 *Amended by D-438:* A missing answer adds no refusal, without a time limit. Skip an unlisted pair at
 execution and check the remaining traits. Keep the completeness test.
+
+*Amended by D-440:* "An unlisted pair is refused" no longer holds (D-438). A concrete `TABLE_PER_CLASS` parent is
+refused only for the columns this Hibernate would lose or skip, and an abstract root with `@DiscriminatorFormula`
+takes a bulk insert. Root facts stay cached. Facts about paths are not.
 
 **D-436 — Check the attributes the foreign key reads (M52.55, 2026-12-30).**
 
@@ -6561,6 +6579,132 @@ document that holds a to-one from its Java object (`AggregateValueTest`).
 
 INV-11, R-WRT-14, R-WRT-30, R-WRT-34, R-WRT-55, R-WRT-56, R-VND-13, R-ERR-06,
 AC-WRT-56 to AC-WRT-58, AC-WRT-67, AC-WRT-68, AC-VND-35.
+
+**D-440 — Refuse a write for what this Hibernate does with it (M52.64, 2027-01-01).**
+
+Four refusals applied on every line and database although most of the writes stored the right row. Each now asks the
+Hibernate module what the running provider does with this mapping and these attributes. Core refuses by
+that effect and never sees a version, a strategy or a database (INV-6, INV-7, R-WRT-56).
+
+**Causes in Hibernate.** None of them names a database, which only picks the insert strategy. Classes were read
+in 6.6.58 and 7.4.14, and by bytecode in 7.0.10, 7.1.8, 7.2.0, 7.2.25 and 7.3.0. Only 6.6 and 7.4 were run. 7.0 has
+neither `buildHandler` nor the lookup by table id, and already assigns a tuple, which is what `HibernateLine` answers
+there. 7.1 to 7.3 match 7.4. That covers the first three causes. The last two were checked on 6.6.58 and 7.4.14 only,
+so for 7.0 to 7.3 they are assumed, as is every patch release not named here.
+
+- **A lost column.** From 7.1 `TableBasedInsertHandler` groups an insert's columns by the table id, which for a union
+  parent is its sub-select, and looks them up by table name. Only the id survives.
+  `HibernateLineTest.ac_vnd_36_the_table_handlers_look_a_union_column_up_under_the_wrong_name` shows it on H2 and
+  MySQL and that 6.6 stores the value.
+- **A skipped assignment.** `CteInsertHandler` keeps the conflict assignments whose columns are in the insert.
+  `HibernateLineTest.ac_vnd_36_the_cte_handler_skips_an_assignment_of_a_column_not_inserted` shows it on PostgreSQL on
+  both lines. 6.6 compares each column, so a whole embeddable assigned after one member was inserted keeps the
+  other. 7 keeps an assignment if any of its columns is inserted (read in the class, assumed: the insert of a single
+  member fails there).
+- **One expression for several columns.** `BaseSqmToSqlAstConverter.visitSetClause` makes one assignment per column on
+  6.6 and repeats the expression in each. 7 makes one per attribute, holding a tuple, which
+  `AggregateColumnAssignmentHandler` stores under the first member of a document.
+  `HibernateLineTest.ac_vnd_36_one_expression_repeats_its_first_column_or_copies_each` and
+  `HibernateLineTest.ac_vnd_36_a_document_member_takes_the_whole_key` show both. Hibernate asserts against both, so
+  they run without assertions, as an application does.
+- **A copy that reads the id.** `EntityValuedPathInterpretation` copies a key's own columns only when both to-ones have
+  the same target part object, and otherwise reads the target's primary key. Two keys of several alternate attributes
+  never share one, even for the same attributes, unless one embeddable holds them. The write runs without an error
+  (`HibernateLineTest.ac_vnd_36_a_copy_between_two_keys_reads_the_id`, and `ReferencedKeyCopyTest` has the shapes).
+- **A document replaced.** On 6.6 a bulk `NULL` of a key of several columns, in a document inside a struct, replaces
+  the whole document on PostgreSQL. Below an embeddable of a document it fails there. On 7.4 with H2 or MySQL a copy
+  of one column below an embeddable of a document replaces its other members. MySQL rejects the copy unless the key is
+  `NULL` (`HibernateLineTest.ac_vnd_36_a_nested_document_loses_its_other_members`). On PostgreSQL a `NULL` expression
+  for one column does the same on 6.6. A document directly inside another is
+  not nested in this sense: its members are written alone. `ReferencedKeyCopyTest` has every kind of expression in
+  each of these places.
+
+**Rules.**
+
+- **Insert into a `TABLE_PER_CLASS` parent** (`MQ1805`). Refuse when a table strategy from 7.1 would lose a named
+  column or the version's seed. `getSqmMultiTableInsertStrategy()` gives the strategy in use, also a configured one
+  (`ParentWriteFactsTest.ac_vnd_36_the_configured_strategy_decides_the_insert`, every database). `buildHandler` on the
+  strategy interface marks the lines that have the fault, closer than a major version. A `doUpdate` or `doNothing` is
+  refused whole, since a hit would have been right but the statement cannot tell.
+- **`doUpdate` there** (`MQ1804`). Refuse an assignment the CTE strategy would skip, an `UPDATE` write assignment
+  included. A miss would have been right. The message offers adding the column, which changes what a new
+  row stores, and updating first (`MultiTableInsertTest.ac_wrt_69_id_only_and_named_writes_share_no_path_facts`).
+- **Abstract targets** (`MQ1805`). Refuse a bulk insert unless the discriminator of a `SINGLE_TABLE` root is a
+  formula. Testing for a column instead would free an abstract class with no subclass, which has no discriminator and
+  whose row no read accepts
+  (`ParentWriteFactsTest.ac_wrt_69_a_missing_or_special_discriminator_does_not_pick_a_concrete_class`). On 7.4 a
+  generated check constraint can reject the row, but the live schema is unknown. With a formula the row's values
+  decide, and values that match no class store an unreadable row, which the guide says. `persist` cannot instantiate
+  an abstract class and stays refused
+  (`MultiTableInsertTest.ac_wrt_69_the_formula_selects_a_concrete_type_but_persist_needs_one_up_front`).
+- **A copy as one expression** (`MQ1609`, `MQ1804`). Refuse where Hibernate repeats the first column: 6.x with several
+  columns, an `@Any` and a key inside a key included (`KeyAssignmentTest`). The ownership check runs first. For an
+  inverse one-to-one it is the only guard against overwriting the row's own primary key (`InverseCopyTest`, no
+  database constraint).
+- **Copy a multi-column key without a join.** For a to-one assigned whole by `setExpression`, keep the refusal
+  (`MQ1609`, `MQ1804`) except for a bulk update into a primary key reference where the provider assigns each
+  key part separately. The destination must hold the entity and the expression must return that type or a
+  subtype. Allow non-path expressions of that type. For a path require
+  a to-one of the updated root through embeddables only, referencing the id and reading every part locally.
+  Hibernate 7.4.14 can join to read a parent's id and silently skip rows with a NULL source, including their
+  other assignments. See `ReferencedKeyCopyTest.ac_wrt_69_only_a_local_id_copies_a_null_source_and_updates_both_rows`,
+  `HibernateLineTest` and `EntityValuedPathInterpretation`. Comparing the translated statement is M52.65.
+  Check each rendered bulk statement. A later chunk can return a different expression and fail after earlier
+  chunks ran. A conflict function runs once per statement.
+- **Wrong copies that still run as before.** A conflict assignment to a root to-one rendered through its
+  `@EmbeddedId` still runs. Given the entity, Hibernate 6.6 can repeat the first column and 7.4 can copy
+  an alternate key into the id columns (assumed until tested in the repo). On both lines an id copied into
+  columns that reference other attributes can store the id in their place. A one-column copy between different
+  references can store the wrong value. A one-column bulk copy that joins can skip rows with a NULL source
+  on both lines (assumed until tested in the repo). These copies need the comparison in M52.65.
+  So do three forms the copy without a join leaves open, all assumed until tested in the repo. Two foreign keys
+  that share a column at different positions: MySQL assigns in order and can read the new value. Another
+  assignment of the same update that joins: a row with a NULL source is skipped whole. An unsaved entity as
+  the value: its missing id parts are stored as NULL.
+  Assign each part explicitly or use a parameterized native update.
+- **A composite key inside a document** (`MQ1004`, `MQ1609`, `MQ1804`). Refuse bulk and conflict assignments from 7
+  where the dialect writes the aggregate member by member, on every database. Testing for a JSON descriptor would miss
+  XML on PostgreSQL, which is wrong too (`AggregateValueTest.ac_wrt_69_an_xml_document_keeps_its_members`). On H2 and
+  MySQL an executed assignment fails anyway, so there the refusal is a coded error and gives up a conflict miss that
+  would have worked. `checkDocumentKey` is asked with the rendered path, so it also stops a `doUpdate` expression on a
+  column typed as the target's `@EmbeddedId`, which renders `body.dest.id`. On 6.6 and for inserts Hibernate's own
+  error stands, except in a `NESTED_DOCUMENT`. There no expression for a key of any width was right on either
+  line, whatever the column's type, so each is refused, and so is an assignment of a whole
+  key of several columns, `NULL` included (`AggregateValueTest`).
+
+**Where width comes from.** Bulk expressions and the variable to-one check use the mapping and provider answers
+under R-WRT-57. An unreported width alone adds no refusal there. Hibernate 6 can then store a wrong key with a
+custom module. The expression branch of `checkConflictCopy` still checks the declared join columns or the
+target's id attributes. It can refuse even without a provider answer.
+
+**Rewrites.** Assigning each id attribute works on both lines at the root and in a document, in `doUpdate` and as a JPQL
+update (`KeyAssignmentTest`, `AggregateValueTest`). Before, the message sent every such case to native SQL. Keys that
+reference other attributes and `@Any` keep the native update. So does a `NESTED_DOCUMENT`, where assigning one
+attribute fails or replaces the document as well. Advice for an abstract target names the concrete
+subclass whatever else the provider reports, since `persist(...)` cannot create the target
+(`ParentWriteFactsTest.ac_err_06_an_abstract_root_of_several_tables_names_its_concrete_subclass`).
+
+**Given up.** A `doUpdate` refused for its copy is refused even when every row turns out to be inserted, where the
+assignment would never have run.
+
+**Other writes left to run.** For a one-column key in a `NESTED_DOCUMENT`, these can still store a wrong row
+in addition to the copies above. They include a bulk `setNull` on PostgreSQL on both lines, and below an embeddable of the document
+on 7.4 `setNull` on H2 and MySQL, and `set` on H2. A scalar sub-query of a to-one names no
+path. A copy onto a `@MapsId` to-one changes the row's id, on every line for one column and from 7 for a composite one.
+A custom or wrapping strategy gives no fact. On 6.6 with H2 or MySQL a `doUpdate` with a bound value into a
+`TABLE_PER_CLASS` parent fails inside Hibernate and stores nothing
+(`MultiTableInsertTest.ac_wrt_69_a_bound_conflict_value_fails_in_hibernate_6_where_it_uses_a_temporary_table`).
+
+**Rejected.** A version or dialect name in core. Comparing conflict paths in core, which refuses `customer.id` after
+`customer` was inserted. A width on `ForeignKeyMapping`, which cannot describe an `@Any` and does not separate the
+lines. Treating two keys of the same alternate attributes as alike, which stored the id. Translating a trial
+statement, which reads private classes on every factory.
+
+If Hibernate fixes a fault, its fact refuses right writes, with an error and never a wrong row. `HibernateLineTest`
+fails on that upgrade.
+
+INV-6, INV-7, INV-11, R-WRT-14, R-WRT-34, R-WRT-54, R-WRT-56, R-WRT-57, R-VND-13, R-ERR-06, R-ERR-07, AC-WRT-56,
+AC-WRT-57, AC-WRT-63, AC-WRT-65, AC-WRT-69, AC-VND-36, AC-INS-43.
 
 ## 2. Open questions
 

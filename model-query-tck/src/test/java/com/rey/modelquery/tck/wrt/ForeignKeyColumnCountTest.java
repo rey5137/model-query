@@ -21,6 +21,7 @@ import com.rey.modelquery.core.ValuesInsert;
 import com.rey.modelquery.hibernate.HibernateProviderSupport;
 import com.rey.modelquery.tck.inheritance.GateEntities;
 import com.rey.modelquery.tck.portability.child.ChildEntities;
+import com.rey.modelquery.tck.vnd.ins.InsertProbes;
 import jakarta.persistence.AssociationOverride;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
@@ -117,7 +118,7 @@ class ForeignKeyColumnCountTest {
             width(sf, DerivedRef.class, "parent.target", "derived_ref", 1);
             copyKeyPart(sf, DerivedRef.class, "parent.target", Plain.class);
             assertThatThrownBy(() -> copyKeyPart(sf, InsideRef.class, "target.id.target", Pair.class))
-                    .hasMessageContainingAll("MQ1804", "target.id.target", "several columns");
+                    .hasMessageContainingAll("MQ1804", "target.id.target", "several columns", "native update");
             for (String path : List.of("parent.id", "parent.target.id", "parent.target.inverse")) {
                 assertThat(provider.foreignKeyMapping(sf, DerivedRef.class, path)).as(path).isEmpty();
             }
@@ -168,21 +169,21 @@ class ForeignKeyColumnCountTest {
                 .setExpression(any, (current, cb) -> current).all().build();
         String advice = "use a parameterized native update that sets every foreign key column";
         assertAll(
-                () -> assertThatThrownBy(() -> copyKeyPart(sf, Owner.class, "polymorphic", Object.class))
-                        .hasMessageContainingAll("MQ1804", "setFromRow", advice),
-                () -> assertThatThrownBy(() -> ValuesInsert.builder(columns, Long.class, List.of(1L)).onConflict(id)
+                () -> checkCopy(() -> copyKeyPart(sf, Owner.class, "polymorphic", Object.class),
+                        "MQ1804", "setFromRow", advice),
+                () -> checkCopy(() -> ValuesInsert.builder(columns, Long.class, List.of(1L)).onConflict(id)
                         .doUpdate(u -> u.setExpression(any, (stored, incoming, cb) -> stored)).anyUniqueKey().build()
                         .checkForeignKeys(sf.getCriteriaBuilder(), RenderOptions.portable(), sf.getMetamodel(),
-                                lookup(sf)))
-                        .hasMessageContainingAll("MQ1804", "setExpression", advice),
-                () -> assertThatThrownBy(() -> ValuesInsert.builder(columns, Long.class, List.of(1L)).onConflict(id)
+                                lookup(sf)),
+                        "MQ1804", "setExpression", advice),
+                () -> checkCopy(() -> ValuesInsert.builder(columns, Long.class, List.of(1L)).onConflict(id)
                         .doUpdate(u -> u.setExpression(any, (stored, incoming, cb) -> incoming)).anyUniqueKey().build()
                         .checkForeignKeys(sf.getCriteriaBuilder(), RenderOptions.portable(), sf.getMetamodel(),
-                                lookup(sf)))
-                        .hasMessageContainingAll("MQ1804", "setExpression", advice),
-                () -> assertThatThrownBy(() -> bulk.checkForeignKeys(sf.getCriteriaBuilder(),
-                        RenderOptions.portable(), (type, key) -> null, lookup(sf)))
-                        .hasMessageContainingAll("MQ1609", "setExpression", advice));
+                                lookup(sf)),
+                        "MQ1804", "setExpression", advice),
+                () -> checkCopy(() -> bulk.checkForeignKeys(sf.getCriteriaBuilder(),
+                        RenderOptions.portable(), (type, key) -> null, lookup(sf)),
+                        "MQ1609", "setExpression", advice));
         sf.inTransaction(s -> {
             s.createNativeMutationQuery("insert into mq_fkw_owner(id,kind,any_id) values (77,'P',3)")
                     .executeUpdate();
@@ -283,9 +284,11 @@ class ForeignKeyColumnCountTest {
                 assertThat(provider.foreignKeyDestination(sf, Aggregates.class, "detail.record.target.id.a", use))
                         .isEqualTo(Destination.FOREIGN_KEY);
             }
-            var member = new ForeignKeyMapping(2, true, false, Storage.DOCUMENT);
-            assertAll(() -> assertThat(provider.foreignKeyMapping(sf, Aggregates.class, "json.place.target"))
-                            .as("JSON").contains(member),
+            assertAll(() -> assertThat(provider.foreignKeyMapping(sf, Aggregates.class, "json.direct"))
+                            .as("JSON").contains(new ForeignKeyMapping(2, true, false, Storage.DOCUMENT)),
+                    () -> assertThat(provider.foreignKeyMapping(sf, Aggregates.class, "json.place.target"))
+                            .as("JSON, one level down")
+                            .contains(new ForeignKeyMapping(2, true, false, Storage.NESTED_DOCUMENT)),
                     () -> assertThat(provider.foreignKeyMapping(sf, Aggregates.class, "detail.record.target"))
                             .as("struct").contains(new ForeignKeyMapping(2, true, false, Storage.STRUCT)));
         }
@@ -301,6 +304,7 @@ class ForeignKeyColumnCountTest {
     @Embeddable
     static class Document {
         @Embedded KeyRef place;
+        @ManyToOne Pair direct;
         Long amount;
     }
 
@@ -401,8 +405,21 @@ class ForeignKeyColumnCountTest {
         assertThat(early).containsExactlyElementsOf(expected);
     }
 
+    private static void checkCopy(Runnable action, String... message) {
+        if (InsertProbes.hibernateMajor() == 6) {
+            assertThatThrownBy(action::run).hasMessageContainingAll(message);
+        } else {
+            action.run();
+        }
+    }
+
     private ForeignKeyLookup lookup(EntityManagerFactory sf) {
         return new ForeignKeyLookup() {
+            @Override
+            public KeyAssignment assignment(Class<?> entity, String path) {
+                return provider.foreignKeyAssignment(sf, entity, path);
+            }
+
             @Override
             public Answer answer(Class<?> entity, String path) {
                 return Answer.valueOf(provider.foreignKeyColumn(sf, entity, path).name());

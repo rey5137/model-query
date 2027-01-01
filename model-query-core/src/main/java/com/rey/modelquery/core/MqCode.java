@@ -323,9 +323,13 @@ public enum MqCode {
     /** A bulk write's {@code @PrimaryKey} is not the root entity's id, checked on first execution (R-WRT-08, D-61). */
     MQ1608("A bulk write's primary key does not name exactly the root entity's id attributes"),
 
-    /** {@code setExpression} on a converted column, or on a to-one of several foreign key columns (R-WRT-14). */
-    MQ1609("setExpression(...) does not take a column that has a ColumnConverter, nor a to-one whose foreign key has "
-            + "several columns"),
+    /**
+     * {@code setExpression} on a converted column, on a to-one of several foreign key columns in an insert, or on one
+     * in a bulk update where the provider reports that one expression does not write the whole key (R-WRT-14,
+     * R-WRT-57).
+     */
+    MQ1609("setExpression(...) does not take a column that has a ColumnConverter, nor a to-one whose foreign key it "
+            + "would store wrongly or in part"),
 
     /**
      * An update {@code throughEntities()} combined with {@code keepVersion()}, {@code expectVersion(v)} or a
@@ -441,8 +445,9 @@ public enum MqCode {
     /**
      * An unsupported generator, generated composite id part or {@code @MapsId} (R-WRT-26), or a constructor-only
      * embeddable under {@code persist} (R-WRT-39). Also an abstract target, including under {@code persist}, or a
-     * bulk insert into a root written through several tables, including a {@code TABLE_PER_CLASS} parent,
-     * {@code JOINED}, a secondary table or a to-one join table (R-WRT-54).
+     * bulk insert into a root written through several tables ({@code JOINED}, a secondary table or a to-one join
+     * table), or one the provider reports would lose named columns, as into a {@code TABLE_PER_CLASS} parent with
+     * subclasses on some setups (R-WRT-54).
      */
     MQ1805("The insert's root has a generator or a mapping the insert cannot write"),
 
